@@ -248,7 +248,7 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
     const tabs = !ready ? [] : [
         { id: "overview", content: "Overview" },
         { id: "assets", content: "Agentic Assets" },
-        { id: "violations", content: `Violations (7d) (${formatNumber(violationsTotal ?? detail.violationCount)})` },
+        { id: "violations", content: `Violations (${formatNumber(violationsTotal ?? detail.violationCount)})` },
     ];
     const activeTab = tabs[selectedTab]?.id;
     const riskFactors = ready ? riskFactorsOf(detail, isDevice) : [];
