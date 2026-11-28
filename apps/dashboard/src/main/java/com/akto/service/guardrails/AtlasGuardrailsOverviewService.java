@@ -107,7 +107,7 @@ public class AtlasGuardrailsOverviewService {
 
     public BasicDBObject buildPolicies(InsightDataBundle bundle) {
         BasicDBObject response = new BasicDBObject();
-        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle, false);
         if (events == null) return response;
         Map<String, BasicDBObject> byPolicy = new LinkedHashMap<>();
         for (DashboardMaliciousEvent e : AtlasGuardrailUtils.collapseConfigFindings(events)) {
@@ -142,7 +142,7 @@ public class AtlasGuardrailsOverviewService {
     public BasicDBObject buildViolationsSources(InsightDataBundle bundle) {
         BasicDBObject response = new BasicDBObject();
         response.put("periodDays", AtlasGuardrailUtils.periodDays(bundle));
-        Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> split = AtlasGuardrailUtils.splitByPeriod(bundle);
+        Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> split = AtlasGuardrailUtils.splitByPeriod(bundle, false);
         if (split == null) return response;
         int startTs = bundle.ctx.getStartTs();
         boolean hasPreviousPeriod = split.getSecond() != null;
@@ -204,7 +204,7 @@ public class AtlasGuardrailsOverviewService {
         BasicDBObject response = new BasicDBObject();
         List<BasicDBObject> assets = new ArrayList<>();
         response.put("assets", assets);
-        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle, false);
         if (events == null) return response;
         events = AtlasGuardrailUtils.collapseConfigFindings(events);
 
@@ -257,7 +257,7 @@ public class AtlasGuardrailsOverviewService {
 
     public BasicDBObject buildTopEmployees(InsightDataBundle bundle) {
         BasicDBObject response = new BasicDBObject();
-        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle, false);
         if (events == null) return response;
 
         Map<String, TopEmployeeRow> byEmployee = new HashMap<>();

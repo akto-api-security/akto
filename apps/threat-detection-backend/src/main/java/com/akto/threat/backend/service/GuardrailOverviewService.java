@@ -53,28 +53,33 @@ public class GuardrailOverviewService {
     this.maliciousEventService = maliciousEventService;
   }
 
-  public Document fetchAtlasEventGroups(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource) {
+  public Document fetchAtlasEventGroups(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource, boolean detailed) {
     Document match = maliciousEventService.buildListFilterQuery(accountId, filter, contextSource);
     boolean covered = false;
+    Document hint = null;
     boolean endpointOnly = "ENDPOINT".equals(ThreatUtils.buildSimpleContextFilterNew(contextSource, accountId).get("contextSource"));
     try (MongoCursor<Document> indexes = maliciousEventDao.getCollection(accountId).listIndexes().iterator()) {
       while (indexes.hasNext()) {
-        if ("idx_atlas_overview_v1".equals(indexes.next().getString("name")) && endpointOnly) covered = true;
+        Document index = indexes.next();
+        if (endpointOnly && (detailed ? "idx_atlas_overview_v1" : ThreatUtils.EVAL_TYPE_COVER_INDEX).equals(index.getString("name"))) {
+          hint = index.get("key", Document.class);
+          covered = true;
+        }
       }
     }
     Document key = new Document();
-    for (String field : Arrays.asList("host", "actor", "filterId", "latestApiEndpoint", "detectedAt", "severity", "status", "caseOwner", "firstTriagedAt")) {
+    for (String field : Arrays.asList("host", "actor", "filterId", "latestApiEndpoint", "detectedAt", "severity", "status")) {
       key.append(field, "$" + field);
     }
-    key.append("behaviour", covered ? new Document("$ifNull", Arrays.asList("$overviewBehaviour", "")) : behaviourExpr());
-    key.append("ticketed", new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$jiraTicketUrl", "")), "")));
+    if (detailed) {
+      key.append("caseOwner", "$caseOwner").append("firstTriagedAt", "$firstTriagedAt");
+      key.append("behaviour", covered ? new Document("$ifNull", Arrays.asList("$overviewBehaviour", "")) : behaviourExpr());
+      key.append("ticketed", new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$jiraTicketUrl", "")), "")));
+    }
     List<Document> pipeline = Arrays.asList(new Document("$match", match),
         new Document("$group", new Document("_id", key).append("count", new Document("$sum", 1))));
     List<Document> groups = new ArrayList<>();
-    try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, pipeline),
-        covered ? new Document("contextSource", 1).append("detectedAt", -1).append("host", 1).append("actor", 1)
-            .append("filterId", 1).append("latestApiEndpoint", 1).append("severity", 1).append("status", 1)
-            .append("caseOwner", 1).append("firstTriagedAt", 1).append("jiraTicketUrl", 1).append("overviewBehaviour", 1) : null)
+    try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, pipeline), hint)
         .allowDiskUse(true).maxTime(ThreatUtils.REGEX_MAX_TIME_MS, java.util.concurrent.TimeUnit.MILLISECONDS).cursor()) {
       while (cursor.hasNext()) {
         Document row = cursor.next();

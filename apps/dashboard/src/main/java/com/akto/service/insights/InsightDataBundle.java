@@ -168,14 +168,14 @@ public class InsightDataBundle {
     private final Map<String, CompletableFuture<List<DashboardMaliciousEvent>>> hostCountsSince = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<List<DashboardMaliciousEvent>>> overviewGroups = new ConcurrentHashMap<>();
 
-    public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs) {
+    public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed) {
         if (!threatBackendAvailable || threatAccess == null) return null;
-        String key = startTs + "|" + endTs;
+        String key = startTs + "|" + endTs + "|" + detailed;
         CompletableFuture<List<DashboardMaliciousEvent>> created = new CompletableFuture<>();
         CompletableFuture<List<DashboardMaliciousEvent>> existing = overviewGroups.putIfAbsent(key, created);
         if (existing != null) return existing.join();
         try {
-            List<DashboardMaliciousEvent> groups = threatAccess.overviewEventGroups(startTs, endTs);
+            List<DashboardMaliciousEvent> groups = threatAccess.overviewEventGroups(startTs, endTs, detailed);
             created.complete(groups);
             return groups;
         } catch (RuntimeException e) {
