@@ -618,9 +618,10 @@ export function AgenticsTab({ deviceId }) {
 // claudeDeviceIds always includes this device's own id (not just hosts already seen ending in
 // ".claude") so an orphan claude-config-scanner event still attributes correctly even if no real
 // Claude collection has been seen for this device yet — matches the original client-side filter.
-export function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTimestamp, onTotalChange, onViolationClick, columnDefs = VIOLATIONS_COL_DEFS, skillEvaluationMode }) {
+export function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTimestamp, onTotalChange, onViolationClick, columnDefs = VIOLATIONS_COL_DEFS, skillEvaluationMode, exactHosts }) {
     const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
-        if (!hostNames.length && !deviceId) {
+        if (Array.isArray(exactHosts) ? !exactHosts.length : (!hostNames.length && !deviceId)) {
+            onTotalChange?.(0);
             return Promise.resolve({ value: [], total: 0 });
         }
 
@@ -638,9 +639,9 @@ export function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTim
 
         return fetchAgenticViolationsPage({
             startTimestamp, endTimestamp, skillEvaluationMode,
-            hosts: hostNames,
-            looseHostKeys,
-            claudeDeviceIds: Array.from(claudeDeviceIds),
+            hosts: exactHosts || hostNames,
+            looseHostKeys: exactHosts ? [] : looseHostKeys,
+            claudeDeviceIds: exactHosts ? [] : Array.from(claudeDeviceIds),
             skip,
             limit: limit || 20,
             sort: sortBySeverity ? { severity: mongoOrder } : { detectedAt: mongoOrder },
@@ -656,7 +657,7 @@ export function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTim
                 total: res.total,
             };
         });
-    }, [hostNames, deviceId, startTimestamp, endTimestamp, onTotalChange, skillEvaluationMode]);
+    }, [hostNames, deviceId, startTimestamp, endTimestamp, onTotalChange, skillEvaluationMode, exactHosts]);
 
     const handleViolationClick = useCallback((e) => {
         if (!e.data) return;

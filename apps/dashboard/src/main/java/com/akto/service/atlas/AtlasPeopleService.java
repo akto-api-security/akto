@@ -219,6 +219,7 @@ public class AtlasPeopleService {
         public String guardrailMode = MODE_NONE;
         public final Map<String, Integer> toolsByCategory = new LinkedHashMap<>();
         public final Map<String, Integer> violationsBySeverity = emptySeverityCounts();
+        public final Set<String> violationHosts = new LinkedHashSet<>();
         public final List<ToolRow> tools = new ArrayList<>();
         public final Set<String> skillNames = new LinkedHashSet<>();
         public final Set<Set<String>> skillSets = new HashSet<>();
@@ -277,6 +278,7 @@ public class AtlasPeopleService {
             List<Map<String, Object>> toolMaps = new ArrayList<>();
             for (ToolRow tool : tools) toolMaps.add(tool.toMap());
             row.put("tools", toolMaps);
+            row.put("violationHosts", new ArrayList<>(violationHosts));
             return row;
         }
     }
@@ -327,6 +329,8 @@ public class AtlasPeopleService {
         public final Map<String, DeviceRow> hookDevicesByLowerName = new LinkedHashMap<>();
         public final List<EmployeeRow> employees = new ArrayList<>();
         public final Map<String, String> latestVersionByOs = new HashMap<>();
+        public int violationStartTimestamp;
+        public int violationEndTimestamp;
         public boolean toolsAvailable = true;
         public boolean violationsAvailable = true;
         public boolean riskAvailable = true;
@@ -403,6 +407,10 @@ public class AtlasPeopleService {
     public Snapshot build(List<Document> moduleRows, InsightDataBundle bundle, Map<String, String> latestVersionByOs,
                           int now, int startTs, int endTs) {
         Snapshot snapshot = new Snapshot();
+        if (bundle != null) {
+            snapshot.violationStartTimestamp = bundle.ctx.getStartTs();
+            snapshot.violationEndTimestamp = bundle.ctx.getEndTs();
+        }
         snapshot.latestVersionByOs.putAll(latestVersionByOs);
         List<Document> newestFirst = new ArrayList<>(moduleRows);
         newestFirst.sort(Comparator.comparingInt((Document module) -> module.get("lastHeartbeatReceived") instanceof Number ? ((Number) module.get("lastHeartbeatReceived")).intValue() : 0).reversed());
@@ -548,6 +556,7 @@ public class AtlasPeopleService {
             device.tools.addAll(primary.tools);
             device.toolsByCategory.putAll(primary.toolsByCategory);
             device.violationsBySeverity.putAll(primary.violationsBySeverity);
+            device.violationHosts.addAll(primary.violationHosts);
             device.skillNames.addAll(primary.skillNames);
             device.unapprovedTools = primary.unapprovedTools;
             device.unapprovedSkills = primary.unapprovedSkills;
@@ -823,7 +832,10 @@ public class AtlasPeopleService {
     private static void addViolations(Map<String, DeviceRow> devicesByLowerName, Map<String, DeviceRow> devicesByHost, InsightDataBundle bundle) {
         for (HostSeverityCount counts : bundle.hostSeverityCounts) {
             DeviceRow device = deviceForHost(counts.getHost(), devicesByLowerName, devicesByHost);
-            if (device != null) addSeverityCounts(device.violationsBySeverity, counts);
+            if (device != null) {
+                addSeverityCounts(device.violationsBySeverity, counts);
+                device.violationHosts.add(counts.getHost());
+            }
         }
     }
 
@@ -1079,7 +1091,11 @@ public class AtlasPeopleService {
             if (device == null) device = snapshot.devicesByLowerName.get(id.toLowerCase(Locale.ROOT));
             if (device == null) device = snapshot.hookDevicesByLowerName.get(id.toLowerCase(Locale.ROOT));
             if (device == null) device = findDeviceByAlias(snapshot, id);
-            return device == null ? null : device.toDetailMap();
+            if (device == null) return null;
+            Map<String, Object> detail = device.toDetailMap();
+            detail.put("violationStartTimestamp", snapshot.violationStartTimestamp);
+            detail.put("violationEndTimestamp", snapshot.violationEndTimestamp);
+            return detail;
         }
         for (EmployeeRow employee : snapshot.employees) {
             if (!employee.username.equalsIgnoreCase(id)) continue;
@@ -1087,6 +1103,11 @@ public class AtlasPeopleService {
             List<Map<String, Object>> devices = new ArrayList<>();
             for (DeviceRow device : devicesOf(snapshot, employee)) devices.add(device.toDetailMap());
             detail.put("deviceDetails", devices);
+            Set<String> violationHosts = new LinkedHashSet<>();
+            for (DeviceRow device : devicesOf(snapshot, employee)) violationHosts.addAll(device.violationHosts);
+            detail.put("violationHosts", new ArrayList<>(violationHosts));
+            detail.put("violationStartTimestamp", snapshot.violationStartTimestamp);
+            detail.put("violationEndTimestamp", snapshot.violationEndTimestamp);
             return detail;
         }
         return null;

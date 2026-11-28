@@ -221,7 +221,7 @@ public class DashboardRouter implements ARouter {
                 }
 
                 ProtoMessageUtils.toString(
-                    dsService.listMaliciousRequests(ctx.get("accountId"), req, contextSource, skillEvalMode, configEvalMode, humanResponseFilter)
+                    dsService.listMaliciousRequests(ctx.get("accountId"), req, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, ctx.request().getHeader("x-event-ref-id"))
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             }, false);
 

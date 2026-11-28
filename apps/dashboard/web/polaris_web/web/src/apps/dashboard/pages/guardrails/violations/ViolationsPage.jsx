@@ -51,10 +51,9 @@ import TitleWithInfo from "@/apps/dashboard/components/shared/TitleWithInfo";
 import P95LatencyGraph from "@/apps/dashboard/components/charts/P95LatencyGraph";
 import threatDetectionApi from "@/apps/dashboard/pages/threat_detection/api";
 import { ActivityGroupBadges, ActivityGroupingToggle, expandToGroupEvents as expandRowsToEvents } from "@/apps/dashboard/pages/threat_detection/utils/activityGroups";
-import { dateRangeFromSearchParams } from "@/apps/dashboard/pages/threat_detection/utils/threatDashboardUtils";
+import { dateRangeFromSearchParams, fetchEndpointViolationCounts } from "@/apps/dashboard/pages/threat_detection/utils/threatDashboardUtils";
 import { getDashboardCategory, mapLabel } from "@/apps/main/labelHelper";
 import ViolationFlyout from "./ViolationFlyout";
-import useViolationsSummary from "./useViolationsSummary";
 import { HumanApprovalActions, HumanApprovalTabLabel, HumanResponseBadge, humanApprovalTabAccessibilityLabel, isHumanApprovalPending } from "./ViolationFlyoutSections";
 import { coerceToText, sanitizeDisplayText, extractPromptBody, isEmptyJsonText, normalizeReasonPunctuation } from "./violationsData";
 import AdvancedPayloadSearch from "./AdvancedPayloadSearch";
@@ -694,6 +693,59 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
 
 // ─── Dashboard summary section ───────────────────────────────────────────────────
 
+function useSummaryRequest(fetchData, refresh) {
+    const [state, setState] = useState({ data: null, loading: true, error: false });
+    useEffect(() => {
+        let cancelled = false;
+        setState({ data: null, loading: true, error: false });
+        Promise.resolve().then(fetchData).then(
+            data => { if (!cancelled) setState({ data, loading: false, error: false }); },
+            () => { if (!cancelled) setState({ data: null, loading: false, error: true }); },
+        );
+        return () => { cancelled = true; };
+    }, [fetchData, refresh]);
+    return state;
+}
+
+function useViolationsSummary({ startTimestamp, endTimestamp, status, skillEvaluationMode, configEvaluationMode, endpoint, agentic, refresh }) {
+    const fetchSeverity = useCallback(() => threatDetectionApi.fetchCountBySeverity(
+        startTimestamp, endTimestamp, "ACTIVE", endpoint ? "exclude" : undefined, endpoint ? "exclude" : undefined,
+    ), [startTimestamp, endTimestamp, endpoint]);
+    const fetchCategory = useCallback(() => threatDetectionApi.fetchThreatCategoryCount(
+        startTimestamp, endTimestamp, status,
+    ), [startTimestamp, endTimestamp, status]);
+    const fetchHosts = useCallback(() => threatDetectionApi.fetchThreatTopNData(
+        startTimestamp, endTimestamp, [], 5, status, skillEvaluationMode, configEvaluationMode, true,
+    ), [startTimestamp, endTimestamp, status, skillEvaluationMode, configEvaluationMode]);
+    const fetchCounts = useCallback(async () => {
+        if (endpoint) {
+            const counts = await fetchEndpointViolationCounts(startTimestamp, endTimestamp);
+            if ([counts.active, counts.underReview, counts.ignored, counts.skillsEvaluations, counts.misconfiguredSettings].some(count => count == null)) {
+                throw new Error("Could not load violation counts");
+            }
+            return counts;
+        }
+        const [daily, humanApproval] = await Promise.all([
+            threatDetectionApi.getDailyThreatActorsCount(startTimestamp, endTimestamp, []),
+            agentic
+                ? threatDetectionApi.fetchSuspectSampleData(0, [], [], [], [], {}, startTimestamp, endTimestamp, [], 1, "HUMAN_APPROVAL", undefined, undefined, undefined, undefined, undefined, false, [], undefined, undefined, undefined, undefined, "PENDING")
+                : Promise.resolve(null),
+        ]);
+        return {
+            active: daily?.totalActiveStatus || 0,
+            underReview: daily?.totalUnderReviewStatus || 0,
+            ignored: daily?.totalIgnoredStatus || 0,
+            humanApproval: humanApproval?.total || 0,
+        };
+    }, [startTimestamp, endTimestamp, endpoint, agentic]);
+
+    const severity = useSummaryRequest(fetchSeverity, refresh);
+    const category = useSummaryRequest(fetchCategory, refresh);
+    const hosts = useSummaryRequest(fetchHosts, refresh);
+    const counts = useSummaryRequest(fetchCounts, refresh);
+    return { severity, category, hosts, counts };
+}
+
 function SummaryPanel({ loading, error, children }) {
     if (loading) return <Card><SpinnerCentered /></Card>;
     if (error) return <Card><Text color="critical">Could not load this summary. Refresh the page to retry.</Text></Card>;
@@ -970,10 +1022,7 @@ function Violations() {
     const [selectedViolation, setSelectedViolation] = useState(null);
     const [pendingReveal, setPendingReveal] = useState(null);
     const [revealing, setRevealing] = useState(false);
-    // Deep link from openViolationInGuardrailViolations (?refId=...) — auto-opens that exact
-    // row's flyout as soon as it shows up in a fetched page, instead of only landing on the
-    // filtered list. Cleared once matched so it doesn't re-trigger on a later, unrelated fetch.
-    const pendingDeepLinkRefId = useRef(new URLSearchParams(location.search).get("refId") || null);
+    const openedDeepLinkRef = useRef(null);
     const [bulkSelectedCount, setBulkSelectedCount] = useState(0);
     const [bulkPendingCount, setBulkPendingCount] = useState(0);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -1596,17 +1645,32 @@ function Violations() {
         lastServerFetchArgsRef.current = args;
         return fetchViolations(args).then(({ value, total }) => {
             setRows(value);
-            if (pendingDeepLinkRefId.current) {
-                const deepLinkMatch = value.find(r => r.refId === pendingDeepLinkRefId.current);
-                if (deepLinkMatch) {
-                    if (revealRequired()) setPendingReveal(deepLinkMatch);
-                    else setSelectedViolation(deepLinkMatch);
-                    pendingDeepLinkRefId.current = null;
-                }
-            }
             return { value, total };
         });
     }, [fetchViolations]);
+
+    useEffect(() => {
+        const params = new URLSearchParams(location.search);
+        const refId = params.get("refId");
+        if (!refId || openedDeepLinkRef.current === refId) return;
+        let cancelled = false;
+        const policies = (params.get("policy") || "").split(",").map(value => value.trim()).filter(Boolean);
+        threatDetectionApi.fetchViolationByRefId(refId, policies).then(response => {
+            if (cancelled) return;
+            const event = response?.maliciousEvents?.find(row => row.refId === refId);
+            if (!event) {
+                func.setToast(true, true, "The linked violation was not found or is not accessible.");
+                return;
+            }
+            const row = transformEvent(event, PersistStore.getState().collectionsMap, usernameMapRef.current, guardrailComplianceMapRef.current);
+            openedDeepLinkRef.current = refId;
+            if (revealRequired()) setPendingReveal(row);
+            else setSelectedViolation(row);
+        }).catch(() => {
+            if (!cancelled) func.setToast(true, true, "Could not load the linked violation.");
+        });
+        return () => { cancelled = true; };
+    }, [location.search]);
 
     // Export the currently filtered view (same filters/tab/search/sort as the visible grid last
     // fetched with) instead of dumping every event — mirrors GuardrailDetection/ThreatDetectionPage.

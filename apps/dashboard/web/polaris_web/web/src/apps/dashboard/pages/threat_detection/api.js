@@ -66,6 +66,13 @@ const threatDetectionRequests = {
             suppress403Toast: true
         })
     },
+    fetchViolationByRefId(refId, policies = []) {
+        return request({
+            url: '/api/fetchSuspectSampleData',
+            method: 'post',
+            data: { refId, latestAttack: policies, skip: 0, limit: 1, sort: { detectedAt: -1 }, ungroupActivities: true },
+        });
+    },
     fetchFiltersThreatTable(startTimestamp, endTimestamp) {
         const data = {};
         if (startTimestamp !== undefined && startTimestamp !== null && startTimestamp > 0) {

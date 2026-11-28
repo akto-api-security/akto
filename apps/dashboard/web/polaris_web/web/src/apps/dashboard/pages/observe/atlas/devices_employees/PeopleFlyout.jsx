@@ -313,6 +313,9 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
                     <ViolationsTab
                         skillEvaluationMode="exclude"
                         {...violationWindow}
+                        startTimestamp={detail.violationStartTimestamp || violationWindow.startTimestamp}
+                        endTimestamp={detail.violationEndTimestamp || violationWindow.endTimestamp}
+                        exactHosts={detail.violationHosts}
                         hostNames={hostNames}
                         deviceId={deviceId}
                         onTotalChange={setViolationsTotal}
