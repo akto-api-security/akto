@@ -170,7 +170,7 @@ function Integrations() {
     let qradarObj = {
       id: 'qradar',
       name: 'IBM QRadar',
-      source: '/public/qradar.svg'
+      source: '/public/qradar.png'
     }
 
     let agentConfigObj ={
