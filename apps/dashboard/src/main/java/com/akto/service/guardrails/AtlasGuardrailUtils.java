@@ -75,6 +75,14 @@ public class AtlasGuardrailUtils {
         return out;
     }
 
+    public static int eventCount(DashboardMaliciousEvent event) {
+        return isConfigFinding(event) ? 1 : CountedOverviewEvent.occurrences(event);
+    }
+
+    static long eventCount(List<DashboardMaliciousEvent> events) {
+        return events.stream().mapToLong(AtlasGuardrailUtils::eventCount).sum();
+    }
+
     public static boolean isConfigFinding(DashboardMaliciousEvent e) {
         return e.getUrl() != null && e.getUrl().contains(CONFIG_ENDPOINT_SEGMENT);
     }
@@ -101,7 +109,7 @@ public class AtlasGuardrailUtils {
     }
 
     static long countWithStatus(List<DashboardMaliciousEvent> events, Status status) {
-        return events.stream().filter(e -> status.name().equalsIgnoreCase(e.getStatus())).count();
+        return events.stream().filter(e -> status.name().equalsIgnoreCase(e.getStatus())).mapToLong(AtlasGuardrailUtils::eventCount).sum();
     }
 
     static boolean isOpenCriticalUnassigned(DashboardMaliciousEvent e) {
@@ -170,8 +178,8 @@ public class AtlasGuardrailUtils {
         int startTs = bundle.ctx.getStartTs();
         int endTs = bundle.ctx.getEndTs();
         if (!hasPreviousPeriod(bundle))
-            return bundle.eventsFetchedUntil(startTs, endTs);
-        return bundle.eventsFetchedUntil(startTs - (endTs - startTs), endTs);
+            return bundle.overviewEventGroups(startTs, endTs);
+        return bundle.overviewEventGroups(startTs - (endTs - startTs), endTs);
     }
 
     public static Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> splitByPeriod(InsightDataBundle bundle) {

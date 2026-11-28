@@ -38,6 +38,8 @@ import com.akto.threat.backend.service.ThreatApiService;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.google.protobuf.Message;
 import org.bson.Document;
+import org.bson.json.JsonMode;
+import org.bson.json.JsonWriterSettings;
 import io.vertx.core.Vertx;
 import io.vertx.ext.web.RequestBody;
 import io.vertx.ext.web.Router;
@@ -817,6 +819,17 @@ public class DashboardRouter implements ARouter {
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             });
+
+        router.post("/get_atlas_overview_event_groups").blockingHandler(ctx -> {
+            ListMaliciousRequestsRequest request = ProtoMessageUtils.<ListMaliciousRequestsRequest>toProtoMessage(
+                ListMaliciousRequestsRequest.class, ctx.body().asString()).orElse(null);
+            if (request == null) {
+                ctx.response().setStatusCode(400).end("Invalid request");
+                return;
+            }
+            Document result = guardrailOverviewService.fetchAtlasEventGroups(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx));
+            ctx.response().putHeader("Content-Type", "application/json").end(result.toJson(JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build()));
+        }, false);
 
         overviewRoute(router, "/get_guardrail_action_counts", guardrailOverviewService::fetchActionCounts);
         overviewRoute(router, "/get_guardrail_policy_counts", guardrailOverviewService::fetchPolicyCounts);

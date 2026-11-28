@@ -166,6 +166,25 @@ public class InsightDataBundle {
     // Rounded startTs -> account-wide events. Lives as long as this (60s-cached) bundle, so repeated drill/profile
     // opens share one threat-backend call per window instead of one per request or per agent.
     private final Map<String, CompletableFuture<List<DashboardMaliciousEvent>>> hostCountsSince = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<List<DashboardMaliciousEvent>>> overviewGroups = new ConcurrentHashMap<>();
+
+    public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs) {
+        if (!threatBackendAvailable || threatAccess == null) return null;
+        String key = startTs + "|" + endTs;
+        CompletableFuture<List<DashboardMaliciousEvent>> created = new CompletableFuture<>();
+        CompletableFuture<List<DashboardMaliciousEvent>> existing = overviewGroups.putIfAbsent(key, created);
+        if (existing != null) return existing.join();
+        try {
+            List<DashboardMaliciousEvent> groups = threatAccess.overviewEventGroups(startTs, endTs);
+            created.complete(groups);
+            return groups;
+        } catch (RuntimeException e) {
+            overviewGroups.remove(key, created);
+            created.completeExceptionally(e);
+            throw e;
+        }
+    }
+
     private volatile HostCollectionResolver hostResolver;
 
     // collectionId -> {severity -> count} since startTs in the request's context source, attributed by host, then actor
