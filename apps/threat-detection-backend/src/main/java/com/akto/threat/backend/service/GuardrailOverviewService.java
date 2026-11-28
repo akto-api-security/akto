@@ -53,7 +53,7 @@ public class GuardrailOverviewService {
     this.maliciousEventService = maliciousEventService;
   }
 
-  public Document fetchAtlasEventGroups(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource, boolean detailed) {
+  public Document fetchAtlasEventGroups(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource, boolean detailed, boolean includeBehaviour) {
     Document match = maliciousEventService.buildListFilterQuery(accountId, filter, contextSource);
     boolean covered = false;
     Document hint = null;
@@ -73,12 +73,28 @@ public class GuardrailOverviewService {
     }
     if (detailed) {
       key.append("caseOwner", "$caseOwner").append("firstTriagedAt", "$firstTriagedAt");
-      key.append("behaviour", covered ? new Document("$ifNull", Arrays.asList("$overviewBehaviour", "")) : behaviourExpr());
+      if (includeBehaviour) {
+        Document behaviour = covered ? new Document("$ifNull", Arrays.asList("$overviewBehaviour", ""))
+            : new Document("$cond", Arrays.asList(new Document("$eq", Arrays.asList(new Document("$type", "$overviewBehaviour"), "string")), "$overviewBehaviour", behaviourExpr()));
+        key.append("behaviour", behaviour);
+      }
       key.append("ticketed", new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$jiraTicketUrl", "")), "")));
     }
+    List<Document> groups = new ArrayList<>();
+    if (detailed && includeBehaviour && covered) {
+      Document saved = new Document("$and", Arrays.asList(match, new Document("overviewBehaviour", new Document("$type", "string"))));
+      appendAtlasEventGroups(accountId, saved, key, hint, groups);
+      Document legacy = new Document("$and", Arrays.asList(match, new Document("overviewBehaviour", new Document("$not", new Document("$gte", "")))));
+      appendAtlasEventGroups(accountId, legacy, new Document(key).append("behaviour", behaviourExpr()), hint, groups);
+    } else {
+      appendAtlasEventGroups(accountId, match, key, hint, groups);
+    }
+    return new Document("groups", groups);
+  }
+
+  private void appendAtlasEventGroups(String accountId, Document match, Document key, Document hint, List<Document> groups) {
     List<Document> pipeline = Arrays.asList(new Document("$match", match),
         new Document("$group", new Document("_id", key).append("count", new Document("$sum", 1))));
-    List<Document> groups = new ArrayList<>();
     try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, pipeline), hint)
         .allowDiskUse(true).maxTime(ThreatUtils.REGEX_MAX_TIME_MS, java.util.concurrent.TimeUnit.MILLISECONDS).cursor()) {
       while (cursor.hasNext()) {
@@ -86,7 +102,6 @@ public class GuardrailOverviewService {
         groups.add(new Document(row.get("_id", Document.class)).append("count", row.get("count")));
       }
     }
-    return new Document("groups", groups);
   }
 
   // The filtered events of the request, as the violations list would match them.

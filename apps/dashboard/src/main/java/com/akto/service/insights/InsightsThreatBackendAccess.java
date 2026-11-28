@@ -29,12 +29,20 @@ import java.util.Map;
 public class InsightsThreatBackendAccess extends AbstractThreatDetectionAction {
 
     public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed) {
+        return overviewEventGroups(startTs, endTs, detailed, true);
+    }
+
+    public List<DashboardMaliciousEvent> overviewCaseGroups(int startTs, int endTs) {
+        return overviewEventGroups(startTs, endTs, true, false);
+    }
+
+    private List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed, boolean includeBehaviour) {
         Map<String, Object> filters = new HashMap<>();
         if (isLimitedToOwnAgents() && !ArgusCollectionScope.scopeActivityFilters(getSUser(), filters)) return new ArrayList<>();
         try {
             String context = Context.contextSource.get() == null ? "" : Context.contextSource.get().name();
             List<DashboardMaliciousEvent> groups = new ArrayList<>();
-            for (Map<String, Object> row : ThreatDetectionBackendClient.atlasOverviewEventGroups(Context.accountId.get(), startTs, endTs, context, filters, detailed)) {
+            for (Map<String, Object> row : ThreatDetectionBackendClient.atlasOverviewEventGroups(Context.accountId.get(), startTs, endTs, context, filters, detailed, includeBehaviour)) {
                 groups.add(new CountedOverviewEvent(row));
             }
             return groups;

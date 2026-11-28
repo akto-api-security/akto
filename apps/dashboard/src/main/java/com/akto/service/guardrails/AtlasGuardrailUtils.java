@@ -210,6 +210,14 @@ public class AtlasGuardrailUtils {
         return events.stream().filter(e -> e != null && e.getTimestamp() >= startTs).collect(Collectors.toList());
     }
 
+    static List<DashboardMaliciousEvent> currentCaseEvents(InsightDataBundle bundle) {
+        int startTs = bundle.ctx.getStartTs();
+        int endTs = bundle.ctx.getEndTs();
+        List<DashboardMaliciousEvent> events = bundle.overviewCaseGroups(startTs, endTs);
+        if (events == null) return null;
+        return events.stream().filter(e -> e != null && e.getTimestamp() >= startTs).collect(Collectors.toList());
+    }
+
     public static AtlasToolRow collectionAsset(ApiCollection c, String type) {
         String rowType;
         String groupKey;

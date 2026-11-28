@@ -43,7 +43,7 @@ public final class ThreatDetectionBackendClient {
     }
 
     public static List<Map<String, Object>> atlasOverviewEventGroups(int accountId, int startTs, int endTs,
-            String contextSource, Map<String, Object> filters, boolean detailed) throws Exception {
+            String contextSource, Map<String, Object> filters, boolean detailed, boolean includeBehaviour) throws Exception {
         Map<String, Object> filter = new HashMap<>(filters);
         Map<String, Integer> range = new HashMap<>();
         if (startTs > 0) range.put("start", startTs);
@@ -55,7 +55,8 @@ public final class ThreatDetectionBackendClient {
             .post(RequestBody.create(objectMapper.writeValueAsString(body), JSON))
             .addHeader("Authorization", "Bearer " + apiToken(accountId))
             .addHeader("x-context-source", contextSource == null ? "" : contextSource)
-            .addHeader("x-overview-details", Boolean.toString(detailed)).build();
+            .addHeader("x-overview-details", Boolean.toString(detailed))
+            .addHeader("x-overview-behaviour", Boolean.toString(includeBehaviour)).build();
         try (Response response = listMaliciousRequestsClient.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) throw new IOException("Overview aggregation failed: " + response.code());
             Map<String, Object> result = objectMapper.readValue(response.body().string(), new TypeReference<Map<String, Object>>() {});

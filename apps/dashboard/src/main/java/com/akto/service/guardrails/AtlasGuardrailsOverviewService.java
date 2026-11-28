@@ -55,7 +55,7 @@ public class AtlasGuardrailsOverviewService {
         BasicDBObject triage = new BasicDBObject();
         triage.put("periodDays", AtlasGuardrailUtils.periodDays(bundle));
         triage.put("staleAfterHours", AtlasGuardrailUtils.TRIAGE_TARGET_HOURS);
-        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentCaseEvents(bundle);
         if (events == null) return triage;
         List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.collapseConfigFindings(events);
 
@@ -121,6 +121,30 @@ public class AtlasGuardrailsOverviewService {
         }
         response.put("policies", new ArrayList<>(byPolicy.values()));
         return response;
+    }
+
+    public BasicDBObject buildKpis(InsightDataBundle bundle, String section) {
+        if (section == null || section.isEmpty()) return buildKpis(bundle);
+        BasicDBObject kpis = new BasicDBObject();
+        if ("basic".equals(section)) {
+            Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> split = AtlasGuardrailUtils.splitByPeriod(bundle, false);
+            List<DashboardMaliciousEvent> current = split == null ? null : split.getFirst();
+            kpis.put("periodDays", AtlasGuardrailUtils.periodDays(bundle));
+            kpis.put("managedDevices", bundle.deviceIdToUsername.size());
+            kpis.put("openViolations", openViolations(current, split == null ? null : split.getSecond()));
+            kpis.put("employeesInvolved", employeesInvolved(current, bundle));
+        } else if ("cases".equals(section)) {
+            List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.currentCaseEvents(bundle);
+            current = current == null ? null : AtlasGuardrailUtils.collapseConfigFindings(current);
+            kpis.put("criticalUnassigned", criticalUnassigned(current));
+            kpis.put("medianTriage", medianTriage(current));
+        } else if ("behaviour".equals(section)) {
+            List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+            kpis.put("blocked", blocked(current == null ? null : AtlasGuardrailUtils.collapseConfigFindings(current)));
+        } else {
+            throw new IllegalArgumentException("Unknown overview summary section");
+        }
+        return kpis;
     }
 
     public BasicDBObject buildKpis(InsightDataBundle bundle) {
