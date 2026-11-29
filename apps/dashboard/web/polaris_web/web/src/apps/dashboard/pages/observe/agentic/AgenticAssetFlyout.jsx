@@ -9,7 +9,7 @@ import AgenticFlyoutShell from "./AgenticFlyoutShell";
 import FlyoutBreadcrumb from "./FlyoutBreadcrumb";
 import AssetOverview from "./AssetOverview";
 import AssetIcon from "./AssetIcon";
-import ViolationsTab from "./ViolationsTab";
+import ViolationsTab, { fetchAssetViolationsTotal } from "./ViolationsTab";
 import McpComponentsView from "./McpComponentsView";
 import AgentComponentsView from "./AgentComponentsView";
 import SkillComponentsView from "./SkillComponentsView";
@@ -141,8 +141,9 @@ export default function AgenticAssetFlyout({
     // Components drill-down breadcrumb (set by the components views); replaces the header and tabs.
     const [topNav, setTopNav] = useState(null);
     const [topNavPicker, setTopNavPicker] = useState(null);
-    // The row's violation count is an exact-hostName join and can undercount vs. ViolationsTab's own
-    // query; once the tab is opened and reports its real total, prefer that.
+    // The real violations total (ViolationsTab's own query), null until known. The grid row's count is
+    // an exact-hostName join that can undercount and reads 0 both for "none" and "not loaded yet", so
+    // it is never shown in the tab label — the label stays bare until this is verified.
     const [violationsTotal, setViolationsTotal] = useState(null);
 
     // hostNames/collectionIds/skillCount/mcpServers/mcpServerCollectionIds/devices no longer come
@@ -182,6 +183,21 @@ export default function AgenticAssetFlyout({
     // grid row immediately; the body needs asset.collectionIds/hostNames for its own fetches.
     const detailLoading = !!rawAsset && !assetDetail;
 
+    // Fetch the verified total in the background once the detail (hostNames) has landed, so the tab
+    // label fills in without opening the tab. A failure leaves the label bare (unknown), never 0.
+    useEffect(() => {
+        if (!assetDetail || !rawAsset?.id) return;
+        let cancelled = false;
+        fetchAssetViolationsTotal({ ...rawAsset, ...assetDetail }, startTimestamp, endTimestamp)
+            .then((total) => { if (!cancelled) setViolationsTotal(total); })
+            .catch((e) => {
+                // eslint-disable-next-line no-console
+                console.error("fetchAssetViolationsTotal failed:", e);
+            });
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [assetDetail, rawAsset?.id, startTimestamp, endTimestamp]);
+
     useEffect(() => { setSelectedTab(0); setTopNav(null); setTopNavPicker(null); setViolationsTotal(null); }, [rawAsset?.id]);
 
     const handleTabSelect = useCallback((tab) => {
@@ -197,8 +213,6 @@ export default function AgenticAssetFlyout({
 
     const tabs = useMemo(() => {
         if (!asset) return [];
-        const v = asset.violations || {};
-        const totalV = violationsTotal ?? ((v.critical || 0) + (v.high || 0) + (v.medium || 0) + (v.low || 0));
         let componentCount = 0;
         if (asset.type === "AI Agent") {
             const inlineComponents = buildAgentInlineTopologyComponents(asset.hasInlineLlm, asset.inlineToolNames, asset);
@@ -211,7 +225,7 @@ export default function AgenticAssetFlyout({
         return [
             { id: "overview",   content: "Overview" },
             { id: "components", content: componentCount > 0 && asset.type !== "Skill" ? `Components (${componentCount})` : "Components" },
-            { id: "violations", content: `Violations (${totalV})` },
+            { id: "violations", content: violationsTotal == null ? "Violations" : `Violations (${violationsTotal})` },
             { id: "devices",    content: `Devices (${asset.endpointsCount || 0})` },
         ];
     }, [asset, violationsTotal]);

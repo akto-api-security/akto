@@ -141,7 +141,7 @@ function ResourcePromptDetailPanel({ item }) {
 }
 
 const SKILL_VALUE_LOADING = <Box padding="4"><Spinner accessibilityLabel="Loading" size="small" /></Box>;
-const SKILL_VALUE_EMPTY = <Box padding="8"><VerticalStack gap="1" inlineAlign="center"><Text variant="bodySm" fontWeight="semibold">No content available</Text><Text variant="bodySm" color="subdued">No skill description found in captured traffic.</Text></VerticalStack></Box>;
+const SKILL_VALUE_EMPTY = <Box padding="8"><VerticalStack gap="1" inlineAlign="center"><Text variant="bodySm" fontWeight="semibold">No content available</Text><Text variant="bodySm" color="subdued">No content captured. Some sources (e.g. Claude Compliance) report only that a skill was created, without its content.</Text></VerticalStack></Box>;
 
 // Skill invocation traffic can land on any collection the skill is declared on (not just the one
 // this particular skill row happened to be attributed to), and the sample-storage URL format

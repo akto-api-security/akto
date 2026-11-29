@@ -451,11 +451,10 @@ function OverviewTab({ device, agents, collections, onTabChange, startTimestamp,
         aiCount:  aiAgents.length,
         mcpCount: agents.filter(a => a.type === "MCP Server").length,
         llmCount: agents.filter(a => a.type === "LLM").length + inlineLlmCount,
-        // device.violations is an exact-hostName join and can undercount vs. the Violations
-        // tab's own query (loose host/Claude-config attribution). Once that tab has actually
-        // loaded (violationsTotal, lifted from DeviceFlyout), prefer its real total.
-        totalV: violationsTotal ?? ((device.violations?.critical || 0) + (device.violations?.high || 0) + (device.violations?.medium || 0) + (device.violations?.low || 0)),
-    }), [agents, aiAgents.length, device.violations, inlineLlmCount, violationsTotal]);
+        // null until DeviceFlyout has the verified total (device.violations is an exact-hostName
+        // join that undercounts, and can't tell "none" from "not loaded"); shown as "-" meanwhile.
+        totalV: violationsTotal,
+    }), [agents, aiAgents.length, inlineLlmCount, violationsTotal]);
 
     const osLabel = useMemo(() => {
         if (device.os === "mac") return "macOS";
@@ -476,7 +475,7 @@ function OverviewTab({ device, agents, collections, onTabChange, startTimestamp,
         if (inlineToolCount > 0) {
             rows.push({ label: inlineToolCount === 1 ? "Tool" : "Tools", value: inlineToolCount });
         }
-        rows.push({ label: totalV === 1 ? "Violation" : "Violations", value: totalV });
+        rows.push({ label: totalV === 1 ? "Violation" : "Violations", value: totalV ?? "-" });
         return rows;
     }, [aiCount, mcpCount, llmCount, inlineToolCount, totalV]);
 
@@ -618,30 +617,50 @@ export function AgenticsTab({ deviceId }) {
 // claudeDeviceIds always includes this device's own id (not just hosts already seen ending in
 // ".claude") so an orphan claude-config-scanner event still attributes correctly even if no real
 // Claude collection has been seen for this device yet — matches the original client-side filter.
+// The host-attribution part of the query, shared by the tab's grid and the flyout's header count so
+// both always ask the same question. null when nothing can be attributed (no hosts, no device).
+function buildDeviceViolationsArgs({ hostNames = [], deviceId, exactHosts }) {
+    if (Array.isArray(exactHosts) ? !exactHosts.length : (!hostNames.length && !deviceId)) return null;
+
+    const claudeDeviceIds = new Set(
+        hostNames
+            .filter(h => { const parts = h.split("."); return parts[parts.length - 1]?.toLowerCase() === "claude"; })
+            .map(h => h.split(".")[0])
+            .filter(Boolean)
+    );
+    if (deviceId) claudeDeviceIds.add(deviceId);
+    const looseHostKeys = hostNames.map(h => deviceServiceKey(h)).filter(Boolean);
+
+    return {
+        hosts: exactHosts || hostNames,
+        looseHostKeys: exactHosts ? [] : looseHostKeys,
+        claudeDeviceIds: exactHosts ? [] : Array.from(claudeDeviceIds),
+    };
+}
+
+// The real, fully-attributed total for the flyout's "Violations (N)" label, via a one-row page.
+// Resolves 0 only when nothing can be attributed; rejects on failure so the caller shows "unknown".
+async function fetchDeviceViolationsTotal({ hostNames, deviceId, startTimestamp, endTimestamp }) {
+    const args = buildDeviceViolationsArgs({ hostNames, deviceId });
+    if (!args) return 0;
+    const res = await fetchAgenticViolationsPage({ startTimestamp, endTimestamp, ...args, skip: 0, limit: 1, sort: { detectedAt: -1 } });
+    return res.total ?? 0;
+}
+
 export function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTimestamp, onTotalChange, onViolationClick, columnDefs = VIOLATIONS_COL_DEFS, skillEvaluationMode, exactHosts }) {
     const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
-        if (Array.isArray(exactHosts) ? !exactHosts.length : (!hostNames.length && !deviceId)) {
+        const args = buildDeviceViolationsArgs({ hostNames, deviceId, exactHosts });
+        if (!args) {
             onTotalChange?.(0);
             return Promise.resolve({ value: [], total: 0 });
         }
-
-        const claudeDeviceIds = new Set(
-            hostNames
-                .filter(h => { const parts = h.split("."); return parts[parts.length - 1]?.toLowerCase() === "claude"; })
-                .map(h => h.split(".")[0])
-                .filter(Boolean)
-        );
-        if (deviceId) claudeDeviceIds.add(deviceId);
-        const looseHostKeys = hostNames.map(h => deviceServiceKey(h)).filter(Boolean);
 
         const mongoOrder = sortOrder ? -sortOrder : -1;
         const sortBySeverity = sortKey === "severity";
 
         return fetchAgenticViolationsPage({
             startTimestamp, endTimestamp, skillEvaluationMode,
-            hosts: exactHosts || hostNames,
-            looseHostKeys: exactHosts ? [] : looseHostKeys,
-            claudeDeviceIds: exactHosts ? [] : Array.from(claudeDeviceIds),
+            ...args,
             skip,
             limit: limit || 20,
             sort: sortBySeverity ? { severity: mongoOrder } : { detectedAt: mongoOrder },
@@ -688,11 +707,25 @@ export function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTim
 export default function DeviceFlyout({ device, agents, show, onClose, onAgentClick, deviceHostNames = [], collections = [], startTimestamp, endTimestamp }) {
     const [selectedTab, setSelectedTab] = useState(0);
     const deviceId = device?.path?.[0] || device?.deviceId;
-    // See OverviewTab/ViolationsTab below - device.violations undercounts vs. the tab's own
-    // query, so once the Violations tab has actually loaded, its real total wins everywhere
-    // in this flyout. Reset per device so a stale total never carries over to the next one.
+    // The real violations total (the Violations tab's own query), null until known. device.violations
+    // is an exact-hostName join that undercounts and reads 0 for both "none" and "not loaded", so it is
+    // never shown — labels stay bare/"-" until this is verified. Reset per device so a stale total
+    // never carries over to the next one.
     const [violationsTotal, setViolationsTotal] = useState(null);
-    useEffect(() => { setViolationsTotal(null); }, [deviceId]);
+    const hostNamesKey = deviceHostNames.join("|");
+    useEffect(() => {
+        setViolationsTotal(null);
+        if (!deviceId) return;
+        let cancelled = false;
+        fetchDeviceViolationsTotal({ hostNames: deviceHostNames, deviceId, startTimestamp, endTimestamp })
+            .then((total) => { if (!cancelled) setViolationsTotal(total); })
+            .catch((e) => {
+                // eslint-disable-next-line no-console
+                console.error("fetchDeviceViolationsTotal failed:", e);
+            });
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deviceId, hostNamesKey, startTimestamp, endTimestamp]);
 
     // Minimal identity only — the MCP agent resolves this device's collections and fetches
     // its endpoints/components/violations on demand via akto_agentic_asset_details (deviceId).
@@ -703,12 +736,10 @@ export default function DeviceFlyout({ device, agents, show, onClose, onAgentCli
 
     const tabs = useMemo(() => {
         if (!device) return [];
-        const assetTotalV = (device.violations?.critical || 0) + (device.violations?.high || 0) + (device.violations?.medium || 0) + (device.violations?.low || 0);
-        const totalV = violationsTotal ?? assetTotalV;
         return [
             { id: "overview",   content: "Overview" },
             { id: "assets",     content: `Agentic Assets (${(agents || []).length})` },
-            { id: "violations", content: `Violations (${totalV})` },
+            { id: "violations", content: violationsTotal == null ? "Violations" : `Violations (${violationsTotal})` },
         ];
     }, [device, agents, violationsTotal]);
 

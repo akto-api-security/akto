@@ -109,7 +109,7 @@ export default function SkillComponentsView({ asset, hideOwningPlugin, fetchMark
             <Box padding="8">
                 <VerticalStack gap="1" inlineAlign="center">
                     <Text variant="bodySm" fontWeight="semibold">No content available</Text>
-                    <Text variant="bodySm" color="subdued">No skill description found in captured traffic.</Text>
+                    <Text variant="bodySm" color="subdued">No content captured. Some sources (e.g. Claude Compliance) report only that a skill was created, without its content.</Text>
                 </VerticalStack>
             </Box>
         );

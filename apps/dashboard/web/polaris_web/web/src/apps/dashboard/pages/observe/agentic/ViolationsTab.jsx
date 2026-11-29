@@ -39,33 +39,48 @@ const GRID_DEFAULT_COL = { sortable: true, resizable: true, filter: false };
 // hostNames comes straight off the asset row itself (AgenticObserveAction's GroupSummary already
 // collects every member collection's hostName server-side) — no need to fetch/filter the account's
 // full collection list just to re-derive it client-side.
+// The host-attribution part of the query (shared by the tab's grid and the flyout's header count so
+// both always ask the same question). null when nothing can be attributed to this asset.
+function buildAssetViolationsArgs(asset) {
+    const isClaudeAsset = asset?.assetTagValue?.toLowerCase() === "claude";
+    const hostNames = asset?.hostNames || [];
+    if (!hostNames.length && !isClaudeAsset) return null;
+
+    // Collect device IDs that have a claude-type collection among this asset's collections.
+    // This covers both direct Claude AI Agent assets and Skills/MCPs whose collections
+    // include a claude collection (and thus receive attributed claude-settings events).
+    const claudeDeviceIds = hostNames
+        .filter(h => { const parts = h.split("."); return parts[parts.length - 1]?.toLowerCase() === "claude"; })
+        .map(h => h.split(".")[0])
+        .filter(Boolean);
+    const looseHostKeys = hostNames.map(h => deviceServiceKey(h)).filter(Boolean);
+    return { hosts: hostNames, looseHostKeys, claudeDeviceIds, matchClaudeConfig: isClaudeAsset };
+}
+
+// The real, fully-attributed total for the flyout's "Violations (N)" tab label, fetched with a
+// one-row page so the label never has to guess from the grid row's coarser exact-hostName join.
+// Resolves 0 only when no host can be attributed to the asset; rejects if the lookup fails, so the
+// caller can show "unknown" rather than 0.
+export async function fetchAssetViolationsTotal(asset, startTimestamp, endTimestamp) {
+    const args = buildAssetViolationsArgs(asset);
+    if (!args) return 0;
+    const res = await fetchAgenticViolationsPage({ startTimestamp, endTimestamp, ...args, skip: 0, limit: 1, sort: { detectedAt: -1 } });
+    return res.total ?? 0;
+}
+
 export default function ViolationsTab({ asset, startTimestamp, endTimestamp, onViolationClick, onTotalChange }) {
     const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
-        const isClaudeAsset = asset?.assetTagValue?.toLowerCase() === "claude";
-        const hostNames = asset?.hostNames || [];
-
-        if (!hostNames.length && !isClaudeAsset) {
+        const args = buildAssetViolationsArgs({ assetTagValue: asset?.assetTagValue, hostNames: asset?.hostNames });
+        if (!args) {
             return Promise.resolve({ value: [], total: 0 });
         }
-
-        // Collect device IDs that have a claude-type collection among this asset's collections.
-        // This covers both direct Claude AI Agent assets and Skills/MCPs whose collections
-        // include a claude collection (and thus receive attributed claude-settings events).
-        const claudeDeviceIds = hostNames
-            .filter(h => { const parts = h.split("."); return parts[parts.length - 1]?.toLowerCase() === "claude"; })
-            .map(h => h.split(".")[0])
-            .filter(Boolean);
-        const looseHostKeys = hostNames.map(h => deviceServiceKey(h)).filter(Boolean);
 
         const mongoOrder = sortOrder ? -sortOrder : -1; // AG-Grid asc/desc convention is inverted vs Mongo
         const sortBySeverity = sortKey === "severity";
 
         return fetchAgenticViolationsPage({
             startTimestamp, endTimestamp,
-            hosts: hostNames,
-            looseHostKeys,
-            claudeDeviceIds,
-            matchClaudeConfig: isClaudeAsset,
+            ...args,
             skip,
             limit: limit || 20,
             sort: sortBySeverity ? { severity: mongoOrder } : { detectedAt: mongoOrder },
@@ -85,7 +100,7 @@ export default function ViolationsTab({ asset, startTimestamp, endTimestamp, onV
                 total: res.total,
             };
         });
-    }, [asset?.id, asset?.assetTagValue, asset?.hostNames, startTimestamp, endTimestamp, onTotalChange]);
+    }, [asset?.assetTagValue, asset?.hostNames, startTimestamp, endTimestamp, onTotalChange]);
 
     const handleViolationClick = useCallback((e) => {
         if (!e.data) return;
