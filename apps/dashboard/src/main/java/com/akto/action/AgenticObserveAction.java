@@ -58,6 +58,7 @@ import org.bson.conversions.Bson;
 
 import java.time.Instant;
 import java.time.YearMonth;
+import java.io.IOException;
 import java.time.ZoneId;
 import java.util.AbstractMap;
 import java.util.ArrayList;
@@ -1917,47 +1918,153 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
      */
     public String attributeViolationCountsToCollections() {
         collectionViolationCounts = new HashMap<>();
+        long startedAt = System.currentTimeMillis();
         try {
-            if (hostCounts == null || hostCounts.isEmpty()) {
+            if (hostCounts != null) {
+                // Caller supplied the per-host map (older client builds, or a caller that already holds it).
+                if (!hostCounts.isEmpty()) {
+                    collectionViolationCounts = attributeHostCountsToCollections(hostCounts);
+                }
                 return SUCCESS.toUpperCase();
             }
-
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
-                    Filters.empty(),
-                    Projections.include(Constants.ID, ApiCollection.HOST_NAME)
-            );
-
-            HostCollectionResolver resolver = new HostCollectionResolver(collections);
-
-            for (Map.Entry<String, Map<String, Integer>> entry : hostCounts.entrySet()) {
-                String host = entry.getKey();
-                Map<String, Integer> counts = entry.getValue();
-                if (host == null || counts == null) continue;
-
-                List<Integer> ids = resolver.resolve(host);
-                if (ids.isEmpty()) continue;
-
-                for (Integer id : ids) {
-                    Map<String, Integer> agg = collectionViolationCounts.computeIfAbsent(String.valueOf(id), k -> {
-                        Map<String, Integer> m = new HashMap<>();
-                        m.put("critical", 0);
-                        m.put("high", 0);
-                        m.put("medium", 0);
-                        m.put("low", 0);
-                        return m;
-                    });
-                    agg.merge("critical", counts.getOrDefault("critical", 0), Integer::sum);
-                    agg.merge("high", counts.getOrDefault("high", 0), Integer::sum);
-                    agg.merge("medium", counts.getOrDefault("medium", 0), Integer::sum);
-                    agg.merge("low", counts.getOrDefault("low", 0), Integer::sum);
-                }
-            }
-
+            // No map uploaded: fetch and attribute server-side for [startTimestamp, endTimestamp]. A
+            // failure surfaces as an error (never as an empty map that reads as "no violations").
+            collectionViolationCounts = getOrComputeViolationsByCollection();
+            loggerMaker.infoAndAddToDb("attributeViolationCountsToCollections collections=" + collectionViolationCounts.size()
+                    + " durationMs=" + (System.currentTimeMillis() - startedAt));
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
-            loggerMaker.errorAndAddToDb("Error attributing violation counts to collections: " + e.getMessage());
+            loggerMaker.errorAndAddToDb("Error attributing violation counts to collections after "
+                    + (System.currentTimeMillis() - startedAt) + "ms: " + e.getMessage());
             addActionError(e.getMessage());
             return ERROR.toUpperCase();
+        }
+    }
+
+    private Map<String, Map<String, Integer>> attributeHostCountsToCollections(Map<String, Map<String, Integer>> byHost) {
+        if (byHost == null || byHost.isEmpty()) return new HashMap<>();
+        List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+                Filters.empty(),
+                Projections.include(Constants.ID, ApiCollection.HOST_NAME)
+        );
+        return attributeHostCounts(byHost, new HostCollectionResolver(collections));
+    }
+
+    // host -> {critical,high,medium,low} attributed to every collection id the host resolves to
+    // (HostCollectionResolver's exact/loose/claude-config join), summed per collection id.
+    static Map<String, Map<String, Integer>> attributeHostCounts(Map<String, Map<String, Integer>> byHost, HostCollectionResolver resolver) {
+        Map<String, Map<String, Integer>> out = new HashMap<>();
+        if (byHost == null) return out;
+        for (Map.Entry<String, Map<String, Integer>> entry : byHost.entrySet()) {
+            String host = entry.getKey();
+            Map<String, Integer> counts = entry.getValue();
+            if (host == null || counts == null) continue;
+
+            List<Integer> ids = resolver.resolve(host);
+            if (ids.isEmpty()) continue;
+
+            for (Integer id : ids) {
+                Map<String, Integer> agg = out.computeIfAbsent(String.valueOf(id), k -> {
+                    Map<String, Integer> m = new HashMap<>();
+                    m.put("critical", 0);
+                    m.put("high", 0);
+                    m.put("medium", 0);
+                    m.put("low", 0);
+                    return m;
+                });
+                agg.merge("critical", counts.getOrDefault("critical", 0), Integer::sum);
+                agg.merge("high", counts.getOrDefault("high", 0), Integer::sum);
+                agg.merge("medium", counts.getOrDefault("medium", 0), Integer::sum);
+                agg.merge("low", counts.getOrDefault("low", 0), Integer::sum);
+            }
+        }
+        return out;
+    }
+
+    // Per-host severity rows from the threat backend -> host -> counts. Hosts outside allowedHosts (a user
+    // limited to specific collections) are dropped; allowedHosts == null means unrestricted. Rows of the same
+    // host are summed.
+    static Map<String, Map<String, Integer>> hostCountsFromRows(List<com.akto.action.threat_detection.HostSeverityCount> rows, Set<String> allowedHosts) {
+        Map<String, Map<String, Integer>> byHost = new HashMap<>();
+        for (com.akto.action.threat_detection.HostSeverityCount r : rows) {
+            if (r.getHost() == null || (allowedHosts != null && !allowedHosts.contains(r.getHost()))) continue;
+            Map<String, Integer> counts = byHost.computeIfAbsent(r.getHost(), h -> new HashMap<>());
+            counts.merge("critical", r.getCritical(), Integer::sum);
+            counts.merge("high", r.getHigh(), Integer::sum);
+            counts.merge("medium", r.getMedium(), Integer::sum);
+            counts.merge("low", r.getLow(), Integer::sum);
+        }
+        return byHost;
+    }
+
+    // ---- Server-side violations-by-collection (replaces the client uploading the account-wide per-host map) ----
+    // Set by callers that want the per-row violation counts computed here for [startTimestamp, endTimestamp]
+    // instead of uploading violationsByCollectionId (hundreds of KB to MBs on large accounts).
+    @Setter private boolean attributeViolations;
+
+    private static final long VIOLATIONS_BY_COLLECTION_TTL_MS = 60_000L;
+    private static final int VIOLATIONS_BY_COLLECTION_MAX_ENTRIES = 200;
+    // Window edges are bucketed so a client passing "now" doesn't create a cache entry per second; the
+    // bucketed values are also what is queried, so a cached entry is exactly what its key says.
+    private static final int VIOLATIONS_WINDOW_BUCKET_SECONDS = 60;
+    private static final Map<String, ViolationsByCollectionEntry> violationsByCollectionCache = new ConcurrentHashMap<>();
+
+    private static final class ViolationsByCollectionEntry {
+        final Map<String, Map<String, Integer>> byCollection;
+        final long builtAt;
+        ViolationsByCollectionEntry(Map<String, Map<String, Integer>> byCollection, long builtAt) {
+            this.byCollection = byCollection;
+            this.builtAt = builtAt;
+        }
+    }
+
+    private static int bucketWindowEdge(int ts) {
+        return ts <= 0 ? 0 : ts - (ts % VIOLATIONS_WINDOW_BUCKET_SECONDS);
+    }
+
+    /**
+     * collectionId (string) -> {critical,high,medium,low} for the request's window: per-host counts from the
+     * threat backend (limited users only see their own hosts, as in ThreatApiAction.fetchHostSeverityCounts),
+     * attributed with HostCollectionResolver. Cached briefly per account/scope/window; throws on a threat-backend
+     * failure and never caches one.
+     */
+    private Map<String, Map<String, Integer>> getOrComputeViolationsByCollection() throws IOException {
+        int start = bucketWindowEdge(startTimestamp);
+        int end = bucketWindowEdge(endTimestamp);
+        boolean limited = ArgusCollectionScope.isLimited(getSUser());
+        String cacheKey = (limited ? scopedCacheKey() : accountCacheKey()) + "|" + start + "|" + end;
+        long now = System.currentTimeMillis();
+        ViolationsByCollectionEntry cached = violationsByCollectionCache.get(cacheKey);
+        if (cached != null && (now - cached.builtAt) < VIOLATIONS_BY_COLLECTION_TTL_MS) {
+            return cached.byCollection;
+        }
+
+        List<com.akto.action.threat_detection.HostSeverityCount> rows = fetchHostSeverityCountsOrThrow(start, end);
+        Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser());
+        Map<String, Map<String, Integer>> result = attributeHostCountsToCollections(hostCountsFromRows(rows, allowedHosts));
+
+        if (violationsByCollectionCache.size() >= VIOLATIONS_BY_COLLECTION_MAX_ENTRIES) {
+            violationsByCollectionCache.entrySet().removeIf(e -> (now - e.getValue().builtAt) >= VIOLATIONS_BY_COLLECTION_TTL_MS);
+            if (violationsByCollectionCache.size() >= VIOLATIONS_BY_COLLECTION_MAX_ENTRIES) {
+                violationsByCollectionCache.clear();
+            }
+        }
+        violationsByCollectionCache.put(cacheKey, new ViolationsByCollectionEntry(result, now));
+        return result;
+    }
+
+    /**
+     * When the caller asked for server-side attribution (attributeViolations) and did not upload the map,
+     * fills violationsByCollectionId from the server. On failure it is left unset (rows show no violation
+     * data, as before) and the failure is logged and flagged on the response, never cached.
+     */
+    private void resolveViolationsByCollectionIfRequested() {
+        if (violationsByCollectionId != null || !attributeViolations) return;
+        try {
+            violationsByCollectionId = getOrComputeViolationsByCollection();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Server-side violations by collection unavailable: " + e.getMessage());
+            response.put("violationsUnavailable", true);
         }
     }
 
@@ -2181,6 +2288,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
         // Argus and Atlas asset page: newly found agents may match custom roles' rules
         RuleCollections.refreshInBackground(Context.accountId.get());
         response = new BasicDBObject();
+        resolveViolationsByCollectionIfRequested();
         try {
             long tStart = System.currentTimeMillis();
             Map<String, Integer> traffic = getOrComputeTrafficMap();
@@ -2891,6 +2999,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
      */
     public String fetchAgenticAssetsStats() {
         response = new BasicDBObject();
+        resolveViolationsByCollectionIfRequested();
         try {
             long tStatsStart = System.currentTimeMillis();
             Map<String, Integer> traffic = getOrComputeTrafficMap();
@@ -3732,6 +3841,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
      */
     public String fetchDeviceEndpointsSummary() {
         response = new BasicDBObject();
+        resolveViolationsByCollectionIfRequested();
         try {
             Map<String, Integer> traffic = getOrComputeTrafficMap();
             Map<String, Double> risk = getOrComputeRiskScoreMap();

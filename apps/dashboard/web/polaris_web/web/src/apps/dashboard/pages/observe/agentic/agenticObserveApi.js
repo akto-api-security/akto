@@ -122,25 +122,22 @@ export async function fetchAgenticSkillViolationCounts({ startTimestamp, endTime
     return bySkill;
 }
 
-// Server-side host->collection attribution (AgenticObserveAction.attributeViolationCountsToCollections)
-// — takes the already-fetched per-host counts and returns them re-keyed by collection id, without the
-// caller needing the account's raw collection list at all. Replaces the old client-side
-// aggregateViolationCountsByCollectionId(hostCounts, collections) for AgenticAssetsPage.jsx, which used
-// to require fetching every ApiCollection (getAllCollectionsBasic, several MB on large accounts) just
-// to read id/hostName off each one for this join.
-export async function fetchViolationCountsByCollection(hostCounts) {
-    if (!hostCounts || Object.keys(hostCounts).length === 0) return {};
+// Server-side violation counts by collection id for [startTimestamp, endTimestamp] — the server fetches the
+// per-host counts itself and attributes them to collections (AgenticObserveAction.
+// attributeViolationCountsToCollections, cached ~60s), so nothing account-wide is downloaded or uploaded
+// here. Resolves null (unknown, not "none") if the lookup fails, so callers can tell the two apart.
+export async function fetchViolationCountsByCollection({ startTimestamp, endTimestamp } = {}) {
     try {
         const resp = await request({
             url: "/api/attributeViolationCountsToCollections",
             method: "post",
-            data: { hostCounts },
+            data: { startTimestamp, endTimestamp },
         });
         return resp?.collectionViolationCounts || {};
     } catch (e) {
         // eslint-disable-next-line no-console
         console.error("fetchViolationCountsByCollection failed:", e);
-        return {};
+        return null;
     }
 }
 
@@ -157,7 +154,11 @@ function fetchRecentViolationCountsByCollection() {
     }
     const endTimestamp = Math.floor(Date.now() / 1000);
     const startTimestamp = endTimestamp - RECENT_VIOLATIONS_DAYS * 24 * 60 * 60;
-    const promise = fetchAgenticViolationCountsByHost({ startTimestamp, endTimestamp }).then(fetchViolationCountsByCollection);
+    const promise = fetchViolationCountsByCollection({ startTimestamp, endTimestamp }).then((counts) => {
+        // A failed lookup (null) is never cached — the next panel retries instead of reusing it for a minute.
+        if (counts === null && recentViolationsCache?.promise === promise) recentViolationsCache = null;
+        return counts;
+    });
     recentViolationsCache = { fetchedAt: Date.now(), promise };
     return promise;
 }
@@ -168,6 +169,8 @@ export async function fetchRecentViolations(asset) {
     const totals = { critical: 0, high: 0, medium: 0, low: 0 };
     if (asset?.rowType === "skill" || !asset?.collectionIds?.length) return totals;
     const byCollection = await fetchRecentViolationCountsByCollection();
+    // Unknown, not zero: reject so the caller does not show 0 for a failed lookup.
+    if (!byCollection) throw new Error("violation counts unavailable");
     asset.collectionIds.forEach((id) => {
         const v = byCollection[String(id)] || {};
         Object.keys(totals).forEach((severity) => { totals[severity] += v[severity] || 0; });
