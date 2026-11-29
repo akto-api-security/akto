@@ -744,6 +744,16 @@ export default {
             data: {}
         })
     },
+    // Markdown (+ skill evidence) of ONE skill/plugin agent, resolved server-side in a single request
+    // (replaces walking every collection's fetchApiInfosForCollection + fetchSampleData in the browser).
+    // Returns {found, markdown?, evidence?, apiCollectionId?}; rejects when the lookup itself fails.
+    async fetchComponentContent({ kind, name, apiCollectionIds, hintCollectionId }) {
+        return await request({
+            url: '/api/fetchComponentContent',
+            method: 'post',
+            data: { componentKind: kind, componentName: name, apiCollectionIds, hintCollectionId }
+        })
+    },
     redactCollection(apiCollectionId, redacted){
         return request({
             url: '/api/redactCollection',

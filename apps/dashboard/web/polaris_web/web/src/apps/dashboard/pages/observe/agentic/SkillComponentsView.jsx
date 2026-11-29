@@ -32,35 +32,21 @@ export function parseSkillSample(sampleMessage, skillName) {
 }
 
 // Skill invocation traffic can land on any of the skill's declaring collections, and the sample
-// storage key's URL format (full hostname vs. path-only) varies by environment — so search every
-// collection and try both URL forms before giving up. Shared by SkillComponentsView (asset opened
-// directly) and SkillDetailPanel (skill drilled into from an Agent/MCP components list) so skill
-// content shows up consistently everywhere in the new UI.
+// storage key's URL format (full hostname vs. path-only) varies by environment — the server resolves
+// both in one query (AgenticObserveAction.fetchComponentContent), trying hintCollectionId (the
+// collection the skill row was attributed to) first. Shared by SkillComponentsView (asset opened
+// directly) and SkillDetailPanel (skill drilled into from an Agent/MCP components list).
 //
 // Returns { markdown, collectionId, evidence } (collectionId is the one content was actually found in — a
 // plugin-bundled skill lives directly in the plugin's own collection, so callers can look up that
 // collection's plugin-name tag from it to show "bundled by plugin X"; evidence is parseSkillSample's).
-export async function fetchSkillMarkdownFromCollections(collectionIds, skillName) {
-    for (const collectionId of (collectionIds || [])) {
-        const infoResp = await observeApi.fetchApiInfosForCollection(collectionId);
-        const infos = infoResp?.apiInfoList || [];
-        for (const info of infos) {
-            const url = String(info?.id?.url || "");
-            if (!url.toLowerCase().includes("/skills/")) continue;
-            const method = info?.id?.method || "POST";
-            // Try full URL (with hostname) then path-only — storage format varies by environment
-            const pathOnly = url.replace(/^https?:\/\/[^/]+/, "");
-            for (const candidateUrl of new Set([url, pathOnly])) {
-                const resp = await observeApi.fetchSampleData(candidateUrl, collectionId, method);
-                const samples = (resp?.sampleDataList || []).flatMap(s => s.samples || []);
-                for (const sample of samples) {
-                    const skill = parseSkillSample(sample, skillName);
-                    if (skill?.markdown) return { markdown: skill.markdown, collectionId, evidence: skill.evidence };
-                }
-            }
-        }
-    }
-    return { markdown: null, collectionId: null, evidence: null };
+// Rejects if the lookup fails, so callers can tell "no content" from "couldn't load".
+export async function fetchSkillMarkdownFromCollections(collectionIds, skillName, hintCollectionId) {
+    const resp = await observeApi.fetchComponentContent({
+        kind: "skill", name: skillName, apiCollectionIds: collectionIds || [], hintCollectionId,
+    });
+    if (!resp?.found) return { markdown: null, collectionId: null, evidence: null };
+    return { markdown: resp.markdown, collectionId: resp.apiCollectionId, evidence: resp.evidence || null };
 }
 
 // Plugin-name tag off the collection a skill's content was actually found in (see
@@ -78,11 +64,13 @@ export default function SkillComponentsView({ asset, hideOwningPlugin, fetchMark
     const [evidence, setEvidence] = useState(null);
     const [owningPluginName, setOwningPluginName] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(false);
 
     useEffect(() => {
         const collectionIds = asset?.collectionIds;
         if (!collectionIds?.length) { setLoading(false); return; }
         let cancelled = false;
+        setError(false);
 
         (async () => {
             try {
@@ -93,7 +81,7 @@ export default function SkillComponentsView({ asset, hideOwningPlugin, fetchMark
                     setOwningPluginName(getOwningPluginNameForCollection(collectionId));
                 }
             } catch {
-                if (!cancelled) { setMarkdown(""); setEvidence(null); setOwningPluginName(null); }
+                if (!cancelled) { setMarkdown(""); setEvidence(null); setOwningPluginName(null); setError(true); }
             } finally {
                 if (!cancelled) setLoading(false);
             }
@@ -103,6 +91,17 @@ export default function SkillComponentsView({ asset, hideOwningPlugin, fetchMark
 
     if (loading) {
         return <Box padding="4"><Spinner accessibilityLabel="Loading" size="small" /></Box>;
+    }
+
+    if (error) {
+        return (
+            <Box padding="8">
+                <VerticalStack gap="1" inlineAlign="center">
+                    <Text variant="bodySm" fontWeight="semibold">Couldn't load content</Text>
+                    <Text variant="bodySm" color="subdued">Something went wrong while loading this content. Try again in a moment.</Text>
+                </VerticalStack>
+            </Box>
+        );
     }
 
     if (!markdown) {

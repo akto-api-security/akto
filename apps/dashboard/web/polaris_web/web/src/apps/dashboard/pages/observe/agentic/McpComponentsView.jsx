@@ -145,35 +145,41 @@ const SKILL_VALUE_EMPTY = <Box padding="8"><VerticalStack gap="1" inlineAlign="c
 
 // Skill invocation traffic can land on any collection the skill is declared on (not just the one
 // this particular skill row happened to be attributed to), and the sample-storage URL format
-// varies by environment — fetchSkillMarkdownFromCollections already handles both. Falls back to
+// varies by environment — the server-side lookup handles both. Falls back to
 // the skill's own apiCollectionId when the caller doesn't have the full collection set on hand.
 function useSkillMarkdown(skill, collectionIds, fetchMarkdown = fetchSkillMarkdownFromCollections) {
     const [markdown, setMarkdown] = useState(null);
     const [evidence, setEvidence] = useState(null);
     const [owningPluginName, setOwningPluginName] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(false);
     const ids = collectionIds?.length ? collectionIds : [skill?.apiCollectionId].filter(Boolean);
     useEffect(() => {
-        if (!ids.length) { setMarkdown(""); setEvidence(null); setLoading(false); return; }
+        if (!ids.length) { setMarkdown(""); setEvidence(null); setError(false); setLoading(false); return; }
         let cancelled = false;
         setLoading(true);
-        fetchMarkdown(ids, skill?.rawName || skill?.name)
+        setError(false);
+        // skill.apiCollectionId is the collection this row was attributed to — the server tries it first, alone.
+        fetchMarkdown(ids, skill?.rawName || skill?.name, skill?.apiCollectionId)
             .then(({ markdown: found, collectionId, evidence: foundEvidence }) => {
                 if (cancelled) return;
                 setMarkdown(found || "");
                 setEvidence(foundEvidence || null);
                 setOwningPluginName(getOwningPluginNameForCollection(collectionId));
             })
-            .catch(() => { if (!cancelled) { setMarkdown(""); setEvidence(null); setOwningPluginName(null); } })
+            .catch(() => { if (!cancelled) { setMarkdown(""); setEvidence(null); setOwningPluginName(null); setError(true); } })
             .finally(() => { if (!cancelled) setLoading(false); });
         return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [skill?.name, skill?.rawName, ids.join(","), fetchMarkdown]);
-    return { markdown, evidence, owningPluginName, loading };
+    }, [skill?.name, skill?.rawName, skill?.apiCollectionId, ids.join(","), fetchMarkdown]);
+    return { markdown, evidence, owningPluginName, loading, error };
 }
 
-function SkillValueView({ markdown, evidence, loading }) {
+const SKILL_VALUE_ERROR = <Box padding="8"><VerticalStack gap="1" inlineAlign="center"><Text variant="bodySm" fontWeight="semibold">Couldn't load content</Text><Text variant="bodySm" color="subdued">Something went wrong while loading this content. Try again in a moment.</Text></VerticalStack></Box>;
+
+function SkillValueView({ markdown, evidence, loading, error }) {
     if (loading) return SKILL_VALUE_LOADING;
+    if (error) return SKILL_VALUE_ERROR;
     if (!markdown) return SKILL_VALUE_EMPTY;
     return (
         <Box className="agentic-flex-fill">
@@ -185,7 +191,7 @@ function SkillValueView({ markdown, evidence, loading }) {
 }
 
 export function SkillDetailPanel({ skill, collectionIds, hideOwningPlugin, fetchMarkdown, entityLabel = "skill" }) {
-    const { markdown, evidence, owningPluginName, loading } = useSkillMarkdown(skill, collectionIds, fetchMarkdown);
+    const { markdown, evidence, owningPluginName, loading, error } = useSkillMarkdown(skill, collectionIds, fetchMarkdown);
     const [selectedTab, setSelectedTab] = useState(0);
     const isThreatEnabled = skill?.isThreatEnabled || false;
 
@@ -216,7 +222,7 @@ export function SkillDetailPanel({ skill, collectionIds, hideOwningPlugin, fetch
                 </Box>
             )}
             {activeTab === 0 ? (
-                <SkillValueView markdown={markdown} evidence={evidence} loading={loading} />
+                <SkillValueView markdown={markdown} evidence={evidence} loading={loading} error={error} />
             ) : (
                 <div style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", padding: "16px" }}>
                     <ApiIssuesTab

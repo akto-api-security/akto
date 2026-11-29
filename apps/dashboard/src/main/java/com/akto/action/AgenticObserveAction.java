@@ -6,6 +6,7 @@ import static com.akto.agentic.AgenticAssetGrouping.extractServiceNameForGroupin
 import static com.akto.agentic.AgenticAssetGrouping.isConnectorIngested;
 
 
+import com.akto.service.agentic.ComponentContentService;
 import com.akto.utils.ArgusCollectionScope;
 import com.akto.utils.RiskScoreExplainer;
 import com.akto.action.threat_detection.AbstractThreatDetectionAction;
@@ -1580,6 +1581,53 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error fetching agentic components page: " + e.getMessage());
             addActionError("Error fetching agentic components page: " + e.getMessage());
+            return ERROR.toUpperCase();
+        }
+    }
+
+    // ---- fetchComponentContent ----
+    @Setter private String componentKind; // "skill" | "agent"
+    @Setter private String componentName; // raw name as in the /skills/<name> or /agents/<name> url
+    @Setter private Integer hintCollectionId; // collection the component row was attributed to — tried first, alone
+
+    /**
+     * Markdown (and, for skills, evidence) of ONE skill or plugin-bundled agent, found server-side in
+     * one query across the asset's collections instead of the browser fetching every collection's
+     * api_info and sample data in turn (see ComponentContentService). Request ids are narrowed to the
+     * collections this user may see. Response: {found:false} when no collection holds it (a real
+     * "no content"), versus a 422 when the lookup itself failed.
+     */
+    public String fetchComponentContent() {
+        response = new BasicDBObject();
+        long startedAt = System.currentTimeMillis();
+        try {
+            ComponentContentService.Kind kind = ComponentContentService.Kind.fromString(componentKind);
+            if (kind == null || StringUtils.isBlank(componentName)
+                    || componentName.length() > ComponentContentService.MAX_NAME_LENGTH) {
+                addActionError("componentKind (skill|agent) and a componentName of at most "
+                        + ComponentContentService.MAX_NAME_LENGTH + " characters are required");
+                return ERROR.toUpperCase();
+            }
+            if (apiCollectionIds == null || apiCollectionIds.size() > ComponentContentService.MAX_COLLECTION_IDS) {
+                addActionError("apiCollectionIds is required, with at most "
+                        + ComponentContentService.MAX_COLLECTION_IDS + " ids");
+                return ERROR.toUpperCase();
+            }
+
+            List<Integer> allowed = new ArrayList<>(apiCollectionIds);
+            List<Integer> restricted = ArgusCollectionScope.getRestrictedCollectionIds(getSUser());
+            if (restricted != null) allowed.retainAll(new HashSet<>(restricted));
+
+            BasicDBObject content = ComponentContentService.find(kind, componentName, hintCollectionId, allowed);
+            response.put("found", content != null);
+            if (content != null) response.putAll((Map<String, Object>) content);
+            loggerMaker.infoAndAddToDb("fetchComponentContent kind=" + kind + " collections=" + allowed.size()
+                    + " found=" + (content != null) + " durationMs=" + (System.currentTimeMillis() - startedAt));
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("fetchComponentContent failed after "
+                    + (System.currentTimeMillis() - startedAt) + "ms: " + e.getMessage());
+            addActionError("Error fetching component content");
             return ERROR.toUpperCase();
         }
     }
