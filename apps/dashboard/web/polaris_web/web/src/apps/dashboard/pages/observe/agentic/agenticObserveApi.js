@@ -71,7 +71,7 @@ export async function fetchAgenticViolationsPage({ startTimestamp, endTimestamp,
 // hitting the threat backend again. Only identical queries share: a different page, sort or search is a
 // real request. The key is normalised (not the raw args) so equivalent calls built in different key order or
 // with defaults omitted still match. A failed request is never kept; entries expire and the cache is bounded.
-const VIOLATIONS_PAGE_TTL_MS = 60 * 1000;
+const VIOLATIONS_PAGE_TTL_MS = 60 * 1000 * 3;
 const VIOLATIONS_PAGE_MAX_ENTRIES = 30;
 const violationsPageCache = new Map(); // key -> { at, promise }
 
