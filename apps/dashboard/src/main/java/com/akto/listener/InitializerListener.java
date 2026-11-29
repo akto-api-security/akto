@@ -2868,10 +2868,22 @@ public class InitializerListener implements ServletContextListener {
             } catch (Exception e) {
                 logger.errorAndAddToDb(e, "[indexSync] run aborted: " + e, LogDb.DASHBOARD);
             }
-        }, 5, 4*60, TimeUnit.MINUTES);
+        }, INDEX_SYNC_INITIAL_DELAY_MINUTES, INDEX_SYNC_INTERVAL_SECONDS / 60, TimeUnit.MINUTES);
     }
 
     private static void runIndexSync() {
+        if (!isIndexSyncEnabled()) {
+            logger.info("[indexSync] SKIPPED, " + INDEX_SYNC_ENABLED_ENV + " is not true");
+            return;
+        }
+
+        // dibs live in the common db, same as setupAutomatedApiGroupsScheduler
+        Context.accountId.set(1000_000);
+        if (!callDibs(Cluster.INDEX_SYNC_CRON, INDEX_SYNC_INTERVAL_SECONDS, 60)) {
+            logger.infoAndAddToDb("[indexSync] SKIPPED, lease held by another instance", LogDb.DASHBOARD);
+            return;
+        }
+
         long startMs = System.currentTimeMillis();
         AtomicInteger succeeded = new AtomicInteger();
         AtomicInteger failed = new AtomicInteger();
