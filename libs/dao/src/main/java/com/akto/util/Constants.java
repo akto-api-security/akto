@@ -69,6 +69,8 @@ public class Constants {
     public static final String AKTO_AGENT_NAME = "AKTO-AI-agents";
     public static final Model AKTO_AGENT_MODEL = new Model(AKTO_AGENT_NAME, ModelType.AZURE_OPENAI, new HashMap<>());
     public static final String AGENT_BASE_URL = StringUtils.isNotBlank(System.getenv("AGENT_BASE_URL")) ? System.getenv("AGENT_BASE_URL") : "http://localhost:5500";
+    // smart testing service (POST /pentest, /verify): the same service mini-testing calls
+    public static final String AUTOMATED_AGENT_BASE_URL = StringUtils.isNotBlank(System.getenv("AUTOMATED_AGENT_BASE_URL")) ? System.getenv("AUTOMATED_AGENT_BASE_URL") : "http://localhost:8000";
     public static final String AKTO_AGENT_CONVERSATIONS= "x-agent-conversations";
 
     public final static String _AKTO = "AKTO";

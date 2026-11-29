@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.akto.dto.ApiCollection;
+import com.akto.dto.testing.SmartAgentConfig;
+import com.akto.dto.testing.TestingRun;
 import com.akto.dto.ApiInfo;
 import com.akto.dto.ApiInfo.ApiInfoKey;
 import com.akto.dto.RawApi;
@@ -34,6 +36,17 @@ public class TestingConfigurations {
     private final AtomicLong runningAgentTokenCount = new AtomicLong(0);
     private Map<String, String> mcpToolDescriptions = new HashMap<>();
     private Map<Integer, ApiCollection> apiCollectionMap = new HashMap<>();
+    // smart testing, as in mini-testing: set per run from the TestingRun (off unless the run turns it on)
+    private boolean runAutomatedTests;
+    private String automatedTestsCustomPrompt;
+    private SmartAgentConfig smartAgentConfig;
+    private List<Map<String, Object>> agentModels;
+    private String smartTestingNote; // shown on each smart test's steps (e.g. agent files that could not be read)
+    // this run's smart tests, for the run's closing log line
+    private final AtomicLong smartTests = new AtomicLong();
+    private final AtomicLong smartTestsVulnerable = new AtomicLong();
+    private final AtomicLong smartTestsSkipped = new AtomicLong();
+    private final AtomicLong smartVerifications = new AtomicLong();
 
     private TestingConfigurations() {
     }
@@ -146,4 +159,75 @@ public class TestingConfigurations {
     public void setApiCollectionMap(Map<Integer, ApiCollection> apiCollectionMap) {
         this.apiCollectionMap = apiCollectionMap;
     }
+    /** The run's smart testing settings; a run without them (or null) turns smart testing off and clears the rest. */
+    public synchronized void setSmartTesting(TestingRun testingRun) {
+        this.runAutomatedTests = testingRun != null && testingRun.getRunAutomatedTests();
+        this.automatedTestsCustomPrompt = testingRun != null ? testingRun.getAutomatedTestsCustomPrompt() : null;
+        this.smartAgentConfig = testingRun != null ? testingRun.getSmartAgentConfig() : null;
+        this.agentModels = null;
+        this.smartTestingNote = null;
+        this.smartTests.set(0);
+        this.smartTestsVulnerable.set(0);
+        this.smartTestsSkipped.set(0);
+        this.smartVerifications.set(0);
+    }
+
+    public void countSmartTest(boolean vulnerable, boolean skipped) {
+        smartTests.incrementAndGet();
+        if (vulnerable) smartTestsVulnerable.incrementAndGet();
+        if (skipped) smartTestsSkipped.incrementAndGet();
+    }
+
+    public void countSmartVerification() {
+        smartVerifications.incrementAndGet();
+    }
+
+    /** One line for the run's log: how its smart testing went. */
+    public String smartTestingSummary() {
+        return smartTests.get() + " smart test(s): " + smartTestsVulnerable.get() + " vulnerable, " + smartTestsSkipped.get()
+                + " skipped; " + smartVerifications.get() + " template finding(s) verified by smart testing";
+    }
+
+    public String getSmartTestingNote() {
+        return smartTestingNote;
+    }
+
+    public void setSmartTestingNote(String smartTestingNote) {
+        this.smartTestingNote = smartTestingNote;
+    }
+
+    /** What this module read for the run's smart testing: the agent with its files' text, and the account's models. */
+    public synchronized void setSmartTestingData(SmartAgentConfig smartAgentWithFiles, List<Map<String, Object>> agentModels) {
+        this.smartAgentConfig = smartAgentWithFiles;
+        this.agentModels = agentModels;
+    }
+
+    public List<Map<String, Object>> getAgentModels() {
+        return agentModels;
+    }
+
+    public boolean isRunAutomatedTests() {
+        return runAutomatedTests;
+    }
+
+    public void setRunAutomatedTests(boolean runAutomatedTests) {
+        this.runAutomatedTests = runAutomatedTests;
+    }
+
+    public String getAutomatedTestsCustomPrompt() {
+        return automatedTestsCustomPrompt;
+    }
+
+    public void setAutomatedTestsCustomPrompt(String automatedTestsCustomPrompt) {
+        this.automatedTestsCustomPrompt = automatedTestsCustomPrompt;
+    }
+
+    public SmartAgentConfig getSmartAgentConfig() {
+        return smartAgentConfig;
+    }
+
+    public void setSmartAgentConfig(SmartAgentConfig smartAgentConfig) {
+        this.smartAgentConfig = smartAgentConfig;
+    }
+
 }

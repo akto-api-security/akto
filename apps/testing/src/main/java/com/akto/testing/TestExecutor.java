@@ -61,6 +61,10 @@ import com.akto.dto.testing.WorkflowNodeDetails;
 import com.akto.dto.testing.WorkflowTest;
 import com.akto.dto.testing.WorkflowTestingEndpoints;
 import com.akto.dto.testing.WorkflowUpdatedSampleData;
+import com.akto.dto.testing.AiSummaryEntry;
+import com.akto.dto.testing.SmartAgentConfig;
+import com.akto.testing.smart_testing.SmartTestingInputs;
+import com.akto.testing.smart_testing.SmartTestingProcess;
 import com.akto.dto.testing.YamlTestResult;
 import com.akto.dto.testing.info.SingleTestPayload;
 import com.akto.dto.test_run_findings.TestingIssuesId;
@@ -138,6 +142,27 @@ public class TestExecutor {
 
     public void init(TestingRun testingRun, ObjectId summaryId, SyncLimit syncLimit, boolean shouldInitOnly) {
         totalTestsToBeExecuted.set(0);
+        // smart testing, as in mini-testing: set for every run (API-wise and workflow), so one account's settings never
+        // carry over to the next run; off and empty unless this run turns it on
+        TestingConfigurations.getInstance().setSmartTesting(testingRun);
+        SmartTestingInputs.newRun();
+        if (TestingConfigurations.getInstance().isRunAutomatedTests()) {
+            // read from this module's own database for this run's account; smart testing calls nothing in Akto
+            SmartAgentConfig agentWithFiles = SmartTestingInputs.withFileContents(testingRun.getSmartAgentConfig(), Context.accountId.get());
+            List<Map<String, Object>> agentModels = SmartTestingInputs.agentModels();
+            TestingConfigurations.getInstance().setSmartTestingData(agentWithFiles, agentModels);
+            loggerMaker.infoAndAddToDb(SmartTestingInputs.runStartLine(agentWithFiles, agentModels) + " (run " + testingRun.getHexId() + ")", LogDb.TESTING);
+            List<String> notes = new ArrayList<>();
+            for (String note : Arrays.asList(SmartTestingInputs.noModelNote(agentModels), SmartTestingInputs.unreadableFilesNote(agentWithFiles))) {
+                if (note == null) continue;
+                loggerMaker.errorAndAddToDb("Smart testing: " + note, LogDb.TESTING);
+                notes.add(note);
+            }
+            if (!notes.isEmpty()) {
+                TestingConfigurations.getInstance().setSmartTestingNote(String.join(" ", notes));
+            }
+            SmartTestingProcess.ensureRunning();
+        }
         if (testingRun.getTestIdConfig() != 1) {
             apiWiseInit(testingRun, summaryId, false, new ArrayList<>(), syncLimit, shouldInitOnly);
         } else {
@@ -709,6 +734,9 @@ public class TestExecutor {
         Map<String , Integer> totalCountIssues = testingRunResultSummary.getCountIssues();
 
         loggerMaker.debugAndAddToDb("Finished updating TestingRunResultSummariesDao", LogDb.TESTING);
+        if (TestingConfigurations.getInstance().isRunAutomatedTests()) {
+            loggerMaker.infoAndAddToDb("Smart testing done for summary " + summaryId + ": " + TestingConfigurations.getInstance().smartTestingSummary(), LogDb.TESTING);
+        }
         if(totalCountIssues != null && totalCountIssues.getOrDefault(Severity.HIGH.toString(),0) > 0){
             ActivitiesDao.instance.insertActivity("High Vulnerability detected", totalCountIssues.get(Severity.HIGH.toString()) + " HIGH vulnerabilites detected");
         }
@@ -1260,6 +1288,10 @@ public class TestExecutor {
 
         // TestingUtil -> authMechanism
         // TestingConfig -> auth
+        if (testingRunConfig != null && testRunResultSummaryId != null) {
+            testingRunConfig.setTestRunResultSummaryId(testRunResultSummaryId);
+        }
+
         com.akto.test_editor.execution.Executor executor = new Executor();
         executor.overrideTestUrl(rawApi, testingRunConfig);
         YamlTestTemplate yamlTestTemplate = new YamlTestTemplate(apiInfoKey,filterNode, validatorNode, executorNode,
@@ -1271,11 +1303,18 @@ public class TestExecutor {
             testResults.setTestResults(res);
         }
         int endTime = Context.now();
+        boolean templateAllowsAutomated = varMap.containsKey("agenticTestingAllowed") && Boolean.TRUE.equals(varMap.get("agenticTestingAllowed"));
+        boolean runAutomatedPentest = TestingConfigurations.getInstance().isRunAutomatedTests() && templateAllowsAutomated;
 
         boolean vulnerable = false;
         for (GenericTestResult testResult: testResults.getTestResults()) {
             if (testResult == null) continue;
             vulnerable = vulnerable || testResult.isVulnerable();
+
+            // Do not override for smart testing
+            if (runAutomatedPentest) {
+                continue;
+            }
             try {
                 testResult.setConfidence(Confidence.valueOf(severity));
             } catch (Exception e){
@@ -1351,6 +1390,7 @@ public class TestExecutor {
             testRunId, apiInfoKey, testSuperType, testSubType ,testResults.getTestResults(),
             vulnerable,singleTypeInfos,confidencePercentage,startTime,
             endTime, testRunResultSummaryId, testResults.getWorkflowTest(), testLogs);  
+        ret.setAiSummaryTraces(AiSummaryEntry.toMaps(testResults.getAiSummaryTraces()));
 
         // Attach any callback UUIDs captured during execution for editor polling
         Object callbackUuidsObj = varMap.get("random_uuid");
