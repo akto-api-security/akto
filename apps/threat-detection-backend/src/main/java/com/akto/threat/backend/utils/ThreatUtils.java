@@ -219,6 +219,10 @@ public class ThreatUtils {
     }
 
     public static Document coverIndexHint(String accountId, Document match) {
+        if (EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) && "ENDPOINT".equals(fieldValue(match, "contextSource"))
+            && fieldValue(match, "refId") instanceof String) {
+            return new Document("refId", 1);
+        }
         if (EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) && fieldValue(match, "latestApiIp") != null && fieldValue(match, "contextSource") != null) {
             return LATEST_API_IP_INDEX_KEYS;
         }
@@ -237,8 +241,17 @@ public class ThreatUtils {
     }
 
     public static Document detectedAtOrderedHint(String accountId, Document match) {
+        if (fieldValue(match, "refId") instanceof String) {
+            return coverIndexHint(accountId, match);
+        }
         if (fieldValue(match, "latestApiIp") == null && !(fieldValue(match, MaliciousEventDto.EVAL_TYPE) instanceof String)
             && !(fieldValue(match, "status") instanceof String)) {
+            Object hosts = fieldValue(match, "host");
+            if (EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) && "ENDPOINT".equals(fieldValue(match, "contextSource"))
+                && hosts instanceof Document && ((Document) hosts).get("$in") instanceof List
+                && filtersOnlyCoverFields(match)) {
+                return new Document("contextSource", 1).append("detectedAt", -1).append("host", 1);
+            }
             return null;
         }
         return coverIndexHint(accountId, match);

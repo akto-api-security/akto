@@ -557,8 +557,13 @@ public class MaliciousEventService {
 
   public ListMaliciousRequestsResponse listMaliciousRequests(
       String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter) {
+    return listMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, null);
+  }
+
+  public ListMaliciousRequestsResponse listMaliciousRequests(
+      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter, String refId) {
     try {
-      return fetchMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter);
+      return fetchMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, refId);
     } catch (MongoExecutionTimeoutException e) {
       logger.error("list_malicious_requests exceeded " + ThreatUtils.REGEX_MAX_TIME_MS + "ms, returning an empty result: " + e.getMessage(), e);
       return ListMaliciousRequestsResponse.newBuilder().build();
@@ -566,7 +571,7 @@ public class MaliciousEventService {
   }
 
   private ListMaliciousRequestsResponse fetchMaliciousRequests(
-      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter) {
+      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter, String refId) {
 
     if(!shouldNotCreateIndexes.getOrDefault(accountId, false)) {
       createIndexIfAbsent(accountId);
@@ -583,6 +588,7 @@ public class MaliciousEventService {
     }
 
     Document query = buildListFilterQuery(accountId, filter, contextSource);
+    if (refId != null && !refId.isEmpty()) andDocument(query, new Document("refId", refId));
     applyHumanResponseFilter(query, humanResponseFilter);
 
     // Skills Evaluations / Misconfigured Settings partitions (see ThreatUtils.evaluationModeConditions).

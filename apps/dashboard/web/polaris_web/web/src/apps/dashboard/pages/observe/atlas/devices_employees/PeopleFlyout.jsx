@@ -203,6 +203,11 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
     const [selectedTab, setSelectedTab] = useState(0);
     const [violationsTotal, setViolationsTotal] = useState(null);
     const isDevice = target?.kind === "device";
+    const violationWindow = useMemo(() => {
+        if (!target) return {};
+        const endTimestamp = Math.floor(Date.now() / 300000) * 300;
+        return { startTimestamp: endTimestamp - 7 * 86400, endTimestamp };
+    }, [target]);
 
     useEffect(() => {
         if (!target) return undefined;
@@ -306,6 +311,10 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
                 {ready && activeTab === "assets" && !isDevice && <EmployeeAssets key={target.id} options={transform.assetDeviceOptions(detail)} />}
                 {ready && activeTab === "violations" && (
                     <ViolationsTab
+                        skillEvaluationMode="exclude"
+                        startTimestamp={detail.violationStartTimestamp || violationWindow.startTimestamp}
+                        endTimestamp={detail.violationEndTimestamp || violationWindow.endTimestamp}
+                        exactHosts={detail.violationHosts}
                         hostNames={hostNames}
                         deviceId={deviceId}
                         onTotalChange={setViolationsTotal}

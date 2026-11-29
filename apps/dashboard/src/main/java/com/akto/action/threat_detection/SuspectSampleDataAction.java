@@ -109,6 +109,7 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
   @Getter @Setter Boolean ungroupActivities; // one event per row, as before grouping
   @Getter @Setter String humanResponse;
   // ---- Agentic Assets flyout Violations tab server-side pagination/search ----
+  @Getter @Setter String refId;
   @Getter @Setter String searchText; // free-text match across filterId/host/actor
   @Getter @Setter List<String> looseHostKeys; // "<firstSegment> <lastSegment>" — see ViolationsTab.jsx's looseHostSet
   @Getter @Setter List<String> claudeDeviceIds;
@@ -150,6 +151,7 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
     post.addHeader("Content-Type", "application/json");
     post.addHeader("x-context-source", Context.contextSource.get() != null ? Context.contextSource.get().toString() : "");
     addEvaluationModeHeaders(post);
+    if (refId != null && !refId.isEmpty()) post.addHeader("x-event-ref-id", refId);
     if (this.humanResponse != null && !this.humanResponse.isEmpty()) {
       post.addHeader("x-human-response", this.humanResponse);
     }
