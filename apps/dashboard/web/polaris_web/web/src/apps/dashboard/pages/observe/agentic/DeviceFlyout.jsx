@@ -10,7 +10,7 @@ import { TypeBadge, SeverityBadge, RiskPill } from "./AgenticCellRenderers";
 import AssetTopologyGraph from "./AssetTopologyGraph";
 import { RiskFactorRow } from "./RiskFactorRow";
 import DetailGrid from "./DetailGrid";
-import agenticObserveApi, { buildAgenticObserveChatMetadata, fetchAgenticViolationsPage, openViolationInThreatActivity, deviceServiceKey } from "./agenticObserveApi";
+import agenticObserveApi, { buildAgenticObserveChatMetadata, fetchAgenticViolationsPageShared, openViolationInThreatActivity, deviceServiceKey } from "./agenticObserveApi";
 import { buildAgentBuiltinToolsFromStis } from "./agenticPageBuilders";
 import { TOOL_EDGE_COLOR, useMcpTools, withToolRows } from "./topologyTools";
 import api from "../api";
@@ -156,6 +156,9 @@ const VIOLATIONS_COL_DEFS = [
 ];
 
 const GRID_DEFAULT_COL = { sortable: true, resizable: true, filter: false };
+
+// The violations grid's page size; the header-count prefetch asks for the same first page so the two share one request.
+const FIRST_PAGE_SIZE = 20;
 
 // ─── Topology graph ───────────────────────────────────────────────────────────
 
@@ -638,12 +641,14 @@ function buildDeviceViolationsArgs({ hostNames = [], deviceId, exactHosts }) {
     };
 }
 
-// The real, fully-attributed total for the flyout's "Violations (N)" label, via a one-row page.
-// Resolves 0 only when nothing can be attributed; rejects on failure so the caller shows "unknown".
+// The real, fully-attributed total for the flyout's "Violations (N)" label. It fetches the grid's own first page
+// (same query as the Violations tab, via the shared request) rather than a separate one-row query, so opening
+// the tab afterwards reuses this response instead of calling the threat backend again. Resolves 0 only when
+// nothing can be attributed; rejects on failure so the caller shows "unknown".
 async function fetchDeviceViolationsTotal({ hostNames, deviceId, startTimestamp, endTimestamp }) {
     const args = buildDeviceViolationsArgs({ hostNames, deviceId });
     if (!args) return 0;
-    const res = await fetchAgenticViolationsPage({ startTimestamp, endTimestamp, ...args, skip: 0, limit: 1, sort: { detectedAt: -1 } });
+    const res = await fetchAgenticViolationsPageShared({ startTimestamp, endTimestamp, ...args, skip: 0, limit: FIRST_PAGE_SIZE, sort: { detectedAt: -1 } });
     return res.total ?? 0;
 }
 
@@ -658,11 +663,11 @@ export function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTim
         const mongoOrder = sortOrder ? -sortOrder : -1;
         const sortBySeverity = sortKey === "severity";
 
-        return fetchAgenticViolationsPage({
+        return fetchAgenticViolationsPageShared({
             startTimestamp, endTimestamp, skillEvaluationMode,
             ...args,
             skip,
-            limit: limit || 20,
+            limit: limit || FIRST_PAGE_SIZE,
             sort: sortBySeverity ? { severity: mongoOrder } : { detectedAt: mongoOrder },
             sortBySeverity,
             searchText: searchString || undefined,
@@ -695,7 +700,7 @@ export function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTim
             getRowStyle={() => ({ cursor: "pointer" })}
             noOuterBorder
             searchPlaceholder="Search violations..."
-            paginationPageSize={20}
+            paginationPageSize={FIRST_PAGE_SIZE}
             paginationPageSizeSelector={[20, 50, 100]}
             sideBar={{ toolPanels: ["columns", "filters"], defaultToolPanel: null }}
             domLayout="normal" />

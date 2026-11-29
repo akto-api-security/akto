@@ -65,6 +65,43 @@ export async function fetchAgenticViolationsPage({ startTimestamp, endTimestamp,
     };
 }
 
+// One shared request per distinct violations-page query, reused for a short while. The flyout asks for the
+// total as soon as it opens (for the tab label) and the Violations tab asks for its first page when opened —
+// the same query — so both go through here and the second reuses the first (in flight or finished) instead of
+// hitting the threat backend again. Only identical queries share: a different page, sort or search is a
+// real request. The key is normalised (not the raw args) so equivalent calls built in different key order or
+// with defaults omitted still match. A failed request is never kept; entries expire and the cache is bounded.
+const VIOLATIONS_PAGE_TTL_MS = 60 * 1000;
+const VIOLATIONS_PAGE_MAX_ENTRIES = 30;
+const violationsPageCache = new Map(); // key -> { at, promise }
+
+function violationsPageKey({ startTimestamp, endTimestamp, hosts = [], looseHostKeys = [], claudeDeviceIds = [], matchClaudeConfig, skillEvaluationMode, skip = 0, limit = 20, sort, sortBySeverity, searchText } = {}) {
+    return JSON.stringify([
+        startTimestamp ?? 0, endTimestamp ?? 0, hosts, looseHostKeys, claudeDeviceIds, !!matchClaudeConfig,
+        skillEvaluationMode || null, skip, limit, sort || null, !!sortBySeverity, searchText || null,
+    ]);
+}
+
+export function fetchAgenticViolationsPageShared(args = {}) {
+    const key = violationsPageKey(args);
+    const now = Date.now();
+    const hit = violationsPageCache.get(key);
+    if (hit && now - hit.at < VIOLATIONS_PAGE_TTL_MS) return hit.promise;
+
+    if (violationsPageCache.size >= VIOLATIONS_PAGE_MAX_ENTRIES) {
+        violationsPageCache.forEach((v, k) => { if (now - v.at >= VIOLATIONS_PAGE_TTL_MS) violationsPageCache.delete(k); });
+        if (violationsPageCache.size >= VIOLATIONS_PAGE_MAX_ENTRIES) {
+            violationsPageCache.delete(violationsPageCache.keys().next().value); // oldest
+        }
+    }
+    const promise = fetchAgenticViolationsPage(args).catch((e) => {
+        if (violationsPageCache.get(key)?.promise === promise) violationsPageCache.delete(key);
+        throw e;
+    });
+    violationsPageCache.set(key, { at: now, promise });
+    return promise;
+}
+
 // Per-host severity counts for the whole date range, server-aggregated — returns a
 // {[host]: {critical, high, medium, low}} map instead of every raw event doc. Use this wherever only
 // COUNTS are needed (list-page violation columns, severity totals); fetchAgenticViolations is still

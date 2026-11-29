@@ -2,7 +2,7 @@ import React, { useCallback } from "react";
 import { Box, Text } from "@shopify/polaris";
 import AgGridTable from "@/apps/dashboard/components/tables/AgGridTable";
 import { SeverityBadge } from "./AgenticCellRenderers";
-import { fetchAgenticViolationsPage, openViolationInGuardrailViolations, deviceServiceKey } from "./agenticObserveApi";
+import { fetchAgenticViolationsPageShared, openViolationInGuardrailViolations, deviceServiceKey } from "./agenticObserveApi";
 import func from "@/util/func";
 
 function ViolSeverityCellRenderer({ data }) {
@@ -31,6 +31,9 @@ const VIOLATIONS_COL_DEFS = [
 
 const GRID_DEFAULT_COL = { sortable: true, resizable: true, filter: false };
 
+// The grid's page size; the header-count prefetch asks for the same first page so the two share one request.
+const FIRST_PAGE_SIZE = 20;
+
 // Server-side paginated/searched/sorted — scoped to this one asset's own hostnames (see
 // AgenticObserveAction... no, this specific tab talks to threat-detection-backend's
 // MaliciousEventService.listMaliciousRequests directly via SuspectSampleDataAction, not
@@ -57,14 +60,15 @@ function buildAssetViolationsArgs(asset) {
     return { hosts: hostNames, looseHostKeys, claudeDeviceIds, matchClaudeConfig: isClaudeAsset };
 }
 
-// The real, fully-attributed total for the flyout's "Violations (N)" tab label, fetched with a
-// one-row page so the label never has to guess from the grid row's coarser exact-hostName join.
-// Resolves 0 only when no host can be attributed to the asset; rejects if the lookup fails, so the
-// caller can show "unknown" rather than 0.
+// The real, fully-attributed total for the flyout's "Violations (N)" tab label. It fetches the grid's own first
+// page (same query as the Violations tab, via the shared request) rather than a separate one-row query, so
+// opening the tab afterwards reuses this response instead of calling the threat backend again. Resolves 0
+// only when no host can be attributed to the asset; rejects if the lookup fails, so the caller can show
+// "unknown" rather than 0.
 export async function fetchAssetViolationsTotal(asset, startTimestamp, endTimestamp) {
     const args = buildAssetViolationsArgs(asset);
     if (!args) return 0;
-    const res = await fetchAgenticViolationsPage({ startTimestamp, endTimestamp, ...args, skip: 0, limit: 1, sort: { detectedAt: -1 } });
+    const res = await fetchAgenticViolationsPageShared({ startTimestamp, endTimestamp, ...args, skip: 0, limit: FIRST_PAGE_SIZE, sort: { detectedAt: -1 } });
     return res.total ?? 0;
 }
 
@@ -78,11 +82,11 @@ export default function ViolationsTab({ asset, startTimestamp, endTimestamp, onV
         const mongoOrder = sortOrder ? -sortOrder : -1; // AG-Grid asc/desc convention is inverted vs Mongo
         const sortBySeverity = sortKey === "severity";
 
-        return fetchAgenticViolationsPage({
+        return fetchAgenticViolationsPageShared({
             startTimestamp, endTimestamp,
             ...args,
             skip,
-            limit: limit || 20,
+            limit: limit || FIRST_PAGE_SIZE,
             sort: sortBySeverity ? { severity: mongoOrder } : { detectedAt: mongoOrder },
             sortBySeverity,
             searchText: searchString || undefined,
@@ -123,7 +127,7 @@ export default function ViolationsTab({ asset, startTimestamp, endTimestamp, onV
             getRowStyle={() => ({ cursor: "pointer" })}
             noOuterBorder
             searchPlaceholder="Search violations..."
-            paginationPageSize={20}
+            paginationPageSize={FIRST_PAGE_SIZE}
             sideBar={{ toolPanels: ["columns", "filters"] }}
             domLayout="normal"
         />
