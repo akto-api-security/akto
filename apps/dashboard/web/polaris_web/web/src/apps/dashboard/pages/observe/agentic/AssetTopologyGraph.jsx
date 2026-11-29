@@ -168,7 +168,7 @@ export default function AssetTopologyGraph({ asset, assetDevices = {}, agenticTr
             // Single summary node (not one per skill name) — the flyout's detail fetch only ships
             // skillCount now, not the full name list (Components tab re-derives the actual names
             // independently when opened; see AgenticObserveAction.fetchAgenticAssetDetail's comment).
-            const skillCount = asset.skillCount || 0;
+            const skillCount = asset.skillCountUnavailable ? 0 : (asset.skillCount || 0);
             const skillItems = skillCount > 0
                 ? [{ id: "skl-0", cat: "skill", type: "Skill", label: skillCount === 1 ? "1 Skill" : `${skillCount} Skills`, edgeColor: "#7C3AED" }]
                 : [];

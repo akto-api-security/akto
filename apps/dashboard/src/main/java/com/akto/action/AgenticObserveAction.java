@@ -2458,6 +2458,12 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
     // unlike assetMcpServers/assetHostNames below, which ARE consumed as real inputs downstream
     // (AgentComponentsView's Components-tab fetch and ViolationsTab's own query, respectively).
     @Getter private int assetSkillCount;
+    // Agent rows only. Plugin-bundled agent definitions (/agents/<name>) the Components list shows as
+    // "Agent" rows, counted so the tab badge matches that list.
+    @Getter private int assetBundledAgentCount;
+    // True when the skill/agent lookup failed: assetSkillCount/assetBundledAgentCount are then NOT
+    // valid (they hold only what the classification already knew), and callers must show "unknown".
+    @Getter private boolean assetSkillCountUnavailable;
     @Getter private List<String> assetPluginNames;
     @Getter private String assetPluginVersion;
     @Getter private String assetPluginScope;
@@ -2541,6 +2547,8 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 assetCollectionIds = Collections.emptyList();
                 assetDescription = null;
                 assetSkillCount = 0;
+                assetBundledAgentCount = 0;
+                assetSkillCountUnavailable = false;
                 assetPluginNames = Collections.emptyList();
                 assetPluginVersion = null;
                 assetPluginScope = null;
@@ -2571,6 +2579,8 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             assetCollectionIds = g.collectionIds;
             assetDescription = g.description();
             assetSkillCount = g.skillNames.size();
+            assetBundledAgentCount = 0;
+            assetSkillCountUnavailable = false;
             if ("skill".equals(g.rowType)) {
                 // List shows skillScoreMap[name]; header must match that score/factors, not g.maxRiskScore.
                 SkillDataCacheEntry skillData = getOrBuildSkillData();
@@ -2708,6 +2718,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             assetMcpComponentCount = 0;
             // "skill" and "plugin" rows want neither, so they skip the expensive STI query below.
             boolean wantsInlineTopology = "agent".equals(g.rowType);
+            Set<String> stiSkillNames = new LinkedHashSet<>();
             boolean wantsComponentCount = "service".equals(g.rowType) || "llm".equals(g.rowType);
             if ((wantsInlineTopology || wantsComponentCount) && !g.collectionIds.isEmpty()) {
                 List<BasicDBObject> stiRows = ApiCollectionsDao.fetchEndpointsInCollection(
@@ -2721,6 +2732,8 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                         String url = ((BasicDBObject) idObj).getString("url");
                         if (isAgentLlmMessagesUrl(url)) hasLlm = true;
                         if (isAgentBuiltinToolUrl(url)) toolNames.add(mcpDisplayName(url));
+                        String stiSkill = skillNameFromUrl(url);
+                        if (stiSkill != null) stiSkillNames.add(stiSkill);
                     }
                     assetHasInlineLlm = hasLlm;
                     assetInlineToolNames = new ArrayList<>(toolNames);
@@ -2745,11 +2758,58 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 }
             }
 
+            if (wantsInlineTopology) {
+                countSkillsAndBundledAgents(g, pluginCollectionIdsOut, stiSkillNames);
+            }
+
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error fetching agentic asset detail: " + e.getMessage());
             addActionError("Error fetching agentic asset detail: " + e.getMessage());
             return ERROR.toUpperCase();
+        }
+    }
+
+    /**
+     * Sets assetSkillCount / assetBundledAgentCount for an agent row from the same sources the
+     * Components list (fetchAgenticComponentsPage) builds its Skill and Agent rows from: the
+     * classification's collection.skills, "/skills/&lt;name&gt;" and "/agents/&lt;name&gt;" api_info
+     * entries across the agent's own AND its plugins' collections (the list is asked for both), and
+     * STI. collection.skills alone missed every skill that only exists as api_info, so the badge read
+     * 0 while the list showed skills. Only {_id} is read from api_info. On failure the counts are
+     * flagged unavailable rather than left at the undercount.
+     */
+    private void countSkillsAndBundledAgents(GroupSummary g, Set<Integer> pluginCollectionIds, Set<String> stiSkillNames) {
+        long startedAt = System.currentTimeMillis();
+        try {
+            Set<Integer> ids = new LinkedHashSet<>(g.collectionIds);
+            ids.addAll(pluginCollectionIds);
+            Set<String> skills = new LinkedHashSet<>(g.skillNames);
+            skills.addAll(stiSkillNames);
+            Set<String> agents = new LinkedHashSet<>();
+            if (!ids.isEmpty()) {
+                List<ApiInfo> infos = ApiInfoDao.instance.findAll(
+                        Filters.and(
+                                Filters.in(SingleTypeInfo._COLLECTION_IDS, ids),
+                                Filters.or(Filters.regex(ApiInfo.ID_URL, "skills/"), Filters.regex(ApiInfo.ID_URL, "agents/"))),
+                        Projections.include(Constants.ID));
+                for (ApiInfo info : infos) {
+                    if (info.getId() == null) continue;
+                    String skill = skillNameFromUrl(info.getId().getUrl());
+                    if (skill != null) skills.add(skill);
+                    String agent = agentNameFromUrl(info.getId().getUrl());
+                    if (agent != null) agents.add(agent);
+                }
+            }
+            assetSkillCount = skills.size();
+            assetBundledAgentCount = agents.size();
+            loggerMaker.infoAndAddToDb("countSkillsAndBundledAgents group=" + g.groupKey + " collections=" + ids.size()
+                    + " skills=" + assetSkillCount + " agents=" + assetBundledAgentCount
+                    + " durationMs=" + (System.currentTimeMillis() - startedAt));
+        } catch (Exception e) {
+            assetSkillCountUnavailable = true;
+            loggerMaker.errorAndAddToDb("countSkillsAndBundledAgents failed for group " + g.groupKey + " after "
+                    + (System.currentTimeMillis() - startedAt) + "ms: " + e.getMessage());
         }
     }
 

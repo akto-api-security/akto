@@ -216,7 +216,7 @@ export default function AgenticAssetFlyout({
         let componentCount = 0;
         if (asset.type === "AI Agent") {
             const inlineComponents = buildAgentInlineTopologyComponents(asset.hasInlineLlm, asset.inlineToolNames, asset);
-            componentCount = countAgentComponentsTab(asset, { inlineComponents });
+            componentCount = countAgentComponentsTab(asset, { inlineComponents }) ?? 0; // null (unavailable) => bare label
         } else if (asset.type === "MCP Server") {
             componentCount = asset.mcpComponentCount || 0;
         } else if (asset.type === "Plugin") {

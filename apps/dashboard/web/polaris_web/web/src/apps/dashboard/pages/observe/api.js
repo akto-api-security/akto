@@ -328,6 +328,10 @@ export default {
             collectionIds: resp?.assetCollectionIds || [],
             description: resp?.assetDescription || "",
             skillCount: resp?.assetSkillCount || 0,
+            // Plugin-bundled agent definitions the Components list shows as "Agent" rows.
+            bundledAgentCount: resp?.assetBundledAgentCount || 0,
+            // The server could not count skills/agents: skillCount is then not valid — show "unknown".
+            skillCountUnavailable: !!resp?.assetSkillCountUnavailable,
             pluginNames: resp?.assetPluginNames || [],
             pluginVersion: resp?.assetPluginVersion || null,
             pluginScope: resp?.assetPluginScope || null,

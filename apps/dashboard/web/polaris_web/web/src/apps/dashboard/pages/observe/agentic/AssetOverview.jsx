@@ -40,7 +40,7 @@ function detailsOf(asset) {
     const byType = {
         "AI Agent": [
             { label: "MCP servers attached", value: countText((asset.mcpServers || []).length) },
-            { label: "Skills installed", value: countText(asset.skillCount) },
+            { label: "Skills installed", value: asset.skillCountUnavailable ? null : countText(asset.skillCount) },
             { label: "Plugins", value: countText((asset.pluginNames || []).length) },
             accounts,
         ],
