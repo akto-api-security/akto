@@ -565,11 +565,14 @@ const AGENTS_COL_DEFS = buildAgentsColDefs();
 // Server-side paginated — reuses the same fetchDeviceEndpointsSummary(parentDeviceId) endpoint
 // the main Endpoints grid's own tree-expand rows already call (AgenticObserveAction.java's
 // buildDeviceChildren, now paginated/sorted/searched there too, so both call sites benefit).
-export function AgenticsTab({ deviceId }) {
+// startTimestamp/endTimestamp is the window of the violation counts on each row. It must be the window the
+// flyout's header, the table row it was opened from and its Violations tab use, or the counts inside and
+// outside never match; the caller passes it, and omitting it means all time (0, 0).
+export function AgenticsTab({ deviceId, startTimestamp = 0, endTimestamp = 0 }) {
     const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
         const mongoOrder = sortOrder ? -sortOrder : -1; // AG-Grid asc/desc convention is inverted vs Mongo
-        // attributeViolations: the server computes each row's violation counts itself (all-time window,
-        // cached ~60s) — nothing account-wide is downloaded or uploaded when a device is opened.
+        // attributeViolations: the server computes each row's violation counts itself for the window (cached
+        // ~60s) — nothing account-wide is downloaded or uploaded when a device is opened.
         return api.fetchDeviceEndpointsSummary({
             parentDeviceId: deviceId,
             skip,
@@ -578,13 +581,13 @@ export function AgenticsTab({ deviceId }) {
             sortOrder: mongoOrder,
             queryValue: searchString || undefined,
             attributeViolations: true,
-            startTimestamp: 0,
-            endTimestamp: 0,
+            startTimestamp,
+            endTimestamp,
         }).then((res) => ({
             value: res.rows || [],
             total: res.total || 0,
         }));
-    }, [deviceId]);
+    }, [deviceId, startTimestamp, endTimestamp]);
 
     const handleRowClick = useCallback((e) => {
         if (!e.data) return;
@@ -596,7 +599,7 @@ export function AgenticsTab({ deviceId }) {
 
     return (
         <AgGridTable
-            key={deviceId}
+            key={`${deviceId}|${startTimestamp}|${endTimestamp}`}
             columnDefs={AGENTS_COL_DEFS}
             defaultColDef={GRID_DEFAULT_COL}
             onServerFetch={onServerFetch}
@@ -777,7 +780,7 @@ export default function DeviceFlyout({ device, agents, show, onClose, onAgentCli
         >
             <Box padding="2" style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column" }}>
                 {selectedTab === 0 && <OverviewTab device={device} agents={agents || []} collections={collections} onTabChange={setSelectedTab} startTimestamp={startTimestamp} endTimestamp={endTimestamp} violationsTotal={violationsTotal} />}
-                {selectedTab === 1 && <AgenticsTab deviceId={deviceId} />}
+                {selectedTab === 1 && <AgenticsTab deviceId={deviceId} startTimestamp={startTimestamp} endTimestamp={endTimestamp} />}
                 {selectedTab === 2 && <ViolationsTab hostNames={deviceHostNames} deviceId={deviceId} startTimestamp={startTimestamp} endTimestamp={endTimestamp} onTotalChange={setViolationsTotal} />}
             </Box>
         </AgenticFlyoutShell>
