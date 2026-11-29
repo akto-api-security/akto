@@ -272,6 +272,9 @@ public class MaliciousEventService {
     Document rangeScope = new Document(scope);
     included.forEach(condition -> andDocument(rangeScope, condition));
     Document hint = ThreatUtils.coverIndexHint(accountId, rangeScope);
+    if (hint == null) {
+      hint = ThreatUtils.hostAttributionHint(accountId, rangeScope);
+    }
     long total = hint == null
         ? maliciousEventDao.countDocuments(accountId, rangeScope, maxTimeMs)
         : maliciousEventDao.countDocuments(accountId, rangeScope, maxTimeMs, hint);

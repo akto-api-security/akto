@@ -301,11 +301,11 @@ export default {
     // ~500KB+ on Atlas Scale Test) to be re-POSTed on every paginated request.
     // aiInventory: the AI inventory (new layout) — adds tool search and per-row tools, status,
     // employees and category. Left off by the legacy Endpoints page.
-    async fetchAgenticAssetsSummary({ skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, skillViolationsByName, aiInventory, firstSeenStart, firstSeenEnd } = {}) {
+    async fetchAgenticAssetsSummary({ skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, attributeViolations, skillViolationsByName, aiInventory, firstSeenStart, firstSeenEnd } = {}) {
         const resp = await request({
             url: '/api/fetchAgenticAssetsSummary',
             method: 'post',
-            data: { skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, skillViolationsByName, aiInventory, firstSeenStart, firstSeenEnd },
+            data: { skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, attributeViolations, skillViolationsByName, aiInventory, firstSeenStart, firstSeenEnd },
         })
         return { rows: resp?.rows || [], total: resp?.total || 0, distinctUsernames: resp?.distinctUsernames || [] }
     },
@@ -328,6 +328,10 @@ export default {
             collectionIds: resp?.assetCollectionIds || [],
             description: resp?.assetDescription || "",
             skillCount: resp?.assetSkillCount || 0,
+            // Plugin-bundled agent definitions the Components list shows as "Agent" rows.
+            bundledAgentCount: resp?.assetBundledAgentCount || 0,
+            // The server could not count skills/agents: skillCount is then not valid — show "unknown".
+            skillCountUnavailable: !!resp?.assetSkillCountUnavailable,
             pluginNames: resp?.assetPluginNames || [],
             pluginVersion: resp?.assetPluginVersion || null,
             pluginScope: resp?.assetPluginScope || null,
@@ -449,11 +453,13 @@ export default {
     // pass as fetchAgenticAssetsSummary, aggregated rather than paginated. Also returns trend/delta
     // for the Agentic Assets + Violations cards and the Top Used Applications / Top Assets with
     // Violations lists — all derived server-side from data already fetched at mount, no new fetch.
-    async fetchAgenticAssetsStats({ trafficMap, riskScoreMap, startTimestamp, endTimestamp, violationsByCollectionId, skillViolationsByName } = {}) {
+    // attributeViolations: the server computes per-collection violation counts for [startTimestamp, endTimestamp]
+    // itself instead of the browser uploading violationsByCollectionId (see AgenticObserveAction.attributeViolations).
+    async fetchAgenticAssetsStats({ trafficMap, riskScoreMap, startTimestamp, endTimestamp, violationsByCollectionId, attributeViolations, skillViolationsByName } = {}) {
         const resp = await request({
             url: '/api/fetchAgenticAssetsStats',
             method: 'post',
-            data: { trafficMap, riskScoreMap, startTimestamp, endTimestamp, violationsByCollectionId, skillViolationsByName },
+            data: { trafficMap, riskScoreMap, startTimestamp, endTimestamp, violationsByCollectionId, attributeViolations, skillViolationsByName },
         })
         return {
             totalAssets: resp?.totalAssets || 0,
@@ -498,11 +504,11 @@ export default {
     },
     // Paginated top-level device rows for Endpoints' tree grid, or (when parentDeviceId is set) one
     // device's (device,service) children — see AgenticObserveAction.fetchDeviceEndpointsSummary.
-    async fetchDeviceEndpointsSummary({ parentDeviceId, skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, violationsByCollectionId, filters } = {}) {
+    async fetchDeviceEndpointsSummary({ parentDeviceId, skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, violationsByCollectionId, attributeViolations, startTimestamp, endTimestamp, filters } = {}) {
         const resp = await request({
             url: '/api/fetchDeviceEndpointsSummary',
             method: 'post',
-            data: { parentDeviceId, skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, violationsByCollectionId, filters },
+            data: { parentDeviceId, skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, violationsByCollectionId, attributeViolations, startTimestamp, endTimestamp, filters },
         })
         return { rows: resp?.rows || [], total: resp?.total || 0 }
     },
@@ -742,6 +748,16 @@ export default {
             url: '/api/fetchAgenticSkillData',
             method: 'post',
             data: {}
+        })
+    },
+    // Markdown (+ skill evidence) of ONE skill/plugin agent, resolved server-side in a single request
+    // (replaces walking every collection's fetchApiInfosForCollection + fetchSampleData in the browser).
+    // Returns {found, markdown?, evidence?, apiCollectionId?}; rejects when the lookup itself fails.
+    async fetchComponentContent({ kind, name, apiCollectionIds, hintCollectionId }) {
+        return await request({
+            url: '/api/fetchComponentContent',
+            method: 'post',
+            data: { componentKind: kind, componentName: name, apiCollectionIds, hintCollectionId }
         })
     },
     redactCollection(apiCollectionId, redacted){

@@ -26,6 +26,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 public class ThreatUtils {
 
@@ -46,34 +47,77 @@ public class ThreatUtils {
 
   public static Document hostAttributionMatch(List<String> hosts, List<String> looseHostKeys,
                                               List<String> claudeDeviceIds, boolean matchClaudeConfig) {
+    // Every branch is a plain condition on `host`, never $expr: a host condition can be answered from
+    // an index's keys (host bounds, no document fetch), while a $expr over $split/$concat cannot, which
+    // made one device's list/count read every ENDPOINT event document (~20-35s on 115k events).
     List<Document> hostOrConditions = new ArrayList<>();
     if (!hosts.isEmpty()) {
       hostOrConditions.add(new Document("host", new Document("$in", hosts)));
     }
-    if (!looseHostKeys.isEmpty()) {
-      Document looseKeyExpr = new Document("$concat", Arrays.asList(
-          new Document("$arrayElemAt", Arrays.asList(new Document("$split", Arrays.asList("$host", ".")), 0)),
-          " ",
-          new Document("$arrayElemAt", Arrays.asList(new Document("$split", Arrays.asList("$host", ".")), -1))
-      ));
-      hostOrConditions.add(new Document("$expr",
-          new Document("$in", Arrays.asList(looseKeyExpr, looseHostKeys))));
-    }
-    Document claudeConfigHostMatch = new Document("host",
-        Pattern.compile("^[^.]+\\.(claude-settings|claude)$", Pattern.CASE_INSENSITIVE));
+    hostOrConditions.addAll(looseHostKeyConditions(looseHostKeys));
     if (matchClaudeConfig) {
-      hostOrConditions.add(claudeConfigHostMatch);
-    } else if (!claudeDeviceIds.isEmpty()) {
-      Document deviceIdExpr = new Document("$arrayElemAt", Arrays.asList(new Document("$split", Arrays.asList("$host", ".")), 0));
-      hostOrConditions.add(new Document("$and", Arrays.asList(
-          claudeConfigHostMatch,
-          new Document("$expr", new Document("$in", Arrays.asList(deviceIdExpr, claudeDeviceIds)))
-      )));
+      hostOrConditions.add(new Document("host",
+          Pattern.compile("^[^.]+\\.(claude-settings|claude)$", Pattern.CASE_INSENSITIVE)));
+    } else {
+      hostOrConditions.addAll(claudeConfigDeviceConditions(claudeDeviceIds));
     }
     if (hostOrConditions.isEmpty()) {
       return null;
     }
     return hostOrConditions.size() == 1 ? hostOrConditions.get(0) : new Document("$or", hostOrConditions);
+  }
+
+  private static final String REGEX_METACHARACTERS = "\\.[]{}()*+?^$|";
+
+  static String regexEscape(String literal) {
+    StringBuilder out = new StringBuilder(literal.length() + 4);
+    for (char c : literal.toCharArray()) {
+      if (REGEX_METACHARACTERS.indexOf(c) >= 0) {
+        out.append('\\');
+      }
+      out.append(c);
+    }
+    return out.toString();
+  }
+
+  /**
+   * A loose key is "<first segment> <last segment>" of a host. One anchored regex per device matches
+   * every host whose first segment is that device and whose last segment is one of its services
+   * ("dev.svc" or "dev.<anything>.svc"), which is exactly what the key comparison matched. The literal
+   * prefix "dev." lets Mongo bound an index scan on host.
+   */
+  static List<Document> looseHostKeyConditions(List<String> looseHostKeys) {
+    Map<String, Set<String>> servicesByDevice = new LinkedHashMap<>();
+    for (String key : looseHostKeys) {
+      int space = key == null ? -1 : key.indexOf(' ');
+      if (space <= 0 || space == key.length() - 1) {
+        continue; // not "<device> <service>", so it never matched any host
+      }
+      servicesByDevice.computeIfAbsent(key.substring(0, space), d -> new LinkedHashSet<>()).add(key.substring(space + 1));
+    }
+    List<Document> conditions = new ArrayList<>();
+    for (Map.Entry<String, Set<String>> entry : servicesByDevice.entrySet()) {
+      String services = entry.getValue().stream().map(ThreatUtils::regexEscape).collect(Collectors.joining("|"));
+      conditions.add(new Document("host",
+          Pattern.compile("^" + regexEscape(entry.getKey()) + "\\.(?:.*\\.)?(?:" + services + ")$")));
+    }
+    return conditions;
+  }
+
+  /**
+   * Claude config scanner events ("<device>.claude" / "<device>.claude-settings", the service part in any
+   * case) of the given devices. The device part stays case-sensitive, as before.
+   */
+  static List<Document> claudeConfigDeviceConditions(List<String> claudeDeviceIds) {
+    List<Document> conditions = new ArrayList<>();
+    for (String deviceId : new LinkedHashSet<>(claudeDeviceIds)) {
+      if (deviceId == null || deviceId.isEmpty()) {
+        continue;
+      }
+      conditions.add(new Document("host",
+          Pattern.compile("^" + regexEscape(deviceId) + "\\.(?i:claude-settings|claude)$")));
+    }
+    return conditions;
   }
 
   /** Match limiting an aggregation to the request's HostScope (some agents only); matches nothing when its lists are all empty. */
@@ -240,6 +284,44 @@ public class ThreatUtils {
         return keys;
     }
 
+    // The existing idx_context_detectedAt_host index, in the key order it was created with.
+    private static final Document HOST_ATTRIBUTION_INDEX_KEYS = new Document("contextSource", 1).append("detectedAt", -1).append("host", 1);
+
+    // True when the match holds an $or whose every branch is a condition on host alone (what
+    // hostAttributionMatch builds), which that index can evaluate from its keys.
+    static boolean hasHostAttributionOr(Document match) {
+        Object or = match.get("$or");
+        if (or instanceof List && !((List<?>) or).isEmpty()
+            && ((List<?>) or).stream().allMatch(branch -> branch instanceof Document
+                && ((Document) branch).size() == 1 && ((Document) branch).containsKey("host"))) {
+            return true;
+        }
+        Object and = match.get("$and");
+        if (and instanceof List) {
+            for (Object clause : (List<?>) and) {
+                if (clause instanceof Document && hasHostAttributionOr((Document) clause)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Hint for an ENDPOINT query scoped to specific hosts through hostAttributionMatch. Without it the
+     * planner trials every candidate index on each cold query (2-3s for one device) and picks a plan that
+     * fetches the device's documents; with it a page and its count read index keys only (measured on 115k
+     * events: find 21s -> ~35ms, count 36s -> ~80ms for one device; count 30s -> ~3.5s for 600 hosts).
+     * Gated like the other hints on the account's indexes having been ensured; uses an existing index.
+     */
+    public static Document hostAttributionHint(String accountId, Document match) {
+        if (EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) && "ENDPOINT".equals(fieldValue(match, "contextSource"))
+            && (hasHostAttributionOr(match) || fieldValue(match, "host") instanceof Pattern)) {
+            return HOST_ATTRIBUTION_INDEX_KEYS;
+        }
+        return null;
+    }
+
     public static Document detectedAtOrderedHint(String accountId, Document match) {
         if (fieldValue(match, "refId") instanceof String) {
             return coverIndexHint(accountId, match);
@@ -252,7 +334,7 @@ public class ThreatUtils {
                 && filtersOnlyCoverFields(match)) {
                 return new Document("contextSource", 1).append("detectedAt", -1).append("host", 1);
             }
-            return null;
+            return hostAttributionHint(accountId, match);
         }
         return coverIndexHint(accountId, match);
     }

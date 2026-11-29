@@ -65,6 +65,43 @@ export async function fetchAgenticViolationsPage({ startTimestamp, endTimestamp,
     };
 }
 
+// One shared request per distinct violations-page query, reused for a short while. The flyout asks for the
+// total as soon as it opens (for the tab label) and the Violations tab asks for its first page when opened —
+// the same query — so both go through here and the second reuses the first (in flight or finished) instead of
+// hitting the threat backend again. Only identical queries share: a different page, sort or search is a
+// real request. The key is normalised (not the raw args) so equivalent calls built in different key order or
+// with defaults omitted still match. A failed request is never kept; entries expire and the cache is bounded.
+const VIOLATIONS_PAGE_TTL_MS = 60 * 1000 * 3;
+const VIOLATIONS_PAGE_MAX_ENTRIES = 30;
+const violationsPageCache = new Map(); // key -> { at, promise }
+
+function violationsPageKey({ startTimestamp, endTimestamp, hosts = [], looseHostKeys = [], claudeDeviceIds = [], matchClaudeConfig, skillEvaluationMode, skip = 0, limit = 20, sort, sortBySeverity, searchText } = {}) {
+    return JSON.stringify([
+        startTimestamp ?? 0, endTimestamp ?? 0, hosts, looseHostKeys, claudeDeviceIds, !!matchClaudeConfig,
+        skillEvaluationMode || null, skip, limit, sort || null, !!sortBySeverity, searchText || null,
+    ]);
+}
+
+export function fetchAgenticViolationsPageShared(args = {}) {
+    const key = violationsPageKey(args);
+    const now = Date.now();
+    const hit = violationsPageCache.get(key);
+    if (hit && now - hit.at < VIOLATIONS_PAGE_TTL_MS) return hit.promise;
+
+    if (violationsPageCache.size >= VIOLATIONS_PAGE_MAX_ENTRIES) {
+        violationsPageCache.forEach((v, k) => { if (now - v.at >= VIOLATIONS_PAGE_TTL_MS) violationsPageCache.delete(k); });
+        if (violationsPageCache.size >= VIOLATIONS_PAGE_MAX_ENTRIES) {
+            violationsPageCache.delete(violationsPageCache.keys().next().value); // oldest
+        }
+    }
+    const promise = fetchAgenticViolationsPage(args).catch((e) => {
+        if (violationsPageCache.get(key)?.promise === promise) violationsPageCache.delete(key);
+        throw e;
+    });
+    violationsPageCache.set(key, { at: now, promise });
+    return promise;
+}
+
 // Per-host severity counts for the whole date range, server-aggregated — returns a
 // {[host]: {critical, high, medium, low}} map instead of every raw event doc. Use this wherever only
 // COUNTS are needed (list-page violation columns, severity totals); fetchAgenticViolations is still
@@ -122,25 +159,22 @@ export async function fetchAgenticSkillViolationCounts({ startTimestamp, endTime
     return bySkill;
 }
 
-// Server-side host->collection attribution (AgenticObserveAction.attributeViolationCountsToCollections)
-// — takes the already-fetched per-host counts and returns them re-keyed by collection id, without the
-// caller needing the account's raw collection list at all. Replaces the old client-side
-// aggregateViolationCountsByCollectionId(hostCounts, collections) for AgenticAssetsPage.jsx, which used
-// to require fetching every ApiCollection (getAllCollectionsBasic, several MB on large accounts) just
-// to read id/hostName off each one for this join.
-export async function fetchViolationCountsByCollection(hostCounts) {
-    if (!hostCounts || Object.keys(hostCounts).length === 0) return {};
+// Server-side violation counts by collection id for [startTimestamp, endTimestamp] — the server fetches the
+// per-host counts itself and attributes them to collections (AgenticObserveAction.
+// attributeViolationCountsToCollections, cached ~60s), so nothing account-wide is downloaded or uploaded
+// here. Resolves null (unknown, not "none") if the lookup fails, so callers can tell the two apart.
+export async function fetchViolationCountsByCollection({ startTimestamp, endTimestamp } = {}) {
     try {
         const resp = await request({
             url: "/api/attributeViolationCountsToCollections",
             method: "post",
-            data: { hostCounts },
+            data: { startTimestamp, endTimestamp },
         });
         return resp?.collectionViolationCounts || {};
     } catch (e) {
         // eslint-disable-next-line no-console
         console.error("fetchViolationCountsByCollection failed:", e);
-        return {};
+        return null;
     }
 }
 
@@ -157,7 +191,11 @@ function fetchRecentViolationCountsByCollection() {
     }
     const endTimestamp = Math.floor(Date.now() / 1000);
     const startTimestamp = endTimestamp - RECENT_VIOLATIONS_DAYS * 24 * 60 * 60;
-    const promise = fetchAgenticViolationCountsByHost({ startTimestamp, endTimestamp }).then(fetchViolationCountsByCollection);
+    const promise = fetchViolationCountsByCollection({ startTimestamp, endTimestamp }).then((counts) => {
+        // A failed lookup (null) is never cached — the next panel retries instead of reusing it for a minute.
+        if (counts === null && recentViolationsCache?.promise === promise) recentViolationsCache = null;
+        return counts;
+    });
     recentViolationsCache = { fetchedAt: Date.now(), promise };
     return promise;
 }
@@ -168,6 +206,8 @@ export async function fetchRecentViolations(asset) {
     const totals = { critical: 0, high: 0, medium: 0, low: 0 };
     if (asset?.rowType === "skill" || !asset?.collectionIds?.length) return totals;
     const byCollection = await fetchRecentViolationCountsByCollection();
+    // Unknown, not zero: reject so the caller does not show 0 for a failed lookup.
+    if (!byCollection) throw new Error("violation counts unavailable");
     asset.collectionIds.forEach((id) => {
         const v = byCollection[String(id)] || {};
         Object.keys(totals).forEach((severity) => { totals[severity] += v[severity] || 0; });

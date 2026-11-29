@@ -72,7 +72,7 @@ const openViolation = (row) => (LocalStore.getState().guardrailViolationsNewLayo
     ? openViolationInGuardrailViolations({ refId: row.refId, filterId: row.filterId })
     : openViolationInThreatActivity(row));
 
-function EmployeeAssets({ options }) {
+function EmployeeAssets({ options, startTimestamp, endTimestamp }) {
     const [selected, setSelected] = useState(options[0]?.value);
     if (!options.length) return <Box padding="4"><Text as="p" color="subdued">No agentic assets discovered.</Text></Box>;
     return (
@@ -80,7 +80,7 @@ function EmployeeAssets({ options }) {
             <Box padding="3">
                 <Select label="Device" labelInline options={options} value={selected} onChange={setSelected} />
             </Box>
-            <AgenticsTab deviceId={selected} />
+            <AgenticsTab deviceId={selected} startTimestamp={startTimestamp} endTimestamp={endTimestamp} />
         </>
     );
 }
@@ -236,6 +236,9 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
     }, [target, onClose]);
 
     const ready = status === "ready" && detail;
+    // The window of the table's "Violations (7d)" numbers (the snapshot's own), used by every tab so the counts match.
+    const startTimestamp = detail?.violationStartTimestamp || violationWindow.startTimestamp;
+    const endTimestamp = detail?.violationEndTimestamp || violationWindow.endTimestamp;
     const { hostNames, deviceId } = useMemo(() => (ready ? transform.flyoutHosts(detail, isDevice) : { hostNames: [], deviceId: undefined }), [ready, detail, isDevice]);
 
     if (!target) return null;
@@ -307,13 +310,13 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
                         </VerticalStack>
                     </Box>
                 )}
-                {ready && activeTab === "assets" && isDevice && (deviceId && (detail.toolCount > 0 || detail.skillCount > 0) ? <AgenticsTab deviceId={deviceId} /> : <Box padding="4"><Text as="p" color="subdued">No agentic assets discovered.</Text></Box>)}
-                {ready && activeTab === "assets" && !isDevice && <EmployeeAssets key={target.id} options={transform.assetDeviceOptions(detail)} />}
+                {ready && activeTab === "assets" && isDevice && (deviceId && (detail.toolCount > 0 || detail.skillCount > 0) ? <AgenticsTab deviceId={deviceId} startTimestamp={startTimestamp} endTimestamp={endTimestamp} /> : <Box padding="4"><Text as="p" color="subdued">No agentic assets discovered.</Text></Box>)}
+                {ready && activeTab === "assets" && !isDevice && <EmployeeAssets key={target.id} options={transform.assetDeviceOptions(detail)} startTimestamp={startTimestamp} endTimestamp={endTimestamp} />}
                 {ready && activeTab === "violations" && (
                     <ViolationsTab
                         skillEvaluationMode="exclude"
-                        startTimestamp={detail.violationStartTimestamp || violationWindow.startTimestamp}
-                        endTimestamp={detail.violationEndTimestamp || violationWindow.endTimestamp}
+                        startTimestamp={startTimestamp}
+                        endTimestamp={endTimestamp}
                         exactHosts={detail.violationHosts}
                         hostNames={hostNames}
                         deviceId={deviceId}
