@@ -244,6 +244,57 @@ public class TestInsightDataBundle extends MongoBasedTest {
     }
 
     @Test
+    public void testBasicAndCaseOverviewGroupsDoNotWaitForBehaviourGroups() throws Exception {
+        CountDownLatch detailedStarted = new CountDownLatch(1);
+        CountDownLatch releaseDetailed = new CountDownLatch(1);
+        AtomicInteger basicCalls = new AtomicInteger();
+        AtomicInteger caseCalls = new AtomicInteger();
+        InsightsThreatBackendAccess access = new InsightsThreatBackendAccess() {
+            @Override
+            public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed) {
+                if (detailed) {
+                    detailedStarted.countDown();
+                    try {
+                        if (!releaseDetailed.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Detailed groups were not released");
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(e);
+                    }
+                } else {
+                    basicCalls.incrementAndGet();
+                }
+                return new ArrayList<>();
+            }
+
+            @Override
+            public List<DashboardMaliciousEvent> overviewCaseGroups(int startTs, int endTs) {
+                caseCalls.incrementAndGet();
+                return new ArrayList<>();
+            }
+        };
+        InsightDataBundle bundle = buildBundle(ctx(ACCOUNT_ID), access);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<List<DashboardMaliciousEvent>> detailed = pool.submit(() -> bundle.overviewEventGroups(100, 200, true));
+            assertTrue(detailedStarted.await(5, TimeUnit.SECONDS));
+            Future<List<DashboardMaliciousEvent>> basic = pool.submit(() -> bundle.overviewEventGroups(100, 200, false));
+            assertNotNull(basic.get(2, TimeUnit.SECONDS));
+            Future<List<DashboardMaliciousEvent>> cases = pool.submit(() -> bundle.overviewCaseGroups(100, 200));
+            assertNotNull(cases.get(2, TimeUnit.SECONDS));
+            assertFalse(detailed.isDone());
+            bundle.overviewEventGroups(100, 200, false);
+            assertEquals(1, basicCalls.get());
+            bundle.overviewCaseGroups(100, 200);
+            assertEquals(1, caseCalls.get());
+            releaseDetailed.countDown();
+            assertNotNull(detailed.get(5, TimeUnit.SECONDS));
+        } finally {
+            releaseDetailed.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     public void testEventsBetween_concurrentCallsShareOneFetch() throws Exception {
         CountingThreatAccess access = new CountingThreatAccess();
         access.release = new CountDownLatch(1);

@@ -75,6 +75,14 @@ public class AtlasGuardrailUtils {
         return out;
     }
 
+    public static int eventCount(DashboardMaliciousEvent event) {
+        return isConfigFinding(event) ? 1 : CountedOverviewEvent.occurrences(event);
+    }
+
+    static long eventCount(List<DashboardMaliciousEvent> events) {
+        return events.stream().mapToLong(AtlasGuardrailUtils::eventCount).sum();
+    }
+
     public static boolean isConfigFinding(DashboardMaliciousEvent e) {
         return e.getUrl() != null && e.getUrl().contains(CONFIG_ENDPOINT_SEGMENT);
     }
@@ -101,7 +109,7 @@ public class AtlasGuardrailUtils {
     }
 
     static long countWithStatus(List<DashboardMaliciousEvent> events, Status status) {
-        return events.stream().filter(e -> status.name().equalsIgnoreCase(e.getStatus())).count();
+        return events.stream().filter(e -> status.name().equalsIgnoreCase(e.getStatus())).mapToLong(AtlasGuardrailUtils::eventCount).sum();
     }
 
     static boolean isOpenCriticalUnassigned(DashboardMaliciousEvent e) {
@@ -166,16 +174,20 @@ public class AtlasGuardrailUtils {
         return startTs > 0 && length > 0 && startTs - length > 0;
     }
 
-    static List<DashboardMaliciousEvent> periodEvents(InsightDataBundle bundle) {
+    static List<DashboardMaliciousEvent> periodEvents(InsightDataBundle bundle, boolean detailed) {
         int startTs = bundle.ctx.getStartTs();
         int endTs = bundle.ctx.getEndTs();
         if (!hasPreviousPeriod(bundle))
-            return bundle.eventsFetchedUntil(startTs, endTs);
-        return bundle.eventsFetchedUntil(startTs - (endTs - startTs), endTs);
+            return bundle.overviewEventGroups(startTs, endTs, detailed);
+        return bundle.overviewEventGroups(startTs - (endTs - startTs), endTs, detailed);
     }
 
     public static Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> splitByPeriod(InsightDataBundle bundle) {
-        List<DashboardMaliciousEvent> fetched = periodEvents(bundle);
+        return splitByPeriod(bundle, true);
+    }
+
+    static Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> splitByPeriod(InsightDataBundle bundle, boolean detailed) {
+        List<DashboardMaliciousEvent> fetched = periodEvents(bundle, detailed);
         if (fetched == null) return null;
         int startTs = bundle.ctx.getStartTs();
         List<DashboardMaliciousEvent> current = collapseConfigFindings(fetched.stream()
@@ -188,9 +200,21 @@ public class AtlasGuardrailUtils {
     }
 
     public static List<DashboardMaliciousEvent> currentPeriodEvents(InsightDataBundle bundle) {
-        List<DashboardMaliciousEvent> events = periodEvents(bundle);
+        return currentPeriodEvents(bundle, true);
+    }
+
+    static List<DashboardMaliciousEvent> currentPeriodEvents(InsightDataBundle bundle, boolean detailed) {
+        List<DashboardMaliciousEvent> events = periodEvents(bundle, detailed);
         if (events == null) return null;
         int startTs = bundle.ctx.getStartTs();
+        return events.stream().filter(e -> e != null && e.getTimestamp() >= startTs).collect(Collectors.toList());
+    }
+
+    static List<DashboardMaliciousEvent> currentCaseEvents(InsightDataBundle bundle) {
+        int startTs = bundle.ctx.getStartTs();
+        int endTs = bundle.ctx.getEndTs();
+        List<DashboardMaliciousEvent> events = bundle.overviewCaseGroups(startTs, endTs);
+        if (events == null) return null;
         return events.stream().filter(e -> e != null && e.getTimestamp() >= startTs).collect(Collectors.toList());
     }
 

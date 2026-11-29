@@ -53,6 +53,57 @@ public class GuardrailOverviewService {
     this.maliciousEventService = maliciousEventService;
   }
 
+  public Document fetchAtlasEventGroups(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource, boolean detailed, boolean includeBehaviour) {
+    Document match = maliciousEventService.buildListFilterQuery(accountId, filter, contextSource);
+    boolean covered = false;
+    Document hint = null;
+    boolean endpointOnly = "ENDPOINT".equals(ThreatUtils.buildSimpleContextFilterNew(contextSource, accountId).get("contextSource"));
+    try (MongoCursor<Document> indexes = maliciousEventDao.getCollection(accountId).listIndexes().iterator()) {
+      while (indexes.hasNext()) {
+        Document index = indexes.next();
+        if (endpointOnly && (detailed ? "idx_atlas_overview_v1" : ThreatUtils.EVAL_TYPE_COVER_INDEX).equals(index.getString("name"))) {
+          hint = index.get("key", Document.class);
+          covered = true;
+        }
+      }
+    }
+    Document key = new Document();
+    for (String field : Arrays.asList("host", "actor", "filterId", "latestApiEndpoint", "detectedAt", "severity", "status")) {
+      key.append(field, "$" + field);
+    }
+    if (detailed) {
+      key.append("caseOwner", "$caseOwner").append("firstTriagedAt", "$firstTriagedAt");
+      if (includeBehaviour) {
+        Document behaviour = covered ? new Document("$ifNull", Arrays.asList("$overviewBehaviour", ""))
+            : new Document("$cond", Arrays.asList(new Document("$eq", Arrays.asList(new Document("$type", "$overviewBehaviour"), "string")), "$overviewBehaviour", behaviourExpr()));
+        key.append("behaviour", behaviour);
+      }
+      key.append("ticketed", new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$jiraTicketUrl", "")), "")));
+    }
+    List<Document> groups = new ArrayList<>();
+    if (detailed && includeBehaviour && covered) {
+      Document saved = new Document("$and", Arrays.asList(match, new Document("overviewBehaviour", new Document("$type", "string"))));
+      appendAtlasEventGroups(accountId, saved, key, hint, groups);
+      Document legacy = new Document("$and", Arrays.asList(match, new Document("overviewBehaviour", new Document("$not", new Document("$gte", "")))));
+      appendAtlasEventGroups(accountId, legacy, new Document(key).append("behaviour", behaviourExpr()), hint, groups);
+    } else {
+      appendAtlasEventGroups(accountId, match, key, hint, groups);
+    }
+    return new Document("groups", groups);
+  }
+
+  private void appendAtlasEventGroups(String accountId, Document match, Document key, Document hint, List<Document> groups) {
+    List<Document> pipeline = Arrays.asList(new Document("$match", match),
+        new Document("$group", new Document("_id", key).append("count", new Document("$sum", 1))));
+    try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, pipeline), hint)
+        .allowDiskUse(true).maxTime(ThreatUtils.REGEX_MAX_TIME_MS, java.util.concurrent.TimeUnit.MILLISECONDS).cursor()) {
+      while (cursor.hasNext()) {
+        Document row = cursor.next();
+        groups.add(new Document(row.get("_id", Document.class)).append("count", row.get("count")));
+      }
+    }
+  }
+
   // The filtered events of the request, as the violations list would match them.
   private Document eventsMatch(String accountId, GuardrailOverviewRequest request, String contextSource, Document hostScopeMatch) {
     Document match = maliciousEventService.buildListFilterQuery(accountId, request.getFilter(), contextSource);
@@ -71,12 +122,16 @@ public class GuardrailOverviewService {
   // Behaviour is written into the event metadata text, e.g. `behaviour: "block"` (the same text the
   // list's behaviour filter matches). Read once per event; anything but block / alert (warn, approval,
   // none recorded) counts as Flagged.
-  private static Document actionExpr() {
+  private static Document behaviourExpr() {
     Document found = new Document("$regexFind", new Document("input", new Document("$ifNull", Arrays.asList("$metadata", "")))
-        .append("regex", "behaviour\"?\\s*:\\s*\"([a-z_]+)\""));
+        .append("regex", "behaviour\"?\\s*:\\s*\"([a-z_]+)\"").append("options", "i"));
     Document behaviour = new Document("$let", new Document("vars", new Document("m", found))
         .append("in", new Document("$arrayElemAt", Arrays.asList(new Document("$ifNull", Arrays.asList("$$m.captures", Collections.emptyList())), 0))));
-    return new Document("$let", new Document("vars", new Document("b", behaviour))
+    return new Document("$ifNull", Arrays.asList(behaviour, ""));
+  }
+
+  private static Document actionExpr() {
+    return new Document("$let", new Document("vars", new Document("b", behaviourExpr()))
         .append("in", new Document("$switch", new Document("branches", Arrays.asList(
             new Document("case", new Document("$eq", Arrays.asList("$$b", "block"))).append("then", BLOCKED),
             new Document("case", new Document("$eq", Arrays.asList("$$b", "alert"))).append("then", ALERTED)))

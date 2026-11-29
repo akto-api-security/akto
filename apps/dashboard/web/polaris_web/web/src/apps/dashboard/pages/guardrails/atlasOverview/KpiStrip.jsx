@@ -1,9 +1,7 @@
-import { Card, Text, VerticalStack } from "@shopify/polaris";
+import { Spinner, Text, VerticalStack } from "@shopify/polaris";
 import SummaryCardInfo from "@/apps/dashboard/components/shared/SummaryCardInfo";
-import SpinnerCentered from "@/apps/dashboard/components/progress/SpinnerCentered";
 import func from "@/util/func";
 import { formatDurationMs } from "../../observe/llm/constants";
-import { OverviewLoadError } from "./OverviewCard";
 import { EMPTY_VALUE, formatCount } from "./atlasOverviewUtils";
 import { ACTIVITY_TAB, CRITICAL_SEVERITY } from "@/apps/dashboard/pages/threat_detection/utils/threatDashboardUtils";
 
@@ -23,8 +21,8 @@ function kpiValue(value, sub, critical) {
     );
 }
 
-function buildKpis(kpis, onOpenActivity) {
-    const k = kpis || {};
+function buildKpis(kpis, caseKpis, behaviourKpis, onOpenActivity) {
+    const k = { ...kpis, ...caseKpis, ...behaviourKpis };
     const open = k.openViolations || {};
     const critical = k.criticalUnassigned || {};
     const blocked = k.blocked || {};
@@ -34,6 +32,8 @@ function buildKpis(kpis, onOpenActivity) {
     return [
         {
             label: "Open violations",
+            loading: kpis === null,
+            failed: kpis?.failed,
             value: formatCount(open.count),
             sub: open.change !== undefined && open.change !== null
                 ? `${open.change > 0 ? "+" : ""}${formatCount(open.change)} vs previous ${days} ${days === 1 ? "day" : "days"}`
@@ -42,6 +42,8 @@ function buildKpis(kpis, onOpenActivity) {
         },
         {
             label: "Critical, unassigned",
+            loading: caseKpis === null,
+            failed: caseKpis?.failed,
             value: formatCount(critical.count),
             sub: critical.oldestAgeSeconds !== undefined && critical.oldestAgeSeconds !== null ? `Oldest ${func.prettifyEpochDuration(Math.max(1, critical.oldestAgeSeconds))} ago` : "",
             critical: true,
@@ -49,12 +51,16 @@ function buildKpis(kpis, onOpenActivity) {
         },
         {
             label: "Blocked",
+            loading: behaviourKpis === null,
+            failed: behaviourKpis?.failed,
             value: formatCount(blocked.count),
             sub: blocked.sharePct !== undefined && blocked.sharePct !== null ? `${blocked.sharePct}% of all guardrail decisions` : "",
             onClick: () => onOpenActivity(),
         },
         {
             label: "Employees involved",
+            loading: kpis === null,
+            failed: kpis?.failed,
             value: formatCount(employees.count),
             sub: employees.devices === undefined || employees.devices === null
                 ? ""
@@ -64,14 +70,23 @@ function buildKpis(kpis, onOpenActivity) {
         },
         {
             label: "Median time to triage",
+            loading: caseKpis === null,
+            failed: caseKpis?.failed,
             value: triage.seconds !== undefined && triage.seconds !== null ? formatTriageDuration(triage.seconds) : EMPTY_VALUE,
             sub: triage.targetHours ? `Target is ${formatTriageDuration(triage.targetHours * 3600)}` : "",
         },
-    ].map((item) => ({ title: item.label, isComp: true, data: kpiValue(item.value, item.sub, item.critical), onClick: item.onClick }));
+    ].map((item) => ({
+        title: item.label,
+        isComp: true,
+        data: item.loading
+            ? <Spinner accessibilityLabel={`Loading ${item.label}`} size="small" />
+            : item.failed
+                ? <Text as="p" color="critical">Could not load</Text>
+                : kpiValue(item.value, item.sub, item.critical),
+        onClick: item.onClick,
+    }));
 }
 
-export default function KpiStrip({ kpis, onOpenActivity }) {
-    if (kpis === null) return <Card><SpinnerCentered height="96px" /></Card>;
-    if (kpis?.failed) return <Card><OverviewLoadError /></Card>;
-    return <SummaryCardInfo summaryItems={buildKpis(kpis, onOpenActivity)} />;
+export default function KpiStrip({ kpis, caseKpis, behaviourKpis, onOpenActivity }) {
+    return <SummaryCardInfo summaryItems={buildKpis(kpis, caseKpis, behaviourKpis, onOpenActivity)} />;
 }

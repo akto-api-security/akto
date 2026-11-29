@@ -6,6 +6,11 @@ import com.akto.action.threat_detection.HostSeverityCount;
 import com.akto.action.threat_detection.SkillSeverityCount;
 import com.akto.action.threat_detection.ThreatCategoryCount;
 
+import com.akto.service.guardrails.CountedOverviewEvent;
+import com.akto.dao.context.Context;
+import com.akto.utils.ArgusCollectionScope;
+import com.akto.utils.threat_detection.ThreatDetectionBackendClient;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.io.IOException;
 import java.util.List;
@@ -22,6 +27,29 @@ import java.util.Map;
  * members as public so a non-subclass caller (InsightDataLoader) can call them.
  */
 public class InsightsThreatBackendAccess extends AbstractThreatDetectionAction {
+
+    public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed) {
+        return overviewEventGroups(startTs, endTs, detailed, true);
+    }
+
+    public List<DashboardMaliciousEvent> overviewCaseGroups(int startTs, int endTs) {
+        return overviewEventGroups(startTs, endTs, true, false);
+    }
+
+    private List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed, boolean includeBehaviour) {
+        Map<String, Object> filters = new HashMap<>();
+        if (isLimitedToOwnAgents() && !ArgusCollectionScope.scopeActivityFilters(getSUser(), filters)) return new ArrayList<>();
+        try {
+            String context = Context.contextSource.get() == null ? "" : Context.contextSource.get().name();
+            List<DashboardMaliciousEvent> groups = new ArrayList<>();
+            for (Map<String, Object> row : ThreatDetectionBackendClient.atlasOverviewEventGroups(Context.accountId.get(), startTs, endTs, context, filters, detailed, includeBehaviour)) {
+                groups.add(new CountedOverviewEvent(row));
+            }
+            return groups;
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to aggregate Atlas overview events", e);
+        }
+    }
 
     // Throws on a threat-backend failure (not an empty list), so InsightDataLoader marks the bundle's violations unavailable.
     public List<HostSeverityCount> hostSeverityCounts(int startTs, int endTs) throws IOException {

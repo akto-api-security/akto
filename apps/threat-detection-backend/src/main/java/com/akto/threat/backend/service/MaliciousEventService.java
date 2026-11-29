@@ -206,6 +206,7 @@ public class MaliciousEventService {
         .setSeverity(severity)
         .setType(evt.getType())
         .setMetadata(evt.getMetadata().toString())
+        .setOverviewBehaviour(evt.getMetadata().getBehaviour())
         .setSuccessfulExploit(evt.getSuccessfulExploit())
         .setStatus(MaliciousEventDto.Status.valueOf(status.toUpperCase()))
         .setLabel(label)

@@ -28,6 +28,8 @@ function AtlasGuardrailsOverview() {
         func.getDefaultDateRange(func.getLast30DaysRange()),
     );
     const [kpis, setKpis] = useState(null);
+    const [caseKpis, setCaseKpis] = useState(null);
+    const [behaviourKpis, setBehaviourKpis] = useState(null);
     const [triage, setTriage] = useState(null);
     const [decisions, setDecisions] = useState(null);
     const [policies, setPolicies] = useState(null);
@@ -42,10 +44,18 @@ function AtlasGuardrailsOverview() {
     useEffect(() => {
         let cancelled = false;
         setKpis(null);
+        setCaseKpis(null);
+        setBehaviourKpis(null);
         setTriage(null);
-        guardrailsApi.fetchSummary(startTimestamp, endTimestamp)
+        guardrailsApi.fetchSummary(startTimestamp, endTimestamp, "basic")
             .then((resp) => { if (!cancelled) setKpis(resp); })
             .catch(() => { if (!cancelled) setKpis(LOAD_FAILED); });
+        guardrailsApi.fetchSummary(startTimestamp, endTimestamp, "cases")
+            .then((resp) => { if (!cancelled) setCaseKpis(resp); })
+            .catch(() => { if (!cancelled) setCaseKpis(LOAD_FAILED); });
+        guardrailsApi.fetchSummary(startTimestamp, endTimestamp, "behaviour")
+            .then((resp) => { if (!cancelled) setBehaviourKpis(resp); })
+            .catch(() => { if (!cancelled) setBehaviourKpis(LOAD_FAILED); });
         guardrailsApi.fetchTriageStatus(startTimestamp, endTimestamp)
             .then((resp) => { if (!cancelled) setTriage(resp); })
             .catch(() => { if (!cancelled) setTriage(LOAD_FAILED); });
@@ -87,7 +97,7 @@ function AtlasGuardrailsOverview() {
     const openPolicy = (policy) => navigate(policyLink(policy.misconfigured ? null : policy.name));
 
     const components = [
-        <KpiStrip key="kpis" kpis={kpis} onOpenActivity={openActivity} />,
+        <KpiStrip key="kpis" kpis={kpis} caseKpis={caseKpis} behaviourKpis={behaviourKpis} onOpenActivity={openActivity} />,
         <HorizontalGrid key="attention" columns={{ xs: 1, md: ["twoThirds", "oneThird"] }} gap="4">
             <AttentionCard data={attention} onOpenActivity={openActivity} onOpenPolicy={(name) => navigate(policyLink(name))} />
             <TriageStatusCard triage={triage} onOpenActivity={openActivity} />
