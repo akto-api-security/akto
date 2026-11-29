@@ -18,6 +18,7 @@ import com.mongodb.ReadPreference;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.Indexes;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Sorts;
@@ -26,6 +27,7 @@ import com.mongodb.client.model.Updates;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +74,7 @@ public class QRadarForwarder {
   private static final int LOCK_SECONDS = 60; // well above one send (callTimeout 15s), renewed before every batch
   private static final int PAUSE_SECONDS = 300;
   private static final int CONFIG_TTL_SECONDS = 60;
+  private static final int OUTBOX_TTL_DAYS = 7; // bounds the outbox through a long outage or repeated rejections
 
   private static final MediaType JSON = MediaType.parse("application/json");
   private static final JsonWriterSettings RELAXED = JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build();
@@ -105,7 +108,7 @@ public class QRadarForwarder {
           .append("destination", DESTINATION)
           .append("status", PENDING)
           .append("attempts", 0)
-          .append("createdAt", Context.now())
+          .append("createdAt", new Date()) // a Date, so the TTL index can expire it
           .append("event", toSiemEvent(accountId, event)));
     } catch (MongoWriteException e) {
       if (e.getError().getCategory() != ErrorCategory.DUPLICATE_KEY) { // duplicate = already queued
@@ -290,6 +293,7 @@ public class QRadarForwarder {
     try {
       outbox(accountId).createIndex(Indexes.ascending("destination", "status", "createdAt"));
       outbox(accountId).createIndex(Indexes.ascending("batchId"));
+      outbox(accountId).createIndex(Indexes.ascending("createdAt"), new IndexOptions().expireAfter((long) OUTBOX_TTL_DAYS, TimeUnit.DAYS));
     } catch (Exception e) {
       indexedAccounts.remove(accountId);
       throw e;
