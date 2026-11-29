@@ -419,7 +419,12 @@ export function buildFallbackDetail(row) {
     };
     // The evidence can sit in the response instead (e.g. a tool whose output carried the PII): then show that side too.
     const responseText = typeof outer.responsePayload === "string" ? outer.responsePayload : "";
-    const responseEvidence = responseText && (isEndpointSecurityCategory() || isAgenticSecurityCategory()) && row.type !== "Config"
+    // Shown whenever the upstream response was captured; a request-side verdict's response is only
+    // the block envelope, already rendered as Behaviour/Blocked By/Reason. The evidence line only
+    // drives highlighting, since its async enrichment can be missing.
+    const showsResponseBody = !!responseText && !resp?.error
+        && (isEndpointSecurityCategory() || isAgenticSecurityCategory()) && row.type !== "Config";
+    const responseEvidence = showsResponseBody
         ? buildEvidenceVulnerabilitySegments(row.evidenceLine, "", responseText).map((segment) => segment.phrase)
         : [];
 
@@ -471,7 +476,7 @@ export function buildFallbackDetail(row) {
                 valueLabel: VALUE_SECTION_LABELS[row.type] || VALUE_SECTION_LABELS.Other,
                 promptBody,
                 highlights: row.type === "Config" ? (fileHighlights || undefined) : evidenceHighlights(promptBody),
-                responseBody: responseEvidence.length > 0 ? responseText : undefined,
+                responseBody: showsResponseBody ? responseText : undefined,
                 responseHighlights: responseEvidence.length > 0 ? responseEvidence : undefined,
                 behaviour: row.behaviourRaw || meta.behaviour || meta.nbehaviour || row.action || undefined,
                 blockedAt: resp?.error?.data?.blocked_at || row.detected || undefined,
