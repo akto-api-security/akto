@@ -5,6 +5,7 @@ import com.akto.dao.context.Context;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.User;
+import com.akto.dto.monitoring.ModuleInfo;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.service.atlas.AtlasAssetStatus;
@@ -17,6 +18,7 @@ import com.akto.service.atlas.AtlasPeopleSource;
 import com.akto.service.atlas.AtlasToolRow;
 import com.akto.service.insights.InsightUtil;
 import com.akto.utils.ArgusCollectionScope;
+import com.akto.utils.RiskScoreExplainer;
 import com.akto.utils.TtlCache;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
@@ -26,6 +28,7 @@ import lombok.Setter;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -47,6 +50,7 @@ public class AtlasDiscoveryAction extends UserAction {
     private static final List<Integer> DEMO_ACCOUNT_IDS = Arrays.asList(1669322524);
     private static final TtlCache<Integer, Map<String, Map<String, String>>> DEVICE_CACHE = new TtlCache<>(DEVICE_CACHE_TTL_MS, DEVICE_CACHE_MAX_ENTRIES);
     private static final TtlCache<Integer, Map<String, String>> HOOK_USER_CACHE = new TtlCache<>(DEVICE_CACHE_TTL_MS, DEVICE_CACHE_MAX_ENTRIES);
+    private static final TtlCache<Integer, List<ModuleInfo>> COMPLIANCE_USER_CACHE = new TtlCache<>(DEVICE_CACHE_TTL_MS, DEVICE_CACHE_MAX_ENTRIES);
 
     private final AtlasPeopleSource peopleSource = new AtlasPeopleSource();
     private final AtlasAssetStatusService statusService = new AtlasAssetStatusService();
@@ -70,7 +74,11 @@ public class AtlasDiscoveryAction extends UserAction {
 
     // One page of the "needs a decision" list; the card asks for as many rows as fit its height.
     public String fetchAtlasDecisions() {
-        return serve("Failed to load the tools that need a decision", service -> service.pageDecisions(skip, pageSize()));
+        return serve("Failed to load the tools that need a decision", service -> {
+            Map<String, Object> page = service.pageDecisions(skip, pageSize());
+            attachRiskScoreFactors(rowsOf(page));
+            return page;
+        });
     }
 
     // Filterable, sortable, paged list of discovered tools; backs the CSV export.
@@ -90,7 +98,11 @@ public class AtlasDiscoveryAction extends UserAction {
 
     // One tool for the flyout: its row, top employees and connections.
     public String fetchAtlasToolDetail() {
-        return serve("Failed to load the tool", service -> StringUtils.isBlank(assetKey) ? null : service.detail(assetKey));
+        return serve("Failed to load the tool", service -> {
+            Map<String, Object> detail = StringUtils.isBlank(assetKey) ? null : service.detail(assetKey);
+            if (detail != null) attachRiskScoreFactors(Collections.singletonList(detail));
+            return detail;
+        });
     }
 
     public String updateAtlasAssetStatus() {
@@ -140,6 +152,27 @@ public class AtlasDiscoveryAction extends UserAction {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> rowsOf(Map<String, Object> page) {
+        return (List<Map<String, Object>>) page.get("rows");
+    }
+
+    // Risk-score tooltip factors, as the AI inventory loads them: one read of the rows' winning collections, kept only when that score is the one shown.
+    private static void attachRiskScoreFactors(List<Map<String, Object>> rows) {
+        Set<Integer> collectionIds = new HashSet<>();
+        for (Map<String, Object> row : rows) {
+            Object id = row.get(AtlasDiscoveryService.WINNING_COLLECTION_ID);
+            if (id instanceof Integer) collectionIds.add((Integer) id);
+        }
+        RiskScoreExplainer.LoadResult winning = RiskScoreExplainer.loadHighestRiskApiInfoByCollectionResult(collectionIds);
+        for (Map<String, Object> row : rows) {
+            Object id = row.remove(AtlasDiscoveryService.WINNING_COLLECTION_ID);
+            Object score = row.get("riskScore");
+            if (winning.unavailable || !(id instanceof Integer) || !(score instanceof Number)) continue;
+            RiskScoreExplainer.putExplanationIfMatches(row, winning.byCollection.get(id), ((Number) score).doubleValue());
+        }
+    }
+
     private int pageSize() {
         return limit <= 0 ? DEFAULT_PAGE_SIZE : Math.min(limit, MAX_PAGE_SIZE);
     }
@@ -161,7 +194,7 @@ public class AtlasDiscoveryAction extends UserAction {
         Map<String, AtlasAssetStatus> decisions = new HashMap<>(statusService.loadDecisions());
         decisions.putAll(statusService.loadSkillDecisions(allRows));
         return new AtlasDiscoveryService(rows, decisions, account.getAllowlistNamesLower(),
-                AtlasPeople.of(devices, loadHookUsers(), account.getTeamByUser()), now, DEMO_ACCOUNT_IDS.contains(Context.accountId.get()));
+                AtlasPeople.of(devices, loadHookUsers(), account.getTeamByUser(), loadComplianceUsers()), now, DEMO_ACCOUNT_IDS.contains(Context.accountId.get()));
     }
 
     // Inference-hooks device -> its user, read as Devices & employees reads them, so people seen only through hooks are counted too.
@@ -180,6 +213,20 @@ public class AtlasDiscoveryAction extends UserAction {
         }
         HOOK_USER_CACHE.put(account, hookUsers);
         return hookUsers;
+    }
+
+    // Claude Compliance users (module name = display name), one per module: the device map merges modules by name, which would hide two users sharing a name.
+    private static List<ModuleInfo> loadComplianceUsers() {
+        Integer account = Context.accountId.get();
+        List<ModuleInfo> cached = COMPLIANCE_USER_CACHE.get(account);
+        if (cached != null) return cached;
+        List<ModuleInfo> users = ModuleInfoDao.instance.findAll(
+                Filters.and(Filters.eq(ModuleInfo.MODULE_TYPE, ModuleInfo.ModuleType.MCP_ENDPOINT_SHIELD),
+                        Filters.eq(ModuleInfo.ADDITIONAL_DATA + ".provider", AtlasPeopleService.CLAUDE_COMPLIANCE_PROVIDER)),
+                Projections.include(ModuleInfo.NAME, ModuleInfo.ADDITIONAL_DATA + ".username", ModuleInfo.ADDITIONAL_DATA + ".userName",
+                        ModuleInfo.ADDITIONAL_DATA + ".user", ModuleInfo.ADDITIONAL_DATA + ".email"));
+        COMPLIANCE_USER_CACHE.put(account, users);
+        return users;
     }
 
     // Every endpoint-shield module is read, so share one read per account across the requests of a page load.
