@@ -107,6 +107,11 @@ public class AtlasPeopleService {
     private static final int ALL_TIME_VIOLATIONS_MAX_ENTRIES = 500;
     private static final TtlCache<List<HostSeverityCount>> ALL_TIME_VIOLATIONS_CACHE = new TtlCache<>(ALL_TIME_VIOLATIONS_TTL_MS, ALL_TIME_VIOLATIONS_MAX_ENTRIES);
     private static final Map<String, Integer> NO_VIOLATIONS = Collections.unmodifiableMap(emptySeverityCounts());
+    // akto-gateway's shield.SanitizeName, which connectors such as Claude Compliance use to put a device name in a host.
+    private static final Pattern NON_HOST_LABEL = Pattern.compile("[^a-z0-9-]+");
+    private static final Pattern REPEATED_HYPHENS = Pattern.compile("-{2,}");
+    private static final Pattern EDGE_HYPHENS = Pattern.compile("^-+|-+$");
+    private static final int MAX_HOST_LABEL = 63;
 
     // Per-key cache with a TTL and a size cap. On a miss one caller loads (outside any map lock) and concurrent callers wait for it; a failed load is never cached.
     private static final class TtlCache<T> {
@@ -710,6 +715,14 @@ public class AtlasPeopleService {
     // Lowercases and strips non-alphanumerics so browser collection prefixes can match extension names and emails.
     static String identityKey(String value) {
         return value == null ? "" : NON_ALPHANUMERIC.matcher(value.toLowerCase(Locale.ROOT)).replaceAll("");
+    }
+
+    // A device name as a host label, like akto-gateway's shield.SanitizeName: "Frank van der Post" -> "frank-van-der-post".
+    static String hostLabel(String name) {
+        if (name == null) return "";
+        String label = NON_HOST_LABEL.matcher(name.toLowerCase(Locale.ROOT)).replaceAll("-");
+        label = EDGE_HYPHENS.matcher(REPEATED_HYPHENS.matcher(label).replaceAll("-")).replaceAll("");
+        return label.length() > MAX_HOST_LABEL ? EDGE_HYPHENS.matcher(label.substring(0, MAX_HOST_LABEL)).replaceAll("") : label;
     }
 
     // A browser host's identity: its prefix without the account slot ("-u1"), letters and digits only.

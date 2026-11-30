@@ -1,9 +1,9 @@
 import { CircleTickMajor } from "@shopify/polaris-icons";
 import { Badge, Box, HorizontalStack, Pagination, Text, VerticalStack } from "@shopify/polaris";
 import Pressable from "@/apps/dashboard/pages/dashboard/ask/components/Pressable";
-import observeFunc from "@/apps/dashboard/pages/observe/transform";
 import ActionChip from "../../shared/ActionChip";
 import DiscoveryCard from "../shared/DiscoveryCard";
+import RiskScoreHover from "../shared/RiskScoreHover";
 import useDecisionsPage from "../shared/useDecisionsPage";
 import ToolAvatar from "../shared/ToolAvatar";
 import { SUBTITLES } from "../constants";
@@ -19,7 +19,7 @@ function DecisionRow({ row, pending, onOpen, onApprove, onBlock }) {
                     <VerticalStack gap="0" inlineAlign="start">
                         <HorizontalStack gap="2" blockAlign="center" align="start" wrap={false}>
                             <Text as="span" fontWeight="semibold">{row.name}</Text>
-                            {risk && observeFunc.wrapRiskScoreTooltip(<Badge size="small" status={risk.status}>{risk.label}</Badge>, row.riskScore, row.baseRiskScore, row.riskReason)}
+                            {risk && <RiskScoreHover tool={row}><Badge size="small" status={risk.status}>{risk.label}</Badge></RiskScoreHover>}
                             {row.isNew && <Badge size="small" status="info">New</Badge>}
                         </HorizontalStack>
                         <Text as="p" color="subdued">{row.why}</Text>

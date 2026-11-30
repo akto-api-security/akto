@@ -753,4 +753,24 @@ public class TestAtlasDiscoveryService {
         assertEquals(Collections.singleton("user.two"), people.membersByTeam().get("Platform"));
         assertEquals(Collections.singleton("user.one@example.com"), people.membersByTeam().get(AtlasPeople.UNTAGGED_TEAM));
     }
+
+    @Test
+    public void hostsNamedByTheDeviceNamesHostLabelMatchTheirDevice() {
+        Map<String, Map<String, String>> devices = new HashMap<>();
+        devices.put("User One", Collections.singletonMap("username", "user.one@example.com"));
+        devices.put("User O'Two", Collections.singletonMap("username", "user.two@example.com"));
+        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), users("user.one@example.com", "Platform"));
+        assertEquals(Collections.singleton("user.one@example.com"), people.usersOf(Collections.singletonList("user-one")));
+        assertEquals(Collections.singleton("user.two@example.com"), people.usersOf(Collections.singletonList("user-o-two")));
+        assertEquals("Platform", people.teamOfDevice("user-one"));
+    }
+
+    @Test
+    public void hostLabelFollowsTheGatewaysSanitizeName() {
+        assertEquals("user-one-two", AtlasPeopleService.hostLabel("  User  One_Two! "));
+        assertEquals("d-nal-o-ceallaigh", AtlasPeopleService.hostLabel("D\u00f3nal O'Ceallaigh"));
+        assertEquals("", AtlasPeopleService.hostLabel(null));
+        String longName = new String(new char[62]).replace('\0', 'a') + " b";
+        assertEquals(new String(new char[62]).replace('\0', 'a'), AtlasPeopleService.hostLabel(longName));
+    }
 }

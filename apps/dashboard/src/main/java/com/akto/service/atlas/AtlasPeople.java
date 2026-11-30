@@ -20,11 +20,16 @@ public class AtlasPeople {
     // Fallbacks for a device id that is not an exact device name, matched as Devices & employees does.
     private final Map<String, String> usernameByLowerDevice = new HashMap<>();
     private final Map<String, String> usernameByBrowserIdentity = new HashMap<>();
+    private final Map<String, String> usernameByHostLabel = new HashMap<>();
 
     public AtlasPeople(Map<String, String> usernameByDevice, Map<String, String> teamByUser) {
         this.usernameByDevice = usernameByDevice;
         this.teamByUser = teamByUser;
-        usernameByDevice.forEach((device, username) -> usernameByLowerDevice.putIfAbsent(device.toLowerCase(Locale.ROOT), username));
+        usernameByDevice.forEach((device, username) -> {
+            usernameByLowerDevice.putIfAbsent(device.toLowerCase(Locale.ROOT), username);
+            String label = AtlasPeopleService.hostLabel(device);
+            if (!label.isEmpty()) usernameByHostLabel.putIfAbsent(label, username);
+        });
     }
 
     /**
@@ -64,11 +69,12 @@ public class AtlasPeople {
         return people;
     }
 
-    // The device's user: by exact name, then by its browser identity, then by name ignoring case.
+    // The device's user: by exact name, then by its browser identity, then by name ignoring case, then by the name's host label.
     private String usernameOf(String deviceId) {
         String username = usernameByDevice.get(deviceId);
         if (username == null && deviceId != null) username = usernameByBrowserIdentity.get(AtlasPeopleService.browserIdentity(deviceId));
         if (username == null && deviceId != null) username = usernameByLowerDevice.get(deviceId.toLowerCase(Locale.ROOT));
+        if (username == null && deviceId != null) username = usernameByHostLabel.get(deviceId.toLowerCase(Locale.ROOT));
         return username;
     }
 

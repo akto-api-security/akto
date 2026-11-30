@@ -6,6 +6,7 @@ import { THREAT_ACTIVITY_PATH, clearSavedActivityFilters, threatActivityLink } f
 import { HIGH_RISK_THRESHOLD } from "../../devices_employees/peopleConstants";
 import AtlasFlyout, { FlyoutRowList } from "../../shared/AtlasFlyout";
 import AssetStatusBadge from "../shared/AssetStatusBadge";
+import RiskScoreHover from "../shared/RiskScoreHover";
 import ToolAvatar from "../shared/ToolAvatar";
 import useAssetStatusUpdate from "../shared/useAssetStatusUpdate";
 import useToolDetail from "../shared/useToolDetail";
@@ -18,12 +19,21 @@ import { capabilityTags, formatDate, plural, signalsOf } from "../transform";
 
 const askSuggestions = (name) => [`Who installed ${name} first?`, `What did ${name} access this week?`, `Is there an approved alternative to ${name}?`];
 
+// Same tile as the employee flyout (critical colour from the high-risk threshold), with the AI inventory's risk-score hover.
+function riskTile(detail) {
+    if (!(detail.riskScore > 0)) return <Text variant="headingLg" fontWeight="semibold">—</Text>;
+    return (
+        <RiskScoreHover tool={detail}>
+            <Text variant="headingLg" fontWeight="semibold" color={detail.riskScore >= HIGH_RISK_THRESHOLD ? "critical" : undefined}>{detail.riskScore}</Text>
+        </RiskScoreHover>
+    );
+}
+
 function statsOf(detail) {
     return [
         { title: "Devices", data: detail.devices, variant: "headingLg" },
         { title: "Employees", data: detail.employees, variant: "headingLg" },
-        // Same tile as the employee flyout: critical colour from the high-risk threshold.
-        { title: "Risk score", data: detail.riskScore > 0 ? detail.riskScore : "—", variant: "headingLg", color: detail.riskScore >= HIGH_RISK_THRESHOLD ? "critical" : undefined },
+        { title: "Risk score", isComp: true, data: riskTile(detail) },
         { title: "First seen", data: formatDate(detail.firstSeen), variant: "headingLg" },
     ];
 }
