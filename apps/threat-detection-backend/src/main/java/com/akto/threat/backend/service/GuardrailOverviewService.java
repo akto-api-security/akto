@@ -38,6 +38,8 @@ public class GuardrailOverviewService {
   private static final int MAX_HOST_POLICY_ROWS = 10000;
   // Triaged events the median is taken over.
   private static final int MAX_TRIAGE_SAMPLE = 100000;
+  private static final int MAX_OVERVIEW_GROUPS = 200000;
+  private static final long STALE_EXACT_WINDOW_SECONDS = 600L;
 
   private static final String BLOCKED = "blocked";
   private static final String ALERTED = "alerted";
@@ -53,7 +55,8 @@ public class GuardrailOverviewService {
     this.maliciousEventService = maliciousEventService;
   }
 
-  public Document fetchAtlasEventGroups(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource, boolean detailed, boolean includeBehaviour) {
+  public Document fetchAtlasEventGroups(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource, boolean detailed, boolean includeBehaviour,
+      long periodStart, long staleBefore) {
     Document match = maliciousEventService.buildListFilterQuery(accountId, filter, contextSource);
     boolean covered = false;
     Document hint = null;
@@ -80,6 +83,9 @@ public class GuardrailOverviewService {
       }
       key.append("ticketed", new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$jiraTicketUrl", "")), "")));
     }
+    if (periodStart > 0) {
+      bucketEventTime(key, detailed, periodStart, staleBefore);
+    }
     List<Document> groups = new ArrayList<>();
     if (detailed && includeBehaviour && covered) {
       Document saved = new Document("$and", Arrays.asList(match, new Document("overviewBehaviour", new Document("$type", "string"))));
@@ -92,14 +98,37 @@ public class GuardrailOverviewService {
     return new Document("groups", groups);
   }
 
+  private static void bucketEventTime(Document key, boolean detailed, long periodStart, long staleBefore) {
+    Document url = new Document("$ifNull", Arrays.asList("$latestApiEndpoint", ""));
+    Document config = new Document("$gte", Arrays.asList(new Document("$indexOfCP", Arrays.asList(url, "/config/")), 0));
+    Document skill = new Document("$eq", Arrays.asList(new Document("$indexOfCP", Arrays.asList(url, "/skills/")), 0));
+    key.put("latestApiEndpoint", new Document("$cond", Arrays.asList(new Document("$or", Arrays.asList(config, skill)), "$latestApiEndpoint", null)));
+    List<Object> exactTime = new ArrayList<>(Collections.singletonList(config));
+    if (detailed) {
+      exactTime.add(new Document("$gt", Arrays.asList(new Document("$ifNull", Arrays.asList("$firstTriagedAt", 0)), 0)));
+    }
+    if (staleBefore > 0) {
+      exactTime.add(new Document("$and", Arrays.asList(new Document("$gte", Arrays.asList("$detectedAt", staleBefore)),
+          new Document("$lt", Arrays.asList("$detectedAt", staleBefore + STALE_EXACT_WINDOW_SECONDS)))));
+    }
+    Document bucket = new Document("day", new Document("$subtract", Arrays.asList("$detectedAt", new Document("$mod", Arrays.asList("$detectedAt", DAY_SECONDS)))))
+        .append("current", new Document("$gte", Arrays.asList("$detectedAt", periodStart)))
+        .append("stale", new Document("$lt", Arrays.asList("$detectedAt", staleBefore)));
+    key.put("detectedAt", new Document("$cond", Arrays.asList(new Document("$or", exactTime), "$detectedAt", bucket)));
+  }
+
   private void appendAtlasEventGroups(String accountId, Document match, Document key, Document hint, List<Document> groups) {
     List<Document> pipeline = Arrays.asList(new Document("$match", match),
-        new Document("$group", new Document("_id", key).append("count", new Document("$sum", 1))));
+        new Document("$group", new Document("_id", key).append("count", new Document("$sum", 1))
+            .append("firstDetectedAt", new Document("$min", "$detectedAt"))));
     try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, pipeline), hint)
         .allowDiskUse(true).maxTime(ThreatUtils.REGEX_MAX_TIME_MS, java.util.concurrent.TimeUnit.MILLISECONDS).cursor()) {
       while (cursor.hasNext()) {
+        if (groups.size() >= MAX_OVERVIEW_GROUPS) {
+          throw new IllegalStateException("Atlas overview exceeded " + MAX_OVERVIEW_GROUPS + " groups");
+        }
         Document row = cursor.next();
-        groups.add(new Document(row.get("_id", Document.class)).append("count", row.get("count")));
+        groups.add(new Document(row.get("_id", Document.class)).append("detectedAt", row.get("firstDetectedAt")).append("count", row.get("count")));
       }
     }
   }

@@ -251,7 +251,7 @@ public class TestInsightDataBundle extends MongoBasedTest {
         AtomicInteger caseCalls = new AtomicInteger();
         InsightsThreatBackendAccess access = new InsightsThreatBackendAccess() {
             @Override
-            public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed) {
+            public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, int periodStart, boolean detailed) {
                 if (detailed) {
                     detailedStarted.countDown();
                     try {
@@ -267,7 +267,7 @@ public class TestInsightDataBundle extends MongoBasedTest {
             }
 
             @Override
-            public List<DashboardMaliciousEvent> overviewCaseGroups(int startTs, int endTs) {
+            public List<DashboardMaliciousEvent> overviewCaseGroups(int startTs, int endTs, int periodStart, long staleBefore) {
                 caseCalls.incrementAndGet();
                 return new ArrayList<>();
             }
@@ -279,12 +279,12 @@ public class TestInsightDataBundle extends MongoBasedTest {
             assertTrue(detailedStarted.await(5, TimeUnit.SECONDS));
             Future<List<DashboardMaliciousEvent>> basic = pool.submit(() -> bundle.overviewEventGroups(100, 200, false));
             assertNotNull(basic.get(2, TimeUnit.SECONDS));
-            Future<List<DashboardMaliciousEvent>> cases = pool.submit(() -> bundle.overviewCaseGroups(100, 200));
+            Future<List<DashboardMaliciousEvent>> cases = pool.submit(() -> bundle.overviewCaseGroups(100, 200, 150));
             assertNotNull(cases.get(2, TimeUnit.SECONDS));
             assertFalse(detailed.isDone());
             bundle.overviewEventGroups(100, 200, false);
             assertEquals(1, basicCalls.get());
-            bundle.overviewCaseGroups(100, 200);
+            bundle.overviewCaseGroups(100, 200, 150);
             assertEquals(1, caseCalls.get());
             releaseDetailed.countDown();
             assertNotNull(detailed.get(5, TimeUnit.SECONDS));

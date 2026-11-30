@@ -49,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.ArrayList;
+import java.util.Optional;
 import org.apache.commons.lang3.StringUtils;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -865,7 +866,16 @@ public class DashboardRouter implements ARouter {
                 ctx.response().setStatusCode(400).end("Invalid request");
                 return;
             }
-            Document result = guardrailOverviewService.fetchAtlasEventGroups(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx), !"false".equals(ctx.request().getHeader("x-overview-details")), !"false".equals(ctx.request().getHeader("x-overview-behaviour")));
+            long periodStart;
+            long staleBefore;
+            try {
+                periodStart = Long.parseLong(Optional.ofNullable(ctx.request().getHeader("x-overview-period-start")).orElse("0"));
+                staleBefore = Long.parseLong(Optional.ofNullable(ctx.request().getHeader("x-overview-stale-before")).orElse("0"));
+            } catch (NumberFormatException e) {
+                ctx.response().setStatusCode(400).end("Invalid overview bucket headers");
+                return;
+            }
+            Document result = guardrailOverviewService.fetchAtlasEventGroups(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx), !"false".equals(ctx.request().getHeader("x-overview-details")), !"false".equals(ctx.request().getHeader("x-overview-behaviour")), periodStart, staleBefore);
             ctx.response().putHeader("Content-Type", "application/json").end(result.toJson(JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build()));
         }, false);
 
