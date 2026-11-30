@@ -17,10 +17,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -332,5 +334,32 @@ public class GuardrailOverviewServiceTest {
 
     assertSame(ListMaliciousRequestsResponse.getDefaultInstance(), resp);
     verify(maliciousEventService, never()).listMaliciousRequests(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  public void orderStatisticMatchesFullSortWithConfigWaits() {
+    Random random = new Random(7);
+    for (int round = 0; round < 2000; round++) {
+      List<Long> waits = new ArrayList<>();
+      List<Long> configWaits = new ArrayList<>();
+      int waitCount = random.nextInt(40);
+      int configCount = random.nextInt(6);
+      for (int i = 0; i < waitCount; i++) waits.add((long) random.nextInt(20));
+      for (int i = 0; i < configCount; i++) configWaits.add((long) random.nextInt(20));
+      if (waits.isEmpty() && configWaits.isEmpty()) continue;
+      Collections.sort(waits);
+      Collections.sort(configWaits);
+      List<Long> merged = new ArrayList<>(waits);
+      merged.addAll(configWaits);
+      Collections.sort(merged);
+      long total = merged.size();
+      long lower = (total - 1) / 2;
+      long upper = total / 2;
+      long skip = Math.max(0, lower - configCount);
+      List<Long> slice = waits.isEmpty() ? Collections.emptyList()
+          : waits.subList((int) skip, (int) Math.min(waits.size() - 1, upper) + 1);
+      assertEquals((long) merged.get((int) lower), GuardrailOverviewService.orderStatistic(lower, skip, slice, configWaits));
+      assertEquals((long) merged.get((int) upper), GuardrailOverviewService.orderStatistic(upper, skip, slice, configWaits));
+    }
   }
 }

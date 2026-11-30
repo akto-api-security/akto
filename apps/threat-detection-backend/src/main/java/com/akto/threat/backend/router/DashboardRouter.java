@@ -78,6 +78,14 @@ public class DashboardRouter implements ARouter {
         return url != null && url.matches("(?i)^https?://\\S+$");
     }
 
+    private static Long longHeader(io.vertx.ext.web.RoutingContext ctx, String name) {
+        try {
+            return Long.parseLong(Optional.ofNullable(ctx.request().getHeader(name)).orElse("0"));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private String getContextSourceHeader(io.vertx.ext.web.RoutingContext ctx) {
         return StringUtils.defaultIfBlank(
             ctx.request().getHeader("x-context-source"),
@@ -866,16 +874,27 @@ public class DashboardRouter implements ARouter {
                 ctx.response().setStatusCode(400).end("Invalid request");
                 return;
             }
-            long periodStart;
-            long staleBefore;
-            try {
-                periodStart = Long.parseLong(Optional.ofNullable(ctx.request().getHeader("x-overview-period-start")).orElse("0"));
-                staleBefore = Long.parseLong(Optional.ofNullable(ctx.request().getHeader("x-overview-stale-before")).orElse("0"));
-            } catch (NumberFormatException e) {
+            Long periodStart = longHeader(ctx, "x-overview-period-start");
+            Long staleBefore = longHeader(ctx, "x-overview-stale-before");
+            if (periodStart == null || staleBefore == null) {
                 ctx.response().setStatusCode(400).end("Invalid overview bucket headers");
                 return;
             }
             Document result = guardrailOverviewService.fetchAtlasEventGroups(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx), !"false".equals(ctx.request().getHeader("x-overview-details")), !"false".equals(ctx.request().getHeader("x-overview-behaviour")), periodStart, staleBefore);
+            ctx.response().putHeader("Content-Type", "application/json").end(result.toJson(JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build()));
+        }, false);
+
+        router.post("/get_atlas_overview_summary").blockingHandler(ctx -> {
+            ListMaliciousRequestsRequest request = ProtoMessageUtils.<ListMaliciousRequestsRequest>toProtoMessage(
+                ListMaliciousRequestsRequest.class, ctx.body().asString()).orElse(null);
+            Long periodStart = longHeader(ctx, "x-overview-period-start");
+            Long staleBefore = longHeader(ctx, "x-overview-stale-before");
+            if (request == null || periodStart == null || staleBefore == null) {
+                ctx.response().setStatusCode(400).end("Invalid request");
+                return;
+            }
+            Document result = guardrailOverviewService.fetchAtlasOverviewSummary(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx),
+                "true".equals(ctx.request().getHeader("x-overview-behaviour")), periodStart, staleBefore);
             ctx.response().putHeader("Content-Type", "application/json").end(result.toJson(JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build()));
         }, false);
 
