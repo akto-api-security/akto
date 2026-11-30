@@ -38,7 +38,7 @@ public class GuardrailOverviewService {
   private static final int MAX_HOST_POLICY_ROWS = 10000;
   // Triaged events the median is taken over.
   private static final int MAX_TRIAGE_SAMPLE = 100000;
-  private static final int MAX_OVERVIEW_GROUPS = 200000;
+  private static final int MAX_OVERVIEW_GROUPS = 100000;
   private static final long STALE_EXACT_WINDOW_SECONDS = 600L;
 
   private static final String BLOCKED = "blocked";
