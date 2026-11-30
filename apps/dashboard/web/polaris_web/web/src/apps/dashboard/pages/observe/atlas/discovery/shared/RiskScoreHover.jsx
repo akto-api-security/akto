@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Text, Tooltip } from "@shopify/polaris";
 import observeApi from "@/apps/dashboard/pages/observe/api";
+import RiskScoreTooltipContent from "@/apps/dashboard/pages/observe/RiskScoreTooltipContent";
 import observeFunc from "@/apps/dashboard/pages/observe/transform";
 
 // One request per tool and score: the AI inventory's saved risk-score factors.
@@ -20,16 +22,22 @@ function factorsOf(tool) {
     return requests.get(cacheKey);
 }
 
-// The AI inventory's risk-score hover for an overview tool ({ key, groupKey, riskScore, baseRiskScore, riskReason }); factors load on first hover.
+// The AI inventory's risk-score hover for an overview tool ({ key, groupKey, riskScore, baseRiskScore, riskReason }).
+// The tooltip is there from the start (it opens only on mouse enter), and its factors fill in once loaded on first hover.
 export default function RiskScoreHover({ tool, children }) {
     const [factors, setFactors] = useState(null);
     const load = () => {
         if (factors) return;
         factorsOf(tool).then((loaded) => loaded && setFactors(loaded));
     };
+    const score = Number(tool.riskScore);
+    // Like wrapRiskScoreTooltip: saved factors first, then the older one-line reason.
+    const content = !factors?.length && tool.riskReason && tool.baseRiskScore
+        ? <Text>{tool.riskReason}</Text>
+        : <RiskScoreTooltipContent riskScore={score} status={observeFunc.getStatus(score)} factors={factors || []} />;
     return (
         <span onMouseEnter={load} onFocus={load}>
-            {observeFunc.wrapRiskScoreTooltip(children, tool.riskScore, tool.baseRiskScore, tool.riskReason, factors)}
+            <Tooltip dismissOnMouseOut content={content}>{children}</Tooltip>
         </span>
     );
 }
