@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { Text, VerticalStack } from "@shopify/polaris";
+import { Spinner, Text, VerticalStack } from "@shopify/polaris";
 import SummaryCardInfo from "@/apps/dashboard/components/shared/SummaryCardInfo";
 import openInventory, { openNewLayoutPage } from "../shared/openInventory";
 import { CATEGORY_LABELS, CATEGORY_ORDER, DEVICES_PATH, INVENTORY_CATEGORIES } from "../constants";
@@ -32,7 +32,7 @@ function subLine(id, tile) {
     return tile.unapproved > 0 ? { text: `${format(tile.unapproved)} need a decision`, critical: true } : { text: "All approved" };
 }
 
-export default function StatTiles({ tiles, fleet }) {
+export default function StatTiles({ tiles, fleet, loading }) {
     const navigate = useNavigate();
     const items = CATEGORY_ORDER.map((id) => {
         const tile = tiles?.categories?.find((candidate) => candidate.id === id);
@@ -40,5 +40,6 @@ export default function StatTiles({ tiles, fleet }) {
         return { title: CATEGORY_LABELS[id], isComp: true, data: statValue(tile?.count, sub.text && { text: sub.text, color: sub.critical ? "critical" : undefined }), onClick: () => openInventory(navigate, INVENTORY_CATEGORIES[id]) };
     });
     items.push({ title: "Devices with AI", isComp: true, data: statValue(fleet.devicesWithAi, fleetShare(fleet.devicesWithAi, fleet.managedDevices)), onClick: () => openNewLayoutPage(navigate, DEVICES_PATH) });
-    return <SummaryCardInfo summaryItems={items} />;
+    const summaryItems = loading ? items.map((item) => ({ ...item, data: <Spinner accessibilityLabel={`Loading ${item.title}`} size="small" /> })) : items;
+    return <SummaryCardInfo summaryItems={summaryItems} />;
 }

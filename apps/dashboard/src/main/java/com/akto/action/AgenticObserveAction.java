@@ -23,6 +23,7 @@ import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dao.test_editor.YamlTemplateDao;
 import com.akto.dao.testing_run_findings.TestingRunIssuesDao;
 import com.akto.service.atlas.AtlasAssetStatusService;
+import com.akto.service.atlas.AtlasCategory;
 import com.akto.service.atlas.AtlasPeopleService;
 import com.akto.service.atlas.AtlasToolRow;
 import com.akto.service.insights.HostCollectionResolver;
@@ -2180,14 +2181,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
     // AI inventory tab of a row (keys; AgenticInventoryTable.jsx owns the labels).
     private static String inventoryCategory(GroupSummary g) {
-        String t = g.clientType;
-        if (AgenticObserveUtil.CLIENT_TYPE_AI_AGENT.equals(t)) return McpClientRegistry.isIdeAssistant(g.groupKey) ? "ide" : "agent";
-        if (AgenticObserveUtil.CLIENT_TYPE_SAAS_AGENT.equals(t)) return "saas";
-        if (AgenticObserveUtil.CLIENT_TYPE_MCP_SERVER.equals(t)) return "mcp";
-        if (AgenticObserveUtil.CLIENT_TYPE_LLM.equals(t)) return "browser_ai";
-        if (AgenticObserveUtil.CLIENT_TYPE_SKILL.equals(t)) return "skills";
-        if (AgenticObserveUtil.CLIENT_TYPE_PLUGIN.equals(t)) return "plugins";
-        return null;
+        return AtlasCategory.inventoryCategory(g.clientType, g.groupKey);
     }
 
     // Audit type whose Allow/Block decisions apply to this row, or null when the row can't be approved.

@@ -91,7 +91,7 @@ function AgenticDiscoveryOverview() {
         <div key="ask" ref={askRef}>
             <AskBar label="Ask Atlas" placeholder={ASK_ATLAS_PLACEHOLDER} suggestions={ASK_ATLAS_SUGGESTIONS} chatScope={ATLAS_DISCOVERY_CHAT_SCOPE} request={askRequest} />
         </div>,
-        <StatTiles key="tiles" tiles={data?.tiles} fleet={fleet} />,
+        <StatTiles key="tiles" tiles={data?.tiles} fleet={fleet} loading={!data && !failed} />,
         <HorizontalGrid key="decisions" columns={{ xs: 1, md: ["twoThirds", "oneThird"] }} gap="4">
             <DecisionsCard
                 deviceScope={deviceScope}

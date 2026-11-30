@@ -24,12 +24,21 @@ public class TestAtlasDiscoveryService {
     private static final int NOW = 1_800_000_000;
     private static final int DAY = 24 * 60 * 60;
 
+    // The client type each row type gets from AgenticAssetGrouping.
+    private static final Map<String, String> CLIENT_TYPES = new HashMap<>();
+    static {
+        CLIENT_TYPES.put("service", "MCP Server");
+        CLIENT_TYPES.put("llm", "LLM");
+        CLIENT_TYPES.put("skill", "Skill");
+        CLIENT_TYPES.put("plugin", "Plugin");
+    }
+
     private static AtlasToolRow tool(String rowType, String key, double risk, int firstSeen, String... devices) {
         AtlasToolRow row = new AtlasToolRow();
         row.setRowType(rowType);
         row.setGroupKey(key);
         row.setName(key);
-        row.setClientType("service".equals(rowType) ? "MCP Server" : "AI Agent");
+        row.setClientType(CLIENT_TYPES.getOrDefault(rowType, "AI Agent"));
         row.setRiskScore(risk);
         row.setFirstSeen(firstSeen);
         row.setLastSeen(NOW);
@@ -382,6 +391,20 @@ public class TestAtlasDiscoveryService {
         for (String ide : Arrays.asList("cursor", "windsurf", "claude1")) {
             assertEquals(ide, "ide", AtlasCategory.of(tool("agent", ide, 1, NOW, "d1")));
         }
+    }
+
+    @Test
+    public void categoryFollowsTheInventorysClientTypeNotTheRowType() {
+        AtlasToolRow llmAgent = tool("agent", "gpt", 1, NOW, "d1");
+        llmAgent.setClientType("LLM");
+        assertEquals("browser", AtlasCategory.of(llmAgent));
+        AtlasToolRow agentService = tool("service", "svc", 1, NOW, "d1");
+        agentService.setClientType("AI Agent");
+        assertEquals("agents", AtlasCategory.of(agentService));
+        AtlasToolRow saas = tool("agent", "bot", 1, NOW);
+        saas.setClientType("SaaS Agent");
+        assertEquals(AtlasCategory.OTHER, AtlasCategory.of(saas));
+        assertEquals("skills", AtlasCategory.of(tool("plugin", "figma", 1, NOW, "d1")));
     }
 
     @Test
