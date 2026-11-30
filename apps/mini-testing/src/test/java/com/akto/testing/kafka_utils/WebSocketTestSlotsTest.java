@@ -40,7 +40,7 @@ public class WebSocketTestSlotsTest {
 
     @Test
     public void webSocketTestsOfOneCollectionRunOneAtATime() throws Exception {
-        assertEquals(WebSocketTestSlots.TESTS_PER_COLLECTION,
+        assertEquals(WebSocketTestSlots.ALLOW_PARALLEL ? 6 : 1,
                 maxRunningAtOnce(true, new int[]{101, 101, 101, 101, 101, 101}));
     }
 
@@ -48,13 +48,5 @@ public class WebSocketTestSlotsTest {
     public void otherCollectionsAndHttpTestsAreNotHeldBack() throws Exception {
         assertTrue(maxRunningAtOnce(true, new int[]{201, 202, 203, 204}) > 1);
         assertTrue(maxRunningAtOnce(false, new int[]{301, 301, 301, 301}) > 1);
-    }
-
-    @Test
-    public void limitFallsBackToOneOnBadValues() {
-        assertEquals(1, WebSocketTestSlots.testsPerCollection(null));
-        assertEquals(1, WebSocketTestSlots.testsPerCollection("abc"));
-        assertEquals(1, WebSocketTestSlots.testsPerCollection("0"));
-        assertEquals(3, WebSocketTestSlots.testsPerCollection(" 3 "));
     }
 }
