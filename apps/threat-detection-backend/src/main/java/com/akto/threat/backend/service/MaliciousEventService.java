@@ -222,7 +222,7 @@ public class MaliciousEventService {
     if (evalType != null) {
         builder.setEvalType(evalType);
     }
-    if (MaliciousEventDto.EVAL_TYPE_CONFIG.equals(evalType)) {
+    if (MaliciousEventDto.EVAL_TYPE_CONFIG.equals(evalType) || MaliciousEventDto.EVAL_TYPE_APP_VULN.equals(evalType)) {
         builder.setDedupeKey(ThreatUtils.configDedupeKey(evt.getHost(), actor, evt.getCategory(), evt.getLatestApiEndpoint()));
     }
 

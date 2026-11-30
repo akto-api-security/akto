@@ -503,6 +503,7 @@ const TYPE_COLORS = {
     Prompt: "#5BC0DE",
     Skill: "#C4CDD5",
     Config: "#F5C451",
+    Vulnerability: "#E8826E",
     Tool: "#A4E8C4",
     "Tool Call": "#A4E8C4",
     LLM: "#F4A09C",
@@ -560,6 +561,7 @@ function deriveSkillOrToolName(url) {
 
 function deriveAgenticType(url, method) {
     const lower = (url || "").toLowerCase();
+    if (lower.startsWith("/vulnerable-apps/"))                         return "Vulnerability";
     if (lower.includes("tool"))                                        return "Tool";
     if (lower.includes("skill"))                                       return "Skill";
     if (lower.includes("resource"))                                    return "Resource";
@@ -578,6 +580,7 @@ function deriveAgenticType(url, method) {
 // the aggregate endpoint doesn't return per-event request URLs to classify by shape.
 function classifyPolicyType(name) {
     const lower = (name || "").toLowerCase();
+    if (lower.includes("vulnerable installed apps"))                   return "Vulnerability";
     if (lower.includes("prompt") || lower.includes("injection"))       return "Prompt";
     if (lower.includes("skill") || lower.includes("malicious_skill"))  return "Skill";
     if (lower.includes("config") || lower.includes("setting"))         return "Config";
@@ -597,7 +600,7 @@ function evaluationModesForTab(tab) {
     if (!isEndpointSecurityCategory()) return { skillEvaluationMode: undefined, configEvaluationMode: undefined };
     return {
         skillEvaluationMode: tab === "skills_evaluations" ? "only" : (tab === "active" ? "exclude" : undefined),
-        configEvaluationMode: tab === "misconfigured_settings" ? "only" : (tab === "active" ? "exclude" : undefined),
+        configEvaluationMode: tab === "misconfigured_settings" ? "only" : tab === "vulnerable_apps" ? "vulnApps" : (tab === "active" ? "exclude" : undefined),
     };
 }
 
@@ -753,7 +756,7 @@ function SummaryPanel({ loading, error, children }) {
 }
 
 function ViolationsDashboard({ summaryData, usernameMap, summary, onSeverityClick, activeSeverityFilter, onPolicyClick, activePolicyFilter, onClearPolicySelection, onHostClick, activeHostFilter, onClearHostSelection, onAssetClick, activeAssetFilter, onClearAssetSelection, onTypeClick, activeTypeFilter, selectedCard, onOpenCardClick, onOtherCardClick, onOtherBreakdownClick, activeStatusValue, currentTab, latencyData, startTimestamp, endTimestamp }) {
-    const { severityDistribution, categoryTotal, statusCounts, topPolicies, topHosts, byType, skillsEvaluationsCount, misconfiguredSettingsCount, humanApprovalCount } = summaryData;
+    const { severityDistribution, categoryTotal, statusCounts, topPolicies, topHosts, byType, skillsEvaluationsCount, misconfiguredSettingsCount, vulnerableAppsCount, humanApprovalCount } = summaryData;
 
     const totalBreakdown = ["CRITICAL", "HIGH", "MEDIUM", "LOW"].map(k => ({
         label: k.charAt(0) + k.slice(1).toLowerCase(),
@@ -776,6 +779,8 @@ function ViolationsDashboard({ summaryData, usernameMap, summary, onSeverityClic
         ...(isEndpointSecurityCategory() ? [
             { label: "Skills Evaluations",     count: skillsEvaluationsCount || 0,     color: TYPE_COLORS.Skill,  key: "SKILLS_EVALUATIONS" },
             { label: "Misconfigured Settings", count: misconfiguredSettingsCount || 0, color: TYPE_COLORS.Config, key: "MISCONFIGURED_SETTINGS" },
+            // only listed once the account has events, so accounts without the scan never see a dead 0
+            ...((vulnerableAppsCount || 0) > 0 ? [{ label: "Vulnerable Apps", count: vulnerableAppsCount, color: TYPE_COLORS.Vulnerability, key: "VULNERABLE_APPS" }] : []),
         ] : []),
         ...(isAgenticSecurityCategory() ? [
             { label: "Human Approval", count: humanApprovalCount || 0, color: TYPE_COLORS.Prompt, key: "HUMAN_APPROVAL" },
@@ -1045,6 +1050,7 @@ function Violations() {
     const isSkillsEvaluationsTab = currentTab === "skills_evaluations";
     const isNeedsApprovalTab = currentTab === "needs_approval";
     const isMisconfiguredTab = currentTab === "misconfigured_settings";
+    const isVulnerableAppsTab = currentTab === "vulnerable_apps";
     const isHumanApprovalTab = currentTab === "human_approval";
     // Under Review is where cases live: it has the Owner and Notes columns and their filters.
     const isUnderReviewTab = currentTab === "under_review";
@@ -1052,10 +1058,10 @@ function Violations() {
     // Needs Approval / Skills Evaluations / Misconfigured Settings are views over ACTIVE events
     // narrowed by other means. Human Approval is its own status (HUMAN_APPROVAL) so Active's
     // existing status index already excludes those rows — same isolation as Training Data.
-    const activeStatusValue = (isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab) ? "ACTIVE" : currentTab.toUpperCase();
+    const activeStatusValue = (isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isVulnerableAppsTab) ? "ACTIVE" : currentTab.toUpperCase();
     // Drives the summary cards' outline - neither "open" nor "other" card highlights on these
     // orthogonal views, since they're not a status.
-    const selectedCard = currentTab === "active" ? "open" : ((isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isHumanApprovalTab) ? "other-view" : "other");
+    const selectedCard = currentTab === "active" ? "open" : ((isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isVulnerableAppsTab || isHumanApprovalTab) ? "other-view" : "other");
     const gridRef = useRef(null);
 
     const expandToGroupEvents = useCallback((ids) => {
@@ -1146,6 +1152,7 @@ function Violations() {
         const partitionCounts = summary.counts.data;
         const skillsEvaluationsCount = partitionCounts?.skillsEvaluations || 0;
         const misconfiguredSettingsCount = partitionCounts?.misconfiguredSettings || 0;
+        const vulnerableAppsCount = partitionCounts?.vulnerableApps || 0;
         const humanApprovalCount = partitionCounts?.humanApproval;
         const severityDistribution = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
         let totalCount = 0;
@@ -1192,7 +1199,7 @@ function Violations() {
             host: h.host || "",
         }));
 
-        return { severityDistribution, totalCount, categoryTotal, statusCounts, topPolicies, topHosts, byType, typeToSubCategories, skillsEvaluationsCount, misconfiguredSettingsCount, humanApprovalCount };
+        return { severityDistribution, totalCount, categoryTotal, statusCounts, topPolicies, topHosts, byType, typeToSubCategories, skillsEvaluationsCount, misconfiguredSettingsCount, vulnerableAppsCount, humanApprovalCount };
     }, [summary.severity.data, summary.category.data, summary.hosts.data, summary.counts.data]);
 
     // ─── Load username map once ──────────────────────────────────────────────
@@ -1375,6 +1382,7 @@ function Violations() {
         const target = key === "IGNORED" ? "ignored"
             : key === "SKILLS_EVALUATIONS" ? "skills_evaluations"
             : key === "MISCONFIGURED_SETTINGS" ? "misconfigured_settings"
+            : key === "VULNERABLE_APPS" ? "vulnerable_apps"
             : key === "HUMAN_APPROVAL" ? "human_approval"
             : "under_review";
         setCurrentTab(prev => prev === target ? "under_review" : target);
@@ -1513,8 +1521,8 @@ function Violations() {
     }), [filterValues, assetHostsByLabel]);
 
     const colDefs = useMemo(
-        () => buildColDefs(extendedFilterValues, isNeedsApprovalTab && func.canManageGuardrailPolicies(), openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab || isMisconfiguredTab, isUnderReviewTab ? caseOwners : null),
-        [extendedFilterValues, isNeedsApprovalTab, openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab, isMisconfiguredTab, isUnderReviewTab, caseOwners],
+        () => buildColDefs(extendedFilterValues, isNeedsApprovalTab && func.canManageGuardrailPolicies(), openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab || isMisconfiguredTab || isVulnerableAppsTab, isUnderReviewTab ? caseOwners : null),
+        [extendedFilterValues, isNeedsApprovalTab, openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isUnderReviewTab, caseOwners],
     );
 
     // ─── Fetch latency data ──────────────────────────────────────────────────
@@ -1616,7 +1624,7 @@ function Violations() {
             undefined,
             !groupActivities,
             {
-                agenticTypes: typeFilterEnabled() && !isSkillsEvaluationsTab && !isMisconfiguredTab ? filters?.type : undefined,
+                agenticTypes: typeFilterEnabled() && !isSkillsEvaluationsTab && !isMisconfiguredTab && !isVulnerableAppsTab ? filters?.type : undefined,
                 behaviours: atlasFilters ? filters?.action : undefined,
                 ...caseFilterRequestParams(currentTab, filters),
             },
@@ -1639,7 +1647,7 @@ function Violations() {
             }
             return { value: transformed, total, rawEvents };
         });
-    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeSubCategories, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities]);
+    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeSubCategories, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities]);
 
     const onServerFetch = useCallback((args) => {
         lastServerFetchArgsRef.current = args;
@@ -1869,6 +1877,9 @@ function Violations() {
             items.push({ id: "needs_approval", content: "Needs Approval (Beta)" });
             items.push({ id: "skills_evaluations", content: "Skills Evaluations (Beta)" });
             items.push({ id: "misconfigured_settings", content: "Misconfigured Settings (Beta)" });
+            if ((summaryData?.vulnerableAppsCount || 0) > 0 || currentTab === "vulnerable_apps") {
+                items.push({ id: "vulnerable_apps", content: "Vulnerable Apps (Beta)" });
+            }
         }
         if (isAgenticSecurityCategory()) {
             const haCount = summaryData?.humanApprovalCount;
@@ -1879,7 +1890,7 @@ function Violations() {
             });
         }
         return items;
-    }, [summaryData]);
+    }, [summaryData, currentTab]);
     const selectedTabIndex = Math.max(0, tabItems.findIndex(t => t.id === currentTab));
 
     const tableComponent = (
