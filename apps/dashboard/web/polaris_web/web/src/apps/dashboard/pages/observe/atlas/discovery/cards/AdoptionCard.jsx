@@ -1,4 +1,4 @@
-import { HorizontalStack, Text, VerticalStack } from "@shopify/polaris";
+import { Box, HorizontalStack, Text, VerticalStack } from "@shopify/polaris";
 import { CustomersMajor } from "@shopify/polaris-icons";
 import SegmentBar from "@/apps/dashboard/components/shared/SegmentBar";
 import Pressable from "@/apps/dashboard/pages/dashboard/ask/components/Pressable";
@@ -30,8 +30,11 @@ export default function AdoptionCard({ rows, windowDays = DEFAULT_ADOPTION_DAYS,
                 {(rows || []).map((row) => (
                     <Pressable key={row.key} onClick={() => onOpen(row)} accessibilityLabel={`Open ${row.name}`} hoverBackground="bg-subdued" borderRadius="2" padding="1">
                         <VerticalStack gap="1">
-                            <HorizontalStack align="space-between">
-                                <Text as="span">{row.name} <Text as="span" color="subdued">· {CATEGORY_SHORT[row.category]}</Text></Text>
+                            {/* One line: a long name ends in an ellipsis, the count stays on the right. */}
+                            <HorizontalStack align="space-between" blockAlign="center" gap="2" wrap={false}>
+                                <Box minWidth="0">
+                                    <Text as="p" truncate>{row.name} <Text as="span" color="subdued">· {CATEGORY_SHORT[row.category]}</Text></Text>
+                                </Box>
                                 <Text as="span" fontWeight="semibold">{observeFunc.formatNumberWithCommas(row.employees)}</Text>
                             </HorizontalStack>
                             <SegmentBar segments={barOf(row.employees, topEmployees)} height={BAR_HEIGHT} />
