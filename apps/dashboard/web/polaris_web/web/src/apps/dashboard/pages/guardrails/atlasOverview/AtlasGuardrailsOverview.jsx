@@ -6,6 +6,7 @@ import PageWithMultipleCards from "@/apps/dashboard/components/layouts/PageWithM
 import DateRangeFilter from "@/apps/dashboard/components/layouts/DateRangeFilter";
 import { ACTIVITY_TAB, THREAT_ACTIVITY_PATH, clearSavedActivityFilters, openThreatActivityPage } from "@/apps/dashboard/pages/threat_detection/utils/threatDashboardUtils";
 import func from "@/util/func";
+import values from "@/util/values";
 import KpiStrip from "./KpiStrip";
 import AttentionCard from "./AttentionCard";
 import TriageStatusCard from "./TriageStatusCard";
@@ -25,7 +26,7 @@ function AtlasGuardrailsOverview() {
     const navigate = useNavigate();
     const [currDateRange, dispatchCurrDateRange] = useReducer(
         produce((draft, action) => func.dateRangeReducer(draft, action)),
-        func.getDefaultDateRange(func.getLast30DaysRange()),
+        values.ranges.find((range) => range.alias === "last7days"),
     );
     const [kpis, setKpis] = useState(null);
     const [caseKpis, setCaseKpis] = useState(null);
