@@ -38,6 +38,8 @@ public class AtlasDiscoveryService {
     private static final int DEMO_TREND_WEEKS = 52;
     private static final int DEMO_ADOPTION_WINDOW_DAYS = 365;
     private static final int NEW_TOOL_SECONDS = WEEK_SECONDS;
+    /** A row's collection whose saved risk-score factors the action loads; removed before the row is sent. */
+    public static final String WINNING_COLLECTION_ID = "winningCollectionId";
 
     private final List<AtlasTool> tools = new ArrayList<>();
     private final AtlasPeople people;
@@ -190,6 +192,7 @@ public class AtlasDiscoveryService {
         AtlasTool tool = tools.stream().filter(t -> t.key().equals(key)).findFirst().orElse(null);
         if (tool == null) return null;
         Map<String, Object> out = tableRow(tool);
+        putRiskScoreSource(out, tool.getRow());
 
         // Employees who used the tool most recently first; 0 when no device time is known.
         Map<String, Integer> lastUsed = people.lastSeenPerUser(tool.getRow().getDeviceLastSeen());
@@ -281,8 +284,12 @@ public class AtlasDiscoveryService {
         return out;
     }
 
+    // The overview's own copy is not shown, so it skips the risk-score factors read.
+    @SuppressWarnings("unchecked")
     private Map<String, Object> decisions() {
-        return pageDecisions(0, DECISIONS_LIMIT);
+        Map<String, Object> page = pageDecisions(0, DECISIONS_LIMIT);
+        ((List<Map<String, Object>>) page.get("rows")).forEach(row -> row.remove(WINNING_COLLECTION_ID));
+        return page;
     }
 
     /**
@@ -304,12 +311,20 @@ public class AtlasDiscoveryService {
             Map<String, Object> row = tool.summary();
             row.put("isNew", isNew(tool));
             row.put("why", tool.whyLine());
+            putRiskScoreSource(row, tool.getRow());
             rows.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("total", pending.size());
         out.put("rows", rows);
         return out;
+    }
+
+    // What the risk-score tooltip needs, as the AI inventory sends it: a skill's own factors, or the collection whose saved factors the action loads.
+    private static void putRiskScoreSource(Map<String, Object> row, AtlasToolRow tool) {
+        if (tool.getRiskScore() <= 0) return;
+        if (!tool.getRiskScoreFactors().isEmpty()) row.put("riskScoreFactors", tool.getRiskScoreFactors());
+        else if (tool.getWinningCollectionId() != 0) row.put(WINNING_COLLECTION_ID, tool.getWinningCollectionId());
     }
 
     // First seen within the last NEW_TOOL_SECONDS.

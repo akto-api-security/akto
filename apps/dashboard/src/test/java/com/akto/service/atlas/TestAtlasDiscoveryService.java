@@ -2,6 +2,7 @@ package com.akto.service.atlas;
 
 import com.akto.dto.McpAuditInfo;
 import com.akto.util.Constants;
+import com.mongodb.BasicDBObject;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -772,5 +773,27 @@ public class TestAtlasDiscoveryService {
         assertEquals("", AtlasPeopleService.hostLabel(null));
         String longName = new String(new char[62]).replace('\0', 'a') + " b";
         assertEquals(new String(new char[62]).replace('\0', 'a'), AtlasPeopleService.hostLabel(longName));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void decisionRowsCarryTheirRiskScoreSource() {
+        AtlasToolRow agent = tool("agent", "agent-a", 3, NOW, "d1");
+        agent.setWinningCollectionId(42);
+        AtlasToolRow skill = tool("skill", "skill-a", 2, NOW, "d1");
+        skill.setMalicious(true);
+        skill.setWinningCollectionId(7);
+        skill.setRiskScoreFactors(Collections.singletonList(new BasicDBObject("label", "Threat activity")));
+        AtlasDiscoveryService service = service(Arrays.asList(agent, skill), new HashMap<>(), Collections.emptySet());
+
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) service.pageDecisions(0, 10).get("rows");
+        assertEquals(42, rows.get(0).get(AtlasDiscoveryService.WINNING_COLLECTION_ID));
+        assertFalse(rows.get(0).containsKey("riskScoreFactors"));
+        assertEquals(skill.getRiskScoreFactors(), rows.get(1).get("riskScoreFactors"));
+        assertFalse(rows.get(1).containsKey(AtlasDiscoveryService.WINNING_COLLECTION_ID));
+        assertEquals(42, service.detail(rows.get(0).get("key").toString()).get(AtlasDiscoveryService.WINNING_COLLECTION_ID));
+        // The overview's own copy of the list does not send the internal collection id.
+        List<Map<String, Object>> overviewRows = (List<Map<String, Object>>) section(service.buildOverview(), "decisions").get("rows");
+        assertFalse(overviewRows.get(0).containsKey(AtlasDiscoveryService.WINNING_COLLECTION_ID));
     }
 }

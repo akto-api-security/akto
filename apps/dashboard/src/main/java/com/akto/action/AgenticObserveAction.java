@@ -4264,6 +4264,15 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             double risk = AtlasAssetStatusService.ROW_TYPE_SKILL.equals(g.rowType)
                     ? Math.max(g.maxRiskScore, skillRisk) : g.maxRiskScore;
             row.setRiskScore(risk > 0 ? AgenticObserveUtil.roundRiskScore(risk) : 0);
+            // Risk-score tooltip source, as in fetchAgenticAssetDetail: a skill's own factors when its score is shown, else the winning collection.
+            Object skillFactors = skillData == null || skillRisk <= 0 || skillRisk < g.maxRiskScore ? null : skillData.skillRiskScoreFactors.get(g.name);
+            if (skillFactors instanceof List) {
+                @SuppressWarnings("unchecked")
+                List<BasicDBObject> typed = (List<BasicDBObject>) skillFactors;
+                row.setRiskScoreFactors(typed);
+            } else if (!AtlasAssetStatusService.ROW_TYPE_PLUGIN.equals(g.rowType)) {
+                row.setWinningCollectionId(g.winningCollectionId);
+            }
             row.setFirstSeen(g.minStartTs);
             row.setLastSeen(g.maxTrafficTimestamp);
             // Skill and plugin rows borrow their parent agent's flags, so they must not count them again.

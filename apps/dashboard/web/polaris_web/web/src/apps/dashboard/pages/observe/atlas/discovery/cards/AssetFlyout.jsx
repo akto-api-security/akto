@@ -2,11 +2,11 @@ import { useNavigate } from "react-router-dom";
 import { Avatar, Badge, Banner, HorizontalStack, Text } from "@shopify/polaris";
 import AskBar from "@/apps/dashboard/components/shared/AskBar";
 import func from "@/util/func";
+import observeFunc from "@/apps/dashboard/pages/observe/transform";
 import { THREAT_ACTIVITY_PATH, clearSavedActivityFilters, threatActivityLink } from "@/apps/dashboard/pages/threat_detection/utils/threatDashboardUtils";
 import { HIGH_RISK_THRESHOLD } from "../../devices_employees/peopleConstants";
 import AtlasFlyout, { FlyoutRowList } from "../../shared/AtlasFlyout";
 import AssetStatusBadge from "../shared/AssetStatusBadge";
-import RiskScoreHover from "../shared/RiskScoreHover";
 import ToolAvatar from "../shared/ToolAvatar";
 import useAssetStatusUpdate from "../shared/useAssetStatusUpdate";
 import useToolDetail from "../shared/useToolDetail";
@@ -19,14 +19,11 @@ import { capabilityTags, formatDate, plural, signalsOf } from "../transform";
 
 const askSuggestions = (name) => [`Who installed ${name} first?`, `What did ${name} access this week?`, `Is there an approved alternative to ${name}?`];
 
-// Same tile as the employee flyout (critical colour from the high-risk threshold), with the AI inventory's risk-score hover.
+// Same tile as the employee flyout (critical colour from the high-risk threshold), with the AI inventory's risk-score tooltip.
 function riskTile(detail) {
     if (!(detail.riskScore > 0)) return <Text variant="headingLg" fontWeight="semibold">—</Text>;
-    return (
-        <RiskScoreHover tool={detail}>
-            <Text variant="headingLg" fontWeight="semibold" color={detail.riskScore >= HIGH_RISK_THRESHOLD ? "critical" : undefined}>{detail.riskScore}</Text>
-        </RiskScoreHover>
-    );
+    const score = <Text variant="headingLg" fontWeight="semibold" color={detail.riskScore >= HIGH_RISK_THRESHOLD ? "critical" : undefined}>{detail.riskScore}</Text>;
+    return observeFunc.wrapRiskScoreTooltip(score, detail.riskScore, detail.baseRiskScore, detail.riskReason, detail.riskScoreFactors);
 }
 
 function statsOf(detail) {

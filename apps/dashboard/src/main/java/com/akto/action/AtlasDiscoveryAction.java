@@ -17,6 +17,7 @@ import com.akto.service.atlas.AtlasPeopleSource;
 import com.akto.service.atlas.AtlasToolRow;
 import com.akto.service.insights.InsightUtil;
 import com.akto.utils.ArgusCollectionScope;
+import com.akto.utils.RiskScoreExplainer;
 import com.akto.utils.TtlCache;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
@@ -26,6 +27,7 @@ import lombok.Setter;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -70,7 +72,11 @@ public class AtlasDiscoveryAction extends UserAction {
 
     // One page of the "needs a decision" list; the card asks for as many rows as fit its height.
     public String fetchAtlasDecisions() {
-        return serve("Failed to load the tools that need a decision", service -> service.pageDecisions(skip, pageSize()));
+        return serve("Failed to load the tools that need a decision", service -> {
+            Map<String, Object> page = service.pageDecisions(skip, pageSize());
+            attachRiskScoreFactors(rowsOf(page));
+            return page;
+        });
     }
 
     // Filterable, sortable, paged list of discovered tools; backs the CSV export.
@@ -90,7 +96,11 @@ public class AtlasDiscoveryAction extends UserAction {
 
     // One tool for the flyout: its row, top employees and connections.
     public String fetchAtlasToolDetail() {
-        return serve("Failed to load the tool", service -> StringUtils.isBlank(assetKey) ? null : service.detail(assetKey));
+        return serve("Failed to load the tool", service -> {
+            Map<String, Object> detail = StringUtils.isBlank(assetKey) ? null : service.detail(assetKey);
+            if (detail != null) attachRiskScoreFactors(Collections.singletonList(detail));
+            return detail;
+        });
     }
 
     public String updateAtlasAssetStatus() {
@@ -137,6 +147,27 @@ public class AtlasDiscoveryAction extends UserAction {
             loggerMaker.errorAndAddToDb("Atlas discovery: " + failureMessage + ": " + e.getMessage());
             addActionError(failureMessage);
             return ERROR.toUpperCase();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> rowsOf(Map<String, Object> page) {
+        return (List<Map<String, Object>>) page.get("rows");
+    }
+
+    // Risk-score tooltip factors, as the AI inventory loads them: one read of the rows' winning collections, kept only when that score is the one shown.
+    private static void attachRiskScoreFactors(List<Map<String, Object>> rows) {
+        Set<Integer> collectionIds = new HashSet<>();
+        for (Map<String, Object> row : rows) {
+            Object id = row.get(AtlasDiscoveryService.WINNING_COLLECTION_ID);
+            if (id instanceof Integer) collectionIds.add((Integer) id);
+        }
+        RiskScoreExplainer.LoadResult winning = RiskScoreExplainer.loadHighestRiskApiInfoByCollectionResult(collectionIds);
+        for (Map<String, Object> row : rows) {
+            Object id = row.remove(AtlasDiscoveryService.WINNING_COLLECTION_ID);
+            Object score = row.get("riskScore");
+            if (winning.unavailable || !(id instanceof Integer) || !(score instanceof Number)) continue;
+            RiskScoreExplainer.putExplanationIfMatches(row, winning.byCollection.get(id), ((Number) score).doubleValue());
         }
     }
 
