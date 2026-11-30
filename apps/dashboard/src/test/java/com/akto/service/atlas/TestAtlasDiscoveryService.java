@@ -769,7 +769,7 @@ public class TestAtlasDiscoveryService {
     @Test
     public void hostLabelFollowsTheGatewaysSanitizeName() {
         assertEquals("user-one-two", AtlasPeopleService.hostLabel("  User  One_Two! "));
-        assertEquals("d-nal-o-ceallaigh", AtlasPeopleService.hostLabel("D\u00f3nal O'Ceallaigh"));
+        assertEquals("j-ne-o-doe", AtlasPeopleService.hostLabel("J\u00e1ne O'Doe"));
         assertEquals("", AtlasPeopleService.hostLabel(null));
         String longName = new String(new char[62]).replace('\0', 'a') + " b";
         assertEquals(new String(new char[62]).replace('\0', 'a'), AtlasPeopleService.hostLabel(longName));

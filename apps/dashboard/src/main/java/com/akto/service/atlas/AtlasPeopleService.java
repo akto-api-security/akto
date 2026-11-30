@@ -717,7 +717,7 @@ public class AtlasPeopleService {
         return value == null ? "" : NON_ALPHANUMERIC.matcher(value.toLowerCase(Locale.ROOT)).replaceAll("");
     }
 
-    // A device name as a host label, like akto-gateway's shield.SanitizeName: "Frank van der Post" -> "frank-van-der-post".
+    // A device name as a host label, like akto-gateway's shield.SanitizeName: "Jane van der Doe" -> "jane-van-der-doe".
     static String hostLabel(String name) {
         if (name == null) return "";
         String label = NON_HOST_LABEL.matcher(name.toLowerCase(Locale.ROOT)).replaceAll("-");
