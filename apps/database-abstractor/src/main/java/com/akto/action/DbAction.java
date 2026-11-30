@@ -35,6 +35,8 @@ import com.akto.dao.traffic_collector.TrafficCollectorInfoDao;
 import com.akto.dao.traffic_collector.TrafficCollectorMetricsDao;
 import com.akto.dao.ApiSequencesDao;
 import com.akto.data_actor.DbLayer;
+import com.akto.action.skill_validation_v3.SkillThreatReporterV3;
+import com.akto.utils.endpoint_vuln.EndpointVulnReporter;
 import com.akto.dto.*;
 import com.akto.dto.notifications.CustomWebhook;
 import com.akto.dto.ApiInfo.ApiInfoKey;
@@ -695,7 +697,10 @@ public class DbAction extends ActionSupport {
         try {
             // Dashboard rows come from this heartbeat (lastHeartbeat + username), not from install logs.
             logEndpointShieldModuleIngest("updateModuleInfoForHeartbeat", moduleInfo);
+            // read before DbLayer swaps moduleInfo for the stored document, which still holds installedApps from earlier heartbeats
+            EndpointVulnReporter.DeviceApps deviceApps = EndpointVulnReporter.captureDeviceApps(moduleInfo);
             moduleInfo = DbLayer.updateModuleInfo(moduleInfo);
+            EndpointVulnReporter.submitAppVulnerabilities(deviceApps, SkillThreatReporterV3.requestAuthToken());
             // TODO: in case of modules with fixed names, reset reboot value, if reboot true;
             StiCountAlert.checkStiCount();
         } catch (Exception e) {

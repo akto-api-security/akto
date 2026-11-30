@@ -3,6 +3,7 @@ package com.akto.action.skill_validation_v3;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.http_util.CoreHTTPClient;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -36,7 +37,7 @@ public class SkillThreatReporterV3 {
 
     private static final MediaType JSON = MediaType.parse("application/json");
 
-    static final String THREAT_DETECTION_API_URL = System.getenv().getOrDefault(
+    public static final String THREAT_DETECTION_API_URL = System.getenv().getOrDefault(
             "THREAT_DETECTION_API_URL",
             "https://tbs.akto.io/api/threat_detection/record_malicious_event");
 
@@ -198,18 +199,23 @@ public class SkillThreatReporterV3 {
         }
     }
 
-    static String bearer(String token) {
+    public static String bearer(String token) {
         return token.regionMatches(true, 0, "Bearer ", 0, 7) ? token : "Bearer " + token;
     }
 
-    private static void post(String url, String body, String authorization) throws Exception {
-        Request request = new Request.Builder()
+    public static void post(String url, String body, String authorization) throws Exception {
+        post(url, body, authorization, Collections.emptyMap());
+    }
+
+    /** The same call with extra request headers, for a route that needs one (eg x-context-source); shared with the vulnerable-apps reporter. */
+    public static void post(String url, String body, String authorization, Map<String, String> headers) throws Exception {
+        Request.Builder request = new Request.Builder()
                 .url(url)
                 .post(RequestBody.create(body, JSON))
                 .addHeader("Content-Type", "application/json")
-                .addHeader("Authorization", authorization)
-                .build();
-        try (Response response = httpClient.newCall(request).execute()) {
+                .addHeader("Authorization", authorization);
+        headers.forEach(request::addHeader);
+        try (Response response = httpClient.newCall(request.build()).execute()) {
             if (!response.isSuccessful()) {
                 throw new RuntimeException("HTTP " + response.code());
             }
