@@ -2,6 +2,7 @@ package com.akto.service.guardrails;
 
 import com.akto.agentic.AgenticAssetGrouping;
 import com.akto.action.threat_detection.DashboardMaliciousEvent;
+import com.akto.dao.context.Context;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.DeviceTag;
 import com.akto.dto.threat_detection_backend.MaliciousEventDto.Status;
@@ -213,7 +214,7 @@ public class AtlasGuardrailUtils {
     static List<DashboardMaliciousEvent> currentCaseEvents(InsightDataBundle bundle) {
         int startTs = bundle.ctx.getStartTs();
         int endTs = bundle.ctx.getEndTs();
-        List<DashboardMaliciousEvent> events = bundle.overviewCaseGroups(startTs, endTs);
+        List<DashboardMaliciousEvent> events = bundle.overviewCaseGroups(startTs, endTs, Context.now() - TRIAGE_TARGET_HOURS * 3600L);
         if (events == null) return null;
         return events.stream().filter(e -> e != null && e.getTimestamp() >= startTs).collect(Collectors.toList());
     }

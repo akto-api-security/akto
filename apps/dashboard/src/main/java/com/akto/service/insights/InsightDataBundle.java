@@ -169,21 +169,23 @@ public class InsightDataBundle {
     private final Map<String, CompletableFuture<List<DashboardMaliciousEvent>>> overviewGroups = new ConcurrentHashMap<>();
 
     public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed) {
-        return overviewEventGroups(startTs, endTs, detailed, true);
+        return overviewEventGroups(startTs, endTs, detailed, true, 0);
     }
 
-    public List<DashboardMaliciousEvent> overviewCaseGroups(int startTs, int endTs) {
-        return overviewEventGroups(startTs, endTs, true, false);
+    public List<DashboardMaliciousEvent> overviewCaseGroups(int startTs, int endTs, long staleBefore) {
+        return overviewEventGroups(startTs, endTs, true, false, staleBefore);
     }
 
-    private List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed, boolean includeBehaviour) {
+    private List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed, boolean includeBehaviour, long staleBefore) {
         if (!threatBackendAvailable || threatAccess == null) return null;
         String key = startTs + "|" + endTs + "|" + detailed + "|" + includeBehaviour;
         CompletableFuture<List<DashboardMaliciousEvent>> created = new CompletableFuture<>();
         CompletableFuture<List<DashboardMaliciousEvent>> existing = overviewGroups.putIfAbsent(key, created);
         if (existing != null) return existing.join();
         try {
-            List<DashboardMaliciousEvent> groups = includeBehaviour ? threatAccess.overviewEventGroups(startTs, endTs, detailed) : threatAccess.overviewCaseGroups(startTs, endTs);
+            int periodStart = ctx.getStartTs();
+            List<DashboardMaliciousEvent> groups = includeBehaviour ? threatAccess.overviewEventGroups(startTs, endTs, periodStart, detailed)
+                    : threatAccess.overviewCaseGroups(startTs, endTs, periodStart, staleBefore);
             created.complete(groups);
             return groups;
         } catch (RuntimeException e) {
