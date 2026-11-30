@@ -19,7 +19,7 @@ function DecisionRow({ row, pending, onOpen, onApprove, onBlock }) {
                     <VerticalStack gap="0" inlineAlign="start">
                         <HorizontalStack gap="2" blockAlign="center" align="start" wrap={false}>
                             <Text as="span" fontWeight="semibold">{row.name}</Text>
-                            {risk && observeFunc.wrapRiskScoreTooltip(<Badge size="small" status={risk.status}>{risk.label}</Badge>, row.riskScore, row.baseRiskScore, row.riskReason)}
+                            {risk && observeFunc.wrapRiskScoreTooltip(<Badge size="small" status={risk.status}>{risk.label}</Badge>, row.riskScore, row.baseRiskScore, row.riskReason, row.riskScoreFactors)}
                             {row.isNew && <Badge size="small" status="info">New</Badge>}
                         </HorizontalStack>
                         <Text as="p" color="subdued">{row.why}</Text>

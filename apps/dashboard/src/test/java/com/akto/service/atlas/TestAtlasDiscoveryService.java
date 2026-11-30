@@ -1,7 +1,9 @@
 package com.akto.service.atlas;
 
 import com.akto.dto.McpAuditInfo;
+import com.akto.dto.monitoring.ModuleInfo;
 import com.akto.util.Constants;
+import com.mongodb.BasicDBObject;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -712,7 +714,7 @@ public class TestAtlasDiscoveryService {
         devices.put("d1", Collections.singletonMap("username", "User.One"));
         devices.put("d2", Collections.singletonMap("username", " user.one "));
         devices.put("d3", Collections.singletonMap("username", "user.two"));
-        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), users("USER.ONE", "Platform"));
+        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), users("USER.ONE", "Platform"), Collections.emptyList());
         assertEquals(1, people.usersOf(Arrays.asList("d1", "d2")).size());
         assertEquals("Platform", people.teamOfDevice("d2"));
         assertEquals(1, people.membersByTeam().get("Platform").size());
@@ -724,7 +726,7 @@ public class TestAtlasDiscoveryService {
         Map<String, Map<String, String>> devices = new HashMap<>();
         devices.put("d1", Collections.singletonMap("username", "user.one"));
         devices.put("d2", Collections.singletonMap("username", "-"));
-        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), users("user.one", "Platform", "user.two", "Platform"));
+        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), users("user.one", "Platform", "user.two", "Platform"), Collections.emptyList());
         assertEquals(Collections.singleton("user.one"), people.membersByTeam().get("Platform"));
         assertFalse(people.membersByTeam().containsKey(AtlasPeople.UNTAGGED_TEAM));
     }
@@ -737,7 +739,7 @@ public class TestAtlasDiscoveryService {
         extension.put("browserName", "chrome");
         devices.put("user.one", extension);
         devices.put("Desk-1", Collections.singletonMap("username", "user.two"));
-        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), users("user.one@example.com", "Platform"));
+        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), users("user.one@example.com", "Platform"), Collections.emptyList());
         assertEquals(Collections.singleton("user.one@example.com"), people.usersOf(Arrays.asList("userone", "useroneexamplecom-u1")));
         assertEquals("Platform", people.teamOfDevice("useroneexamplecom"));
         assertEquals(Collections.singleton("user.two"), people.usersOf(Collections.singletonList("desk-1")));
@@ -747,10 +749,85 @@ public class TestAtlasDiscoveryService {
     public void hookOnlyPeopleCountUnlessAlreadyAManagedEmployee() {
         Map<String, Map<String, String>> devices = new HashMap<>();
         devices.put("d1", Collections.singletonMap("username", "user.one@example.com"));
-        AtlasPeople people = AtlasPeople.of(devices, users("inference-hook-a", "User.One@example.com", "inference-hook-b", "user.two"), users("user.two", "Platform"));
+        AtlasPeople people = AtlasPeople.of(devices, users("inference-hook-a", "User.One@example.com", "inference-hook-b", "user.two"), users("user.two", "Platform"), Collections.emptyList());
         assertTrue(people.usersOf(Collections.singletonList("inference-hook-a")).isEmpty());
         assertEquals(Collections.singleton("user.two"), people.usersOf(Collections.singletonList("inference-hook-b")));
         assertEquals(Collections.singleton("user.two"), people.membersByTeam().get("Platform"));
         assertEquals(Collections.singleton("user.one@example.com"), people.membersByTeam().get(AtlasPeople.UNTAGGED_TEAM));
+    }
+
+    private static ModuleInfo complianceUser(String name, String username) {
+        ModuleInfo module = new ModuleInfo();
+        module.setName(name);
+        module.setAdditionalData(new HashMap<>(Collections.singletonMap("username", username)));
+        return module;
+    }
+
+    @Test
+    public void complianceHostsMatchTheirUserByTheDisplayNamesHostLabel() {
+        Map<String, Map<String, String>> devices = new HashMap<>();
+        devices.put("User One", Collections.singletonMap("username", "user.one@example.com"));
+        List<ModuleInfo> compliance = Arrays.asList(complianceUser("User One", "user.one@example.com"), complianceUser("User O'Two", "user.two@example.com"));
+        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), users("user.one@example.com", "Platform"), compliance);
+        assertEquals(Collections.singleton("user.one@example.com"), people.usersOf(Collections.singletonList("user-one")));
+        assertEquals(Collections.singleton("user.two@example.com"), people.usersOf(Collections.singletonList("user-o-two")));
+        assertEquals("Platform", people.teamOfDevice("user-one"));
+    }
+
+    @Test
+    public void onlyComplianceUsersAreMatchedByHostLabel() {
+        Map<String, Map<String, String>> devices = new HashMap<>();
+        devices.put("Desk One", Collections.singletonMap("username", "user.one@example.com"));
+        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), Collections.emptyMap(), Collections.emptyList());
+        assertTrue(people.usersOf(Collections.singletonList("desk-one")).isEmpty());
+    }
+
+    @Test
+    public void aHostLabelSharedByTwoPeopleIsCreditedToNeither() {
+        List<ModuleInfo> compliance = Arrays.asList(
+                // Two people with one display name, and two names that clean up to one label.
+                complianceUser("User One", "user.one@example.com"), complianceUser("User One", "uone@example.com"),
+                complianceUser("User Two", "user.two@example.com"), complianceUser("user.two", "user.three@example.com"),
+                // One person under two spellings, and a record without a username, still match.
+                complianceUser("User Four", "user.four@example.com"), complianceUser("user.four", "user.four"),
+                complianceUser("User Five", "user.five@example.com"), complianceUser("user.five", "-"));
+        AtlasPeople people = AtlasPeople.of(new HashMap<>(), Collections.emptyMap(), Collections.emptyMap(), compliance);
+        assertTrue(people.usersOf(Collections.singletonList("user-one")).isEmpty());
+        assertTrue(people.usersOf(Collections.singletonList("user-two")).isEmpty());
+        assertEquals(Collections.singleton("user.four@example.com"), people.usersOf(Collections.singletonList("user-four")));
+        assertEquals(Collections.singleton("user.five@example.com"), people.usersOf(Collections.singletonList("user-five")));
+    }
+
+    @Test
+    public void hostLabelFollowsTheGatewaysSanitizeName() {
+        assertEquals("user-one-two", AtlasPeopleService.hostLabel("  User  One_Two! "));
+        assertEquals("j-ne-o-doe", AtlasPeopleService.hostLabel("J\u00e1ne O'Doe"));
+        assertEquals("ismail-doe", AtlasPeopleService.hostLabel("\u0130smail Doe"));
+        assertEquals("", AtlasPeopleService.hostLabel(null));
+        String longName = new String(new char[62]).replace('\0', 'a') + " b";
+        assertEquals(new String(new char[62]).replace('\0', 'a'), AtlasPeopleService.hostLabel(longName));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void decisionRowsCarryTheirRiskScoreSource() {
+        AtlasToolRow agent = tool("agent", "agent-a", 3, NOW, "d1");
+        agent.setWinningCollectionId(42);
+        AtlasToolRow skill = tool("skill", "skill-a", 2, NOW, "d1");
+        skill.setMalicious(true);
+        skill.setWinningCollectionId(7);
+        skill.setRiskScoreFactors(Collections.singletonList(new BasicDBObject("label", "Threat activity")));
+        AtlasDiscoveryService service = service(Arrays.asList(agent, skill), new HashMap<>(), Collections.emptySet());
+
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) service.pageDecisions(0, 10).get("rows");
+        assertEquals(42, rows.get(0).get(AtlasDiscoveryService.WINNING_COLLECTION_ID));
+        assertFalse(rows.get(0).containsKey("riskScoreFactors"));
+        assertEquals(skill.getRiskScoreFactors(), rows.get(1).get("riskScoreFactors"));
+        assertFalse(rows.get(1).containsKey(AtlasDiscoveryService.WINNING_COLLECTION_ID));
+        assertEquals(42, service.detail(rows.get(0).get("key").toString()).get(AtlasDiscoveryService.WINNING_COLLECTION_ID));
+        // The overview's own copy of the list does not send the internal collection id.
+        List<Map<String, Object>> overviewRows = (List<Map<String, Object>>) section(service.buildOverview(), "decisions").get("rows");
+        assertFalse(overviewRows.get(0).containsKey(AtlasDiscoveryService.WINNING_COLLECTION_ID));
+        assertFalse(overviewRows.get(1).containsKey("riskScoreFactors"));
     }
 }
