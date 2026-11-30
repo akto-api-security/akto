@@ -284,15 +284,9 @@ public class AtlasDiscoveryService {
         return out;
     }
 
-    // The overview's own copy is not shown, so it sends no risk-score tooltip data.
-    @SuppressWarnings("unchecked")
+    // The overview's own copy is not shown, so it carries no risk-score tooltip data.
     private Map<String, Object> decisions() {
-        Map<String, Object> page = pageDecisions(0, DECISIONS_LIMIT);
-        ((List<Map<String, Object>>) page.get("rows")).forEach(row -> {
-            row.remove(WINNING_COLLECTION_ID);
-            row.remove("riskScoreFactors");
-        });
-        return page;
+        return pageDecisions(0, DECISIONS_LIMIT, false);
     }
 
     /**
@@ -300,6 +294,10 @@ public class AtlasDiscoveryService {
      * Riskiest first, then malicious, then new, then the most widespread.
      */
     public Map<String, Object> pageDecisions(int skip, int limit) {
+        return pageDecisions(skip, limit, true);
+    }
+
+    private Map<String, Object> pageDecisions(int skip, int limit, boolean withRiskScoreSource) {
         List<AtlasTool> pending = tools.stream().filter(AtlasTool::needsDecision)
                 .filter(t -> t.getRow().getRiskScore() > 0 || t.getRow().isMalicious() || isNew(t))
                 .sorted(Comparator.comparingDouble((AtlasTool t) -> t.getRow().getRiskScore()).reversed()
@@ -314,7 +312,7 @@ public class AtlasDiscoveryService {
             Map<String, Object> row = tool.summary();
             row.put("isNew", isNew(tool));
             row.put("why", tool.whyLine());
-            putRiskScoreSource(row, tool.getRow());
+            if (withRiskScoreSource) putRiskScoreSource(row, tool.getRow());
             rows.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();

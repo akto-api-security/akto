@@ -5,6 +5,7 @@ import com.akto.dao.context.Context;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.User;
+import com.akto.dto.monitoring.ModuleInfo;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.service.atlas.AtlasAssetStatus;
@@ -49,6 +50,7 @@ public class AtlasDiscoveryAction extends UserAction {
     private static final List<Integer> DEMO_ACCOUNT_IDS = Arrays.asList(1669322524);
     private static final TtlCache<Integer, Map<String, Map<String, String>>> DEVICE_CACHE = new TtlCache<>(DEVICE_CACHE_TTL_MS, DEVICE_CACHE_MAX_ENTRIES);
     private static final TtlCache<Integer, Map<String, String>> HOOK_USER_CACHE = new TtlCache<>(DEVICE_CACHE_TTL_MS, DEVICE_CACHE_MAX_ENTRIES);
+    private static final TtlCache<Integer, List<ModuleInfo>> COMPLIANCE_USER_CACHE = new TtlCache<>(DEVICE_CACHE_TTL_MS, DEVICE_CACHE_MAX_ENTRIES);
 
     private final AtlasPeopleSource peopleSource = new AtlasPeopleSource();
     private final AtlasAssetStatusService statusService = new AtlasAssetStatusService();
@@ -192,7 +194,7 @@ public class AtlasDiscoveryAction extends UserAction {
         Map<String, AtlasAssetStatus> decisions = new HashMap<>(statusService.loadDecisions());
         decisions.putAll(statusService.loadSkillDecisions(allRows));
         return new AtlasDiscoveryService(rows, decisions, account.getAllowlistNamesLower(),
-                AtlasPeople.of(devices, loadHookUsers(), account.getTeamByUser()), now, DEMO_ACCOUNT_IDS.contains(Context.accountId.get()));
+                AtlasPeople.of(devices, loadHookUsers(), account.getTeamByUser(), loadComplianceUsers()), now, DEMO_ACCOUNT_IDS.contains(Context.accountId.get()));
     }
 
     // Inference-hooks device -> its user, read as Devices & employees reads them, so people seen only through hooks are counted too.
@@ -214,6 +216,20 @@ public class AtlasDiscoveryAction extends UserAction {
     }
 
     // Every endpoint-shield module is read, so share one read per account across the requests of a page load.
+    // Claude Compliance users (module name = display name), one per module: the device map merges modules by name, which would hide two users sharing a name.
+    private static List<ModuleInfo> loadComplianceUsers() {
+        Integer account = Context.accountId.get();
+        List<ModuleInfo> cached = COMPLIANCE_USER_CACHE.get(account);
+        if (cached != null) return cached;
+        List<ModuleInfo> users = ModuleInfoDao.instance.findAll(
+                Filters.and(Filters.eq(ModuleInfo.MODULE_TYPE, ModuleInfo.ModuleType.MCP_ENDPOINT_SHIELD),
+                        Filters.eq(ModuleInfo.ADDITIONAL_DATA + ".provider", AtlasPeopleService.CLAUDE_COMPLIANCE_PROVIDER)),
+                Projections.include(ModuleInfo.NAME, ModuleInfo.ADDITIONAL_DATA + ".username", ModuleInfo.ADDITIONAL_DATA + ".userName",
+                        ModuleInfo.ADDITIONAL_DATA + ".user", ModuleInfo.ADDITIONAL_DATA + ".email"));
+        COMPLIANCE_USER_CACHE.put(account, users);
+        return users;
+    }
+
     private static Map<String, Map<String, String>> loadDevices() {
         Integer account = Context.accountId.get();
         Map<String, Map<String, String>> cached = DEVICE_CACHE.get(account);
