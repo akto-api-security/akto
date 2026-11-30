@@ -2872,6 +2872,11 @@ public class InitializerListener implements ServletContextListener {
     }
 
     private static void runIndexSync() {
+        if (!isIndexSyncEnabled()) {
+            logger.info("[indexSync] SKIPPED, " + INDEX_SYNC_ENABLED_ENV + " is not true");
+            return;
+        }
+
         long startMs = System.currentTimeMillis();
         AtomicInteger succeeded = new AtomicInteger();
         AtomicInteger failed = new AtomicInteger();
