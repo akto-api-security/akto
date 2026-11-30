@@ -9,11 +9,12 @@
     tier1 all INCONCLUSIVE       → FINAL_ARBITER decides
 
 With TRIPWIRE_ENABLED on, the Tripwire classifier observes every PromptInjection
-input scan, whatever its modelConfigs. It starts with the tiers and the scan
-never waits for it. If it has answered when the cascade decides, its verdict is
-in details.tripwire; otherwise it is recorded in the background once it answers
-(within 500 ms of the scan's start), and the scan's model results are stored
-then, together. It never changes the verdict.
+input scan, whatever its modelConfigs, and with TRIPWIRE_TOXICITY_ENABLED on too,
+every Toxicity input scan (its toxicity check). It starts with the tiers and the
+scan never waits for it. If it has answered when the cascade decides, its verdict
+is in details.tripwire; otherwise it is recorded in the background once it answers
+(within TRIPWIRE_TIMEOUT_MS of the scan's start), and the scan's model results are
+stored then, together. It never changes the verdict.
 
 Verdict logic is identical to the container; only the executor changed
 (asyncio tasks + wait_for instead of a ThreadPoolExecutor).
@@ -338,14 +339,27 @@ class ModelMapScanner:
         """What's stored for one Tripwire answer: its verdict next to the scan's, plus the prompt text when the
         two disagree, so the cases where one of them may be wrong can be reviewed. Never logged."""
         tripwire, scan = result.get("details") or {}, verdict.get("details") or {}
+        flagged = not result.get("is_valid", True)
+        if self.scanner_name == "Toxicity":
+            seen = {
+                "is_toxic": flagged,
+                "toxic_score": tripwire.get("toxic_score"),
+                "category": tripwire.get("category"),
+                "sensitivity": tripwire.get("sensitivity"),
+                "flagged": tripwire.get("flagged"),
+            }
+        else:
+            seen = {
+                "is_attack": flagged,
+                "attack_score": tripwire.get("attack_score"),
+                "verdict": tripwire.get("verdict"),
+            }
         record: dict[str, Any] = {
             "time": datetime.now(UTC).isoformat(timespec="milliseconds"),
             "scanner": self.scanner_name,
             "agent_host": self.agent_host,
             "tripwire": {
-                "is_attack": not result.get("is_valid", True),
-                "attack_score": tripwire.get("attack_score"),
-                "verdict": tripwire.get("verdict"),
+                **seen,
                 "windows_skipped": tripwire.get("windows_skipped", 0),
                 "latency_ms": result.get("execution_time_ms"),
             },
@@ -356,8 +370,11 @@ class ModelMapScanner:
                 "failed_open": bool(scan.get("error")),
             },
         }
+        if self.scanner_name == "Toxicity":  # the settings both were judged at, and what the scan matched
+            record["scan"]["matched_category"] = scan.get("matchedCategory", "")
+            record["harmful_categories"] = self.config.get("harmfulCategories") or {}
         # A failed-open verdict isn't a judgement, so Tripwire can't disagree with it.
-        if record["tripwire"]["is_attack"] != record["scan"]["blocked"] and not record["scan"]["failed_open"]:
+        if flagged != record["scan"]["blocked"] and not record["scan"]["failed_open"]:
             record["text"] = self.text
         return record
 

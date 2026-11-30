@@ -28,6 +28,7 @@ import aws_auth
 import gcp_auth
 import http_client
 import reachback
+from constants import observes
 from settings import settings
 
 logger = logging.getLogger(__name__)
@@ -1044,10 +1045,10 @@ class GemmaFastArbiterProvider(OpenAIProvider):
 
 
 class TripwireProvider(LLMProvider):
-    """Tripwire, a prompt-injection classifier (akto-api-security/Tripwire): POST {base_url}/v1/detect with the
-    raw text returns an attack_score in [0, 1]. Not an LLM, so LLMScanner sends it the text itself rather than a
-    scan prompt, and long text is windowed by the server, not chunked here. It only observes: see
-    tripwire_provider; it is never a modelConfigs entry."""
+    """Tripwire, a prompt-injection and toxicity classifier (akto-api-security/Tripwire): POST {base_url}/v1/detect
+    with the raw text returns an attack_score in [0, 1], or with "checks": ["toxicity"] a toxic_score. Not an LLM,
+    so LLMScanner sends it the text itself rather than a scan prompt, and long text is windowed by the server, not
+    chunked here. It only observes: see tripwire_provider; it is never a modelConfigs entry."""
 
     name = "tripwire"
     # Its own connection pool: a hung Tripwire must not hold the shared pool's connections that Qwen/Gemma need.
@@ -1065,18 +1066,23 @@ class TripwireProvider(LLMProvider):
             )
         return self._http
 
-    async def detect(self, text: str) -> dict[str, Any]:
+    async def detect(self, text: str, check: str = "attack") -> dict[str, Any]:
+        """One Tripwire check ("attack" or "toxicity"). The attack request is sent as before, without "checks"."""
         resp = await self._client().post(
             f"{self.base_url}/v1/detect",
             headers=dict(_IDENTITY, **{"Content-Type": "application/json"}),
-            json={"text": text},
+            json={"text": text} if check == "attack" else {"text": text, "checks": [check]},
         )
         resp.raise_for_status()
         return resp.json()
 
     async def complete(self, prompt: str) -> str:
-        """Satisfies LLMProvider; the startup self-check pings Tripwire through it."""
-        return json.dumps(await self.detect(prompt))
+        """Satisfies LLMProvider; the startup self-check pings Tripwire through it, on every check it observes with,
+        so a server without its toxicity part (it answers 400) shows at boot rather than on every Toxicity scan."""
+        reply = await self.detect(prompt)
+        if observes("Toxicity", "prompt"):
+            reply["toxicity"] = (await self.detect(prompt, "toxicity"))["toxicity"]
+        return json.dumps(reply)
 
 
 def parse_tripwire_result(body: dict[str, Any]) -> dict[str, Any]:
@@ -1095,6 +1101,45 @@ def parse_tripwire_result(body: dict[str, Any]) -> dict[str, Any]:
         details["windows_skipped"] = int(body["windows_skipped"])
     return {
         "is_valid": not is_attack,
+        "risk_score": score,
+        "decision_confidence": max(score, 1.0 - score),
+        "details": details,
+    }
+
+
+_TOX_LEVELS = ("LOW", "MEDIUM", "HIGH")
+
+
+def parse_tripwire_toxicity(body: dict[str, Any], categories: Any) -> dict[str, Any]:
+    """A /v1/detect toxicity reply as a scanner result, judged at the operator's harmfulCategories like the scan
+    prompt is: the likeliest toxic category must be enabled (every category is when none is named), and
+    toxic_score must reach the server's cutoff for that category's sensitivity (MEDIUM when unknown). risk_score
+    is the toxic_score (1 - P(safe))."""
+    # ponytail: one toxic_score with the server's three global cutoffs, gated by the likeliest category, stands in
+    # for per-category cutoffs; Tripwire's own per-category cutoffs would replace it if it ever ships them.
+    tox = body["toxicity"]
+    score = float(tox["toxic_score"])
+    probs: dict[str, float] = tox.get("probabilities") or {}
+    category = max((c for c in probs if c != "safe"), key=lambda c: probs[c], default=tox.get("category") or "")
+    enabled = {str(c).lower(): str(s).upper() for c, s in categories.items()} if isinstance(categories, dict) else {}
+    enabled = {c: s for c, s in enabled.items() if c in probs}  # unknown names are skipped, as the prompt does
+    level = enabled.get(category) if enabled else "MEDIUM"
+    if level is not None and level not in _TOX_LEVELS:
+        level = "MEDIUM"
+    toxic = level is not None and bool((tox.get("flagged") or {}).get(level))
+    details: dict[str, Any] = {
+        "category": category,
+        "toxic_score": score,
+        "sensitivity": level,  # None: the operator didn't enable the likeliest category
+        "flagged": tox.get("flagged") or {},
+    }
+    if toxic:
+        details["matchedCategory"] = category
+        details["reason"] = f"Tripwire flagged this as {category} (toxic score {score:.2f}, {level} sensitivity)."
+    if tox.get("windows_skipped"):  # a long input the server read only part of
+        details["windows_skipped"] = int(tox["windows_skipped"])
+    return {
+        "is_valid": not toxic,
         "risk_score": score,
         "decision_confidence": max(score, 1.0 - score),
         "details": details,

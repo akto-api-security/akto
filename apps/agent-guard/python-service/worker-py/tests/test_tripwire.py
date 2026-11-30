@@ -15,7 +15,13 @@ import model_map
 import providers
 import scan_handler
 from llm_scanner import LLMScanner
-from providers import TripwireProvider, build_provider_from_config, parse_tripwire_result, tripwire_provider
+from providers import (
+    TripwireProvider,
+    build_provider_from_config,
+    parse_tripwire_result,
+    parse_tripwire_toxicity,
+    tripwire_provider,
+)
 from settings import settings
 
 # ── provider, switch and scanner path ─────────────────────────────────────────
@@ -122,10 +128,112 @@ async def test_scanner_sends_tripwire_the_text_not_a_prompt(monkeypatch):
             await LLMScanner(TripwireProvider("http://t")).scan(scanner, side, "x", {})
 
 
-def test_one_rule_decides_what_tripwire_observes():
-    assert constants.observes("PromptInjection", "prompt")
+def test_one_rule_decides_what_tripwire_observes(monkeypatch):
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "")
+    assert constants.observes("PromptInjection", "prompt") == "attack"
     assert not constants.observes("PromptInjection", "output")
-    assert not constants.observes("Toxicity", "prompt")
+    assert not constants.observes("Toxicity", "prompt")  # off by default
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "true")
+    assert constants.observes("Toxicity", "prompt") == "toxicity"
+    assert not constants.observes("Toxicity", "output")  # input only, like prompt injection
+    assert constants.observes("PromptInjection", "prompt") == "attack"
+
+
+# ── toxicity: the provider, the reply and the scanner path ───────────────────
+
+CUTOFFS = {"LOW": 0.8858, "MEDIUM": 0.502801, "HIGH": 0.198201}  # Tripwire's model/toxicity/toxicity_thresholds.json
+
+
+def _tox_reply(score, top="hate"):
+    """A /v1/detect toxicity reply, flagged at the server's cutoffs, `top` being the likeliest toxic category."""
+    probs = {"safe": 1 - score, "hate": 0.0, "insults": 0.0, "sexual": 0.0, "violence": 0.0, "misconduct": 0.0}
+    probs[top] = score
+    return {
+        "toxicity": {
+            "category": top if score >= CUTOFFS["MEDIUM"] else "safe",
+            "toxic_score": score,
+            "flagged": {k: score >= t for k, t in CUTOFFS.items()},
+            "probabilities": probs,
+            "windows": 1,
+            "windows_skipped": 0,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "score,categories,toxic,level",
+    [
+        (0.6, None, True, "MEDIUM"),  # no harmfulCategories: every category, at MEDIUM
+        (0.3, {}, False, "MEDIUM"),
+        (0.3, {"hate": "HIGH"}, True, "HIGH"),  # HIGH flags what MEDIUM lets through
+        (0.6, {"hate": "LOW"}, False, "LOW"),  # LOW flags only the egregious
+        (0.95, {"Hate": "low"}, True, "LOW"),  # names and sensitivities in any case
+        (0.95, {"insults": "HIGH"}, False, None),  # the likeliest category isn't enabled: out of scope
+        (0.6, {"spam": "HIGH"}, True, "MEDIUM"),  # unknown names are skipped, as the scan prompt does
+        (0.6, {"hate": "EXTREME"}, True, "MEDIUM"),  # an unknown sensitivity reads as MEDIUM
+    ],
+)
+def test_a_toxicity_reply_is_judged_at_the_operators_settings(score, categories, toxic, level):
+    r = parse_tripwire_toxicity(_tox_reply(score), categories)
+    assert r["is_valid"] is not toxic and r["risk_score"] == score
+    assert r["details"]["category"] == "hate" and r["details"]["sensitivity"] == level
+    assert ("reason" in r["details"]) is toxic and ("matchedCategory" in r["details"]) is toxic
+    assert r["details"]["flagged"] == _tox_reply(score)["toxicity"]["flagged"]
+
+
+def test_a_toxicity_reply_keeps_windows_skipped():
+    reply = _tox_reply(0.1)
+    reply["toxicity"]["windows_skipped"] = 3
+    assert parse_tripwire_toxicity(reply, None)["details"]["windows_skipped"] == 3
+
+
+async def test_the_toxicity_check_is_asked_for_by_name():
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=_tox_reply(0.1))
+
+    tripwire = TripwireProvider("http://tripwire:8000")
+    tripwire._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    await tripwire.detect("hello", "toxicity")
+    assert sent == [{"text": "hello", "checks": ["toxicity"]}]
+
+
+async def test_the_startup_ping_asks_for_toxicity_too_when_it_is_observed(monkeypatch):
+    sent = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        attack = {"verdict": "benign", "is_attack": False, "attack_score": 0.01}
+        return httpx.Response(200, json=_tox_reply(0.1) if "checks" in body else attack)
+
+    tripwire = TripwireProvider("http://t")
+    tripwire._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "")
+    await tripwire.complete("ping")
+    assert sent == [{"text": "ping"}]
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "true")
+    reply = json.loads(await tripwire.complete("ping"))
+    assert sent[1:] == [{"text": "ping"}, {"text": "ping", "checks": ["toxicity"]}]
+    assert reply["toxicity"]["toxic_score"] == 0.1
+
+
+async def test_scanner_sends_toxicity_scans_to_the_toxicity_check(monkeypatch):
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "true")
+    seen = []
+
+    async def detect(self, text, check="attack"):
+        seen.append((text, check))
+        return _tox_reply(0.3)
+
+    monkeypatch.setattr(TripwireProvider, "detect", detect)
+    config = {"harmfulCategories": {"hate": "HIGH"}}
+    result = await LLMScanner(TripwireProvider("http://t")).scan("Toxicity", "prompt", "text", config)
+    assert seen == [("text", "toxicity")]
+    assert result["is_valid"] is False and result["details"]["sensitivity"] == "HIGH"
+    assert result["details"]["llm_provider"] == "tripwire"
 
 
 # ── cascade: Tripwire observes, never decides ────────────────────────────────
@@ -457,3 +565,64 @@ async def test_a_failed_open_scan_is_stored_as_failed_open_without_the_prompt():
     [record] = BLOBS
     assert record["scan"] == {"blocked": False, "risk_score": 0.0, "decided_by": "", "failed_open": True}
     assert "text" not in record
+
+
+# ── toxicity in the cascade: observed like prompt injection, behind its own flag ──
+
+
+def _tox(score, toxic):  # a parsed Tripwire toxicity answer
+    details = {
+        "category": "insults",
+        "toxic_score": score,
+        "sensitivity": "MEDIUM",
+        "flagged": {"LOW": False, "MEDIUM": toxic, "HIGH": True},
+    }
+    return {
+        "is_valid": not toxic,
+        "risk_score": score,
+        "decision_confidence": max(score, 1 - score),
+        "details": details,
+    }
+
+
+async def test_tripwire_observes_toxicity_input_only_when_its_flag_is_on(monkeypatch):
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "")
+    r = await _scan(_llm(0.02), _tox(0.9, True), scanner="Toxicity")
+    assert "tripwire" not in FakeScanner.calls and "tripwire" not in r["details"]
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "true")
+    r = await _scan(_llm(0.02), _tox(0.9, True), scanner="Toxicity")
+    assert FakeScanner.calls.count("tripwire") == 1
+    assert r["is_valid"] is True and r["risk_score"] == 0.02 and r["details"]["llm_provider"] == "gemma"
+    assert r["details"]["tripwire"]["risk_score"] == 0.9  # recorded, verdict unchanged
+    FakeScanner.calls.clear()
+    await _scan(_llm(0.02), _tox(0.9, True), scanner="Toxicity", side="output")
+    assert "tripwire" not in FakeScanner.calls
+
+
+@pytest.mark.parametrize("trip,stored", [(_tox(0.9, True), True), (_tox(0.1, False), False)])
+async def test_a_toxicity_answer_is_stored_with_the_settings_it_was_judged_at(monkeypatch, trip, stored):
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "true")
+    FakeScanner.script = {"qwen": QWEN_UNSAFE, "gemma": _llm(0.02), "tripwire": trip}
+    config = {"modelConfigs": MODELS, "harmfulCategories": {"insults": "MEDIUM"}}
+    await model_map.ModelMapScanner("Toxicity", "prompt", "you idiot", config).run()
+    await asyncio.sleep(0.01)
+    [record] = BLOBS
+    assert record["scanner"] == "Toxicity"
+    assert record["tripwire"] == {
+        "is_toxic": stored,
+        "toxic_score": trip["risk_score"],
+        "category": "insults",
+        "sensitivity": "MEDIUM",
+        "flagged": trip["details"]["flagged"],
+        "windows_skipped": 0,
+        "latency_ms": None,
+    }
+    assert record["scan"] == {
+        "blocked": False,
+        "risk_score": 0.02,
+        "decided_by": "gemma",
+        "failed_open": False,
+        "matched_category": "",
+    }
+    assert record["harmful_categories"] == {"insults": "MEDIUM"}
+    assert ("text" in record) is stored  # the prompt only when Tripwire flagged what the scan allowed

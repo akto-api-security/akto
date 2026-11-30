@@ -131,6 +131,9 @@ _FIELDS = (
     # own, so the URL must be internal only.
     "TRIPWIRE_ENABLED",
     "TRIPWIRE_BASE_URL",
+    # With TRIPWIRE_ENABLED also on, Tripwire's toxicity check observes every Toxicity input scan too (same URL;
+    # the server needs its toxicity part, so not TOXICITY=0). Off by default.
+    "TRIPWIRE_TOXICITY_ENABLED",
     # Milliseconds to wait for Tripwire's answer before dropping it (default 5000). The scan never waits for it:
     # a later answer only delays storing that scan's results.
     "TRIPWIRE_TIMEOUT_MS",
@@ -215,6 +218,7 @@ class Settings:
     GEMMA_VLLM_ARBITER_BASE_URL: str
     TRIPWIRE_ENABLED: str
     TRIPWIRE_BASE_URL: str
+    TRIPWIRE_TOXICITY_ENABLED: str
     TRIPWIRE_TIMEOUT_MS: str
     TRIPWIRE_RESULTS_BLOB_URL: str
     QWEN_VLLM_KEY: str
