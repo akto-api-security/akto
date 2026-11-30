@@ -284,11 +284,14 @@ public class AtlasDiscoveryService {
         return out;
     }
 
-    // The overview's own copy is not shown, so it skips the risk-score factors read.
+    // The overview's own copy is not shown, so it sends no risk-score tooltip data.
     @SuppressWarnings("unchecked")
     private Map<String, Object> decisions() {
         Map<String, Object> page = pageDecisions(0, DECISIONS_LIMIT);
-        ((List<Map<String, Object>>) page.get("rows")).forEach(row -> row.remove(WINNING_COLLECTION_ID));
+        ((List<Map<String, Object>>) page.get("rows")).forEach(row -> {
+            row.remove(WINNING_COLLECTION_ID);
+            row.remove("riskScoreFactors");
+        });
         return page;
     }
 

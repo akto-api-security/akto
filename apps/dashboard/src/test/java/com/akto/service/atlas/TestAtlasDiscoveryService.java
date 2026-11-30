@@ -773,9 +773,13 @@ public class TestAtlasDiscoveryService {
         devices.put("user.one", Collections.singletonMap("username", "user.two@example.com"));
         devices.put("Desk Two", Collections.singletonMap("username", "user.two@example.com"));
         devices.put("desk.two", Collections.singletonMap("username", "user.two@example.com"));
+        // A device reported without a username does not make a label ambiguous.
+        devices.put("Desk Three", Collections.singletonMap("username", "user.three@example.com"));
+        devices.put("desk.three", Collections.singletonMap("username", "-"));
         AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), Collections.emptyMap());
         assertTrue(people.usersOf(Collections.singletonList("user-one")).isEmpty());
         assertEquals(Collections.singleton("user.two@example.com"), people.usersOf(Collections.singletonList("desk-two")));
+        assertEquals(Collections.singleton("user.three@example.com"), people.usersOf(Collections.singletonList("desk-three")));
     }
 
     @Test
@@ -808,5 +812,6 @@ public class TestAtlasDiscoveryService {
         // The overview's own copy of the list does not send the internal collection id.
         List<Map<String, Object>> overviewRows = (List<Map<String, Object>>) section(service.buildOverview(), "decisions").get("rows");
         assertFalse(overviewRows.get(0).containsKey(AtlasDiscoveryService.WINNING_COLLECTION_ID));
+        assertFalse(overviewRows.get(1).containsKey("riskScoreFactors"));
     }
 }

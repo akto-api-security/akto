@@ -32,7 +32,7 @@ public class AtlasPeople {
         usernameByDevice.forEach((device, username) -> {
             usernameByLowerDevice.putIfAbsent(device.toLowerCase(Locale.ROOT), username);
             String label = AtlasPeopleService.hostLabel(device);
-            if (label.isEmpty()) return;
+            if (label.isEmpty() || !AtlasPeopleService.isRealUsername(username)) return;
             if (!usernameByHostLabel.containsKey(label)) usernameByHostLabel.put(label, username);
             else if (!Objects.equals(usernameByHostLabel.get(label), username)) ambiguousHostLabels.add(label);
         });
