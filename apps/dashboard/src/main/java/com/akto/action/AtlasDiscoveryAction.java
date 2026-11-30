@@ -215,7 +215,6 @@ public class AtlasDiscoveryAction extends UserAction {
         return hookUsers;
     }
 
-    // Every endpoint-shield module is read, so share one read per account across the requests of a page load.
     // Claude Compliance users (module name = display name), one per module: the device map merges modules by name, which would hide two users sharing a name.
     private static List<ModuleInfo> loadComplianceUsers() {
         Integer account = Context.accountId.get();
@@ -230,6 +229,7 @@ public class AtlasDiscoveryAction extends UserAction {
         return users;
     }
 
+    // Every endpoint-shield module is read, so share one read per account across the requests of a page load.
     private static Map<String, Map<String, String>> loadDevices() {
         Integer account = Context.accountId.get();
         Map<String, Map<String, String>> cached = DEVICE_CACHE.get(account);
