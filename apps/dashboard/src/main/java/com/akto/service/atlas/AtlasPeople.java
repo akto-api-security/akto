@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /** Who the discovered devices belong to: device -> username, and username -> team. */
@@ -20,7 +21,10 @@ public class AtlasPeople {
     // Fallbacks for a device id that is not an exact device name, matched as Devices & employees does.
     private final Map<String, String> usernameByLowerDevice = new HashMap<>();
     private final Map<String, String> usernameByBrowserIdentity = new HashMap<>();
+    // Connector hosts (e.g. Claude Compliance) carry the device name as a host label; Atlas only, Devices & employees does not match these yet.
     private final Map<String, String> usernameByHostLabel = new HashMap<>();
+    // Labels that two different users' device names share ("Jane Doe", "jane.doe"); a host with one is left unattributed.
+    private final Set<String> ambiguousHostLabels = new HashSet<>();
 
     public AtlasPeople(Map<String, String> usernameByDevice, Map<String, String> teamByUser) {
         this.usernameByDevice = usernameByDevice;
@@ -28,7 +32,9 @@ public class AtlasPeople {
         usernameByDevice.forEach((device, username) -> {
             usernameByLowerDevice.putIfAbsent(device.toLowerCase(Locale.ROOT), username);
             String label = AtlasPeopleService.hostLabel(device);
-            if (!label.isEmpty()) usernameByHostLabel.putIfAbsent(label, username);
+            if (label.isEmpty()) return;
+            if (!usernameByHostLabel.containsKey(label)) usernameByHostLabel.put(label, username);
+            else if (!Objects.equals(usernameByHostLabel.get(label), username)) ambiguousHostLabels.add(label);
         });
     }
 
@@ -74,7 +80,10 @@ public class AtlasPeople {
         String username = usernameByDevice.get(deviceId);
         if (username == null && deviceId != null) username = usernameByBrowserIdentity.get(AtlasPeopleService.browserIdentity(deviceId));
         if (username == null && deviceId != null) username = usernameByLowerDevice.get(deviceId.toLowerCase(Locale.ROOT));
-        if (username == null && deviceId != null) username = usernameByHostLabel.get(deviceId.toLowerCase(Locale.ROOT));
+        if (username == null && deviceId != null) {
+            String label = deviceId.toLowerCase(Locale.ROOT);
+            if (!ambiguousHostLabels.contains(label)) username = usernameByHostLabel.get(label);
+        }
         return username;
     }
 

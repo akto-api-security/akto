@@ -767,9 +767,22 @@ public class TestAtlasDiscoveryService {
     }
 
     @Test
+    public void aHostLabelSharedByTwoUsersIsCreditedToNeither() {
+        Map<String, Map<String, String>> devices = new HashMap<>();
+        devices.put("User One", Collections.singletonMap("username", "user.one@example.com"));
+        devices.put("user.one", Collections.singletonMap("username", "user.two@example.com"));
+        devices.put("Desk Two", Collections.singletonMap("username", "user.two@example.com"));
+        devices.put("desk.two", Collections.singletonMap("username", "user.two@example.com"));
+        AtlasPeople people = AtlasPeople.of(devices, Collections.emptyMap(), Collections.emptyMap());
+        assertTrue(people.usersOf(Collections.singletonList("user-one")).isEmpty());
+        assertEquals(Collections.singleton("user.two@example.com"), people.usersOf(Collections.singletonList("desk-two")));
+    }
+
+    @Test
     public void hostLabelFollowsTheGatewaysSanitizeName() {
         assertEquals("user-one-two", AtlasPeopleService.hostLabel("  User  One_Two! "));
         assertEquals("j-ne-o-doe", AtlasPeopleService.hostLabel("J\u00e1ne O'Doe"));
+        assertEquals("ismail-doe", AtlasPeopleService.hostLabel("\u0130smail Doe"));
         assertEquals("", AtlasPeopleService.hostLabel(null));
         String longName = new String(new char[62]).replace('\0', 'a') + " b";
         assertEquals(new String(new char[62]).replace('\0', 'a'), AtlasPeopleService.hostLabel(longName));

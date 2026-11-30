@@ -720,7 +720,9 @@ public class AtlasPeopleService {
     // A device name as a host label, like akto-gateway's shield.SanitizeName: "Jane van der Doe" -> "jane-van-der-doe".
     static String hostLabel(String name) {
         if (name == null) return "";
-        String label = NON_HOST_LABEL.matcher(name.toLowerCase(Locale.ROOT)).replaceAll("-");
+        // One character at a time, like Go's strings.ToLower ("İ" -> "i", not "i" + a combining dot).
+        String lower = name.codePoints().map(Character::toLowerCase).collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
+        String label = NON_HOST_LABEL.matcher(lower).replaceAll("-");
         label = EDGE_HYPHENS.matcher(REPEATED_HYPHENS.matcher(label).replaceAll("-")).replaceAll("");
         return label.length() > MAX_HOST_LABEL ? EDGE_HYPHENS.matcher(label.substring(0, MAX_HOST_LABEL)).replaceAll("") : label;
     }

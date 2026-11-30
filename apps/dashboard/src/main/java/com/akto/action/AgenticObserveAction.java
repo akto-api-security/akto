@@ -4264,13 +4264,14 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             double risk = AtlasAssetStatusService.ROW_TYPE_SKILL.equals(g.rowType)
                     ? Math.max(g.maxRiskScore, skillRisk) : g.maxRiskScore;
             row.setRiskScore(risk > 0 ? AgenticObserveUtil.roundRiskScore(risk) : 0);
-            // Risk-score tooltip source, as in fetchAgenticAssetDetail: a skill's own factors when its score is shown, else the winning collection.
-            Object skillFactors = skillData == null || skillRisk <= 0 || skillRisk < g.maxRiskScore ? null : skillData.skillRiskScoreFactors.get(g.name);
+            // Risk-score tooltip source for the score shown above: the skill's own factors when its score wins, else the winning collection's.
+            boolean skillScoreShown = skillRisk > 0 && skillRisk >= g.maxRiskScore;
+            Object skillFactors = skillScoreShown && skillData != null ? skillData.skillRiskScoreFactors.get(g.name) : null;
             if (skillFactors instanceof List) {
                 @SuppressWarnings("unchecked")
                 List<BasicDBObject> typed = (List<BasicDBObject>) skillFactors;
                 row.setRiskScoreFactors(typed);
-            } else if (!AtlasAssetStatusService.ROW_TYPE_PLUGIN.equals(g.rowType)) {
+            } else if (!skillScoreShown && !AtlasAssetStatusService.ROW_TYPE_PLUGIN.equals(g.rowType)) {
                 row.setWinningCollectionId(g.winningCollectionId);
             }
             row.setFirstSeen(g.minStartTs);
