@@ -276,11 +276,8 @@ public class AtlasDiscoveryService {
             tile.put("personalAccounts", personalUsers.size());
             categories.add(tile);
         }
-        Set<String> devices = new HashSet<>();
-        for (AtlasTool tool : tools) devices.addAll(tool.getRow().getDeviceIds());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("categories", categories);
-        out.put("devicesWithAi", devices.size());
         return out;
     }
 
