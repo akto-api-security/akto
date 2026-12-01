@@ -874,6 +874,10 @@ public class WizIntegrationUtils {
                         unrecognisedWizStatusCounts.merge(wizFindingStatus, 1, Integer::sum);
                         continue;
                     }
+                    if (convertedStatus == GlobalEnums.TestRunIssueStatus.OPEN) {
+                        // Only Wiz RESOLVED and REJECTED are applied; an OPEN Wiz finding never reopens an Akto issue
+                        continue;
+                    }
                     if (!status.equals(convertedStatus.toString())) {
                         statusChanges.put(id, convertedStatus);
                     }
