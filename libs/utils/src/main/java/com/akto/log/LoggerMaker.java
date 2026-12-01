@@ -58,7 +58,14 @@ public class LoggerMaker  {
 
     protected static final Logger internalLogger = LoggerFactory.getLogger(LoggerMaker.class);
 
-    private static final boolean shouldNotSendLogs = System.getenv("BLOCK_LOGS") != null && System.getenv("BLOCK_LOGS").equals("true");
+    // DISABLE_DB_LOGS=true stops every log from being written to the database (console logging is unaffected).
+    // BLOCK_LOGS=true is the older name for the same switch and is still honoured.
+    private static final boolean shouldNotSendLogs =
+        "true".equalsIgnoreCase(System.getenv("DISABLE_DB_LOGS")) || "true".equals(System.getenv("BLOCK_LOGS"));
+
+    public static boolean isDbLoggingDisabled() {
+        return shouldNotSendLogs || (accountSettings != null && accountSettings.isBlockLogs());
+    }
 
     // Flag to send logs to infra only (no console output) - lazy initialized from env var
     private static Boolean SEND_TO_INFRA_ONLY = null;
@@ -347,7 +354,7 @@ public class LoggerMaker  {
     
     private void insert(String info, String key, LogDb db) {
         
-        if(shouldNotSendLogs || (accountSettings != null && accountSettings.isBlockLogs())) {
+        if (isDbLoggingDisabled()) {
             return;
         }
 
