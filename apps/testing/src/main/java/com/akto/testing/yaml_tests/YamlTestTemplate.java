@@ -9,6 +9,7 @@ import com.akto.dto.test_editor.*;
 import com.akto.dto.testing.*;
 import com.akto.log.LoggerMaker;
 import com.akto.rules.RequiredConfigs;
+import com.akto.testing.kafka_utils.TestingConfigurations;
 import com.akto.rules.TestPlugin;
 import com.akto.test_editor.Utils;
 import com.akto.test_editor.auth.AuthValidator;
@@ -90,10 +91,10 @@ public class YamlTestTemplate extends SecurityTestTemplate {
 
     @Override
     public ValidationResult filter() {
-        // smart testing never runs in this module, so a template that only smart testing may run is skipped here,
-        // before any other work
+        // a template that only smart testing may run is skipped here, before any other work, unless the run has smart
+        // testing turned on (then it goes on as in mini-testing)
         boolean onlySmartTestingAllowed = varMap.containsKey("onlySmartTestingAllowed") && Boolean.TRUE.equals(varMap.get("onlySmartTestingAllowed"));
-        if (onlySmartTestingAllowed) {
+        if (onlySmartTestingAllowed && !TestingConfigurations.getInstance().isRunAutomatedTests()) {
             return new ValidationResult(false, "This test runs only in smart testing");
         }
         // loggerMaker.debugAndAddToDb("filter started" + logId, LogDb.TESTING);
