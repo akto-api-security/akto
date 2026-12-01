@@ -68,6 +68,11 @@ public class InsightsThreatBackendAccess extends AbstractThreatDetectionAction {
         return fetchAllMaliciousEvents(startTs, endTs, limit, filters, skillEvalMode);
     }
 
+    List<DashboardMaliciousEvent> violationEvents(int startTs, int endTs, int limit, Map<String, Object> filters, String skillEvalMode,
+            boolean minimalFields) {
+        return fetchAllMaliciousEvents(startTs, endTs, limit, filters, skillEvalMode, minimalFields);
+    }
+
     /** Same as violationEvents, minimalFields=true — for a caller (ArgusPostureService's card
      *  breakdowns) that only reads apiCollectionId/filterId/severity/label/timestamp off each
      *  event, never the heavy payload/metadata/owaspCategories/remediation fields. */

@@ -163,6 +163,16 @@ public class InsightDataBundle {
         }
     }
 
+    public List<DashboardMaliciousEvent> fetchMinimalViolationEvents(InsightProvider.Scope scope, int limit,
+                                                                      Map<String, Object> filters, String skillEvalMode) {
+        if (scope != InsightProvider.Scope.DETAIL) return null;
+        try {
+            return threatAccess.violationEvents(ctx.getStartTs(), ctx.getEndTs(), Math.min(limit, 3000), filters, skillEvalMode, true);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static final int HOST_COUNTS_BUCKET_SECONDS = 300;
     // Rounded startTs -> account-wide events. Lives as long as this (60s-cached) bundle, so repeated drill/profile
     // opens share one threat-backend call per window instead of one per request or per agent.
