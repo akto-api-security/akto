@@ -99,6 +99,7 @@ public class McpOAuthUtils {
             "/api/getRecentActivities",
             "/api/getRiskScoreInfo",
             "/api/getSeveritiesCountPerCollection",
+            "/api/linkLinearTicket",
             "/api/refreshInsightNarrative",
             "/api/retrieveAllCollectionTests",
             "/api/startTest",
