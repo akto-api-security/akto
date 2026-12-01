@@ -341,13 +341,19 @@ public class GuardrailOverviewServiceTest {
     Random random = new Random(7);
     for (int round = 0; round < 2000; round++) {
       List<Long> waits = new ArrayList<>();
+      List<Long> removed = new ArrayList<>();
       List<Long> configWaits = new ArrayList<>();
       int waitCount = random.nextInt(40);
+      int removedCount = random.nextInt(6);
       int configCount = random.nextInt(6);
       for (int i = 0; i < waitCount; i++) waits.add((long) random.nextInt(20));
+      for (int i = 0; i < removedCount; i++) removed.add((long) random.nextInt(20));
       for (int i = 0; i < configCount; i++) configWaits.add((long) random.nextInt(20));
       if (waits.isEmpty() && configWaits.isEmpty()) continue;
-      Collections.sort(waits);
+      List<Long> streamed = new ArrayList<>(waits);
+      streamed.addAll(removed);
+      Collections.sort(streamed);
+      Collections.sort(removed);
       Collections.sort(configWaits);
       List<Long> merged = new ArrayList<>(waits);
       merged.addAll(configWaits);
@@ -355,11 +361,10 @@ public class GuardrailOverviewServiceTest {
       long total = merged.size();
       long lower = (total - 1) / 2;
       long upper = total / 2;
-      long skip = Math.max(0, lower - configCount);
-      List<Long> slice = waits.isEmpty() ? Collections.emptyList()
-          : waits.subList((int) skip, (int) Math.min(waits.size() - 1, upper) + 1);
-      assertEquals((long) merged.get((int) lower), GuardrailOverviewService.orderStatistic(lower, skip, slice, configWaits));
-      assertEquals((long) merged.get((int) upper), GuardrailOverviewService.orderStatistic(upper, skip, slice, configWaits));
+      long[] window = GuardrailOverviewService.medianWindow(lower, upper, streamed.size(), removed.size(), configWaits.size());
+      List<Long> slice = window[1] < window[0] ? Collections.emptyList() : streamed.subList((int) window[0], (int) window[1] + 1);
+      assertEquals((long) merged.get((int) lower), GuardrailOverviewService.orderStatistic(lower, window[0], slice, removed, configWaits));
+      assertEquals((long) merged.get((int) upper), GuardrailOverviewService.orderStatistic(upper, window[0], slice, removed, configWaits));
     }
   }
 }
