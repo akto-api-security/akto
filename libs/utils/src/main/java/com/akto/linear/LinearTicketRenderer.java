@@ -68,6 +68,7 @@ public final class LinearTicketRenderer {
         private final String markdown;
         private boolean core;
         private boolean asFile;
+        private int templateIndex;
     }
 
     public static boolean needsConversations(LinearTicketTemplate template) {
@@ -89,13 +90,16 @@ public final class LinearTicketRenderer {
 
     public static List<Section> sections(LinearTicketTemplate template, Finding finding) {
         List<Section> rendered = new ArrayList<>();
-        for (LinearTicketSection config : template.getSections()) {
+        List<LinearTicketSection> configs = template.getSections();
+        for (int i = 0; i < configs.size(); i++) {
+            LinearTicketSection config = configs.get(i);
             if (!config.isEnabled() || config.getType() == null) {
                 continue;
             }
             Section section = render(config, finding);
             if (section != null) {
                 section.setCore(LinearTicketTemplate.isDefaultSection(config.getType()));
+                section.setTemplateIndex(i);
                 rendered.add(section);
             }
         }
@@ -258,7 +262,7 @@ public final class LinearTicketRenderer {
     }
 
     private static Section section(String heading, String markdown) {
-        return StringUtils.isBlank(markdown) ? null : new Section(heading, markdown, false, false);
+        return StringUtils.isBlank(markdown) ? null : new Section(heading, markdown, false, false, -1);
     }
 
     private static Section textSection(String heading, String text) {

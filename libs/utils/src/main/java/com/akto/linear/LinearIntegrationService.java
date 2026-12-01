@@ -602,9 +602,18 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             "`" + LinearTicketRenderer.DETAILS_FILE_NAME + "`", finding.getAktoIssueUrl());
         List<String> fileSections = sections.stream().filter(Section::isAsFile).map(Section::getHeading)
             .collect(Collectors.toList());
+        List<Integer> fileSectionIndexes = sections.stream().filter(Section::isAsFile)
+            .map(Section::getTemplateIndex).collect(Collectors.toList());
+        Set<Integer> renderedIndexes = sections.stream().map(Section::getTemplateIndex).collect(Collectors.toSet());
+        List<Integer> emptySectionIndexes = new ArrayList<>();
+        for (int i = 0; i < template.getSections().size(); i++) {
+            if (template.getSections().get(i).isEnabled() && !renderedIndexes.contains(i)) {
+                emptySectionIndexes.add(i);
+            }
+        }
         return new TicketPreview(LinearTicketRenderer.title(template, finding), description, description.length(),
-            fileSections, LinearTicketRenderer.DETAILS_FILE_NAME, yamlTemplate.getInfo().getName(),
-            testingRunResult.getId().toHexString());
+            fileSections, fileSectionIndexes, emptySectionIndexes, LinearTicketRenderer.DETAILS_FILE_NAME,
+            yamlTemplate.getInfo().getName(), severity.name(), testingRunResult.getId().toHexString());
     }
 
     private TestingRunResult resolvePreviewResult(String findingRef) throws Exception {
@@ -656,8 +665,11 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         private final String description;
         private final int descriptionLength;
         private final List<String> fileSections;
+        private final List<Integer> fileSectionIndexes;
+        private final List<Integer> emptySectionIndexes;
         private final String fileName;
         private final String findingName;
+        private final String severity;
         private final String testingRunResultHexId;
     }
 
