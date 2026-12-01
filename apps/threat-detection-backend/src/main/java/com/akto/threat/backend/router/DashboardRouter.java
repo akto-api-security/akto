@@ -437,6 +437,34 @@ public class DashboardRouter implements ARouter {
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             }, false);
 
+        // Counts by event type (Tool, Skill, Resource, Prompt, Config); same request as /get_subcategory_wise_count.
+        router
+        .post("/get_type_wise_count")
+            .blockingHandler(ctx -> {
+                String contextSource = getContextSourceHeader(ctx);
+
+                RequestBody reqBody = ctx.body();
+                ThreatCategoryWiseCountRequest req = ProtoMessageUtils.<
+                    ThreatCategoryWiseCountRequest
+                >toProtoMessage(
+                    ThreatCategoryWiseCountRequest.class,
+                    reqBody.asString()
+                ).orElse(null);
+
+                if (req == null) {
+                    ctx.response().setStatusCode(400).end("Invalid request");
+                    return;
+                }
+
+                ProtoMessageUtils.toString(
+                    threatApiService.getTypeWiseCount(
+                        ctx.get("accountId"),
+                        req,
+                        contextSource
+                    )
+                ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
+            }, false);
+
             router
             .post("/get_severity_wise_count")
             .blockingHandler(ctx -> {
