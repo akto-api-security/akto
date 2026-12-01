@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom';
-import { Button, Form, FormLayout, HorizontalStack, LegacyCard, Link, Text, TextField, VerticalStack } from '@shopify/polaris';
+import { Badge, Button, Form, FormLayout, HorizontalStack, LegacyCard, Link, Text, TextField, VerticalStack } from '@shopify/polaris';
 import settingRequests from '../../api';
 import func from "@/util/func"
 import { usePermissions } from "@/util/permissions"
@@ -139,7 +139,7 @@ function OneLoginOidcSso() {
 
     return (
         <>
-            <IntegrationsLayout title="OneLogin SSO OpenID Connect" cardContent={cardContent} component={component} readOnly={!canCall('api/addOneLoginOidcSso')} />
+            <IntegrationsLayout title={<HorizontalStack gap="2" blockAlign="center"><span>OneLogin SSO OpenID Connect</span><Badge status="info">Beta</Badge></HorizontalStack>} cardContent={cardContent} component={component} readOnly={!canCall('api/addOneLoginOidcSso')} />
             <DeleteModal showDeleteModal={showDeleteModal} setShowDeleteModal={setShowDeleteModal} SsoType="OneLogin" onAction={handleDelete} allowed={canCall('api/deleteOneLoginOidcSso')} />
         </>
     )
