@@ -40,6 +40,8 @@ import lombok.Getter;
 public class ThreatApiAction extends AbstractThreatDetectionAction {
 
   List<DashboardThreatApi> apis;
+  private static final com.akto.log.LoggerMaker loggerMaker = new com.akto.log.LoggerMaker(ThreatApiAction.class, com.akto.log.LoggerMaker.LogDb.DASHBOARD);
+
   List<ThreatCategoryCount> categoryCounts;
   List<DailyActorsCount> actorsCounts;
   List<ThreatActivityTimeline> threatActivityTimelines;
@@ -144,6 +146,29 @@ public class ThreatApiAction extends AbstractThreatDetectionAction {
             c.getSubCategory(), c.getCount()))
         .collect(Collectors.toList());
     return SUCCESS.toUpperCase();
+  }
+
+  // Violations by type for the Violations page's pie: the same type as each row's Type column. A failure is an error (422), not an empty chart.
+  public String fetchThreatTypeCount() {
+    // Users limited to specific collections: the backend counts only their agents (from their own events if it cannot)
+    Map<String, Object> hostScope = backendHostScope();
+    if (hostScope == null && isLimitedToOwnAgents()) {
+      this.categoryCounts = ownAgentStats().typeCounts();
+      return SUCCESS.toUpperCase();
+    }
+    long startedAt = System.currentTimeMillis();
+    try {
+      List<ThreatCategoryCount> counts = fetchTypeWiseCountsOrThrow(startTs, endTs, latestAttack, severityStatusFilter, hostScope);
+      if (counts == null) {
+        return fetchThreatTypeCount(); // the backend rejected the host scope
+      }
+      this.categoryCounts = counts;
+      return SUCCESS.toUpperCase();
+    } catch (Exception e) {
+      loggerMaker.errorAndAddToDb("fetchThreatTypeCount failed after " + (System.currentTimeMillis() - startedAt) + "ms: " + e.getMessage());
+      addActionError("Unable to load violations by type");
+      return ERROR.toUpperCase();
+    }
   }
 
   public String fetchCountBySeverity() {

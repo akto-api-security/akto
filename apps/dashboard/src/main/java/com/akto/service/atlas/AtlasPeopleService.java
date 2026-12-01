@@ -5,6 +5,7 @@ import com.akto.action.threat_detection.HostSeverityCount;
 import com.akto.dao.ApiInfoDao;
 import com.akto.dao.McpAuditInfoDao;
 import com.akto.dao.context.Context;
+import com.akto.dto.monitoring.ModuleInfo;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.ApiInfo;
 import com.akto.dto.DeviceTag;
@@ -92,7 +93,7 @@ public class AtlasPeopleService {
     private static final String BROWSER_HOST_MARKER = "chrome";
     private static final String BROWSER_USER_EMAIL_TAG = "browser-user-email";
     public static final String INFERENCE_HOOKS_TAG_KEY = "inference-hooks";
-    public static final String CLAUDE_COMPLIANCE_PROVIDER = "claude";
+    public static final String CLAUDE_COMPLIANCE_PROVIDER = ModuleInfo.CLAUDE_COMPLIANCE_PROVIDER;
     private static final String USERNAME_TAG_KEY = "username";
     private static final Pattern ACCOUNT_SLOT_SUFFIX = Pattern.compile("-u\\d+$");
     private static final Pattern NON_ALPHANUMERIC = Pattern.compile("[^a-z0-9]");
@@ -108,10 +109,6 @@ public class AtlasPeopleService {
     private static final TtlCache<List<HostSeverityCount>> ALL_TIME_VIOLATIONS_CACHE = new TtlCache<>(ALL_TIME_VIOLATIONS_TTL_MS, ALL_TIME_VIOLATIONS_MAX_ENTRIES);
     private static final Map<String, Integer> NO_VIOLATIONS = Collections.unmodifiableMap(emptySeverityCounts());
     // akto-gateway's shield.SanitizeName, which connectors such as Claude Compliance use to put a device name in a host.
-    private static final Pattern NON_HOST_LABEL = Pattern.compile("[^a-z0-9-]+");
-    private static final Pattern REPEATED_HYPHENS = Pattern.compile("-{2,}");
-    private static final Pattern EDGE_HYPHENS = Pattern.compile("^-+|-+$");
-    private static final int MAX_HOST_LABEL = 63;
 
     // Per-key cache with a TTL and a size cap. On a miss one caller loads (outside any map lock) and concurrent callers wait for it; a failed load is never cached.
     private static final class TtlCache<T> {
@@ -332,6 +329,8 @@ public class AtlasPeopleService {
         public final Map<String, DeviceRow> devicesByLowerName = new LinkedHashMap<>();
         public final Map<String, DeviceRow> devicesByHost = new HashMap<>();
         public final Map<String, DeviceRow> hookDevicesByLowerName = new LinkedHashMap<>();
+        // Claude Compliance devices by the host label their collections and events carry as device id ("ronnie-swafford" for "Ronnie Swafford").
+        public final Map<String, DeviceRow> complianceByHostLabel = new HashMap<>();
         public final List<EmployeeRow> employees = new ArrayList<>();
         public final Map<String, String> latestVersionByOs = new HashMap<>();
         public int violationStartTimestamp;
@@ -386,7 +385,7 @@ public class AtlasPeopleService {
     public Map<String, Map<String, Integer>> violationsByDeviceKey(Snapshot snapshot, List<HostSeverityCount> hostCounts) {
         Map<String, Map<String, Integer>> byKey = new HashMap<>();
         for (HostSeverityCount counts : hostCounts) {
-            DeviceRow device = deviceForHost(counts.getHost(), snapshot.devicesByLowerName, snapshot.devicesByHost);
+            DeviceRow device = deviceForHost(counts.getHost(), snapshot.devicesByLowerName, snapshot.devicesByHost, snapshot.complianceByHostLabel);
             if (device != null) addSeverityCounts(byKey.computeIfAbsent(device.key, key -> emptySeverityCounts()), counts);
         }
         return byKey;
@@ -419,6 +418,7 @@ public class AtlasPeopleService {
         snapshot.latestVersionByOs.putAll(latestVersionByOs);
         List<Document> newestFirst = new ArrayList<>(moduleRows);
         newestFirst.sort(Comparator.comparingInt((Document module) -> module.get("lastHeartbeatReceived") instanceof Number ? ((Number) module.get("lastHeartbeatReceived")).intValue() : 0).reversed());
+        Set<String> ambiguousComplianceLabels = new HashSet<>();
         for (Document module : newestFirst) {
             DeviceRow device = toDeviceRow(module, latestVersionByOs, now);
             if (snapshot.devicesByLowerName.containsKey(device.key)) {
@@ -426,7 +426,9 @@ public class AtlasPeopleService {
                 device.key = device.key + "|" + device.moduleId;
             }
             snapshot.devicesByLowerName.put(device.key, device);
+            collectComplianceLabel(snapshot.complianceByHostLabel, ambiguousComplianceLabels, device);
         }
+        ambiguousComplianceLabels.forEach(snapshot.complianceByHostLabel::remove);
 
         Map<String, List<DeviceTag>> tagsByUser = tagsByLowerUser(bundle);
         if (!tagsByUser.isEmpty()) {
@@ -452,7 +454,7 @@ public class AtlasPeopleService {
             snapshot.violationsAvailable = false;
         } else {
             try {
-                addTools(joinable, snapshot.devicesByHost, snapshot.unmatchedBrowserIdentities, bundle, startTs, endTs);
+                addTools(joinable, snapshot.devicesByHost, snapshot.complianceByHostLabel, snapshot.unmatchedBrowserIdentities, bundle, startTs, endTs);
                 addGuardrailModes(joinable.values(), bundle);
             } catch (Exception e) {
                 snapshot.toolsAvailable = false;
@@ -463,7 +465,7 @@ public class AtlasPeopleService {
                 snapshot.riskAvailable = false;
             }
             snapshot.violationsAvailable = bundle.threatBackendAvailable;
-            if (snapshot.violationsAvailable) addViolations(joinable, snapshot.devicesByHost, bundle);
+            if (snapshot.violationsAvailable) addViolations(joinable, snapshot.devicesByHost, snapshot.complianceByHostLabel, bundle);
         }
 
         shareDataAcrossSameNameDevices(snapshot.devicesByLowerName);
@@ -553,6 +555,20 @@ public class AtlasPeopleService {
         }
     }
 
+    /**
+     * Records a Claude Compliance device under the host label its collections and events carry as device id, as the devices are
+     * built (no separate pass). A label two different people share ("John Smith" twice, or "Jane Doe" and "jane.doe") is flagged so
+     * it can be dropped afterwards and its hosts stay unattributed rather than guessed; the same person's duplicate rows keep the
+     * first (most recently seen) one. Same rule as AtlasPeople's usernameByHostLabel.
+     */
+    private static void collectComplianceLabel(Map<String, DeviceRow> byLabel, Set<String> ambiguous, DeviceRow device) {
+        if (!device.compliance) return;
+        String label = hostLabel(device.name);
+        if (label.isEmpty()) return;
+        DeviceRow other = byLabel.putIfAbsent(label, device);
+        if (other != null && !(isRealUsername(other.username) && other.username.equalsIgnoreCase(device.username))) ambiguous.add(label);
+    }
+
     // Same-name devices (e.g. one host reporting two OSes) cannot be told apart in collections, so they show the same tools, risk and violations as the most recently seen one.
     private static void shareDataAcrossSameNameDevices(Map<String, DeviceRow> devicesByLowerName) {
         for (DeviceRow device : devicesByLowerName.values()) {
@@ -602,7 +618,7 @@ public class AtlasPeopleService {
     }
 
     // Attaches api_collections tagged source=ENDPOINT to devices: desktop by host prefix, browser by identity, email tag or id.
-    private static void addTools(Map<String, DeviceRow> devicesByLowerName, Map<String, DeviceRow> devicesByHost, Set<String> unmatchedBrowserIdentities, InsightDataBundle bundle, int startTs, int endTs) {
+    private static void addTools(Map<String, DeviceRow> devicesByLowerName, Map<String, DeviceRow> devicesByHost, Map<String, DeviceRow> complianceByHostLabel, Set<String> unmatchedBrowserIdentities, InsightDataBundle bundle, int startTs, int endTs) {
         boolean ranged = startTs > 0 || endTs > 0;
         Map<String, DeviceRow> browserRowByName = new HashMap<>();
         Map<String, DeviceRow> browserRowByEmail = new HashMap<>();
@@ -622,7 +638,7 @@ public class AtlasPeopleService {
             String hostDevice = InsightUtil.deviceIdOf(c);
             if (hostDevice == null || c.getHostName() == null) continue;
             boolean browser = InsightUtil.hasTag(c, Constants.AKTO_BROWSER_LLM_TAG);
-            DeviceRow device = browser ? null : devicesByLowerName.get(hostDevice.toLowerCase(Locale.ROOT));
+            DeviceRow device = browser ? null : deviceForDeviceId(hostDevice, devicesByLowerName, complianceByHostLabel);
             if (!browser && device == null) continue;
             // A tool found only by a config scan has no traffic, so its creation time counts, as in the AI inventory and the Overview.
             if (ranged && !seenInWindow(bundle.collectionLastTrafficSeen.getOrDefault(c.getId(), c.getStartTs()), startTs, endTs)) continue;
@@ -717,14 +733,9 @@ public class AtlasPeopleService {
         return value == null ? "" : NON_ALPHANUMERIC.matcher(value.toLowerCase(Locale.ROOT)).replaceAll("");
     }
 
-    // A device name as a host label, like akto-gateway's shield.SanitizeName: "Jane van der Doe" -> "jane-van-der-doe".
+    // A device name as a host label (see ModuleInfo.hostLabel): "Jane van der Doe" -> "jane-van-der-doe".
     static String hostLabel(String name) {
-        if (name == null) return "";
-        // One character at a time, like Go's strings.ToLower ("İ" -> "i", not "i" + a combining dot).
-        String lower = name.codePoints().map(Character::toLowerCase).collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
-        String label = NON_HOST_LABEL.matcher(lower).replaceAll("-");
-        label = EDGE_HYPHENS.matcher(REPEATED_HYPHENS.matcher(label).replaceAll("-")).replaceAll("");
-        return label.length() > MAX_HOST_LABEL ? EDGE_HYPHENS.matcher(label.substring(0, MAX_HOST_LABEL)).replaceAll("") : label;
+        return ModuleInfo.hostLabel(name);
     }
 
     // A browser host's identity: its prefix without the account slot ("-u1"), letters and digits only.
@@ -844,9 +855,9 @@ public class AtlasPeopleService {
     }
 
     // Adds threat-backend severity counts per host (last VIOLATION_WINDOW_SECONDS) to the matching device.
-    private static void addViolations(Map<String, DeviceRow> devicesByLowerName, Map<String, DeviceRow> devicesByHost, InsightDataBundle bundle) {
+    private static void addViolations(Map<String, DeviceRow> devicesByLowerName, Map<String, DeviceRow> devicesByHost, Map<String, DeviceRow> complianceByHostLabel, InsightDataBundle bundle) {
         for (HostSeverityCount counts : bundle.hostSeverityCounts) {
-            DeviceRow device = deviceForHost(counts.getHost(), devicesByLowerName, devicesByHost);
+            DeviceRow device = deviceForHost(counts.getHost(), devicesByLowerName, devicesByHost, complianceByHostLabel);
             if (device != null) {
                 addSeverityCounts(device.violationsBySeverity, counts);
                 device.violationHosts.add(counts.getHost());
@@ -855,12 +866,19 @@ public class AtlasPeopleService {
     }
 
     // The device a threat-event host belongs to: an exact host match first, then the endpoint id embedded in the host.
-    private static DeviceRow deviceForHost(String host, Map<String, DeviceRow> devicesByLowerName, Map<String, DeviceRow> devicesByHost) {
+    static DeviceRow deviceForHost(String host, Map<String, DeviceRow> devicesByLowerName, Map<String, DeviceRow> devicesByHost, Map<String, DeviceRow> complianceByHostLabel) {
         if (host == null) return null;
         DeviceRow device = devicesByHost.get(host.toLowerCase(Locale.ROOT));
         if (device != null) return device;
         String hostDevice = AgenticObserveUtil.extractEndpointId(host);
-        return hostDevice == null ? null : devicesByLowerName.get(hostDevice.toLowerCase(Locale.ROOT));
+        return hostDevice == null ? null : deviceForDeviceId(hostDevice, devicesByLowerName, complianceByHostLabel);
+    }
+
+    // A device id as found in a collection host or event host: a device by its name, else a Claude Compliance user by host label.
+    static DeviceRow deviceForDeviceId(String deviceId, Map<String, DeviceRow> devicesByLowerName, Map<String, DeviceRow> complianceByHostLabel) {
+        String lower = deviceId.toLowerCase(Locale.ROOT);
+        DeviceRow device = devicesByLowerName.get(lower);
+        return device != null ? device : complianceByHostLabel.get(lower);
     }
 
     private static void addSeverityCounts(Map<String, Integer> target, HostSeverityCount counts) {
@@ -1172,7 +1190,8 @@ public class AtlasPeopleService {
                 if (tool.hostName != null && tool.hostName.split("\\.")[0].equalsIgnoreCase(id)) return device;
             }
         }
-        return null;
+        // A Claude Compliance user, opened by the device id its collections carry ("ronnie-swafford"), not its name ("Ronnie Swafford").
+        return snapshot.complianceByHostLabel.get(id.toLowerCase(Locale.ROOT));
     }
 
     // Filters, sorts and slices the snapshot's device list; this is the Devices tab's data source.
