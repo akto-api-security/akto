@@ -10,6 +10,7 @@ import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.Gu
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.HostScope;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListMaliciousRequestsRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListMaliciousRequestsResponse;
+import com.akto.dto.threat_detection_backend.MaliciousEventDto;
 import com.akto.dto.threat_detection_backend.MaliciousEventDto.CaseActivity;
 import com.akto.threat.backend.dao.MaliciousEventDao;
 import com.akto.threat.backend.utils.ThreatUtils;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -38,6 +40,16 @@ public class GuardrailOverviewService {
   private static final int MAX_HOST_POLICY_ROWS = 10000;
   // Triaged events the median is taken over.
   private static final int MAX_TRIAGE_SAMPLE = 100000;
+  private static final int MAX_OVERVIEW_GROUPS = 100000;
+  private static final long STALE_EXACT_WINDOW_SECONDS = 600L;
+  private static final String ATLAS_OVERVIEW_INDEX = "idx_atlas_overview_v1";
+  private static final String CONFIG_ENDPOINT_SEGMENT = "/config/";
+  private static final long OVERVIEW_MAX_TIME_MS = 30_000L;
+  private static final String DETAIL_DAY = "detailDay";
+  private static final String DETAIL_DECISION = "detailDecision";
+  private static final String DETAIL_EXACT_TIME = "exactDetectedAt";
+  private static final String BEHAVIOUR_BLOCK = "block";
+  private static final String BEHAVIOUR_APPROVAL = "approval";
 
   private static final String BLOCKED = "blocked";
   private static final String ALERTED = "alerted";
@@ -53,20 +65,11 @@ public class GuardrailOverviewService {
     this.maliciousEventService = maliciousEventService;
   }
 
-  public Document fetchAtlasEventGroups(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource, boolean detailed, boolean includeBehaviour) {
+  public Document fetchAtlasEventGroups(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource, boolean detailed, boolean includeBehaviour,
+      long periodStart, long staleBefore) {
     Document match = maliciousEventService.buildListFilterQuery(accountId, filter, contextSource);
-    boolean covered = false;
-    Document hint = null;
-    boolean endpointOnly = "ENDPOINT".equals(ThreatUtils.buildSimpleContextFilterNew(contextSource, accountId).get("contextSource"));
-    try (MongoCursor<Document> indexes = maliciousEventDao.getCollection(accountId).listIndexes().iterator()) {
-      while (indexes.hasNext()) {
-        Document index = indexes.next();
-        if (endpointOnly && (detailed ? "idx_atlas_overview_v1" : ThreatUtils.EVAL_TYPE_COVER_INDEX).equals(index.getString("name"))) {
-          hint = index.get("key", Document.class);
-          covered = true;
-        }
-      }
-    }
+    Document hint = overviewHint(accountId, contextSource, detailed ? ATLAS_OVERVIEW_INDEX : ThreatUtils.EVAL_TYPE_COVER_INDEX);
+    boolean covered = hint != null;
     Document key = new Document();
     for (String field : Arrays.asList("host", "actor", "filterId", "latestApiEndpoint", "detectedAt", "severity", "status")) {
       key.append(field, "$" + field);
@@ -74,11 +77,12 @@ public class GuardrailOverviewService {
     if (detailed) {
       key.append("caseOwner", "$caseOwner").append("firstTriagedAt", "$firstTriagedAt");
       if (includeBehaviour) {
-        Document behaviour = covered ? new Document("$ifNull", Arrays.asList("$overviewBehaviour", ""))
-            : new Document("$cond", Arrays.asList(new Document("$eq", Arrays.asList(new Document("$type", "$overviewBehaviour"), "string")), "$overviewBehaviour", behaviourExpr()));
-        key.append("behaviour", behaviour);
+        key.append("behaviour", behaviourKey(covered));
       }
-      key.append("ticketed", new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$jiraTicketUrl", "")), "")));
+      key.append("ticketed", ticketedExpr());
+    }
+    if (periodStart > 0) {
+      bucketEventTime(key, detailed, periodStart, staleBefore);
     }
     List<Document> groups = new ArrayList<>();
     if (detailed && includeBehaviour && covered) {
@@ -92,16 +96,318 @@ public class GuardrailOverviewService {
     return new Document("groups", groups);
   }
 
-  private void appendAtlasEventGroups(String accountId, Document match, Document key, Document hint, List<Document> groups) {
-    List<Document> pipeline = Arrays.asList(new Document("$match", match),
-        new Document("$group", new Document("_id", key).append("count", new Document("$sum", 1))));
-    try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, pipeline), hint)
-        .allowDiskUse(true).maxTime(ThreatUtils.REGEX_MAX_TIME_MS, java.util.concurrent.TimeUnit.MILLISECONDS).cursor()) {
-      while (cursor.hasNext()) {
-        Document row = cursor.next();
-        groups.add(new Document(row.get("_id", Document.class)).append("count", row.get("count")));
+  public Document fetchAtlasOverviewSummary(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource,
+      boolean includeBehaviour, long periodStart, long staleBefore) {
+    Document match = maliciousEventService.buildListFilterQuery(accountId, filter, contextSource);
+    Document hint = overviewHint(accountId, contextSource, ATLAS_OVERVIEW_INDEX);
+    Document evalTypeHint = hint == null ? null : ThreatUtils.evalTypeIndexHint(accountId);
+    boolean byEvalType = evalTypeHint != null;
+    Document config = configUrlExpr();
+    Document key = new Document();
+    for (String field : Arrays.asList("host", "actor", "filterId", "severity", "status", "caseOwner")) {
+      key.append(field, "$" + field);
+    }
+    key.append("ticketed", ticketedExpr());
+    List<Object> exactTime = new ArrayList<>();
+    if (!byEvalType) {
+      key.append("latestApiEndpoint", new Document("$cond", Arrays.asList(new Document("$or", Arrays.asList(config, skillUrlExpr())), "$latestApiEndpoint", null)))
+          .append("firstTriagedAt", new Document("$cond", Arrays.asList(config, "$firstTriagedAt", null)));
+      exactTime.add(config);
+    }
+    if (staleBefore > 0) {
+      exactTime.add(new Document("$and", Arrays.asList(new Document("$gte", Arrays.asList("$detectedAt", staleBefore)),
+          new Document("$lt", Arrays.asList("$detectedAt", staleBefore + STALE_EXACT_WINDOW_SECONDS)))));
+    }
+    Document bucket = new Document("current", new Document("$gte", Arrays.asList("$detectedAt", periodStart)))
+        .append("stale", new Document("$lt", Arrays.asList("$detectedAt", staleBefore)));
+    key.append("detectedAt", exactTime.isEmpty() ? bucket : new Document("$cond", Arrays.asList(new Document("$or", exactTime), "$detectedAt", bucket)));
+
+    Map<Document, long[]> groups = new LinkedHashMap<>();
+    Map<String, Long> decisions = new LinkedHashMap<>();
+    if (!includeBehaviour) {
+      collectGroups(accountId, match, key, hint, groups);
+    } else if (hint != null) {
+      Document saved = new Document("$and", Arrays.asList(match, new Document("overviewBehaviour", new Document("$type", "string"))));
+      collectGroups(accountId, saved, new Document(key).append("behaviour", behaviourKey(true)), hint, groups);
+      appendDecisions(accountId, saved, behaviourKey(true), hint, periodStart, !byEvalType, decisions);
+      Document legacy = new Document("$and", Arrays.asList(match, new Document("overviewBehaviour", new Document("$not", new Document("$gte", "")))));
+      collectGroups(accountId, legacy, new Document(key).append("behaviour", behaviourExpr()), hint, groups);
+      appendDecisions(accountId, legacy, behaviourExpr(), hint, periodStart, !byEvalType, decisions);
+    } else {
+      collectGroups(accountId, match, new Document(key).append("behaviour", behaviourKey(false)), null, groups);
+      appendDecisions(accountId, match, behaviourKey(false), null, periodStart, true, decisions);
+    }
+
+    Map<Document, long[]> details = new LinkedHashMap<>();
+    List<Long> configRawWaits = new ArrayList<>();
+    if (byEvalType) {
+      Document special = new Document("$and", Arrays.asList(match, new Document(MaliciousEventDto.EVAL_TYPE,
+          new Document("$in", Arrays.asList(MaliciousEventDto.EVAL_TYPE_CONFIG, MaliciousEventDto.EVAL_TYPE_SKILL)))));
+      Document isConfig = new Document("$eq", Arrays.asList("$" + MaliciousEventDto.EVAL_TYPE, MaliciousEventDto.EVAL_TYPE_CONFIG));
+      List<String> baseFields = new ArrayList<>(key.keySet());
+      if (includeBehaviour) baseFields.add("behaviour");
+      Document specialKey = new Document(key);
+      if (includeBehaviour) {
+        specialKey.append("behaviour", behaviourKey(false))
+            .append(DETAIL_DAY, new Document("$cond", Arrays.asList(isConfig, dayExpr(), null)))
+            .append(DETAIL_DECISION, decisionExpr(behaviourKey(false)));
+      }
+      specialKey.append(MaliciousEventDto.EVAL_TYPE, "$" + MaliciousEventDto.EVAL_TYPE)
+          .append("latestApiEndpoint", "$latestApiEndpoint")
+          .append("firstTriagedAt", new Document("$cond", Arrays.asList(isConfig, "$firstTriagedAt", null)))
+          .append(DETAIL_EXACT_TIME, new Document("$cond", Arrays.asList(isConfig, "$detectedAt", null)));
+      forEachGroup(accountId, special, specialKey, evalTypeHint, row -> {
+        Document id = row.get("_id", Document.class);
+        long count = ((Number) row.get("count")).longValue();
+        Document base = groupKey(id, baseFields);
+        long[] main = groups.get(base);
+        if (main != null) main[0] -= Math.min(main[0], count);
+        Document detail = new Document(base).append("latestApiEndpoint", id.get("latestApiEndpoint")).append("firstTriagedAt", id.get("firstTriagedAt"));
+        Number exact = (Number) id.get(DETAIL_EXACT_TIME);
+        if (exact != null) detail.put("detectedAt", exact.longValue());
+        addGroup(details, detail, count, ((Number) row.get("firstDetectedAt")).longValue());
+        if (exact == null || exact.longValue() < periodStart) return;
+        if (includeBehaviour) {
+          decisions.computeIfPresent(((Number) id.get(DETAIL_DAY)).longValue() + "|" + id.getString(DETAIL_DECISION), (k, v) -> v > count ? v - count : null);
+        }
+        Number firstTriagedAt = (Number) id.get("firstTriagedAt");
+        if (firstTriagedAt != null && firstTriagedAt.longValue() > 0 && firstTriagedAt.longValue() >= exact.longValue()) {
+          for (long i = 0; i < count; i++) configRawWaits.add(firstTriagedAt.longValue() - exact.longValue());
+        }
+      });
+    }
+
+    List<Document> rows = new ArrayList<>();
+    for (Map<Document, long[]> source : Arrays.asList(groups, details)) {
+      for (Map.Entry<Document, long[]> entry : source.entrySet()) {
+        if (entry.getValue()[0] <= 0) continue;
+        Document row = new Document(entry.getKey()).append("count", entry.getValue()[0]);
+        if (!(row.get("detectedAt") instanceof Number) || source == groups) row.put("detectedAt", entry.getValue()[1]);
+        rows.add(row);
       }
     }
+    Document result = new Document("groups", rows);
+    if (!includeBehaviour) {
+      return result.append("medianTriageSeconds", medianTriageSeconds(accountId, match, hint, periodStart, rows, !byEvalType, configRawWaits));
+    }
+    List<Document> decisionRows = new ArrayList<>();
+    for (Map.Entry<String, Long> entry : decisions.entrySet()) {
+      String[] dayAndDecision = entry.getKey().split("\\|", 2);
+      decisionRows.add(new Document("day", Long.parseLong(dayAndDecision[0])).append("decision", dayAndDecision[1]).append("count", entry.getValue()));
+    }
+    return result.append("decisions", decisionRows);
+  }
+
+  private static Document dayExpr() {
+    return new Document("$subtract", Arrays.asList("$detectedAt", new Document("$mod", Arrays.asList("$detectedAt", DAY_SECONDS))));
+  }
+
+  private static Document decisionExpr(Document behaviour) {
+    Document lower = new Document("$toLower", behaviour);
+    return new Document("$switch", new Document("branches", Arrays.asList(
+        new Document("case", new Document("$eq", Arrays.asList(lower, BEHAVIOUR_BLOCK))).append("then", BLOCKED),
+        new Document("case", new Document("$eq", Arrays.asList(lower, BEHAVIOUR_APPROVAL))).append("then", BEHAVIOUR_APPROVAL)))
+        .append("default", ALERTED));
+  }
+
+  private void appendDecisions(String accountId, Document match, Document behaviour, Document hint, long periodStart, boolean excludeConfigUrl,
+      Map<String, Long> decisions) {
+    Document decision = decisionExpr(behaviour);
+    Document current = new Document("$and", Arrays.asList(match, new Document("detectedAt", new Document("$gte", periodStart))));
+    List<Document> pipeline = Arrays.asList(new Document("$match", current),
+        new Document("$group", new Document("_id", new Document("day", dayExpr()).append("decision",
+            excludeConfigUrl ? new Document("$cond", Arrays.asList(configUrlExpr(), null, decision)) : decision))
+            .append("count", new Document("$sum", 1))));
+    try (MongoCursor<Document> cursor = overviewCursor(accountId, pipeline, hint)) {
+      while (cursor.hasNext()) {
+        Document row = cursor.next();
+        Document id = row.get("_id", Document.class);
+        if (id.getString("decision") == null) continue;
+        decisions.merge(((Number) id.get("day")).longValue() + "|" + id.getString("decision"), ((Number) row.get("count")).longValue(), Long::sum);
+      }
+    }
+  }
+
+  private Long medianTriageSeconds(String accountId, Document match, Document hint, long periodStart, List<Document> groups, boolean excludeConfigUrl,
+      List<Long> removedWaits) {
+    List<Long> configWaits = configTriageWaits(groups, periodStart);
+    Collections.sort(configWaits);
+    Collections.sort(removedWaits);
+    Document triaged = new Document("$and", Arrays.asList(match, new Document("detectedAt", new Document("$gte", periodStart)),
+        new Document("firstTriagedAt", new Document("$gt", 0))));
+    Document project = new Document("_id", 0).append("wait", new Document("$subtract", Arrays.asList("$firstTriagedAt", "$detectedAt")));
+    Document kept = new Document("wait", new Document("$gte", 0));
+    if (excludeConfigUrl) {
+      project.append("config", configUrlExpr());
+      kept.append("config", false);
+    }
+    List<Document> waits = Arrays.asList(new Document("$match", triaged), new Document("$project", project), new Document("$match", kept));
+    List<Document> countPipeline = new ArrayList<>(waits);
+    countPipeline.add(new Document("$count", "n"));
+    long counted = 0;
+    try (MongoCursor<Document> cursor = overviewCursor(accountId, countPipeline, hint)) {
+      if (cursor.hasNext()) counted = ((Number) cursor.next().get("n")).longValue();
+    }
+    long total = counted - removedWaits.size() + configWaits.size();
+    if (total <= 0) return null;
+    long lower = (total - 1) / 2;
+    long upper = total / 2;
+    long[] window = medianWindow(lower, upper, counted, removedWaits.size(), configWaits.size());
+    List<Long> slice = new ArrayList<>();
+    if (window[1] >= window[0]) {
+      List<Document> slicePipeline = new ArrayList<>(waits);
+      slicePipeline.add(new Document("$sort", new Document("wait", 1)));
+      slicePipeline.add(new Document("$skip", window[0]));
+      slicePipeline.add(new Document("$limit", window[1] - window[0] + 1));
+      try (MongoCursor<Document> cursor = overviewCursor(accountId, slicePipeline, hint)) {
+        while (cursor.hasNext()) slice.add(((Number) cursor.next().get("wait")).longValue());
+      }
+    }
+    return Math.round(orderStatistic(lower, window[0], slice, removedWaits, configWaits) / 2.0
+        + orderStatistic(upper, window[0], slice, removedWaits, configWaits) / 2.0);
+  }
+
+  static long[] medianWindow(long lower, long upper, long counted, int removed, int extra) {
+    return new long[] {Math.max(0, lower - extra), Math.min(counted - 1, upper + removed + 1)};
+  }
+
+  static long orderStatistic(long rank, long skipped, List<Long> slice, List<Long> removed, List<Long> extra) {
+    List<Long> candidates = new ArrayList<>(slice);
+    for (Long value : extra) {
+      if (skipped == 0 || slice.isEmpty() || value >= slice.get(0)) candidates.add(value);
+    }
+    Collections.sort(candidates);
+    for (Long value : candidates) {
+      if (skipped + countAtOrBelow(slice, value) - countAtOrBelow(removed, value) + countAtOrBelow(extra, value) > rank) return value;
+    }
+    throw new IllegalStateException("Median rank " + rank + " outside triage waits");
+  }
+
+  private static int countAtOrBelow(List<Long> sorted, long value) {
+    int low = 0;
+    int high = sorted.size();
+    while (low < high) {
+      int mid = (low + high) >>> 1;
+      if (sorted.get(mid) <= value) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+
+  private static List<Long> configTriageWaits(List<Document> groups, long periodStart) {
+    Map<String, Document> latest = new LinkedHashMap<>();
+    for (Document row : groups) {
+      String url = row.getString("latestApiEndpoint");
+      long detectedAt = ((Number) row.get("detectedAt")).longValue();
+      if (url == null || !url.contains(CONFIG_ENDPOINT_SEGMENT) || detectedAt < periodStart) continue;
+      String key = row.getString("host") + "|" + row.getString("actor") + "|" + url;
+      Document kept = latest.get(key);
+      if (kept == null || detectedAt > ((Number) kept.get("detectedAt")).longValue()) latest.put(key, row);
+    }
+    List<Long> waits = new ArrayList<>();
+    for (Document row : latest.values()) {
+      Number firstTriagedAt = (Number) row.get("firstTriagedAt");
+      long detectedAt = ((Number) row.get("detectedAt")).longValue();
+      if (firstTriagedAt != null && firstTriagedAt.longValue() > 0 && firstTriagedAt.longValue() >= detectedAt) {
+        waits.add(firstTriagedAt.longValue() - detectedAt);
+      }
+    }
+    return waits;
+  }
+
+  private Document overviewHint(String accountId, String contextSource, String indexName) {
+    if (!"ENDPOINT".equals(ThreatUtils.buildSimpleContextFilterNew(contextSource, accountId).get("contextSource"))) return null;
+    try (MongoCursor<Document> indexes = maliciousEventDao.getCollection(accountId).listIndexes().iterator()) {
+      while (indexes.hasNext()) {
+        Document index = indexes.next();
+        if (indexName.equals(index.getString("name"))) return index.get("key", Document.class);
+      }
+    }
+    return null;
+  }
+
+  private static Document behaviourKey(boolean covered) {
+    return covered ? new Document("$ifNull", Arrays.asList("$overviewBehaviour", ""))
+        : new Document("$cond", Arrays.asList(new Document("$eq", Arrays.asList(new Document("$type", "$overviewBehaviour"), "string")), "$overviewBehaviour", behaviourExpr()));
+  }
+
+  private static Document ticketedExpr() {
+    return new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$jiraTicketUrl", "")), ""));
+  }
+
+  private static Document configUrlExpr() {
+    return new Document("$gte", Arrays.asList(new Document("$indexOfCP", Arrays.asList(new Document("$ifNull", Arrays.asList("$latestApiEndpoint", "")), CONFIG_ENDPOINT_SEGMENT)), 0));
+  }
+
+  private static Document skillUrlExpr() {
+    return new Document("$eq", Arrays.asList(new Document("$indexOfCP", Arrays.asList(new Document("$ifNull", Arrays.asList("$latestApiEndpoint", "")), "/skills/")), 0));
+  }
+
+  private static void bucketEventTime(Document key, boolean detailed, long periodStart, long staleBefore) {
+    Document config = configUrlExpr();
+    key.put("latestApiEndpoint", new Document("$cond", Arrays.asList(new Document("$or", Arrays.asList(config, skillUrlExpr())), "$latestApiEndpoint", null)));
+    List<Object> exactTime = new ArrayList<>(Collections.singletonList(config));
+    if (detailed) {
+      exactTime.add(new Document("$gt", Arrays.asList(new Document("$ifNull", Arrays.asList("$firstTriagedAt", 0)), 0)));
+    }
+    if (staleBefore > 0) {
+      exactTime.add(new Document("$and", Arrays.asList(new Document("$gte", Arrays.asList("$detectedAt", staleBefore)),
+          new Document("$lt", Arrays.asList("$detectedAt", staleBefore + STALE_EXACT_WINDOW_SECONDS)))));
+    }
+    Document bucket = new Document("day", new Document("$subtract", Arrays.asList("$detectedAt", new Document("$mod", Arrays.asList("$detectedAt", DAY_SECONDS)))))
+        .append("current", new Document("$gte", Arrays.asList("$detectedAt", periodStart)))
+        .append("stale", new Document("$lt", Arrays.asList("$detectedAt", staleBefore)));
+    key.put("detectedAt", new Document("$cond", Arrays.asList(new Document("$or", exactTime), "$detectedAt", bucket)));
+  }
+
+  private void appendAtlasEventGroups(String accountId, Document match, Document key, Document hint, List<Document> groups) {
+    forEachGroup(accountId, match, key, hint, row -> {
+      if (groups.size() >= MAX_OVERVIEW_GROUPS) {
+        throw new IllegalStateException("Atlas overview exceeded " + MAX_OVERVIEW_GROUPS + " groups");
+      }
+      groups.add(new Document(row.get("_id", Document.class)).append("detectedAt", row.get("firstDetectedAt")).append("count", row.get("count")));
+    });
+  }
+
+  private void collectGroups(String accountId, Document match, Document key, Document hint, Map<Document, long[]> groups) {
+    List<String> fields = new ArrayList<>(key.keySet());
+    forEachGroup(accountId, match, key, hint, row -> addGroup(groups, groupKey(row.get("_id", Document.class), fields), ((Number) row.get("count")).longValue(),
+        ((Number) row.get("firstDetectedAt")).longValue()));
+  }
+
+  private static Document groupKey(Document id, List<String> fields) {
+    Document key = new Document();
+    for (String field : fields) key.append(field, id.get(field));
+    return key;
+  }
+
+  private static void addGroup(Map<Document, long[]> groups, Document key, long count, long firstDetectedAt) {
+    long[] group = groups.get(key);
+    if (group == null) {
+      if (groups.size() >= MAX_OVERVIEW_GROUPS) {
+        throw new IllegalStateException("Atlas overview exceeded " + MAX_OVERVIEW_GROUPS + " groups");
+      }
+      groups.put(key, new long[] {count, firstDetectedAt});
+      return;
+    }
+    group[0] += count;
+    group[1] = Math.min(group[1], firstDetectedAt);
+  }
+
+  private void forEachGroup(String accountId, Document match, Document key, Document hint, Consumer<Document> onRow) {
+    List<Document> pipeline = Arrays.asList(new Document("$match", match),
+        new Document("$group", new Document("_id", key).append("count", new Document("$sum", 1))
+            .append("firstDetectedAt", new Document("$min", "$detectedAt"))));
+    try (MongoCursor<Document> cursor = overviewCursor(accountId, pipeline, hint)) {
+      while (cursor.hasNext()) {
+        onRow.accept(cursor.next());
+      }
+    }
+  }
+
+  private MongoCursor<Document> overviewCursor(String accountId, List<Document> pipeline, Document hint) {
+    return ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, pipeline), hint)
+        .allowDiskUse(true).maxTime(OVERVIEW_MAX_TIME_MS, java.util.concurrent.TimeUnit.MILLISECONDS).cursor();
   }
 
   // The filtered events of the request, as the violations list would match them.

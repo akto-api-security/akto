@@ -4,6 +4,7 @@ import com.akto.action.threat_detection.DashboardMaliciousEvent;
 import com.akto.action.threat_detection.HostSeverityCount;
 import com.akto.action.threat_detection.SkillSeverityCount;
 import com.akto.action.threat_detection.ThreatCategoryCount;
+import com.akto.service.guardrails.AtlasOverviewSummary;
 import com.akto.dao.context.Context;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.DeviceTag;
@@ -162,32 +163,34 @@ public class InsightDataBundle {
         }
     }
 
+    public List<DashboardMaliciousEvent> fetchMinimalViolationEvents(InsightProvider.Scope scope, int limit,
+                                                                      Map<String, Object> filters, String skillEvalMode) {
+        if (scope != InsightProvider.Scope.DETAIL) return null;
+        try {
+            return threatAccess.violationEvents(ctx.getStartTs(), ctx.getEndTs(), Math.min(limit, 3000), filters, skillEvalMode, true);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static final int HOST_COUNTS_BUCKET_SECONDS = 300;
     // Rounded startTs -> account-wide events. Lives as long as this (60s-cached) bundle, so repeated drill/profile
     // opens share one threat-backend call per window instead of one per request or per agent.
     private final Map<String, CompletableFuture<List<DashboardMaliciousEvent>>> hostCountsSince = new ConcurrentHashMap<>();
-    private final Map<String, CompletableFuture<List<DashboardMaliciousEvent>>> overviewGroups = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<AtlasOverviewSummary>> overviewSummaries = new ConcurrentHashMap<>();
 
-    public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed) {
-        return overviewEventGroups(startTs, endTs, detailed, true);
-    }
-
-    public List<DashboardMaliciousEvent> overviewCaseGroups(int startTs, int endTs) {
-        return overviewEventGroups(startTs, endTs, true, false);
-    }
-
-    private List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, boolean detailed, boolean includeBehaviour) {
+    public AtlasOverviewSummary overviewSummary(int startTs, int endTs, boolean includeBehaviour, long staleBefore) {
         if (!threatBackendAvailable || threatAccess == null) return null;
-        String key = startTs + "|" + endTs + "|" + detailed + "|" + includeBehaviour;
-        CompletableFuture<List<DashboardMaliciousEvent>> created = new CompletableFuture<>();
-        CompletableFuture<List<DashboardMaliciousEvent>> existing = overviewGroups.putIfAbsent(key, created);
+        String key = startTs + "|" + endTs + "|" + includeBehaviour;
+        CompletableFuture<AtlasOverviewSummary> created = new CompletableFuture<>();
+        CompletableFuture<AtlasOverviewSummary> existing = overviewSummaries.putIfAbsent(key, created);
         if (existing != null) return existing.join();
         try {
-            List<DashboardMaliciousEvent> groups = includeBehaviour ? threatAccess.overviewEventGroups(startTs, endTs, detailed) : threatAccess.overviewCaseGroups(startTs, endTs);
-            created.complete(groups);
-            return groups;
+            AtlasOverviewSummary summary = threatAccess.overviewSummary(startTs, endTs, ctx.getStartTs(), staleBefore, includeBehaviour);
+            created.complete(summary);
+            return summary;
         } catch (RuntimeException e) {
-            overviewGroups.remove(key, created);
+            overviewSummaries.remove(key, created);
             created.completeExceptionally(e);
             throw e;
         }

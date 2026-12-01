@@ -41,12 +41,15 @@ import org.bson.Document;
 import org.bson.json.JsonMode;
 import org.bson.json.JsonWriterSettings;
 import io.vertx.core.Vertx;
+import io.vertx.core.json.JsonObject;
+import com.akto.threat.backend.tasks.QRadarForwarder;
 import io.vertx.ext.web.RequestBody;
 import io.vertx.ext.web.Router;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.ArrayList;
+import java.util.Optional;
 import org.apache.commons.lang3.StringUtils;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -69,6 +72,18 @@ public class DashboardRouter implements ARouter {
         this.threatActorService = threatActorService;
         this.threatApiService = threatApiService;
         this.guardrailOverviewService = new GuardrailOverviewService(MaliciousEventDao.instance, dsService);
+    }
+
+    private static boolean isHttpUrl(String url) {
+        return url != null && url.matches("(?i)^https?://\\S+$");
+    }
+
+    private static Long longHeader(io.vertx.ext.web.RoutingContext ctx, String name) {
+        try {
+            return Long.parseLong(Optional.ofNullable(ctx.request().getHeader(name)).orElse("0"));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private String getContextSourceHeader(io.vertx.ext.web.RoutingContext ctx) {
@@ -430,6 +445,36 @@ public class DashboardRouter implements ARouter {
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             }, false);
 
+        // Counts by event type (Tool, Skill, Resource, Prompt, Config); same request as /get_subcategory_wise_count.
+        router
+        .post("/get_type_wise_count")
+            .blockingHandler(ctx -> {
+                String contextSource = getContextSourceHeader(ctx);
+
+                RequestBody reqBody = ctx.body();
+                ThreatCategoryWiseCountRequest req = ProtoMessageUtils.<
+                    ThreatCategoryWiseCountRequest
+                >toProtoMessage(
+                    ThreatCategoryWiseCountRequest.class,
+                    reqBody.asString()
+                ).orElse(null);
+
+                if (req == null) {
+                    ctx.response().setStatusCode(400).end("Invalid request");
+                    return;
+                }
+
+                ProtoMessageUtils.toString(
+                    threatApiService.getTypeWiseCount(
+                        ctx.get("accountId"),
+                        req,
+                        contextSource,
+                        ctx.request().getHeader("x-skill-eval-mode"),
+                        ctx.request().getHeader("x-config-eval-mode")
+                    )
+                ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
+            }, false);
+
             router
             .post("/get_severity_wise_count")
             .blockingHandler(ctx -> {
@@ -483,6 +528,37 @@ public class DashboardRouter implements ARouter {
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             });
         
+        router
+            .post("/fetchQRadarIntegration")
+            .blockingHandler(ctx -> ctx.response().setStatusCode(200)
+                .end(QRadarForwarder.fetchConfig(ctx.get("accountId")).toJson()));
+
+        router
+            .post("/saveQRadarIntegration")
+            .blockingHandler(ctx -> {
+                JsonObject req = ctx.body().asJsonObject();
+                String url = req == null ? null : req.getString("url");
+                if (!isHttpUrl(url)) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s) URL is required").encode());
+                    return;
+                }
+                QRadarForwarder.saveConfig(ctx.get("accountId"), url, req.getString("authToken"), req.getBoolean("enabled", false));
+                ctx.response().setStatusCode(200).end("{}");
+            });
+
+        router
+            .post("/testQRadarIntegration")
+            .blockingHandler(ctx -> {
+                JsonObject req = ctx.body().asJsonObject();
+                String url = req == null ? null : req.getString("url");
+                if (!isHttpUrl(url)) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s) URL is required").encode());
+                    return;
+                }
+                String error = QRadarForwarder.sendTestEvent(ctx.get("accountId"), url, req.getString("authToken"));
+                ctx.response().setStatusCode(200).end(new JsonObject().put("error", error).encode());
+            });
+
         router
             .post("/addSplunkIntegration")
             .blockingHandler(ctx -> {
@@ -828,7 +904,27 @@ public class DashboardRouter implements ARouter {
                 ctx.response().setStatusCode(400).end("Invalid request");
                 return;
             }
-            Document result = guardrailOverviewService.fetchAtlasEventGroups(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx), !"false".equals(ctx.request().getHeader("x-overview-details")), !"false".equals(ctx.request().getHeader("x-overview-behaviour")));
+            Long periodStart = longHeader(ctx, "x-overview-period-start");
+            Long staleBefore = longHeader(ctx, "x-overview-stale-before");
+            if (periodStart == null || staleBefore == null) {
+                ctx.response().setStatusCode(400).end("Invalid overview bucket headers");
+                return;
+            }
+            Document result = guardrailOverviewService.fetchAtlasEventGroups(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx), !"false".equals(ctx.request().getHeader("x-overview-details")), !"false".equals(ctx.request().getHeader("x-overview-behaviour")), periodStart, staleBefore);
+            ctx.response().putHeader("Content-Type", "application/json").end(result.toJson(JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build()));
+        }, false);
+
+        router.post("/get_atlas_overview_summary").blockingHandler(ctx -> {
+            ListMaliciousRequestsRequest request = ProtoMessageUtils.<ListMaliciousRequestsRequest>toProtoMessage(
+                ListMaliciousRequestsRequest.class, ctx.body().asString()).orElse(null);
+            Long periodStart = longHeader(ctx, "x-overview-period-start");
+            Long staleBefore = longHeader(ctx, "x-overview-stale-before");
+            if (request == null || periodStart == null || staleBefore == null) {
+                ctx.response().setStatusCode(400).end("Invalid request");
+                return;
+            }
+            Document result = guardrailOverviewService.fetchAtlasOverviewSummary(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx),
+                "true".equals(ctx.request().getHeader("x-overview-behaviour")), periodStart, staleBefore);
             ctx.response().putHeader("Content-Type", "application/json").end(result.toJson(JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build()));
         }, false);
 

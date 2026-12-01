@@ -2,6 +2,7 @@ package com.akto.service.guardrails;
 
 import com.akto.agentic.AgenticAssetGrouping;
 import com.akto.action.threat_detection.DashboardMaliciousEvent;
+import com.akto.dao.context.Context;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.DeviceTag;
 import com.akto.dto.threat_detection_backend.MaliciousEventDto.Status;
@@ -174,12 +175,17 @@ public class AtlasGuardrailUtils {
         return startTs > 0 && length > 0 && startTs - length > 0;
     }
 
-    static List<DashboardMaliciousEvent> periodEvents(InsightDataBundle bundle, boolean detailed) {
+    static AtlasOverviewSummary overviewSummary(InsightDataBundle bundle, boolean includeBehaviour) {
         int startTs = bundle.ctx.getStartTs();
         int endTs = bundle.ctx.getEndTs();
-        if (!hasPreviousPeriod(bundle))
-            return bundle.overviewEventGroups(startTs, endTs, detailed);
-        return bundle.overviewEventGroups(startTs - (endTs - startTs), endTs, detailed);
+        int fetchStart = hasPreviousPeriod(bundle) ? startTs - (endTs - startTs) : startTs;
+        long staleBefore = includeBehaviour ? 0 : Context.now() - TRIAGE_TARGET_HOURS * 3600L;
+        return bundle.overviewSummary(fetchStart, endTs, includeBehaviour, staleBefore);
+    }
+
+    static List<DashboardMaliciousEvent> periodEvents(InsightDataBundle bundle, boolean detailed) {
+        AtlasOverviewSummary summary = overviewSummary(bundle, detailed);
+        return summary == null ? null : summary.getGroups();
     }
 
     public static Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> splitByPeriod(InsightDataBundle bundle) {
@@ -211,11 +217,7 @@ public class AtlasGuardrailUtils {
     }
 
     static List<DashboardMaliciousEvent> currentCaseEvents(InsightDataBundle bundle) {
-        int startTs = bundle.ctx.getStartTs();
-        int endTs = bundle.ctx.getEndTs();
-        List<DashboardMaliciousEvent> events = bundle.overviewCaseGroups(startTs, endTs);
-        if (events == null) return null;
-        return events.stream().filter(e -> e != null && e.getTimestamp() >= startTs).collect(Collectors.toList());
+        return currentPeriodEvents(bundle, false);
     }
 
     public static AtlasToolRow collectionAsset(ApiCollection c, String type) {

@@ -23,6 +23,7 @@ import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dao.test_editor.YamlTemplateDao;
 import com.akto.dao.testing_run_findings.TestingRunIssuesDao;
 import com.akto.service.atlas.AtlasAssetStatusService;
+import com.akto.service.atlas.AtlasCategory;
 import com.akto.service.atlas.AtlasPeopleService;
 import com.akto.service.atlas.AtlasToolRow;
 import com.akto.service.insights.HostCollectionResolver;
@@ -2180,14 +2181,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
     // AI inventory tab of a row (keys; AgenticInventoryTable.jsx owns the labels).
     private static String inventoryCategory(GroupSummary g) {
-        String t = g.clientType;
-        if (AgenticObserveUtil.CLIENT_TYPE_AI_AGENT.equals(t)) return McpClientRegistry.isIdeAssistant(g.groupKey) ? "ide" : "agent";
-        if (AgenticObserveUtil.CLIENT_TYPE_SAAS_AGENT.equals(t)) return "saas";
-        if (AgenticObserveUtil.CLIENT_TYPE_MCP_SERVER.equals(t)) return "mcp";
-        if (AgenticObserveUtil.CLIENT_TYPE_LLM.equals(t)) return "browser_ai";
-        if (AgenticObserveUtil.CLIENT_TYPE_SKILL.equals(t)) return "skills";
-        if (AgenticObserveUtil.CLIENT_TYPE_PLUGIN.equals(t)) return "plugins";
-        return null;
+        return AtlasCategory.inventoryCategory(g.clientType, g.groupKey);
     }
 
     // Audit type whose Allow/Block decisions apply to this row, or null when the row can't be approved.
@@ -4270,6 +4264,18 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             double risk = AtlasAssetStatusService.ROW_TYPE_SKILL.equals(g.rowType)
                     ? Math.max(g.maxRiskScore, skillRisk) : g.maxRiskScore;
             row.setRiskScore(risk > 0 ? AgenticObserveUtil.roundRiskScore(risk) : 0);
+            // Risk-score tooltip source for the score shown above: whatever produced it, the skill's own factors first on a tie.
+            boolean skillScoreShown = skillRisk > 0 && skillRisk >= g.maxRiskScore;
+            // The reason explains the collection's score, so a skill showing its own higher score has none.
+            if (skillRisk > g.maxRiskScore) row.setBaseRiskScore(null);
+            Object skillFactors = skillScoreShown && skillData != null ? skillData.skillRiskScoreFactors.get(g.name) : null;
+            if (skillFactors instanceof List) {
+                @SuppressWarnings("unchecked")
+                List<BasicDBObject> typed = (List<BasicDBObject>) skillFactors;
+                row.setRiskScoreFactors(typed);
+            } else if (skillRisk <= g.maxRiskScore && !AtlasAssetStatusService.ROW_TYPE_PLUGIN.equals(g.rowType)) {
+                row.setWinningCollectionId(g.winningCollectionId);
+            }
             row.setFirstSeen(g.minStartTs);
             row.setLastSeen(g.maxTrafficTimestamp);
             // Skill and plugin rows borrow their parent agent's flags, so they must not count them again.

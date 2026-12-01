@@ -1,5 +1,6 @@
 package com.akto.service.atlas;
 
+import com.mongodb.BasicDBObject;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -60,4 +61,9 @@ public class AtlasToolRow {
     // Device -> last traffic of this tool on it, for the cards that look at recent use only.
     @Builder.Default
     private Map<String, Integer> deviceLastSeen = new HashMap<>();
+    // Collection that produced riskScore, so its saved risk-score factors can be read; 0 when none.
+    private int winningCollectionId;
+    // A skill's own risk-score factors when its own score is the one shown; empty otherwise.
+    @Builder.Default
+    private List<BasicDBObject> riskScoreFactors = new ArrayList<>();
 }

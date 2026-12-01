@@ -1,14 +1,13 @@
 import { useNavigate } from 'react-router-dom'
-import { Badge, Box, Button, Card, HorizontalGrid, HorizontalStack, Icon, Text, VerticalStack } from '@shopify/polaris'
-import { AutomationMajor } from '@shopify/polaris-icons'
+import { Badge, Box, Button, Card, HorizontalGrid, HorizontalStack, Text, VerticalStack } from '@shopify/polaris'
 import func from '@/util/func'
-import { severityTone } from './tones'
 import { SeverityBadge } from '../../../observe/agentic/AgenticCellRenderers'
 import DetailGrid from '../../../observe/agentic/DetailGrid'
 import { NumberCardsRow } from '../../new_components/PostureShared'
 import { ctaHref } from './cta'
 import TooltipText from '../../../../components/shared/TooltipText'
 import { breakAtDots } from '../../../observe/agent_discovery/inventory/inventoryUtils'
+import AgentLogo from '../../../observe/agent_discovery/inventory/AgentLogo'
 import './AgentDetail.css'
 
 function redTeamScanSummary(redTeam, hasMaliciousActivity) {
@@ -23,11 +22,10 @@ function redTeamScanSummary(redTeam, hasMaliciousActivity) {
     return { text: `Last run ${when} · ${redTeam.openFindings || 0} open findings`, isWarning: false }
 }
 
-function AgentHeaderCard({ header, redTeam, guardrailActivity, tools }) {
+function AgentHeaderCard({ collectionId, header, redTeam, guardrailActivity, tools }) {
     const navigate = useNavigate()
     if (!header) return null
 
-    const tone = severityTone(header.severity)
 
     const metadata = [
         header.createdAt ? `Created · ${func.prettifyEpoch(header.createdAt)}` : null,
@@ -45,8 +43,8 @@ function AgentHeaderCard({ header, redTeam, guardrailActivity, tools }) {
                 {/* A long name takes the space the score and buttons leave and breaks at its dots; narrow screens stack them. */}
                 <HorizontalGrid columns={{ xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) auto' }} gap="5" alignItems="start">
                     <HorizontalStack align="start" gap="4" blockAlign="center" wrap={false}>
-                        <Box background={tone.background} borderRadius="3" padding="4">
-                            <Icon source={AutomationMajor} color={tone.icon} />
+                        <Box borderRadius="3" padding="4">
+                            <AgentLogo id={Number(collectionId)} name={header.name} />
                         </Box>
                         <Box minWidth="0">
                             <VerticalStack gap="2">

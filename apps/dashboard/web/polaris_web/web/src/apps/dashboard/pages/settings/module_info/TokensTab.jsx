@@ -152,9 +152,13 @@ function expiresCell(token, state, now) {
     )
 }
 
+// the Token ID column shows this many leading characters; the full id is in the hover tooltip
+const TOKEN_ID_PREVIEW_LENGTH = 12
+
 const HEADERS = [
     { title: 'Name', text: 'Name', value: 'name', sortKey: 'name', sortActive: true },
     { title: 'Token', text: 'Token', value: 'tokenMask' },
+    { title: 'Token ID', text: 'Token ID', value: 'tokenIdCell' },
     { title: 'Scope', text: 'Scope', value: 'scopeCell', filterKey: 'scopeList', showFilter: true },
     { title: 'Created by', text: 'Created by', value: 'createdByEmail', filterKey: 'createdByEmail', showFilter: true },
     { title: 'Created', text: 'Created', value: 'createdLabel', sortKey: 'createdTs', sortActive: true },
@@ -220,6 +224,9 @@ function TokensTab() {
             id: token.id,
             name: token.name || '-',
             tokenMask: maskedToken(token.hint),
+            tokenIdCell: token.id ? (
+                <Tooltip content={token.id}><span>{token.id.slice(0, TOKEN_ID_PREVIEW_LENGTH)}…</span></Tooltip>
+            ) : '-',
             scopeList,
             scopeCell: scopeList.join(', '),
             createdByEmail: token.createdByEmail || '-',

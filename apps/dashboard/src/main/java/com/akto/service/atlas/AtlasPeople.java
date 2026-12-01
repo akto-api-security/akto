@@ -1,8 +1,11 @@
 package com.akto.service.atlas;
 
+import com.akto.dto.monitoring.ModuleInfo;
+
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -20,6 +23,8 @@ public class AtlasPeople {
     // Fallbacks for a device id that is not an exact device name, matched as Devices & employees does.
     private final Map<String, String> usernameByLowerDevice = new HashMap<>();
     private final Map<String, String> usernameByBrowserIdentity = new HashMap<>();
+    // Claude Compliance users by the host label of their display name, the connector's host convention; Atlas only, Devices & employees does not match these yet.
+    private final Map<String, String> usernameByHostLabel = new HashMap<>();
 
     public AtlasPeople(Map<String, String> usernameByDevice, Map<String, String> teamByUser) {
         this.usernameByDevice = usernameByDevice;
@@ -30,8 +35,10 @@ public class AtlasPeople {
     /**
      * From ModuleInfoDao's device metadata map (device -> username, os, browserName) and the inference-hooks devices
      * (device -> username, from AtlasPeopleService.hookUsername). Usernames match ignoring case and spaces, like Devices & employees.
+     * complianceUsers are the Claude Compliance modules, read before any merge by name so two users sharing a display name are both seen.
      */
-    public static AtlasPeople of(Map<String, Map<String, String>> deviceMetadata, Map<String, String> hookUsernameByDevice, Map<String, String> teamByUser) {
+    public static AtlasPeople of(Map<String, Map<String, String>> deviceMetadata, Map<String, String> hookUsernameByDevice, Map<String, String> teamByUser,
+                                 List<ModuleInfo> complianceUsers) {
         Map<String, String> spellingByKey = new HashMap<>();
         Map<String, String> usernameByDevice = new HashMap<>();
         for (Map.Entry<String, Map<String, String>> e : deviceMetadata.entrySet()) {
@@ -61,14 +68,27 @@ public class AtlasPeople {
             people.usernameByBrowserIdentity.putIfAbsent(AtlasPeopleService.identityKey(device), username);
             people.usernameByBrowserIdentity.putIfAbsent(AtlasPeopleService.identityKey(username), username);
         });
+        // A label two different people share ("John Smith" twice, "Jane Doe" and "jane.doe") is left out, so its hosts stay unattributed.
+        Set<String> ambiguousLabels = new HashSet<>();
+        for (ModuleInfo module : complianceUsers) {
+            String label = AtlasPeopleService.hostLabel(module.getName());
+            String username = ModuleInfo.ownerUsernameOf(module.getAdditionalData());
+            if (label.isEmpty() || !AtlasPeopleService.isRealUsername(username)) continue;
+            String trimmed = username.trim();
+            String spelled = spellingByKey.computeIfAbsent(identityKey(trimmed), k -> trimmed);
+            String other = people.usernameByHostLabel.putIfAbsent(label, spelled);
+            if (other != null && !AtlasPeopleService.personKey(other).equals(AtlasPeopleService.personKey(spelled))) ambiguousLabels.add(label);
+        }
+        ambiguousLabels.forEach(people.usernameByHostLabel::remove);
         return people;
     }
 
-    // The device's user: by exact name, then by its browser identity, then by name ignoring case.
+    // The device's user: by exact name, then by its browser identity, then by name ignoring case, then by the name's host label.
     private String usernameOf(String deviceId) {
         String username = usernameByDevice.get(deviceId);
         if (username == null && deviceId != null) username = usernameByBrowserIdentity.get(AtlasPeopleService.browserIdentity(deviceId));
         if (username == null && deviceId != null) username = usernameByLowerDevice.get(deviceId.toLowerCase(Locale.ROOT));
+        if (username == null && deviceId != null) username = usernameByHostLabel.get(deviceId.toLowerCase(Locale.ROOT));
         return username;
     }
 

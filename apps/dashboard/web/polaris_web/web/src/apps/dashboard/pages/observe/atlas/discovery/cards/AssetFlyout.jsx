@@ -2,8 +2,11 @@ import { useNavigate } from "react-router-dom";
 import { Avatar, Badge, Banner, HorizontalStack, Text } from "@shopify/polaris";
 import AskBar from "@/apps/dashboard/components/shared/AskBar";
 import func from "@/util/func";
+import observeFunc from "@/apps/dashboard/pages/observe/transform";
 import { THREAT_ACTIVITY_PATH, clearSavedActivityFilters, threatActivityLink } from "@/apps/dashboard/pages/threat_detection/utils/threatDashboardUtils";
 import { HIGH_RISK_THRESHOLD } from "../../devices_employees/peopleConstants";
+import { employeeLink, inventoryAssetLink, inventoryTypeOf } from "../../../agentic/assetLinks";
+import { openNewLayoutPage } from "../shared/openInventory";
 import AtlasFlyout, { FlyoutRowList } from "../../shared/AtlasFlyout";
 import AssetStatusBadge from "../shared/AssetStatusBadge";
 import ToolAvatar from "../shared/ToolAvatar";
@@ -18,12 +21,20 @@ import { capabilityTags, formatDate, plural, signalsOf } from "../transform";
 
 const askSuggestions = (name) => [`Who installed ${name} first?`, `What did ${name} access this week?`, `Is there an approved alternative to ${name}?`];
 
-function statsOf(detail) {
+// Same tile as the employee flyout (critical colour from the high-risk threshold), with the AI inventory's risk-score tooltip.
+function riskTile(detail) {
+    if (!(detail.riskScore > 0)) return <Text variant="headingLg" fontWeight="semibold">—</Text>;
+    const score = <Text variant="headingLg" fontWeight="semibold" color={detail.riskScore >= HIGH_RISK_THRESHOLD ? "critical" : undefined}>{detail.riskScore}</Text>;
+    return observeFunc.wrapRiskScoreTooltip(score, detail.riskScore, detail.baseRiskScore, detail.riskReason, detail.riskScoreFactors);
+}
+
+// Devices opens the tool in the AI inventory (its flyout has the Devices tab); Employees scrolls to the "Last used by" list
+// below. Risk score and First seen are informational.
+function statsOf(detail, { openInventoryAsset, showEmployees }) {
     return [
-        { title: "Devices", data: detail.devices, variant: "headingLg" },
-        { title: "Employees", data: detail.employees, variant: "headingLg" },
-        // Same tile as the employee flyout: critical colour from the high-risk threshold.
-        { title: "Risk score", data: detail.riskScore > 0 ? detail.riskScore : "—", variant: "headingLg", color: detail.riskScore >= HIGH_RISK_THRESHOLD ? "critical" : undefined },
+        { title: "Devices", data: detail.devices, variant: "headingLg", onClick: openInventoryAsset },
+        { title: "Employees", data: detail.employees, variant: "headingLg", onClick: showEmployees },
+        { title: "Risk score", isComp: true, data: riskTile(detail) },
         { title: "First seen", data: formatDate(detail.firstSeen), variant: "headingLg" },
     ];
 }
@@ -63,20 +74,25 @@ const capabilityRows = (tools) => tools.map((tool) => ({
     ),
 }));
 
-const connectionRows = (detail) => (detail.connections || []).map((connection) => ({
+// A connection is the other side of this tool: the MCP servers an agent has configured, or the agents using an MCP server.
+const connectionRows = (detail, onOpen) => (detail.connections || []).map((connection) => ({
     key: connection.name,
     label: connection.name,
     sub: plural(connection.devices, "device"),
     trailing: connection.status && <AssetStatusBadge status={connection.status} />,
+    onClick: () => onOpen(connection.name),
 }));
 
-const employeeRows = (detail) => (detail.users || []).map((user) => ({
+const employeeRows = (detail, onOpen) => (detail.users || []).map((user) => ({
     key: user.username,
     icon: <Avatar size="extraSmall" name={user.username} initials={func.initials(user.username)} />,
     label: user.username,
     sub: user.team,
     trailing: <Text as="span" variant="bodySm" color="subdued">{user.lastUsed > 0 ? func.prettifyEpoch(user.lastUsed) : "—"}</Text>,
+    onClick: () => onOpen(user.username),
 }));
+
+const EMPLOYEES_ANCHOR = "atlas-tool-last-used-by";
 
 // Flyout for one discovered tool; row is its list row ({ key, name, status, ... }) or null when closed.
 export default function AssetFlyout({ row, deviceScope, refreshKey, onClose, onUpdated }) {
@@ -87,6 +103,16 @@ export default function AssetFlyout({ row, deviceScope, refreshKey, onClose, onU
     const rowType = key?.split("|")[0];
     const capabilities = useToolCapabilities(rowType, detail?.capabilityCollectionIds);
     const violations = useToolViolations(detail?.key);
+
+    const openEmployee = (username) => openNewLayoutPage(navigate, employeeLink(username));
+    // The connected side is an MCP server when this tool is an agent, and an agent when this tool is an MCP server.
+    const connectionType = detail?.connectionsKind === "agents" ? inventoryTypeOf("agent") : inventoryTypeOf("service");
+    const openConnection = (name) => openNewLayoutPage(navigate, inventoryAssetLink(name, connectionType));
+    const inventoryType = inventoryTypeOf(rowType);
+    const statActions = {
+        openInventoryAsset: inventoryType && row?.name ? () => openNewLayoutPage(navigate, inventoryAssetLink(row.name, inventoryType)) : undefined,
+        showEmployees: () => document.getElementById(EMPLOYEES_ANCHOR)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    };
 
     const status = detail?.status || row?.status;
     const change = (next) => update([{ key, status }], next, row.name);
@@ -124,9 +150,9 @@ export default function AssetFlyout({ row, deviceScope, refreshKey, onClose, onU
                     chatScope={ATLAS_DISCOVERY_CHAT_SCOPE}
                 />
             )}
-            stats={detail && statsOf(detail)}
+            stats={detail && statsOf(detail, statActions)}
             details={detail && detailsOf(detail, rowType)}
-            trailing={detail && <FlyoutRowList title="Last used by" rows={employeeRows(detail)} />}
+            trailing={detail && <FlyoutRowList id={EMPLOYEES_ANCHOR} title="Last used by" rows={employeeRows(detail, openEmployee)} />}
         >
             {violations?.count > 0 && violations.key === key && (
                 <Banner
@@ -138,7 +164,7 @@ export default function AssetFlyout({ row, deviceScope, refreshKey, onClose, onU
             {violations && violations.key === key && violations.count === null && <Banner status="warning" title="Guardrail violations are unavailable right now." />}
             {capabilities.failed && <Text as="p" color="subdued">Tool capabilities are unavailable right now.</Text>}
             <FlyoutRowList title={`${CAPABILITY_TITLES[rowType]} (${capabilities.total})`} rows={capabilityRows(capabilities.tools)} />
-            {detail && <FlyoutRowList title={detail.connectionsKind === "agents" ? "Used by agents" : "Connected MCP servers"} rows={connectionRows(detail)} />}
+            {detail && <FlyoutRowList title={detail.connectionsKind === "agents" ? "Used by agents" : "Connected MCP servers"} rows={connectionRows(detail, openConnection)} />}
         </AtlasFlyout>
     );
 }

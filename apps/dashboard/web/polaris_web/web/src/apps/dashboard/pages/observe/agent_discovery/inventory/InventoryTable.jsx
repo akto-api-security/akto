@@ -2,7 +2,9 @@ import { useCallback, useMemo, useState } from 'react'
 import { Badge, Box, Button, HorizontalStack, IndexFiltersMode, ProgressBar, Tag, Text, VerticalStack } from '@shopify/polaris'
 import func from '@/util/func'
 import GithubServerTable from '../../../../components/tables/GithubServerTable'
+import { CellType } from '../../../../components/tables/rows/GithubRow'
 import Dot from './Dot'
+import AgentLogo from './AgentLogo'
 import { fetchAgents } from './inventoryApi'
 import { TABLE_STATE_KEY, ago, createdOn, filterChips, plural } from './inventoryUtils'
 
@@ -13,6 +15,8 @@ const EXPORT_PAGE = 500
 
 // textValue is what the CSV export writes where the cell is a component.
 const headers = [
+    // The asset's logo, as on the Collections page and the Atlas inventory.
+    { title: '', text: '', value: 'iconComp', isText: CellType.TEXT, boxWidth: '24px' },
     { title: 'Asset', text: 'Asset', value: 'nameComp', textValue: 'name' },
     { title: 'Source', text: 'Source', value: 'sourceComp', textValue: 'platform', filterKey: 'platform' },
     { title: 'Owning teams', text: 'Owning teams', value: 'teamsComp', textValue: 'teamsText' },
@@ -25,12 +29,12 @@ const headers = [
 
 // columnIndex is the column's position, counting the leading one.
 const sortOptions = [
-    { label: 'Risk score', value: 'risk desc', directionLabel: 'Highest first', sortKey: 'risk', columnIndex: 5 },
-    { label: 'Risk score', value: 'risk asc', directionLabel: 'Lowest first', sortKey: 'risk', columnIndex: 5 },
-    { label: 'Last used', value: 'seenTs desc', directionLabel: 'Most recent', sortKey: 'seenTs', columnIndex: 8 },
-    { label: 'Last used', value: 'seenTs asc', directionLabel: 'Least recent', sortKey: 'seenTs', columnIndex: 8 },
-    { label: 'Created', value: 'createdTs desc', directionLabel: 'Newest', sortKey: 'createdTs', columnIndex: 7 },
-    { label: 'Created', value: 'createdTs asc', directionLabel: 'Oldest', sortKey: 'createdTs', columnIndex: 7 },
+    { label: 'Risk score', value: 'risk desc', directionLabel: 'Highest first', sortKey: 'risk', columnIndex: 6 },
+    { label: 'Risk score', value: 'risk asc', directionLabel: 'Lowest first', sortKey: 'risk', columnIndex: 6 },
+    { label: 'Last used', value: 'seenTs desc', directionLabel: 'Most recent', sortKey: 'seenTs', columnIndex: 9 },
+    { label: 'Last used', value: 'seenTs asc', directionLabel: 'Least recent', sortKey: 'seenTs', columnIndex: 9 },
+    { label: 'Created', value: 'createdTs desc', directionLabel: 'Newest', sortKey: 'createdTs', columnIndex: 8 },
+    { label: 'Created', value: 'createdTs asc', directionLabel: 'Oldest', sortKey: 'createdTs', columnIndex: 8 },
 ]
 
 const resourceName = { singular: 'asset', plural: 'assets' }
@@ -40,6 +44,7 @@ function rowOf(agent, generatedAt, colors) {
     return {
         id: agent.id,
         name: agent.name,
+        iconComp: <AgentLogo id={agent.id} name={agent.name} />,
         nameComp: (
             <VerticalStack gap="0">
                 <Text as="span" fontWeight="semibold">{agent.name}</Text>

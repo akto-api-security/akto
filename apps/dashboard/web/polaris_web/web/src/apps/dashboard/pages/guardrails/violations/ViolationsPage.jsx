@@ -506,6 +506,7 @@ const TYPE_COLORS = {
     Vulnerability: "#E8826E",
     Tool: "#A4E8C4",
     "Tool Call": "#A4E8C4",
+    Resource: "#B4A7D6",
     LLM: "#F4A09C",
     Other: "#E4E5E7",
 };
@@ -573,22 +574,6 @@ function deriveAgenticType(url, method) {
     return METHOD_TO_TYPE[m] || "Prompt";
 }
 
-// Classify by POLICY/category name. Used only for the "Violations by Type" pie, which is built
-// from a server-side aggregate (category/subCategory names, no URL) - deriveAgenticType can't be
-// used there. The per-row Type column uses deriveAgenticType instead (see typeLabel below), so
-// the pie and the table can disagree on a given row's bucket; that's an accepted tradeoff since
-// the aggregate endpoint doesn't return per-event request URLs to classify by shape.
-function classifyPolicyType(name) {
-    const lower = (name || "").toLowerCase();
-    if (lower.includes("vulnerable installed apps"))                   return "Vulnerability";
-    if (lower.includes("prompt") || lower.includes("injection"))       return "Prompt";
-    if (lower.includes("skill") || lower.includes("malicious_skill"))  return "Skill";
-    if (lower.includes("config") || lower.includes("setting"))         return "Config";
-    if (lower.includes("tool") || lower.includes("mcp"))               return "Tool";
-    if (lower.includes("llm"))                                         return "LLM";
-    return "Other";
-}
-
 // Transform a single backend event into a table row.
 // Kept lightweight — runs only on the current page of results (not all data).
 // Skills Evaluations / Misconfigured Settings partitions (Atlas/ENDPOINT only): "only" on their own
@@ -607,7 +592,7 @@ function evaluationModesForTab(tab) {
 function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceMap) {
     const meta = parseMetadata(event.metadata);
     // typeLabel (request-shape, from the actual URL/method) drives the Type column and the
-    // flyout's Values tab extraction - not classifyPolicyType(policyName), which is user-editable
+    // flyout's Values tab extraction - not the policy name, which is user-editable
     // text and would misclassify (or dump into "Other") the moment someone renames a policy.
     const typeLabel = deriveAgenticType(event.url, event.method);
     const policyName = meta.rule_violated || meta.npolicy_name || event.filterId || "-";
@@ -717,6 +702,11 @@ function useViolationsSummary({ startTimestamp, endTimestamp, status, skillEvalu
     const fetchCategory = useCallback(() => threatDetectionApi.fetchThreatCategoryCount(
         startTimestamp, endTimestamp, status,
     ), [startTimestamp, endTimestamp, status]);
+    // The pie counts events by the same type the table's Type column shows (derived from each event's endpoint). Atlas applies the
+    // same skill/config exclusions as the severity card, so a slice never counts rows the Active table hides.
+    const fetchTypes = useCallback(() => threatDetectionApi.fetchThreatTypeCount(
+        startTimestamp, endTimestamp, status, endpoint ? "exclude" : undefined, endpoint ? "exclude" : undefined,
+    ), [startTimestamp, endTimestamp, status, endpoint]);
     const fetchHosts = useCallback(() => threatDetectionApi.fetchThreatTopNData(
         startTimestamp, endTimestamp, [], 5, status, skillEvaluationMode, configEvaluationMode, true,
     ), [startTimestamp, endTimestamp, status, skillEvaluationMode, configEvaluationMode]);
@@ -744,9 +734,10 @@ function useViolationsSummary({ startTimestamp, endTimestamp, status, skillEvalu
 
     const severity = useSummaryRequest(fetchSeverity, refresh);
     const category = useSummaryRequest(fetchCategory, refresh);
+    const types = useSummaryRequest(fetchTypes, refresh);
     const hosts = useSummaryRequest(fetchHosts, refresh);
     const counts = useSummaryRequest(fetchCounts, refresh);
-    return { severity, category, hosts, counts };
+    return { severity, category, types, hosts, counts };
 }
 
 function SummaryPanel({ loading, error, children }) {
@@ -947,7 +938,7 @@ function ViolationsDashboard({ summaryData, usernameMap, summary, onSeverityClic
                         onClearSelection={onClearPolicySelection}
                     />
                 </SummaryPanel>
-                <SummaryPanel loading={summary.category.loading} error={summary.category.error}>
+                <SummaryPanel loading={summary.types.loading} error={summary.types.error}>
                     <Card padding="0">
                         <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="3">
                             <HorizontalStack gap="1" blockAlign="center">
@@ -1037,11 +1028,9 @@ function Violations() {
     const [latencyData, setLatencyData] = useState(null);
     const [activeSeverityFilter, setActiveSeverityFilter] = useState(new Set());
     const [activePolicyFilter, setActivePolicyFilter] = useState(new Set());
+    // The pie's selected type is sent straight to the server as the agenticTypes filter (the same filter and type the Type column
+    // uses), not through the policyName set-filter.
     const [activeTypeFilter, setActiveTypeFilter] = useState(null);
-    // Type (pie) filter is driven straight into the server fetch instead of the policyName
-    // set-filter: the pie's subcategory names come from a different endpoint than the set
-    // filter's known values, so setColumnFilterModel would silently drop them.
-    const [activeTypeSubCategories, setActiveTypeSubCategories] = useState([]);
 
     // Single source of truth for the tab bar, mirroring the old UI's SusDataTable tab ids exactly:
     // 'active' | 'under_review' | 'ignored' | 'needs_approval' | 'skills_evaluations' |
@@ -1181,15 +1170,12 @@ function Violations() {
             .slice(0, 5)
             .map(([name, count]) => ({ name, count }));
 
+        // Already typed by the server (the same type as each row's Type column), most first.
         const byType = {};
-        const typeToSubCategories = {};
-        Object.entries(subcategoryMap).forEach(([name, count]) => {
-            const type = classifyPolicyType(name);
-
+        (summary.types.data?.categoryCounts || []).forEach(item => {
+            const type = item.category || "Prompt";
             if (!byType[type]) byType[type] = { text: 0, color: TYPE_COLORS[type] || "#999", filterKey: type };
-            byType[type].text += count;
-            if (!typeToSubCategories[type]) typeToSubCategories[type] = [];
-            typeToSubCategories[type].push(name);
+            byType[type].text += item.count || 0;
         });
         const categoryTotal = Object.values(byType).reduce((sum, v) => sum + v.text, 0);
 
@@ -1199,8 +1185,8 @@ function Violations() {
             host: h.host || "",
         }));
 
-        return { severityDistribution, totalCount, categoryTotal, statusCounts, topPolicies, topHosts, byType, typeToSubCategories, skillsEvaluationsCount, misconfiguredSettingsCount, vulnerableAppsCount, humanApprovalCount };
-    }, [summary.severity.data, summary.category.data, summary.hosts.data, summary.counts.data]);
+        return { severityDistribution, totalCount, categoryTotal, statusCounts, topPolicies, topHosts, byType, skillsEvaluationsCount, misconfiguredSettingsCount, vulnerableAppsCount, humanApprovalCount };
+    }, [summary.severity.data, summary.category.data, summary.types.data, summary.hosts.data, summary.counts.data]);
 
     // ─── Load username map once ──────────────────────────────────────────────
     useEffect(() => {
@@ -1314,23 +1300,15 @@ function Violations() {
     }, [location.search]);
 
     const handleTypeClick = useCallback((typeName) => {
-        const mapping = summaryData?.typeToSubCategories || {};
-        const subCategories = mapping[typeName] || [];
-        if (activeTypeFilter === typeName) {
-            setActiveTypeFilter(null);
-            setActiveTypeSubCategories([]);
-        } else {
-            setActiveTypeFilter(typeName);
-            setActiveTypeSubCategories(subCategories);
-        }
-    }, [summaryData, activeTypeFilter]);
+        setActiveTypeFilter(current => (current === typeName ? null : typeName));
+    }, []);
 
     // Re-fetch the server-side rows whenever the pie's type filter changes (skip the initial mount).
     const typeFilterFirstRun = useRef(true);
     useEffect(() => {
         if (typeFilterFirstRun.current) { typeFilterFirstRun.current = false; return; }
         gridRef.current?.api?.refreshServerSide({ purge: true });
-    }, [activeTypeSubCategories]);
+    }, [activeTypeFilter]);
 
     // ─── Card selection (Open vs Other) ─────────────────────────────────────
     const [tableKey, setTableKey] = useState(0);
@@ -1580,9 +1558,8 @@ function Violations() {
             // An empty host list means "no host filter" to the backend, so an empty intersection needs a value that matches nothing.
             if (hostFilter.length === 0) hostFilter = ["__no_match__"];
         }
-        // Union the column filter, the "Top Policies" card selection, and the pie's type filter
-        // (all map to the backend latestAttack).
-        const policyFilter = [...new Set([...(filters?.policyName || []), ...activePolicyFilter, ...activeTypeSubCategories])];
+        // Union the column filter and the "Top Policies" card selection (both map to the backend latestAttack).
+        const policyFilter = [...new Set([...(filters?.policyName || []), ...activePolicyFilter])];
         const statusFilter = activeStatusValue;
         const { skillEvaluationMode, configEvaluationMode } = evaluationModesForTab(currentTab);
         // Needs Approval is a CLIENT-side view over ACTIVE events (no server-side "behaviour"
@@ -1624,7 +1601,8 @@ function Violations() {
             undefined,
             !groupActivities,
             {
-                agenticTypes: typeFilterEnabled() && !isSkillsEvaluationsTab && !isMisconfiguredTab && !isVulnerableAppsTab ? filters?.type : undefined,
+                // The pie's selection wins over the Type column's own filter; both are the same agenticTypes filter on the server.
+                agenticTypes: activeTypeFilter ? [activeTypeFilter] : (typeFilterEnabled() && !isSkillsEvaluationsTab && !isMisconfiguredTab && !isVulnerableAppsTab ? filters?.type : undefined),
                 behaviours: atlasFilters ? filters?.action : undefined,
                 ...caseFilterRequestParams(currentTab, filters),
             },
@@ -1647,7 +1625,7 @@ function Violations() {
             }
             return { value: transformed, total, rawEvents };
         });
-    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeSubCategories, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities]);
+    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeFilter, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities]);
 
     const onServerFetch = useCallback((args) => {
         lastServerFetchArgsRef.current = args;

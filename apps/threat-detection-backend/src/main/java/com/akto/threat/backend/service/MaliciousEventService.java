@@ -1,5 +1,6 @@
 package com.akto.threat.backend.service;
 
+import com.akto.util.AgenticEventType;
 import com.akto.dao.AgenticSessionContextDao;
 import com.akto.dto.HttpResponseParams;
 import com.akto.dto.agentic_sessions.SessionDocument;
@@ -1096,11 +1097,7 @@ public class MaliciousEventService {
     return new Document("riskScoreNum", letExpr);
   }
 
-  // Order is precedence, mirroring deriveAgenticType in the dashboard's violationsData.js.
-  private static final String[][] AGENTIC_TYPE_RULES = {
-      {"Tool", "tool"}, {"Skill", "skill"}, {"Resource", "resource"}, {"Prompt", "prompt"},
-      {"Config", "config|setting"}, {"Tool", "mcp|server"}, {"Prompt", "message|completion|chat"}
-  };
+  // The rules and their order (the first match wins) are AgenticEventType.RULES, shared with the count by type.
   private Document agenticTypeCondition(List<String> types) {
     if (types == null || types.isEmpty()) {
       return null;
@@ -1108,19 +1105,19 @@ public class MaliciousEventService {
     Set<String> wanted = new HashSet<>(types);
     List<Document> anyOf = new ArrayList<>();
     StringBuilder earlier = new StringBuilder();
-    for (String[] rule : AGENTIC_TYPE_RULES) {
-      if (wanted.contains(rule[0])) {
+    for (AgenticEventType.Rule rule : AgenticEventType.RULES) {
+      if (wanted.contains(rule.type)) {
         List<Document> allOf = new ArrayList<>();
-        allOf.add(new Document("latestApiEndpoint", Pattern.compile(rule[1], Pattern.CASE_INSENSITIVE)));
+        allOf.add(new Document("latestApiEndpoint", Pattern.compile(rule.regex(), Pattern.CASE_INSENSITIVE)));
         if (earlier.length() > 0) {
           allOf.add(new Document("latestApiEndpoint",
               new Document("$not", Pattern.compile(earlier.toString(), Pattern.CASE_INSENSITIVE))));
         }
         anyOf.add(new Document("$and", allOf));
       }
-      earlier.append(earlier.length() > 0 ? "|" : "").append("(?:").append(rule[1]).append(")");
+      earlier.append(earlier.length() > 0 ? "|" : "").append("(?:").append(rule.regex()).append(")");
     }
-    if (wanted.contains("Prompt")) {
+    if (wanted.contains(AgenticEventType.PROMPT)) {
       anyOf.add(new Document("latestApiEndpoint",
           new Document("$not", Pattern.compile(earlier.toString(), Pattern.CASE_INSENSITIVE))));
     }
