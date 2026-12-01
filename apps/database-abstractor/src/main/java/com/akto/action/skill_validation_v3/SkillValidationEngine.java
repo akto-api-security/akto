@@ -10,6 +10,8 @@ import com.akto.action.skill_validation_v3.SkillTagValidatorV3.Finding;
 import com.akto.data_actor.DbLayer;
 import com.akto.dto.ComponentRiskAnalysis;
 import com.akto.dto.OwaspAstCategory;
+import com.akto.dto.SkillValidationCache;
+import com.akto.llm.LlmServiceChains;
 import com.akto.llm.ModelTier;
 import com.akto.llm.ServiceKey;
 import com.akto.log.LoggerMaker;
@@ -17,6 +19,9 @@ import com.akto.log.LoggerMaker.LogDb;
 import com.google.gson.stream.JsonReader;
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,6 +36,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -297,6 +303,22 @@ public final class SkillValidationEngine {
     // A reply that does not parse is asked for once more: it is rare and does not repeat.
     static final int LLM_ATTEMPTS = 2;
 
+    // Part of every cache key. Bump it to send every skill to the LLM again; a prompt or criteria change
+    // already changes the key on its own, and a model change is caught by the model stored with each reply.
+    static final String CACHE_VERSION = "1";
+
+    // How long a reply is served. It is the LLM's answer, which can be wrong; it is not kept forever,
+    // so a wrong one is asked again after this. Mongo's TTL index deletes the row.
+    static final int CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+    private static final ServiceKey LLM_SERVICE = ServiceKey.ENDPOINT_SHIELD_SKILL_VALIDATION;
+    private static final ModelTier LLM_TIER = ModelTier.GPT_4O_MINI;
+
+    // The user's home directory at the start of a path: /Users/<x>, C:/Users/<x>, /home/<x> or /root.
+    // /Users/Shared and C:/Users/Public are shared folders, not a user's home.
+    private static final Pattern HOME_DIR = Pattern.compile(
+            "^(?:(?:[A-Za-z]:)?/(?i:users)/(?!(?i:shared|public)/)[^/]+|/home/[^/]+|/root)(?=/)");
+
     // Script text shown to the model, on top of the skill file. The agent may send up to 256 KiB of
     // scripts; past this the rest are listed as not sent rather than cut mid-file.
     static final int MAX_FILES_CHARS = 120_000;
@@ -367,11 +389,21 @@ public final class SkillValidationEngine {
 
     public static Result validate(Request request) throws ValidationException {
         Prepared prepared = prepare(request);
-        Map<String, Object> parsed = null;
+        // The same prompt gets the same reply, so a skill any account already sent is not sent again.
+        // An account with its own model keeps its skills out of the shared cache both ways.
+        // A reply is served only while the model that gave it is still the one Akto calls first.
+        String model = cacheModel(request);
+        boolean useCache = model != null;
+        String key = useCache ? cacheKey(prepared.prompt) : null;
+        Map<String, Object> parsed = useCache ? cachedAssessment(key, model, request) : null;
+        String cacheStatus = !useCache ? "off" : parsed != null ? "hit" : "miss";
         for (int attempt = 1; parsed == null; attempt++) {
             String rawContent;
+            String servedBy;
             try {
-                rawContent = callLLM(prepared.prompt);
+                LlmReply reply = callLLM(prepared.prompt);
+                rawContent = reply.content;
+                servedBy = reply.servedBy;
             } catch (Exception e) {
                 logger.error(request.logTag + " LLM call failed for skill=" + request.skillName + ": " + e.getMessage());
                 throw new ValidationException("LLM call failed: " + e.getMessage());
@@ -385,14 +417,80 @@ public final class SkillValidationEngine {
                     throw new ValidationException("Failed to parse LLM response: " + e.getMessage());
                 }
             }
+            // parsed is set only by a complete assessment, so a failed or partial reply is never cached.
+            // A fallback model's reply is saved with its own name, so it is replaced once the first model is back.
+            if (parsed != null && useCache && servedBy != null) {
+                DbLayer.saveSkillValidationCache(key, parsed, servedBy, CACHE_TTL_SECONDS);
+            }
         }
         Result result = evaluate(prepared, parsed);
         logger.infoAndAddToDb(String.format(
-                "%s skill=%s files=%d flagged=%b maliciousScore=%.2f riskScore=%.1f keptTags=%s",
-                request.logTag, request.skillName, prepared.doc.partCount() - 1, result.flagged, result.maliciousScore,
+                "%s skill=%s cache=%s files=%d flagged=%b maliciousScore=%.2f riskScore=%.1f keptTags=%s",
+                request.logTag, request.skillName, cacheStatus, prepared.doc.partCount() - 1, result.flagged, result.maliciousScore,
                 result.riskScore, result.findings.stream().map(f -> f.criteria.getId() + "(" + f.spans.size() + ")")
                         .collect(Collectors.joining(","))), LogDb.DB_ABS);
         return result;
+    }
+
+    /**
+     * The model a cached reply must come from: the one Akto's chain tries first. Null, so the cache is
+     * not used, for an account with its own model, and when that cannot be checked: then the LLM is
+     * called as before.
+     */
+    private static String cacheModel(Request request) {
+        try {
+            return LLMService.hasAccountModel() ? null : currentModel();
+        } catch (Exception e) {
+            logger.error(request.logTag + " skipping the skill validation cache: " + e.getMessage());
+            return null;
+        }
+    }
+
+    static String currentModel() {
+        return LlmServiceChains.primaryModelId(LLM_SERVICE.getKey(), LLM_TIER);
+    }
+
+    /**
+     * The stored assessment for this key, or null when there is none, another model gave it, or it is
+     * not a complete one. A reply ignored here is replaced by the next one saved under the key.
+     */
+    private static Map<String, Object> cachedAssessment(String cacheKey, String model, Request request) {
+        SkillValidationCache cached = DbLayer.fetchSkillValidationCache(cacheKey);
+        if (cached == null || cached.getResponse() == null) return null;
+        if (!model.equals(cached.getModel())) {
+            logger.info(request.logTag + " ignoring cached assessment for skill=" + request.skillName
+                    + ": given by " + cached.getModel() + ", now " + model);
+            return null;
+        }
+        try {
+            return requireAssessment(cached.getResponse());
+        } catch (Exception e) {
+            logger.error(request.logTag + " ignoring cached assessment for skill=" + request.skillName + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** The cache key for a prompt: sha256 hex of the cache version and the prompt. */
+    static String cacheKey(String prompt) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest((CACHE_VERSION + "\n" + prompt).getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * The path with the user's home directory as ~: /Users/alice/.claude/skills/x/SKILL.md is
+     * ~/.claude/skills/x/SKILL.md. The model needs only where under home the skill lives, and without
+     * the user name the same skill gets the same prompt, and so the same cache key, on every machine.
+     */
+    static String homeRelative(String filePath) {
+        if (filePath == null || filePath.isEmpty()) return "";
+        return HOME_DIR.matcher(filePath).replaceFirst("~");
     }
 
     /** The document (skill file first, then each script with content) and the prompt built from it. */
@@ -410,7 +508,8 @@ public final class SkillValidationEngine {
             if (file == null) continue;
             index++;
             String name = partName(file.getPath(), index, names);
-            String via = file.getVia() == null || file.getVia().trim().isEmpty() ? "" : " (run from " + file.getVia().trim() + ")";
+            String via = file.getVia() == null || file.getVia().trim().isEmpty() ? ""
+                    : " (run from " + homeRelative(file.getVia().trim().replace('\\', '/')) + ")";
             String content = file.getContent() == null ? "" : file.getContent();
             if (content.trim().isEmpty()) {
                 String why = file.getOmitted() == null || file.getOmitted().trim().isEmpty()
@@ -444,7 +543,7 @@ public final class SkillValidationEngine {
                 ? "(none — no line carries a criterion's signal; add a tag only if a line clearly meets one)"
                 : String.join("\n", candidateLines)
                         + (candidateLines.size() >= SkillTagValidatorV3.MAX_CANDIDATE_LINES ? "\n(list truncated)" : "");
-        String prompt = String.format(SKILL_VALIDATION_PROMPT, request.skillName, request.filePath,
+        String prompt = String.format(SKILL_VALIDATION_PROMPT, request.skillName, homeRelative(request.filePath),
                 request.skillDescription, request.skillContent, filesSection, SkillTagCriteria.promptTable(),
                 candidates, request.localAnalysis);
         return new Prepared(request, doc, candidateLines, filesSection, prompt);
@@ -733,7 +832,9 @@ public final class SkillValidationEngine {
 
     /** A script's name in the document: its path, made unique and kept apart from the skill file. */
     private static String partName(String path, int index, Set<String> taken) {
-        String name = path == null ? "" : path.trim().replace('\\', '/');
+        // home-relative, so a script under another user's home (an agent running as root) is named
+        // the same for every user, and the skill keeps one cache key
+        String name = path == null ? "" : homeRelative(path.trim().replace('\\', '/'));
         if (name.isEmpty()) name = "file-" + index;
         if (name.equals(SkillEvidenceV3.SKILL_FILE)) name = "./" + name;
         String unique = name;
@@ -781,8 +882,19 @@ public final class SkillValidationEngine {
         return VENDOR_SKILL_PATHS.stream().anyMatch(path::contains);
     }
 
+    /** The model's answer, and which of Akto's models gave it (null when the account's own model did). */
+    private static final class LlmReply {
+        final String content;
+        final String servedBy;
+
+        LlmReply(String content, String servedBy) {
+            this.content = content;
+            this.servedBy = servedBy;
+        }
+    }
+
     @SuppressWarnings("unchecked")
-    private static String callLLM(String prompt) throws Exception {
+    private static LlmReply callLLM(String prompt) throws Exception {
         Map<String, Object> userMessage = new HashMap<>();
         userMessage.put("role", "user");
         userMessage.put("content", prompt);
@@ -792,10 +904,10 @@ public final class SkillValidationEngine {
         payload.put("messages", messages);
         payload.put("temperature", 0);
         // Azure books max_tokens against the deployment's TPM at admission, so keep it tight.
-        payload.put("max_tokens", ServiceKey.ENDPOINT_SHIELD_SKILL_VALIDATION.getMaxTokens());
+        payload.put("max_tokens", LLM_SERVICE.getMaxTokens());
         // JSON mode: without it the model now and then leaves a trailing comma after the last field.
         payload.put("response_format", Collections.singletonMap("type", "json_object"));
-        Map<String, Object> llmResponse = LLMService.callLLM(payload, ServiceKey.ENDPOINT_SHIELD_SKILL_VALIDATION, ModelTier.GPT_4O_MINI);
+        Map<String, Object> llmResponse = LLMService.callLLM(payload, LLM_SERVICE, LLM_TIER);
         if (llmResponse == null) throw new RuntimeException("Empty LLM response");
 
         List<Map<String, Object>> choices = (List<Map<String, Object>>) llmResponse.get("choices");
@@ -804,7 +916,8 @@ public final class SkillValidationEngine {
         if (message == null) throw new RuntimeException("No message in LLM response");
         Object content = message.get("content");
         if (content == null) throw new RuntimeException("No content in LLM message");
-        return content.toString();
+        Object servedBy = llmResponse.get(LLMService.SERVED_BY);
+        return new LlmReply(content.toString(), servedBy == null ? null : servedBy.toString());
     }
 
     /**

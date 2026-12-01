@@ -140,4 +140,30 @@ public class LlmServiceChainsTest {
         assertEquals(1, chain.size());
         assertEquals(ModelTier.GPT_4O_MINI, LlmServiceChains.tierOf(chain.get(0)));
     }
+
+    @Test
+    public void modelId_isProviderAndModel_notTheDisplayName() {
+        Map<String, String> anthropic = new HashMap<>();
+        anthropic.put(Model.PARAM_MODEL, "claude-haiku-5-5");
+        anthropic.put(Model.PARAM_API_KEY, "secret");
+        assertEquals("ANTHROPIC:claude-haiku-5-5", LlmServiceChains.modelId(new Model("Haiku", ModelType.ANTHROPIC, anthropic)));
+        assertEquals("ANTHROPIC:claude-haiku-5-5", LlmServiceChains.modelId(new Model("renamed", ModelType.ANTHROPIC, anthropic)));
+        assertEquals("AZURE_OPENAI:GPT_4O_MINI", LlmServiceChains.modelId(new Model("any", ModelType.AZURE_OPENAI,
+                Collections.singletonMap(Model.PARAM_TIER, ModelTier.GPT_4O_MINI.name()))));
+    }
+
+    @Test
+    public void primaryModelId_followsTheConfiguredChain() {
+        assertEquals("AZURE_OPENAI:GPT_4O_MINI", LlmServiceChains.primaryModelId("svc-g", ModelTier.GPT_4O_MINI));
+
+        Map<String, String> params = new HashMap<>();
+        params.put(Model.PARAM_MODEL, "claude-haiku-5-5");
+        params.put(Model.PARAM_API_KEY, "secret");
+        LlmServiceConfig config = new LlmServiceConfig();
+        config.setChain(Collections.singletonList(new Model("Haiku", ModelType.ANTHROPIC, params)));
+        configs.put("svc-g", config);
+        fakeClock.addAndGet(LlmServiceChains.CONFIG_TTL_MS); // the next lookup reloads the config
+
+        assertEquals("ANTHROPIC:claude-haiku-5-5", LlmServiceChains.primaryModelId("svc-g", ModelTier.GPT_4O_MINI));
+    }
 }

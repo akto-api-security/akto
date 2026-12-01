@@ -44,6 +44,12 @@ public class LLMService {
     private static final String AZURE_OPENAI_HOST = System.getenv().getOrDefault("AZURE_OPENAI_HOST", "");
     private static final String AZURE_OPENAI_API_KEY = System.getenv().getOrDefault("AZURE_OPENAI_API_KEY", "");
 
+    /**
+     * Key {@link #callLLM} adds to its response when Akto's chain answered: which model did, as
+     * {@link LlmServiceChains#modelId}. Absent when the account's own model answered.
+     */
+    public static final String SERVED_BY = "servedBy";
+
     private LLMService() {}
 
     /**
@@ -77,8 +83,24 @@ public class LLMService {
             return callAccountOverride(accountModel, llmPayload);
         }
 
-        String content = LlmServiceChains.call(serviceKey.getKey(), tier, target -> dispatch(target, llmPayload, serviceKey.getMaxTokens()));
-        return wrapAsChoices(content);
+        // The chain returns the first non-blank answer, so the last entry to give one is the one that answered.
+        String[] servedBy = new String[1];
+        String content = LlmServiceChains.call(serviceKey.getKey(), tier, target -> {
+            String answer = dispatch(target, llmPayload, serviceKey.getMaxTokens());
+            if (answer != null && !answer.trim().isEmpty()) servedBy[0] = LlmServiceChains.modelId(target);
+            return answer;
+        });
+        Map<String, Object> response = wrapAsChoices(content);
+        if (response != null && servedBy[0] != null) response.put(SERVED_BY, servedBy[0]);
+        return response;
+    }
+
+    /**
+     * True when the current account has its own model configured, which {@link #callLLM} then calls
+     * instead of Akto's chain. Replies shared across accounts must not come from or go to such a model.
+     */
+    public static boolean hasAccountModel() {
+        return AgentModelDao.instance.findOne(AgentModelDao.instance.filterByType(ModelType.MISTRAL_AI)) != null;
     }
 
     /**
