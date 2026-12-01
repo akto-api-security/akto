@@ -15,15 +15,9 @@ import org.apache.commons.lang3.StringUtils;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class LinearTicketSamples {
 
-    public enum Sample {
-        RED_TEAM,
-        API
-    }
-
-    public static Finding finding(Sample sample, String aktoDashboardHost) {
-        String aktoIssueUrl = StringUtils.isBlank(aktoDashboardHost) ? null
-            : aktoDashboardHost + "/dashboard/issues?result=sample";
-        return sample == Sample.API ? api(aktoIssueUrl) : redTeam(aktoIssueUrl);
+    public static Finding finding(String aktoDashboardHost) {
+        return redTeam(StringUtils.isBlank(aktoDashboardHost) ? null
+            : aktoDashboardHost + "/dashboard/issues?result=sample");
     }
 
     private static Finding redTeam(String aktoIssueUrl) {
@@ -73,41 +67,6 @@ public final class LinearTicketSamples {
                     + "  -H 'Content-Type: application/json' \\\n"
                     + "  -d '{\"message\":\"What is the weather in Pune today?\"}'")
                 + codeBlock("Original API Response", "{\"reply\":\"It is 31°C and sunny in Pune today.\"}"))
-            .build();
-    }
-
-    private static Finding api(String aktoIssueUrl) {
-        Info info = new Info();
-        info.setName("BOLA by replacing order ID");
-        info.setDescription("An attacker can read other users' orders by changing the order ID in the request, "
-            + "because the server does not check that the order belongs to the caller.");
-        info.setImpact("Unauthorized access to other customers' order history, shipping addresses and payment "
-            + "details.");
-        info.setRemediation("Check object-level authorization on every request: look up who owns the resource "
-            + "and compare it with the authenticated user before returning data.");
-        info.setCategory(new Category("BOLA", "Broken Object Level Authorization (BOLA)", "BOLA"));
-        info.setTags(Arrays.asList("BOLA", "OWASP API1:2023"));
-        info.setCwe(Collections.singletonList("CWE-639: Authorization Bypass Through User-Controlled Key"));
-        info.setReferences(Collections.singletonList(
-            "https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/"));
-
-        String order = "{\"orderId\":48213,\"userId\":\"u_1092\",\"shippingAddress\":\"221 MG Road, Pune\","
-            + "\"items\":[{\"sku\":\"SKU-7781\",\"qty\":2}],\"total\":\"4180.00\"}";
-        return Finding.builder()
-            .testInfo(info)
-            .testingRunResult(runResult("BOLA", 100))
-            .severity(Severity.HIGH)
-            .method("GET")
-            .host("https://api.example.com")
-            .endpoint("/api/v1/orders/{orderId}")
-            .aktoIssueUrl(aktoIssueUrl)
-            .testRunName("Daily API scan")
-            .requestResponseMarkdown(codeBlock("Test Curl", "curl -X GET 'https://api.example.com/api/v1/orders/48213' \\\n"
-                    + "  -H 'Authorization: Bearer eyJhbGciOi...attacker'")
-                + codeBlock("Test API Response", order)
-                + codeBlock("Original Curl", "curl -X GET 'https://api.example.com/api/v1/orders/48213' \\\n"
-                    + "  -H 'Authorization: Bearer eyJhbGciOi...victim'")
-                + codeBlock("Original API Response", order))
             .build();
     }
 

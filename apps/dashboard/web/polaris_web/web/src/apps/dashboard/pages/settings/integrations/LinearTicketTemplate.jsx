@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Badge, Box, Button, ButtonGroup, Checkbox, HorizontalGrid, HorizontalStack, LegacyCard, Modal, ProgressBar, Tag, Text, TextField, VerticalStack } from '@shopify/polaris'
-import { ChevronDownMinor, ChevronUpMinor, DeleteMinor, EditMinor } from '@shopify/polaris-icons'
+import { Badge, Box, Button, ButtonGroup, Checkbox, HorizontalGrid, HorizontalStack, Icon, LegacyCard, Modal, ProgressBar, Tag, Text, TextField, Tooltip, VerticalStack } from '@shopify/polaris'
+import { ChevronDownMinor, ChevronUpMinor, DeleteMinor, EditMinor, InfoMinor, NoteMinor } from '@shopify/polaris-icons'
 import settingFunctions from '../module'
 import PageWithMultipleCards from '../../../components/layouts/PageWithMultipleCards'
 import AllowedAction from '../../../components/shared/AllowedAction'
@@ -13,11 +13,9 @@ const PREVIEW_DELAY_MS = 800
 const MAX_CUSTOM_SECTIONS = 10
 const PLACEHOLDERS = ['testName', 'severity', 'method', 'endpoint', 'host', 'category', 'testRunName', 'aktoLink']
 const SEVERITY_STATUS = { CRITICAL: 'critical', HIGH: 'critical', MEDIUM: 'warning', LOW: 'info' }
-const PREVIEW_SOURCES = [
-    { id: 'RED_TEAM', label: 'Sample red-team finding' },
-    { id: 'API', label: 'Sample API finding' },
-    { id: 'ACCOUNT', label: 'Finding from your account' }
-]
+const DEFAULT_TYPES = ['SUMMARY', 'AKTO_LINK', 'DESCRIPTION', 'IMPACT', 'REMEDIATION', 'TAGS', 'CWE', 'CVE', 'REFERENCES', 'REQUEST_RESPONSE']
+const DETAILS_FILE_TIP = "Stays in the ticket while it fits. If the ticket goes over Linear's 250,000-character limit, this section goes whole into the attached akto-finding-details.md."
+const DEFAULT_SECTION_TIP = 'Always stays in the ticket description.'
 const SAMPLE_SECTION = {
     type: 'CUSTOM',
     enabled: true,
@@ -63,8 +61,7 @@ const LinearTicketTemplate = () => {
     const [editingUid, setEditingUid] = useState(null)
     const [editHeading, setEditHeading] = useState('')
     const [editBody, setEditBody] = useState('')
-    const [previewSource, setPreviewSource] = useState('RED_TEAM')
-    const [findingRef, setFindingRef] = useState('')
+    const [showFile, setShowFile] = useState(false)
     const [preview, setPreview] = useState(null)
     const [previewError, setPreviewError] = useState(null)
     const [isPreviewLoading, setIsPreviewLoading] = useState(false)
@@ -92,12 +89,11 @@ const LinearTicketTemplate = () => {
         sections: template.sections.map(({ type, enabled, heading, body }) => ({ type, enabled, heading, body }))
     })
 
-    async function refreshPreview(template, source, ref) {
+    async function refreshPreview(template) {
         const requestId = ++previewRequest.current
         setIsPreviewLoading(true)
         try {
-            const sample = source === 'ACCOUNT' ? null : source
-            const result = await settingFunctions.previewLinearTicket(toRequest(template), ref.trim(), sample, window.location.origin)
+            const result = await settingFunctions.previewLinearTicket(toRequest(template), window.location.origin)
             if (requestId === previewRequest.current) {
                 setPreview(result)
                 setPreviewError(null)
@@ -118,9 +114,9 @@ const LinearTicketTemplate = () => {
         if (!draft?.sections?.length) {
             return
         }
-        const timer = setTimeout(() => refreshPreview(draft, previewSource, findingRef), PREVIEW_DELAY_MS)
+        const timer = setTimeout(() => refreshPreview(draft), PREVIEW_DELAY_MS)
         return () => clearTimeout(timer)
-    }, [draft, previewSource, findingRef])
+    }, [draft])
 
     function updateSections(update) {
         setDraft(prev => ({ ...prev, sections: update(prev.sections) }))
@@ -232,6 +228,9 @@ const LinearTicketTemplate = () => {
                             label={
                                 <HorizontalStack gap="2" blockAlign="center">
                                     <Text as="span" fontWeight="medium">{label}</Text>
+                                    <Tooltip content={DEFAULT_TYPES.includes(section.type) ? DEFAULT_SECTION_TIP : DETAILS_FILE_TIP} dismissOnMouseOut>
+                                        <Icon source={InfoMinor} color="subdued" />
+                                    </Tooltip>
                                     {info.redTeam ? <Badge status="info" size="small">Red-team</Badge> : null}
                                     {info.isNew ? <Badge status="success" size="small">New</Badge> : null}
                                     {isCustom ? <Badge status="attention" size="small">Your section</Badge> : null}
@@ -243,7 +242,7 @@ const LinearTicketTemplate = () => {
                             disabled={!canEdit}
                             onChange={(checked) => toggleSection(section.uid, checked)}
                         />
-                        {isEmpty ? <Text variant="bodySm" color="warning">Left out of this preview: the finding has no data for it</Text> : null}
+                        {isEmpty ? <Text variant="bodySm" color="warning">Left out of this sample: it has no data for it</Text> : null}
                     </VerticalStack>
                     <HorizontalStack gap="2" wrap={false} blockAlign="center">
                         {isCustom ? (
@@ -308,16 +307,44 @@ const LinearTicketTemplate = () => {
         </VerticalStack>
     )
 
+    const hasFile = preview?.fileSections?.length > 0
+
+    const AttachmentBox = (
+        <VerticalStack gap="2">
+            <Text variant="headingSm">Attachments</Text>
+            {hasFile ? (
+                <Box borderWidth="1" borderColor="border-subdued" borderRadius="2">
+                    <Box padding="3">
+                        <HorizontalStack align="space-between" blockAlign="center" gap="2">
+                            <HorizontalStack gap="2" blockAlign="center" wrap={false}>
+                                <Icon source={NoteMinor} color="subdued" />
+                                <VerticalStack gap="0">
+                                    <Text fontWeight="medium">{preview.fileName}</Text>
+                                    <Text variant="bodySm" color="subdued">{`${(preview.fileSizeBytes / 1024).toFixed(1)} KB · ${preview.fileSections.join(', ')}`}</Text>
+                                </VerticalStack>
+                            </HorizontalStack>
+                            <Button size="slim" onClick={() => setShowFile(prev => !prev)}>{showFile ? 'Hide file' : 'View file'}</Button>
+                        </HorizontalStack>
+                    </Box>
+                    {showFile ? (
+                        <Box padding="4" borderBlockStartWidth="1" borderColor="border-subdued" background="bg-subdued">
+                            <MarkdownViewer markdown={preview.fileContent} noPadding />
+                        </Box>
+                    ) : null}
+                </Box>
+            ) : (
+                <Text variant="bodySm" color="subdued">No attachment. Turn on Attack conversation to see how a long section is attached as akto-finding-details.md.</Text>
+            )}
+        </VerticalStack>
+    )
+
     const TicketCard = preview ? (
         <LegacyCard>
             <Box paddingBlockStart="3" paddingBlockEnd="3" paddingInlineStart="5" paddingInlineEnd="5" background="bg-subdued" borderBlockEndWidth="1" borderColor="border-subdued">
-                <HorizontalStack align="space-between" blockAlign="center" gap="2">
-                    <HorizontalStack gap="2" blockAlign="center">
-                        <Text variant="bodySm" fontWeight="semibold">Linear ticket</Text>
-                        <Badge status={SEVERITY_STATUS[preview.severity]} size="small">{func.toSentenceCase(preview.severity)}</Badge>
-                        <Badge size="small">Todo</Badge>
-                    </HorizontalStack>
-                    {preview.fileSections?.length > 0 ? <Badge size="small">{`Attached: ${preview.fileName}`}</Badge> : null}
+                <HorizontalStack gap="2" blockAlign="center">
+                    <Text variant="bodySm" fontWeight="semibold">Linear ticket</Text>
+                    <Badge status={SEVERITY_STATUS[preview.severity]} size="small">{func.toSentenceCase(preview.severity)}</Badge>
+                    <Badge size="small">Todo</Badge>
                 </HorizontalStack>
             </Box>
             <Box padding="5">
@@ -326,19 +353,19 @@ const LinearTicketTemplate = () => {
                     {showMarkdown ? (
                         <TextField label="Markdown sent to Linear" labelHidden value={preview.description} multiline={30} readOnly monospaced autoComplete="off" />
                     ) : (
-                        <MarkdownViewer markdown={preview.description} noPadding inertLinks />
+                        <MarkdownViewer markdown={preview.description} noPadding />
                     )}
                 </VerticalStack>
+            </Box>
+            <Box padding="5" borderBlockStartWidth="1" borderColor="border-subdued">
+                {AttachmentBox}
             </Box>
             <Box paddingBlockStart="3" paddingBlockEnd="3" paddingInlineStart="5" paddingInlineEnd="5" background="bg-subdued" borderBlockStartWidth="1" borderColor="border-subdued">
                 <VerticalStack gap="2">
                     <ProgressBar progress={usedPercent} size="small" color={usedPercent >= 100 ? 'critical' : 'primary'} animated={false} />
                     <Text variant="bodySm" color="subdued">
-                        {`${preview.descriptionLength.toLocaleString()} of ${LINEAR_DESCRIPTION_LIMIT.toLocaleString()} characters`}
+                        {`${preview.descriptionLength.toLocaleString()} of ${LINEAR_DESCRIPTION_LIMIT.toLocaleString()} characters in the description`}
                     </Text>
-                    {preview.fileSections?.length > 0 ? (
-                        <Text variant="bodySm">{`Moved whole to ${preview.fileName}: ${preview.fileSections.join(', ')}`}</Text>
-                    ) : null}
                 </VerticalStack>
             </Box>
         </LegacyCard>
@@ -348,32 +375,17 @@ const LinearTicketTemplate = () => {
         <Box position="sticky" insetBlockStart="4">
             <VerticalStack gap="3">
                 <HorizontalStack align="space-between" blockAlign="center" gap="2">
-                    <ButtonGroup segmented>
-                        {PREVIEW_SOURCES.map(source => (
-                            <Button key={source.id} size="slim" pressed={previewSource === source.id} onClick={() => setPreviewSource(source.id)}>
-                                {source.label}
-                            </Button>
-                        ))}
-                    </ButtonGroup>
+                    <VerticalStack gap="1">
+                        <Text variant="headingSm">Sample ticket</Text>
+                        <Text variant="bodySm" color="subdued">
+                            Sample red-team finding. In this sample the attack conversation is treated as too long, to show how an attached file looks.
+                        </Text>
+                    </VerticalStack>
                     <ButtonGroup segmented>
                         <Button size="slim" pressed={!showMarkdown} onClick={() => setShowMarkdown(false)}>Rendered</Button>
                         <Button size="slim" pressed={showMarkdown} onClick={() => setShowMarkdown(true)}>Markdown</Button>
                     </ButtonGroup>
                 </HorizontalStack>
-                {previewSource === 'ACCOUNT' ? (
-                    <TextField
-                        label="Akto issue link"
-                        labelHidden
-                        placeholder="Paste an Akto issue link, or leave empty for the latest open issue"
-                        value={findingRef}
-                        onChange={setFindingRef}
-                        clearButton
-                        onClearButtonClick={() => setFindingRef('')}
-                        autoComplete="off"
-                    />
-                ) : (
-                    <Text variant="bodySm" color="subdued">Sample data, to show what each section looks like. Real tickets use the finding's own data.</Text>
-                )}
                 {previewError ? <Text color="critical">{previewError}</Text> : null}
                 {isPreviewLoading && !preview ? <Text color="subdued">Building preview...</Text> : TicketCard}
             </VerticalStack>

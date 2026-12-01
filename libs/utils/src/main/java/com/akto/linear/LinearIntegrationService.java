@@ -1,18 +1,14 @@
 package com.akto.linear;
 
 import com.akto.dao.LinearIntegrationDao;
-import com.akto.dao.test_editor.YamlTemplateDao;
 import com.akto.dao.testing.AgentConversationResultDao;
 import com.akto.dao.testing.TestingRunDao;
-import com.akto.dao.testing.TestingRunResultDao;
-import com.akto.dao.testing.VulnerableTestingRunResultDao;
 import com.akto.dao.testing_run_findings.TestingRunIssuesDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.linear_integration.LinearIntegration;
 import com.akto.dto.linear_integration.LinearTeamMapping;
 import com.akto.dto.linear_integration.LinearTicketSection;
 import com.akto.dto.linear_integration.LinearTicketTemplate;
-import com.akto.dto.test_editor.YamlTemplate;
 import com.akto.jobs.executors.LinearTicketSyncJobExecutor;
 import com.akto.dto.test_editor.Info;
 import com.akto.dto.test_run_findings.TestingIssuesId;
@@ -28,7 +24,6 @@ import com.akto.linear.LinearApiClient.LinearTeam;
 import com.akto.linear.LinearApiClient.LinearWorkflowState;
 import com.akto.linear.LinearTicketRenderer.Finding;
 import com.akto.linear.LinearTicketRenderer.Section;
-import com.akto.linear.LinearTicketSamples.Sample;
 import com.akto.log.LoggerMaker;
 import com.akto.ticketing.ATicketIntegrationService;
 import com.akto.ticketing.TicketSyncScheduler;
@@ -58,7 +53,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.bson.conversions.Bson;
-import org.bson.types.ObjectId;
 
 @NoArgsConstructor
 public class LinearIntegrationService extends ATicketIntegrationService<LinearIntegration> {
@@ -579,33 +573,22 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         return updated;
     }
 
-    public TicketPreview previewTicket(LinearTicketTemplate requested, String findingRef, Sample sample,
-        String aktoDashboardHost) throws Exception {
+    public TicketPreview previewTicket(LinearTicketTemplate requested, String aktoDashboardHost) throws Exception {
         LinearTicketTemplate template = requested == null ? templateOf(fetchIntegration()) : sanitizeTemplate(requested);
-        Finding finding;
-        String resultHexId = null;
-        if (sample != null) {
-            finding = LinearTicketSamples.finding(sample, aktoDashboardHost);
-        } else {
-            TestingRunResult testingRunResult = resolvePreviewResult(findingRef);
-            TestingRunIssues issue = TestingRunIssuesDao.instance.findOne(Filters.eq(Constants.ID,
-                new TestingIssuesId(testingRunResult.getApiInfoKey(), GlobalEnums.TestErrorSource.AUTOMATED_TESTING,
-                    testingRunResult.getTestSubType())));
-            Severity severity = issue != null && issue.getSeverity() != null ? issue.getSeverity() : Severity.HIGH;
-
-            YamlTemplate yamlTemplate = YamlTemplateDao.instance.findOne(
-                Filters.eq(Constants.ID, testingRunResult.getTestSubType()), Projections.include(YamlTemplate.INFO));
-            if (yamlTemplate == null || yamlTemplate.getInfo() == null) {
-                throw new Exception("Test template not found for " + testingRunResult.getTestSubType() + ".");
-            }
-            finding = buildFinding(template, yamlTemplate.getInfo(), testingRunResult, severity, aktoDashboardHost);
-            resultHexId = testingRunResult.getId().toHexString();
-        }
+        Finding finding = LinearTicketSamples.finding(aktoDashboardHost);
 
         List<Section> sections = LinearTicketRenderer.sections(template, finding);
         LinearTicketRenderer.allocate(sections);
+        for (Section section : sections) {
+            if (template.getSections().get(section.getTemplateIndex()).getType()
+                == LinearTicketSection.Type.ATTACK_CONVERSATION) {
+                section.setAsFile(true);
+            }
+        }
+
         String description = LinearTicketRenderer.compose(sections,
             "`" + LinearTicketRenderer.DETAILS_FILE_NAME + "`", finding.getAktoIssueUrl());
+        String title = LinearTicketRenderer.title(template, finding);
         List<String> fileSections = sections.stream().filter(Section::isAsFile).map(Section::getHeading)
             .collect(Collectors.toList());
         List<Integer> fileSectionIndexes = sections.stream().filter(Section::isAsFile)
@@ -617,51 +600,11 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
                 emptySectionIndexes.add(i);
             }
         }
-        return new TicketPreview(LinearTicketRenderer.title(template, finding), description, description.length(),
-            fileSections, fileSectionIndexes, emptySectionIndexes, LinearTicketRenderer.DETAILS_FILE_NAME,
-            finding.getTestInfo().getName(), finding.getSeverity().name(), resultHexId);
-    }
-
-    private TestingRunResult resolvePreviewResult(String findingRef) throws Exception {
-        String ref = StringUtils.trimToEmpty(findingRef);
-        if (ref.contains("result=")) {
-            ref = StringUtils.substringBefore(StringUtils.substringBefore(
-                StringUtils.substringAfter(ref, "result="), "&"), "#");
-        }
-
-        if (ref.isEmpty()) {
-            List<TestingRunIssues> latest = TestingRunIssuesDao.instance.findAll(
-                Filters.eq(TestingRunIssues.TEST_RUN_ISSUES_STATUS, GlobalEnums.TestRunIssueStatus.OPEN.name()),
-                0, 1, Sorts.descending(TestingRunIssues.LAST_SEEN));
-            if (latest.isEmpty()) {
-                throw new Exception("No open issues to preview with. Paste an Akto issue link instead.");
-            }
-            TestingIssuesId latestId = latest.get(0).getId();
-            Bson byIssue = Filters.and(
-                Filters.eq(TestingRunResult.TEST_SUB_TYPE, latestId.getTestSubCategory()),
-                Filters.eq(TestingRunResult.API_INFO_KEY, latestId.getApiInfoKey()));
-            TestingRunResult result = TestingRunResultDao.instance.findOne(byIssue);
-            if (result == null) {
-                result = VulnerableTestingRunResultDao.instance.findOne(byIssue);
-            }
-            if (result == null) {
-                throw new Exception("Could not find the test result of the latest issue. Paste an Akto issue link instead.");
-            }
-            return result;
-        }
-
-        if (!ObjectId.isValid(ref)) {
-            throw new Exception("Paste an Akto issue link, for example .../dashboard/issues?result=<id>.");
-        }
-        Bson byId = Filters.eq(Constants.ID, new ObjectId(ref));
-        TestingRunResult result = TestingRunResultDao.instance.findOne(byId);
-        if (result == null) {
-            result = VulnerableTestingRunResultDao.instance.findOne(byId);
-        }
-        if (result == null) {
-            throw new Exception("No test result found for " + ref + ".");
-        }
-        return result;
+        String fileContent = fileSections.isEmpty() ? null : LinearTicketRenderer.fileContent(title, finding, sections);
+        return new TicketPreview(title, description, description.length(), fileSections, fileSectionIndexes,
+            emptySectionIndexes, LinearTicketRenderer.DETAILS_FILE_NAME, fileContent,
+            fileContent == null ? 0 : fileContent.getBytes(StandardCharsets.UTF_8).length,
+            finding.getSeverity().name());
     }
 
     @Getter
@@ -674,9 +617,9 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         private final List<Integer> fileSectionIndexes;
         private final List<Integer> emptySectionIndexes;
         private final String fileName;
-        private final String findingName;
+        private final String fileContent;
+        private final int fileSizeBytes;
         private final String severity;
-        private final String testingRunResultHexId;
     }
 
     private String resolveInitialStateId(String authToken, String teamId, TestingIssuesId issueId) {

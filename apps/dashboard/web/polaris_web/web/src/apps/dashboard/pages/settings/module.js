@@ -431,9 +431,9 @@ const settingFunctions = {
       })
       return linearIntegration
     },
-    previewLinearTicket: async function(ticketTemplate, findingRef, sample, aktoDashboardHost) {
+    previewLinearTicket: async function(ticketTemplate, aktoDashboardHost) {
       let ticketPreview = null
-      await settingRequests.previewLinearTicket(ticketTemplate, findingRef, sample, aktoDashboardHost).then((resp)=>{
+      await settingRequests.previewLinearTicket(ticketTemplate, aktoDashboardHost).then((resp)=>{
         ticketPreview = resp.ticketPreview
       })
       return ticketPreview
