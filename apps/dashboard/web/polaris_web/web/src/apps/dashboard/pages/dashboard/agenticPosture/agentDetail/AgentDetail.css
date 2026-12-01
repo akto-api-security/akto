@@ -29,16 +29,3 @@
     background: var(--p-color-bg-interactive-subdued);
     color: var(--p-color-text);
 }
-
-.ad-tool-body {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--p-space-2);
-    min-height: 2.5rem;
-}
-
-.ad-tool-body .Polaris-Badge {
-    flex-shrink: 0;
-    white-space: nowrap;
-}

@@ -12,14 +12,14 @@ function ToolRow({ tool }) {
 
     return (
         <Card padding="3">
-            <div className="ad-tool-body">
+            <HorizontalStack align="space-between" blockAlign="center" gap="2" wrap={false}>
                 <Box minWidth="0">
                     <HorizontalStack align="start" gap="3" blockAlign="center" wrap={false}>
-                        <Box background={tone.background} borderRadius="2" padding="1">
+                        <Box background={tone.background} borderRadius="2" padding="2">
                             <Icon source={ToolsMajor} color={tone.icon} />
                         </Box>
                         <Box minWidth="0">
-                            <VerticalStack gap="05">
+                            <VerticalStack gap="0">
                                 <TooltipText text={tool.name} tooltip={tool.name} textProps={{ variant: 'bodyMd', fontWeight: 'semibold' }} />
                                 {tool.detail && <Text variant="bodySm" color="subdued">{tool.detail}</Text>}
                             </VerticalStack>
@@ -27,9 +27,11 @@ function ToolRow({ tool }) {
                     </HorizontalStack>
                 </Box>
                 {tool.privileged && (
-                    <Badge status={tone.badge} progress="complete">{tool.capabilityLabel}</Badge>
+                    <Box minWidth="max-content">
+                        <Badge status={tone.badge} progress="complete">{tool.capabilityLabel}</Badge>
+                    </Box>
                 )}
-            </div>
+            </HorizontalStack>
         </Card>
     )
 }
