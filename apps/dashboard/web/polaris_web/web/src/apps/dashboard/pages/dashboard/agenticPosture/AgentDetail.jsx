@@ -13,6 +13,7 @@ import ProtectionSection from './agentDetail/ProtectionSection'
 import ScoreBreakdownSection from './agentDetail/ScoreBreakdownSection'
 import RemediationSection from './agentDetail/RemediationSection'
 import GuardrailActivitySection from './agentDetail/GuardrailActivitySection'
+import AgentDiscoverGraph from '../../observe/api_collections/AgentDiscoverGraph'
 
 // StepNav, OwnerSection, IdentitySection and DangerousPathCallout are intentionally not rendered.
 // The sections have no data source in the Argus context; the step nav is hidden for now. All are
@@ -89,6 +90,8 @@ function AgentDetail() {
                     tools={detail.tools}
                 />
             </Box>
+
+            <AgentDiscoverGraph apiCollectionId={collectionId} />
 
             <Section id="scoreBreakdown" title="Score breakdown">
                 <VerticalStack gap="4">
