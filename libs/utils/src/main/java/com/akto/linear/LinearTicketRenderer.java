@@ -58,6 +58,7 @@ public final class LinearTicketRenderer {
         private final String aktoIssueUrl;
         private final List<AgentConversationResult> conversations;
         private final String testRunName;
+        private final String requestResponseMarkdown;
     }
 
     @Getter
@@ -235,7 +236,8 @@ public final class LinearTicketRenderer {
             case REFERENCES:
                 return listSection("References", info.getReferences());
             case REQUEST_RESPONSE: {
-                String data = requestResponseData(finding.getTestingRunResult());
+                String data = finding.getRequestResponseMarkdown() != null
+                    ? finding.getRequestResponseMarkdown() : requestResponseData(finding.getTestingRunResult());
                 return StringUtils.isBlank(data) ? null : section("Request/Response Details",
                     "---\n\n## Request/Response Details\n\n" + data);
             }

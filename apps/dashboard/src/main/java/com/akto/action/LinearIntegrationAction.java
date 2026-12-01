@@ -9,6 +9,7 @@ import com.akto.dto.linear_integration.LinearTicketTemplate;
 import com.akto.dto.test_run_findings.TestingIssuesId;
 import com.akto.linear.LinearIntegrationService;
 import com.akto.linear.LinearIntegrationService.TicketPreview;
+import com.akto.linear.LinearTicketSamples.Sample;
 import com.akto.log.LoggerMaker;
 import com.akto.ticketing.ATicketIntegrationService.TicketCreationResult;
 import com.opensymphony.xwork2.Action;
@@ -38,6 +39,7 @@ public class LinearIntegrationAction extends UserAction {
     private String linearTicket;
     private LinearTicketTemplate ticketTemplate;
     private String findingRef;
+    private Sample sample;
     private TicketPreview ticketPreview;
 
     @Audit(description = "User saved Linear API key", resource = Resource.LINEAR_INTEGRATION, operation = Operation.CREATE)
@@ -91,7 +93,7 @@ public class LinearIntegrationAction extends UserAction {
 
     public String previewLinearTicket() {
         try {
-            ticketPreview = new LinearIntegrationService().previewTicket(ticketTemplate, findingRef, aktoDashboardHost);
+            ticketPreview = new LinearIntegrationService().previewTicket(ticketTemplate, findingRef, sample, aktoDashboardHost);
             return Action.SUCCESS.toUpperCase();
         } catch (Exception e) {
             logger.errorAndAddToDb("Error previewing Linear ticket: " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);

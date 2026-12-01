@@ -28,6 +28,7 @@ import com.akto.linear.LinearApiClient.LinearTeam;
 import com.akto.linear.LinearApiClient.LinearWorkflowState;
 import com.akto.linear.LinearTicketRenderer.Finding;
 import com.akto.linear.LinearTicketRenderer.Section;
+import com.akto.linear.LinearTicketSamples.Sample;
 import com.akto.log.LoggerMaker;
 import com.akto.ticketing.ATicketIntegrationService;
 import com.akto.ticketing.TicketSyncScheduler;
@@ -578,24 +579,29 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         return updated;
     }
 
-    public TicketPreview previewTicket(LinearTicketTemplate requested, String findingRef, String aktoDashboardHost)
-        throws Exception {
+    public TicketPreview previewTicket(LinearTicketTemplate requested, String findingRef, Sample sample,
+        String aktoDashboardHost) throws Exception {
         LinearTicketTemplate template = requested == null ? templateOf(fetchIntegration()) : sanitizeTemplate(requested);
-        TestingRunResult testingRunResult = resolvePreviewResult(findingRef);
+        Finding finding;
+        String resultHexId = null;
+        if (sample != null) {
+            finding = LinearTicketSamples.finding(sample, aktoDashboardHost);
+        } else {
+            TestingRunResult testingRunResult = resolvePreviewResult(findingRef);
+            TestingRunIssues issue = TestingRunIssuesDao.instance.findOne(Filters.eq(Constants.ID,
+                new TestingIssuesId(testingRunResult.getApiInfoKey(), GlobalEnums.TestErrorSource.AUTOMATED_TESTING,
+                    testingRunResult.getTestSubType())));
+            Severity severity = issue != null && issue.getSeverity() != null ? issue.getSeverity() : Severity.HIGH;
 
-        TestingRunIssues issue = TestingRunIssuesDao.instance.findOne(Filters.eq(Constants.ID,
-            new TestingIssuesId(testingRunResult.getApiInfoKey(), GlobalEnums.TestErrorSource.AUTOMATED_TESTING,
-                testingRunResult.getTestSubType())));
-        Severity severity = issue != null && issue.getSeverity() != null ? issue.getSeverity() : Severity.HIGH;
-
-        YamlTemplate yamlTemplate = YamlTemplateDao.instance.findOne(
-            Filters.eq(Constants.ID, testingRunResult.getTestSubType()), Projections.include(YamlTemplate.INFO));
-        if (yamlTemplate == null || yamlTemplate.getInfo() == null) {
-            throw new Exception("Test template not found for " + testingRunResult.getTestSubType() + ".");
+            YamlTemplate yamlTemplate = YamlTemplateDao.instance.findOne(
+                Filters.eq(Constants.ID, testingRunResult.getTestSubType()), Projections.include(YamlTemplate.INFO));
+            if (yamlTemplate == null || yamlTemplate.getInfo() == null) {
+                throw new Exception("Test template not found for " + testingRunResult.getTestSubType() + ".");
+            }
+            finding = buildFinding(template, yamlTemplate.getInfo(), testingRunResult, severity, aktoDashboardHost);
+            resultHexId = testingRunResult.getId().toHexString();
         }
 
-        Finding finding = buildFinding(template, yamlTemplate.getInfo(), testingRunResult, severity,
-            aktoDashboardHost);
         List<Section> sections = LinearTicketRenderer.sections(template, finding);
         LinearTicketRenderer.allocate(sections);
         String description = LinearTicketRenderer.compose(sections,
@@ -613,7 +619,7 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         }
         return new TicketPreview(LinearTicketRenderer.title(template, finding), description, description.length(),
             fileSections, fileSectionIndexes, emptySectionIndexes, LinearTicketRenderer.DETAILS_FILE_NAME,
-            yamlTemplate.getInfo().getName(), severity.name(), testingRunResult.getId().toHexString());
+            finding.getTestInfo().getName(), finding.getSeverity().name(), resultHexId);
     }
 
     private TestingRunResult resolvePreviewResult(String findingRef) throws Exception {

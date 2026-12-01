@@ -988,11 +988,11 @@ const settingRequests = {
         })
     },
 
-    previewLinearTicket(ticketTemplate, findingRef, aktoDashboardHost) {
+    previewLinearTicket(ticketTemplate, findingRef, sample, aktoDashboardHost) {
         return request({
             url: '/api/previewLinearTicket',
             method: 'post',
-            data: { ticketTemplate, findingRef, aktoDashboardHost }
+            data: { ticketTemplate, findingRef, sample, aktoDashboardHost }
         })
     },
 
