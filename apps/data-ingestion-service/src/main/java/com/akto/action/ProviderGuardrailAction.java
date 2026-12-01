@@ -59,7 +59,7 @@ public class ProviderGuardrailAction extends ActionSupport {
     private static final String TOOL_CALL_SEGMENT = "/tool-call";
     private static final String THIRD_PARTY_TOOL = "third_party";
     // Read by guardrails-service: leave the prompt-injection detector out for this request.
-    private static final String SKIP_PROMPT_INJECTION = "skip_prompt_injection";
+    static final String SKIP_PROMPT_INJECTION = "skip_prompt_injection";
 
     static {
         gateway.setDataPublisher(new KafkaDataPublisher());
