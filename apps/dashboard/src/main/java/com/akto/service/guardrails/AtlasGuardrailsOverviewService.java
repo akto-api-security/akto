@@ -38,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 public class AtlasGuardrailsOverviewService {
@@ -54,22 +55,22 @@ public class AtlasGuardrailsOverviewService {
         BasicDBObject triage = new BasicDBObject();
         triage.put("periodDays", AtlasGuardrailUtils.periodDays(bundle));
         triage.put("staleAfterHours", AtlasGuardrailUtils.TRIAGE_TARGET_HOURS);
-        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentCaseEvents(bundle);
         if (events == null) return triage;
         List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.collapseConfigFindings(events);
 
         List<BasicDBObject> statuses = new ArrayList<>();
-        statuses.add(AtlasGuardrailUtils.triageStatus("OPEN", "Open", current.stream().filter(AtlasGuardrailUtils::isOpen).count()));
+        statuses.add(AtlasGuardrailUtils.triageStatus("OPEN", "Open", current.stream().filter(AtlasGuardrailUtils::isOpen).mapToLong(AtlasGuardrailUtils::eventCount).sum()));
         statuses.add(AtlasGuardrailUtils.triageStatus("IN_REVIEW", "In review", AtlasGuardrailUtils.countWithStatus(current, Status.UNDER_REVIEW)));
-        statuses.add(AtlasGuardrailUtils.triageStatus("ASSIGNED", "Assigned", current.stream().filter(e -> !AtlasGuardrailUtils.isUnassigned(e.getCaseOwner())).count()));
-        statuses.add(AtlasGuardrailUtils.triageStatus("TICKETED", "Ticketed", current.stream().filter(AtlasGuardrailUtils::hasTicket).count()));
+        statuses.add(AtlasGuardrailUtils.triageStatus("ASSIGNED", "Assigned", current.stream().filter(e -> !AtlasGuardrailUtils.isUnassigned(e.getCaseOwner())).mapToLong(AtlasGuardrailUtils::eventCount).sum()));
+        statuses.add(AtlasGuardrailUtils.triageStatus("TICKETED", "Ticketed", current.stream().filter(AtlasGuardrailUtils::hasTicket).mapToLong(AtlasGuardrailUtils::eventCount).sum()));
         statuses.add(AtlasGuardrailUtils.triageStatus("IGNORED", "Ignored", AtlasGuardrailUtils.countWithStatus(current, Status.IGNORED)));
         triage.put("statuses", statuses);
 
         long staleBefore = Context.now() - AtlasGuardrailUtils.TRIAGE_TARGET_HOURS * 3600L;
         triage.put("staleCriticalUnassigned", current.stream()
                 .filter(e -> AtlasGuardrailUtils.isOpenCriticalUnassigned(e) && e.getTimestamp() < staleBefore)
-                .count());
+                .mapToLong(AtlasGuardrailUtils::eventCount).sum());
         return triage;
     }
 
@@ -99,14 +100,14 @@ public class AtlasGuardrailsOverviewService {
             if (point == null) continue;
             String decision = AtlasGuardrailUtils.BEHAVIOUR_BLOCK.equalsIgnoreCase(e.getBehaviour()) ? "blocked"
                     : AtlasGuardrailUtils.BEHAVIOUR_APPROVAL.equalsIgnoreCase(e.getBehaviour()) ? "approval" : "alerted";
-            point.put(decision, point.getLong(decision) + 1);
+            point.put(decision, point.getLong(decision) + AtlasGuardrailUtils.eventCount(e));
         }
         return response;
     }
 
     public BasicDBObject buildPolicies(InsightDataBundle bundle) {
         BasicDBObject response = new BasicDBObject();
-        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle, false);
         if (events == null) return response;
         Map<String, BasicDBObject> byPolicy = new LinkedHashMap<>();
         for (DashboardMaliciousEvent e : AtlasGuardrailUtils.collapseConfigFindings(events)) {
@@ -115,11 +116,35 @@ public class AtlasGuardrailsOverviewService {
             String policy = misconfigured ? "" : (e.getFilterId() == null ? "" : e.getFilterId());
             BasicDBObject row = byPolicy.computeIfAbsent(misconfigured + "|" + skill + "|" + policy, k -> new BasicDBObject("policy", policy)
                     .append("misconfigured", misconfigured).append("skill", skill).append("count", 0L).append("ignored", 0L));
-            row.put("count", row.getLong("count") + 1);
-            if (Status.IGNORED.name().equalsIgnoreCase(e.getStatus())) row.put("ignored", row.getLong("ignored") + 1);
+            row.put("count", row.getLong("count") + AtlasGuardrailUtils.eventCount(e));
+            if (Status.IGNORED.name().equalsIgnoreCase(e.getStatus())) row.put("ignored", row.getLong("ignored") + AtlasGuardrailUtils.eventCount(e));
         }
         response.put("policies", new ArrayList<>(byPolicy.values()));
         return response;
+    }
+
+    public BasicDBObject buildKpis(InsightDataBundle bundle, String section) {
+        if (section == null || section.isEmpty()) return buildKpis(bundle);
+        BasicDBObject kpis = new BasicDBObject();
+        if ("basic".equals(section)) {
+            Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> split = AtlasGuardrailUtils.splitByPeriod(bundle, false);
+            List<DashboardMaliciousEvent> current = split == null ? null : split.getFirst();
+            kpis.put("periodDays", AtlasGuardrailUtils.periodDays(bundle));
+            kpis.put("managedDevices", bundle.deviceIdToUsername.size());
+            kpis.put("openViolations", openViolations(current, split == null ? null : split.getSecond()));
+            kpis.put("employeesInvolved", employeesInvolved(current, bundle));
+        } else if ("cases".equals(section)) {
+            List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.currentCaseEvents(bundle);
+            current = current == null ? null : AtlasGuardrailUtils.collapseConfigFindings(current);
+            kpis.put("criticalUnassigned", criticalUnassigned(current));
+            kpis.put("medianTriage", medianTriage(current));
+        } else if ("behaviour".equals(section)) {
+            List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+            kpis.put("blocked", blocked(current == null ? null : AtlasGuardrailUtils.collapseConfigFindings(current)));
+        } else {
+            throw new IllegalArgumentException("Unknown overview summary section");
+        }
+        return kpis;
     }
 
     public BasicDBObject buildKpis(InsightDataBundle bundle) {
@@ -141,7 +166,7 @@ public class AtlasGuardrailsOverviewService {
     public BasicDBObject buildViolationsSources(InsightDataBundle bundle) {
         BasicDBObject response = new BasicDBObject();
         response.put("periodDays", AtlasGuardrailUtils.periodDays(bundle));
-        Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> split = AtlasGuardrailUtils.splitByPeriod(bundle);
+        Pair<List<DashboardMaliciousEvent>, List<DashboardMaliciousEvent>> split = AtlasGuardrailUtils.splitByPeriod(bundle, false);
         if (split == null) return response;
         int startTs = bundle.ctx.getStartTs();
         boolean hasPreviousPeriod = split.getSecond() != null;
@@ -160,7 +185,7 @@ public class AtlasGuardrailsOverviewService {
 
         HostCollectionResolver resolver = bundle.hostResolver();
         Map<Integer, Map<String, Integer>> byCollection = resolver.countByCollection(events,
-                e -> AtlasGuardrailUtils.isSkillFinding(e) ? null : AtlasGuardrailUtils.periodKey(e, startTs));
+                e -> AtlasGuardrailUtils.isSkillFinding(e) ? null : AtlasGuardrailUtils.periodKey(e, startTs), AtlasGuardrailUtils::eventCount);
         for (Map.Entry<Integer, Map<String, Integer>> entry : byCollection.entrySet()) {
             ApiCollection c = collectionsById.get(entry.getKey());
             String type = c == null ? AtlasGuardrailUtils.ASSET_TYPE_OTHER : AgenticObserveUtil.getTypeFromCollection(c);
@@ -180,9 +205,9 @@ public class AtlasGuardrailsOverviewService {
             boolean current = AtlasGuardrailUtils.PERIOD_CURRENT.equals(period);
             if (AtlasGuardrailUtils.isSkillFinding(e)) {
                 AtlasGuardrailUtils.addToAssetType(byType, AgenticObserveUtil.CLIENT_TYPE_SKILL,
-                        SkillEvaluationConcentrationProvider.extractSkillName(e.getUrl()), null, current ? 1 : 0, current ? 0 : 1);
+                        SkillEvaluationConcentrationProvider.extractSkillName(e.getUrl()), null, current ? AtlasGuardrailUtils.eventCount(e) : 0, current ? 0 : AtlasGuardrailUtils.eventCount(e));
             } else if (resolver.resolveEvent(e.getHost(), e.getActor()).isEmpty()) {
-                AtlasGuardrailUtils.addToAssetType(byType, AtlasGuardrailUtils.ASSET_TYPE_OTHER, null, e.getHost(), current ? 1 : 0, current ? 0 : 1);
+                AtlasGuardrailUtils.addToAssetType(byType, AtlasGuardrailUtils.ASSET_TYPE_OTHER, null, e.getHost(), current ? AtlasGuardrailUtils.eventCount(e) : 0, current ? 0 : AtlasGuardrailUtils.eventCount(e));
             }
         }
 
@@ -203,7 +228,7 @@ public class AtlasGuardrailsOverviewService {
         BasicDBObject response = new BasicDBObject();
         List<BasicDBObject> assets = new ArrayList<>();
         response.put("assets", assets);
-        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle, false);
         if (events == null) return response;
         events = AtlasGuardrailUtils.collapseConfigFindings(events);
 
@@ -213,7 +238,7 @@ public class AtlasGuardrailsOverviewService {
             if (skill == null) continue;
             TopAgenticAssetRow row = skills.computeIfAbsent(skill, k -> new TopAgenticAssetRow(
                     AtlasAssetStatusService.toolKey(AtlasAssetStatusService.ROW_TYPE_SKILL, k), k, AgenticObserveUtil.CLIENT_TYPE_SKILL, null));
-            row.addCount(1);
+            row.addCount(AtlasGuardrailUtils.eventCount(e));
             row.addDevice(AgenticObserveUtil.extractEndpointId(e.getHost()), bundle);
         }
 
@@ -224,7 +249,7 @@ public class AtlasGuardrailsOverviewService {
         Map<Integer, ApiCollection> collectionsById = new HashMap<>();
         for (ApiCollection c : bundle.collections) collectionsById.put(c.getId(), c);
         Map<Integer, Map<String, Integer>> byCollection = bundle.hostResolver().countByCollection(events,
-                e -> AtlasGuardrailUtils.isSkillFinding(e) ? null : AtlasGuardrailUtils.PERIOD_CURRENT);
+                e -> AtlasGuardrailUtils.isSkillFinding(e) ? null : AtlasGuardrailUtils.PERIOD_CURRENT, AtlasGuardrailUtils::eventCount);
 
         Map<String, TopAgenticAssetRow> byAsset = new LinkedHashMap<>();
         for (Map.Entry<Integer, Map<String, Integer>> entry : byCollection.entrySet()) {
@@ -256,7 +281,7 @@ public class AtlasGuardrailsOverviewService {
 
     public BasicDBObject buildTopEmployees(InsightDataBundle bundle) {
         BasicDBObject response = new BasicDBObject();
-        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle);
+        List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle, false);
         if (events == null) return response;
 
         Map<String, TopEmployeeRow> byEmployee = new HashMap<>();
@@ -266,7 +291,7 @@ public class AtlasGuardrailsOverviewService {
             String username = bundle.usernameForDevice(deviceId);
             TopEmployeeRow row = byEmployee.computeIfAbsent(username != null ? username : deviceId,
                     k -> new TopEmployeeRow(k, AtlasGuardrailUtils.employeeTags(bundle, username)));
-            row.addViolation(deviceId, e.getHost(), AtlasGuardrailUtils.isCritical(e));
+            row.addViolation(deviceId, e.getHost(), AtlasGuardrailUtils.isCritical(e), AtlasGuardrailUtils.eventCount(e));
         }
 
         response.put("employees", byEmployee.values().stream()
@@ -299,9 +324,9 @@ public class AtlasGuardrailsOverviewService {
     private static BasicDBObject openViolations(List<DashboardMaliciousEvent> current, List<DashboardMaliciousEvent> previous) {
         BasicDBObject kpi = new BasicDBObject();
         if (current == null) return kpi;
-        kpi.put("count", current.stream().filter(AtlasGuardrailUtils::isOpen).count());
+        kpi.put("count", current.stream().filter(AtlasGuardrailUtils::isOpen).mapToLong(AtlasGuardrailUtils::eventCount).sum());
         if (previous != null) {
-            kpi.put("change", current.size() - previous.size());
+            kpi.put("change", AtlasGuardrailUtils.eventCount(current) - AtlasGuardrailUtils.eventCount(previous));
         }
         return kpi;
     }
@@ -312,7 +337,7 @@ public class AtlasGuardrailsOverviewService {
         List<DashboardMaliciousEvent> matching = current.stream()
                 .filter(AtlasGuardrailUtils::isOpenCriticalUnassigned)
                 .collect(Collectors.toList());
-        kpi.put("count", matching.size());
+        kpi.put("count", AtlasGuardrailUtils.eventCount(matching));
         matching.stream().mapToLong(DashboardMaliciousEvent::getTimestamp).min()
                 .ifPresent(oldest -> kpi.put("oldestAgeSeconds", Math.max(0, Context.now() - oldest)));
         return kpi;
@@ -321,10 +346,10 @@ public class AtlasGuardrailsOverviewService {
     private static BasicDBObject blocked(List<DashboardMaliciousEvent> current) {
         BasicDBObject kpi = new BasicDBObject();
         if (current == null) return kpi;
-        long blocked = current.stream().filter(e -> AtlasGuardrailUtils.BEHAVIOUR_BLOCK.equalsIgnoreCase(e.getBehaviour())).count();
+        long blocked = current.stream().filter(e -> AtlasGuardrailUtils.BEHAVIOUR_BLOCK.equalsIgnoreCase(e.getBehaviour())).mapToLong(AtlasGuardrailUtils::eventCount).sum();
         kpi.put("count", blocked);
         if (!current.isEmpty()) {
-            kpi.put("sharePct", Math.round(blocked * 100.0 / current.size()));
+            kpi.put("sharePct", Math.round(blocked * 100.0 / AtlasGuardrailUtils.eventCount(current)));
         }
         return kpi;
     }
@@ -350,14 +375,29 @@ public class AtlasGuardrailsOverviewService {
         BasicDBObject kpi = new BasicDBObject();
         kpi.put("targetHours", AtlasGuardrailUtils.TRIAGE_TARGET_HOURS);
         if (current == null) return kpi;
-        List<Long> waits = new ArrayList<>();
+        Map<Long, Long> waits = new TreeMap<>();
+        long count = 0;
         for (DashboardMaliciousEvent e : current) {
             if (e.getFirstTriagedAt() > 0 && e.getFirstTriagedAt() >= e.getTimestamp()) {
-                waits.add(e.getFirstTriagedAt() - e.getTimestamp());
+                long occurrences = AtlasGuardrailUtils.eventCount(e);
+                waits.merge(e.getFirstTriagedAt() - e.getTimestamp(), occurrences, Long::sum);
+                count += occurrences;
             }
         }
-        Long median = AtlasGuardrailUtils.medianOf(waits);
-        if (median != null) kpi.put("seconds", median);
+        if (count > 0) {
+            long lower = (count - 1) / 2;
+            long upper = count / 2;
+            long seen = 0;
+            Long first = null;
+            for (Map.Entry<Long, Long> entry : waits.entrySet()) {
+                seen += entry.getValue();
+                if (first == null && seen > lower) first = entry.getKey();
+                if (seen > upper) {
+                    kpi.put("seconds", Math.round(first / 2.0 + entry.getKey() / 2.0));
+                    break;
+                }
+            }
+        }
         return kpi;
     }
 
@@ -490,9 +530,9 @@ public class AtlasGuardrailsOverviewService {
             this.tags = tags;
         }
 
-        private void addViolation(String deviceId, String host, boolean isCritical) {
-            count++;
-            if (isCritical) critical++;
+        private void addViolation(String deviceId, String host, boolean isCritical, int occurrences) {
+            count += occurrences;
+            if (isCritical) critical += occurrences;
             devices.add(deviceId);
             hosts.add(host);
         }

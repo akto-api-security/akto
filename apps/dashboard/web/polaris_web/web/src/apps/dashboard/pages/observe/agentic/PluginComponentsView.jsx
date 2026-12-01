@@ -6,39 +6,15 @@ import { SkillDetailPanel, ToolDetailPanel } from "./McpComponentsView";
 import { AgentMcpToolsView } from "./AgentComponentsView";
 import api from "../api";
 
-function buildAgentMarkdown(sampleMessage, agentName) {
-    try {
-        const parsed = JSON.parse(sampleMessage);
-        const bodyStr = parsed?.request?.body || parsed?.requestPayload || "{}";
-        const body = JSON.parse(bodyStr);
-        if (!body.agent_name) return null;
-        if (agentName && body.agent_name.toLowerCase() !== agentName.toLowerCase()) return null;
-        return body.agent_content || "";
-    } catch (_) {
-        return null;
-    }
-}
-
-export async function fetchAgentMarkdownFromCollections(collectionIds, agentName) {
-    for (const collectionId of (collectionIds || [])) {
-        const infoResp = await api.fetchApiInfosForCollection(collectionId);
-        const infos = infoResp?.apiInfoList || [];
-        for (const info of infos) {
-            const url = String(info?.id?.url || "");
-            if (!url.toLowerCase().includes("/agents/")) continue;
-            const method = info?.id?.method || "POST";
-            const pathOnly = url.replace(/^https?:\/\/[^/]+/, "");
-            for (const candidateUrl of new Set([url, pathOnly])) {
-                const resp = await api.fetchSampleData(candidateUrl, collectionId, method);
-                const samples = (resp?.sampleDataList || []).flatMap((s) => s.samples || []);
-                for (const sample of samples) {
-                    const md = buildAgentMarkdown(sample, agentName);
-                    if (md !== null) return { markdown: md, collectionId };
-                }
-            }
-        }
-    }
-    return { markdown: null, collectionId: null };
+// One server-side lookup (AgenticObserveAction.fetchComponentContent) instead of walking every
+// collection's api_info + sample data. Rejects if the lookup fails, so callers can tell "no
+// content" from "couldn't load".
+export async function fetchAgentMarkdownFromCollections(collectionIds, agentName, hintCollectionId) {
+    const resp = await api.fetchComponentContent({
+        kind: "agent", name: agentName, apiCollectionIds: collectionIds || [], hintCollectionId,
+    });
+    if (!resp?.found) return { markdown: null, collectionId: null };
+    return { markdown: resp.markdown, collectionId: resp.apiCollectionId };
 }
 
 // ── Cell renderers ────────────────────────────────────────────────────────────

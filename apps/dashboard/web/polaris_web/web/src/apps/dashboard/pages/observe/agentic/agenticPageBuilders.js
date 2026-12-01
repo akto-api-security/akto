@@ -71,14 +71,19 @@ export function getAgentLinkedComponents(asset, agenticTreeData = [], agenticFla
     return linked;
 }
 
-// Tab badge count for AI Agent components — mirrors AgentComponentsView rows:
-// config row + builtin tools + connected MCP servers + skills.
+// Tab badge count for AI Agent components — mirrors AgentComponentsView's list rows:
+// config row + builtin tools + connected MCP servers + skills + installed plugins + plugin-bundled agents.
+// Returns null when the skill count is unavailable (the server could not count), so callers show a
+// bare label instead of a number that silently leaves skills out.
 export function countAgentComponentsTab(asset, { inlineComponents = [], configViolations = null, skillCount } = {}) {
+    if (asset?.skillCountUnavailable && skillCount == null) return null;
     const mcpCount = new Set((asset?.mcpServers || []).map((s) => String(s).toLowerCase())).size;
     const toolCount = (inlineComponents || []).filter((c) => c.type === "Tool").length;
     const skills = skillCount ?? asset?.skillCount ?? 0;
+    const pluginCount = new Set((asset?.pluginNames || []).map((n) => String(n).toLowerCase())).size;
+    const bundledAgents = asset?.bundledAgentCount || 0;
     const config = configViolations ? 1 : 0;
-    return mcpCount + toolCount + skills + config;
+    return mcpCount + toolCount + skills + pluginCount + bundledAgents + config;
 }
 
 // Observed tools + inline LLM on the agent collection for topology graphs. hasLlm/toolNames come

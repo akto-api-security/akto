@@ -6,6 +6,7 @@ import static com.akto.agentic.AgenticAssetGrouping.extractServiceNameForGroupin
 import static com.akto.agentic.AgenticAssetGrouping.isConnectorIngested;
 
 
+import com.akto.service.agentic.ComponentContentService;
 import com.akto.utils.ArgusCollectionScope;
 import com.akto.utils.RiskScoreExplainer;
 import com.akto.action.threat_detection.AbstractThreatDetectionAction;
@@ -22,6 +23,7 @@ import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dao.test_editor.YamlTemplateDao;
 import com.akto.dao.testing_run_findings.TestingRunIssuesDao;
 import com.akto.service.atlas.AtlasAssetStatusService;
+import com.akto.service.atlas.AtlasCategory;
 import com.akto.service.atlas.AtlasPeopleService;
 import com.akto.service.atlas.AtlasToolRow;
 import com.akto.service.insights.HostCollectionResolver;
@@ -57,6 +59,7 @@ import org.bson.conversions.Bson;
 
 import java.time.Instant;
 import java.time.YearMonth;
+import java.io.IOException;
 import java.time.ZoneId;
 import java.util.AbstractMap;
 import java.util.ArrayList;
@@ -226,7 +229,10 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                                     Filters.regex(ApiInfo.ID_URL, "/config/")
                             ),
                             Filters.nin(ApiInfo.ID_API_COLLECTION_ID, deactivated)
-                    ));
+                    ),
+                    // only the fields the loop below reads, full api_info docs are large
+                    Projections.include(Constants.ID, ApiInfo.RISK_SCORE, ApiInfo.RISK_SCORE_FACTORS,
+                            ApiInfo.RISK_SCORE_FACTORS_SCORE, ApiInfo.TAGS_STRING));
 
             BasicDBObject skillScoreMap = new BasicDBObject();
             BasicDBObject skillRiskScoreFactors = new BasicDBObject();
@@ -1581,6 +1587,53 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
         }
     }
 
+    // ---- fetchComponentContent ----
+    @Setter private String componentKind; // "skill" | "agent"
+    @Setter private String componentName; // raw name as in the /skills/<name> or /agents/<name> url
+    @Setter private Integer hintCollectionId; // collection the component row was attributed to — tried first, alone
+
+    /**
+     * Markdown (and, for skills, evidence) of ONE skill or plugin-bundled agent, found server-side in
+     * one query across the asset's collections instead of the browser fetching every collection's
+     * api_info and sample data in turn (see ComponentContentService). Request ids are narrowed to the
+     * collections this user may see. Response: {found:false} when no collection holds it (a real
+     * "no content"), versus a 422 when the lookup itself failed.
+     */
+    public String fetchComponentContent() {
+        response = new BasicDBObject();
+        long startedAt = System.currentTimeMillis();
+        try {
+            ComponentContentService.Kind kind = ComponentContentService.Kind.fromString(componentKind);
+            if (kind == null || StringUtils.isBlank(componentName)
+                    || componentName.length() > ComponentContentService.MAX_NAME_LENGTH) {
+                addActionError("componentKind (skill|agent) and a componentName of at most "
+                        + ComponentContentService.MAX_NAME_LENGTH + " characters are required");
+                return ERROR.toUpperCase();
+            }
+            if (apiCollectionIds == null || apiCollectionIds.size() > ComponentContentService.MAX_COLLECTION_IDS) {
+                addActionError("apiCollectionIds is required, with at most "
+                        + ComponentContentService.MAX_COLLECTION_IDS + " ids");
+                return ERROR.toUpperCase();
+            }
+
+            List<Integer> allowed = new ArrayList<>(apiCollectionIds);
+            List<Integer> restricted = ArgusCollectionScope.getRestrictedCollectionIds(getSUser());
+            if (restricted != null) allowed.retainAll(new HashSet<>(restricted));
+
+            BasicDBObject content = ComponentContentService.find(kind, componentName, hintCollectionId, allowed);
+            response.put("found", content != null);
+            if (content != null) response.putAll((Map<String, Object>) content);
+            loggerMaker.infoAndAddToDb("fetchComponentContent kind=" + kind + " collections=" + allowed.size()
+                    + " found=" + (content != null) + " durationMs=" + (System.currentTimeMillis() - startedAt));
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("fetchComponentContent failed after "
+                    + (System.currentTimeMillis() - startedAt) + "ms: " + e.getMessage());
+            addActionError("Error fetching component content");
+            return ERROR.toUpperCase();
+        }
+    }
+
     /**
      * One pass over every collection classifying it into agent/service/llm/skill groups — mirrors
      * groupCollectionsByAgent/Service/LLM/Skill in constants.js combined, including the agent-type
@@ -1866,47 +1919,153 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
      */
     public String attributeViolationCountsToCollections() {
         collectionViolationCounts = new HashMap<>();
+        long startedAt = System.currentTimeMillis();
         try {
-            if (hostCounts == null || hostCounts.isEmpty()) {
+            if (hostCounts != null) {
+                // Caller supplied the per-host map (older client builds, or a caller that already holds it).
+                if (!hostCounts.isEmpty()) {
+                    collectionViolationCounts = attributeHostCountsToCollections(hostCounts);
+                }
                 return SUCCESS.toUpperCase();
             }
-
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
-                    Filters.empty(),
-                    Projections.include(Constants.ID, ApiCollection.HOST_NAME)
-            );
-
-            HostCollectionResolver resolver = new HostCollectionResolver(collections);
-
-            for (Map.Entry<String, Map<String, Integer>> entry : hostCounts.entrySet()) {
-                String host = entry.getKey();
-                Map<String, Integer> counts = entry.getValue();
-                if (host == null || counts == null) continue;
-
-                List<Integer> ids = resolver.resolve(host);
-                if (ids.isEmpty()) continue;
-
-                for (Integer id : ids) {
-                    Map<String, Integer> agg = collectionViolationCounts.computeIfAbsent(String.valueOf(id), k -> {
-                        Map<String, Integer> m = new HashMap<>();
-                        m.put("critical", 0);
-                        m.put("high", 0);
-                        m.put("medium", 0);
-                        m.put("low", 0);
-                        return m;
-                    });
-                    agg.merge("critical", counts.getOrDefault("critical", 0), Integer::sum);
-                    agg.merge("high", counts.getOrDefault("high", 0), Integer::sum);
-                    agg.merge("medium", counts.getOrDefault("medium", 0), Integer::sum);
-                    agg.merge("low", counts.getOrDefault("low", 0), Integer::sum);
-                }
-            }
-
+            // No map uploaded: fetch and attribute server-side for [startTimestamp, endTimestamp]. A
+            // failure surfaces as an error (never as an empty map that reads as "no violations").
+            collectionViolationCounts = getOrComputeViolationsByCollection();
+            loggerMaker.infoAndAddToDb("attributeViolationCountsToCollections collections=" + collectionViolationCounts.size()
+                    + " durationMs=" + (System.currentTimeMillis() - startedAt));
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
-            loggerMaker.errorAndAddToDb("Error attributing violation counts to collections: " + e.getMessage());
+            loggerMaker.errorAndAddToDb("Error attributing violation counts to collections after "
+                    + (System.currentTimeMillis() - startedAt) + "ms: " + e.getMessage());
             addActionError(e.getMessage());
             return ERROR.toUpperCase();
+        }
+    }
+
+    private Map<String, Map<String, Integer>> attributeHostCountsToCollections(Map<String, Map<String, Integer>> byHost) {
+        if (byHost == null || byHost.isEmpty()) return new HashMap<>();
+        List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+                Filters.empty(),
+                Projections.include(Constants.ID, ApiCollection.HOST_NAME)
+        );
+        return attributeHostCounts(byHost, new HostCollectionResolver(collections));
+    }
+
+    // host -> {critical,high,medium,low} attributed to every collection id the host resolves to
+    // (HostCollectionResolver's exact/loose/claude-config join), summed per collection id.
+    static Map<String, Map<String, Integer>> attributeHostCounts(Map<String, Map<String, Integer>> byHost, HostCollectionResolver resolver) {
+        Map<String, Map<String, Integer>> out = new HashMap<>();
+        if (byHost == null) return out;
+        for (Map.Entry<String, Map<String, Integer>> entry : byHost.entrySet()) {
+            String host = entry.getKey();
+            Map<String, Integer> counts = entry.getValue();
+            if (host == null || counts == null) continue;
+
+            List<Integer> ids = resolver.resolve(host);
+            if (ids.isEmpty()) continue;
+
+            for (Integer id : ids) {
+                Map<String, Integer> agg = out.computeIfAbsent(String.valueOf(id), k -> {
+                    Map<String, Integer> m = new HashMap<>();
+                    m.put("critical", 0);
+                    m.put("high", 0);
+                    m.put("medium", 0);
+                    m.put("low", 0);
+                    return m;
+                });
+                agg.merge("critical", counts.getOrDefault("critical", 0), Integer::sum);
+                agg.merge("high", counts.getOrDefault("high", 0), Integer::sum);
+                agg.merge("medium", counts.getOrDefault("medium", 0), Integer::sum);
+                agg.merge("low", counts.getOrDefault("low", 0), Integer::sum);
+            }
+        }
+        return out;
+    }
+
+    // Per-host severity rows from the threat backend -> host -> counts. Hosts outside allowedHosts (a user
+    // limited to specific collections) are dropped; allowedHosts == null means unrestricted. Rows of the same
+    // host are summed.
+    static Map<String, Map<String, Integer>> hostCountsFromRows(List<com.akto.action.threat_detection.HostSeverityCount> rows, Set<String> allowedHosts) {
+        Map<String, Map<String, Integer>> byHost = new HashMap<>();
+        for (com.akto.action.threat_detection.HostSeverityCount r : rows) {
+            if (r.getHost() == null || (allowedHosts != null && !allowedHosts.contains(r.getHost()))) continue;
+            Map<String, Integer> counts = byHost.computeIfAbsent(r.getHost(), h -> new HashMap<>());
+            counts.merge("critical", r.getCritical(), Integer::sum);
+            counts.merge("high", r.getHigh(), Integer::sum);
+            counts.merge("medium", r.getMedium(), Integer::sum);
+            counts.merge("low", r.getLow(), Integer::sum);
+        }
+        return byHost;
+    }
+
+    // ---- Server-side violations-by-collection (replaces the client uploading the account-wide per-host map) ----
+    // Set by callers that want the per-row violation counts computed here for [startTimestamp, endTimestamp]
+    // instead of uploading violationsByCollectionId (hundreds of KB to MBs on large accounts).
+    @Setter private boolean attributeViolations;
+
+    private static final long VIOLATIONS_BY_COLLECTION_TTL_MS = 60_000L;
+    private static final int VIOLATIONS_BY_COLLECTION_MAX_ENTRIES = 200;
+    // Window edges are bucketed so a client passing "now" doesn't create a cache entry per second; the
+    // bucketed values are also what is queried, so a cached entry is exactly what its key says.
+    private static final int VIOLATIONS_WINDOW_BUCKET_SECONDS = 60;
+    private static final Map<String, ViolationsByCollectionEntry> violationsByCollectionCache = new ConcurrentHashMap<>();
+
+    private static final class ViolationsByCollectionEntry {
+        final Map<String, Map<String, Integer>> byCollection;
+        final long builtAt;
+        ViolationsByCollectionEntry(Map<String, Map<String, Integer>> byCollection, long builtAt) {
+            this.byCollection = byCollection;
+            this.builtAt = builtAt;
+        }
+    }
+
+    private static int bucketWindowEdge(int ts) {
+        return ts <= 0 ? 0 : ts - (ts % VIOLATIONS_WINDOW_BUCKET_SECONDS);
+    }
+
+    /**
+     * collectionId (string) -> {critical,high,medium,low} for the request's window: per-host counts from the
+     * threat backend (limited users only see their own hosts, as in ThreatApiAction.fetchHostSeverityCounts),
+     * attributed with HostCollectionResolver. Cached briefly per account/scope/window; throws on a threat-backend
+     * failure and never caches one.
+     */
+    private Map<String, Map<String, Integer>> getOrComputeViolationsByCollection() throws IOException {
+        int start = bucketWindowEdge(startTimestamp);
+        int end = bucketWindowEdge(endTimestamp);
+        boolean limited = ArgusCollectionScope.isLimited(getSUser());
+        String cacheKey = (limited ? scopedCacheKey() : accountCacheKey()) + "|" + start + "|" + end;
+        long now = System.currentTimeMillis();
+        ViolationsByCollectionEntry cached = violationsByCollectionCache.get(cacheKey);
+        if (cached != null && (now - cached.builtAt) < VIOLATIONS_BY_COLLECTION_TTL_MS) {
+            return cached.byCollection;
+        }
+
+        List<com.akto.action.threat_detection.HostSeverityCount> rows = fetchHostSeverityCountsOrThrow(start, end);
+        Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser());
+        Map<String, Map<String, Integer>> result = attributeHostCountsToCollections(hostCountsFromRows(rows, allowedHosts));
+
+        if (violationsByCollectionCache.size() >= VIOLATIONS_BY_COLLECTION_MAX_ENTRIES) {
+            violationsByCollectionCache.entrySet().removeIf(e -> (now - e.getValue().builtAt) >= VIOLATIONS_BY_COLLECTION_TTL_MS);
+            if (violationsByCollectionCache.size() >= VIOLATIONS_BY_COLLECTION_MAX_ENTRIES) {
+                violationsByCollectionCache.clear();
+            }
+        }
+        violationsByCollectionCache.put(cacheKey, new ViolationsByCollectionEntry(result, now));
+        return result;
+    }
+
+    /**
+     * When the caller asked for server-side attribution (attributeViolations) and did not upload the map,
+     * fills violationsByCollectionId from the server. On failure it is left unset (rows show no violation
+     * data, as before) and the failure is logged and flagged on the response, never cached.
+     */
+    private void resolveViolationsByCollectionIfRequested() {
+        if (violationsByCollectionId != null || !attributeViolations) return;
+        try {
+            violationsByCollectionId = getOrComputeViolationsByCollection();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Server-side violations by collection unavailable: " + e.getMessage());
+            response.put("violationsUnavailable", true);
         }
     }
 
@@ -2022,14 +2181,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
     // AI inventory tab of a row (keys; AgenticInventoryTable.jsx owns the labels).
     private static String inventoryCategory(GroupSummary g) {
-        String t = g.clientType;
-        if (AgenticObserveUtil.CLIENT_TYPE_AI_AGENT.equals(t)) return McpClientRegistry.isIdeAssistant(g.groupKey) ? "ide" : "agent";
-        if (AgenticObserveUtil.CLIENT_TYPE_SAAS_AGENT.equals(t)) return "saas";
-        if (AgenticObserveUtil.CLIENT_TYPE_MCP_SERVER.equals(t)) return "mcp";
-        if (AgenticObserveUtil.CLIENT_TYPE_LLM.equals(t)) return "browser_ai";
-        if (AgenticObserveUtil.CLIENT_TYPE_SKILL.equals(t)) return "skills";
-        if (AgenticObserveUtil.CLIENT_TYPE_PLUGIN.equals(t)) return "plugins";
-        return null;
+        return AtlasCategory.inventoryCategory(g.clientType, g.groupKey);
     }
 
     // Audit type whose Allow/Block decisions apply to this row, or null when the row can't be approved.
@@ -2130,6 +2282,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
         // Argus and Atlas asset page: newly found agents may match custom roles' rules
         RuleCollections.refreshInBackground(Context.accountId.get());
         response = new BasicDBObject();
+        resolveViolationsByCollectionIfRequested();
         try {
             long tStart = System.currentTimeMillis();
             Map<String, Integer> traffic = getOrComputeTrafficMap();
@@ -2407,6 +2560,12 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
     // unlike assetMcpServers/assetHostNames below, which ARE consumed as real inputs downstream
     // (AgentComponentsView's Components-tab fetch and ViolationsTab's own query, respectively).
     @Getter private int assetSkillCount;
+    // Agent rows only. Plugin-bundled agent definitions (/agents/<name>) the Components list shows as
+    // "Agent" rows, counted so the tab badge matches that list.
+    @Getter private int assetBundledAgentCount;
+    // True when the skill/agent lookup failed: assetSkillCount/assetBundledAgentCount are then NOT
+    // valid (they hold only what the classification already knew), and callers must show "unknown".
+    @Getter private boolean assetSkillCountUnavailable;
     @Getter private List<String> assetPluginNames;
     @Getter private String assetPluginVersion;
     @Getter private String assetPluginScope;
@@ -2490,6 +2649,8 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 assetCollectionIds = Collections.emptyList();
                 assetDescription = null;
                 assetSkillCount = 0;
+                assetBundledAgentCount = 0;
+                assetSkillCountUnavailable = false;
                 assetPluginNames = Collections.emptyList();
                 assetPluginVersion = null;
                 assetPluginScope = null;
@@ -2520,6 +2681,8 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             assetCollectionIds = g.collectionIds;
             assetDescription = g.description();
             assetSkillCount = g.skillNames.size();
+            assetBundledAgentCount = 0;
+            assetSkillCountUnavailable = false;
             if ("skill".equals(g.rowType)) {
                 // List shows skillScoreMap[name]; header must match that score/factors, not g.maxRiskScore.
                 SkillDataCacheEntry skillData = getOrBuildSkillData();
@@ -2657,6 +2820,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             assetMcpComponentCount = 0;
             // "skill" and "plugin" rows want neither, so they skip the expensive STI query below.
             boolean wantsInlineTopology = "agent".equals(g.rowType);
+            Set<String> stiSkillNames = new LinkedHashSet<>();
             boolean wantsComponentCount = "service".equals(g.rowType) || "llm".equals(g.rowType);
             if ((wantsInlineTopology || wantsComponentCount) && !g.collectionIds.isEmpty()) {
                 List<BasicDBObject> stiRows = ApiCollectionsDao.fetchEndpointsInCollection(
@@ -2670,6 +2834,8 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                         String url = ((BasicDBObject) idObj).getString("url");
                         if (isAgentLlmMessagesUrl(url)) hasLlm = true;
                         if (isAgentBuiltinToolUrl(url)) toolNames.add(mcpDisplayName(url));
+                        String stiSkill = skillNameFromUrl(url);
+                        if (stiSkill != null) stiSkillNames.add(stiSkill);
                     }
                     assetHasInlineLlm = hasLlm;
                     assetInlineToolNames = new ArrayList<>(toolNames);
@@ -2694,11 +2860,58 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 }
             }
 
+            if (wantsInlineTopology) {
+                countSkillsAndBundledAgents(g, pluginCollectionIdsOut, stiSkillNames);
+            }
+
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error fetching agentic asset detail: " + e.getMessage());
             addActionError("Error fetching agentic asset detail: " + e.getMessage());
             return ERROR.toUpperCase();
+        }
+    }
+
+    /**
+     * Sets assetSkillCount / assetBundledAgentCount for an agent row from the same sources the
+     * Components list (fetchAgenticComponentsPage) builds its Skill and Agent rows from: the
+     * classification's collection.skills, "/skills/&lt;name&gt;" and "/agents/&lt;name&gt;" api_info
+     * entries across the agent's own AND its plugins' collections (the list is asked for both), and
+     * STI. collection.skills alone missed every skill that only exists as api_info, so the badge read
+     * 0 while the list showed skills. Only {_id} is read from api_info. On failure the counts are
+     * flagged unavailable rather than left at the undercount.
+     */
+    private void countSkillsAndBundledAgents(GroupSummary g, Set<Integer> pluginCollectionIds, Set<String> stiSkillNames) {
+        long startedAt = System.currentTimeMillis();
+        try {
+            Set<Integer> ids = new LinkedHashSet<>(g.collectionIds);
+            ids.addAll(pluginCollectionIds);
+            Set<String> skills = new LinkedHashSet<>(g.skillNames);
+            skills.addAll(stiSkillNames);
+            Set<String> agents = new LinkedHashSet<>();
+            if (!ids.isEmpty()) {
+                List<ApiInfo> infos = ApiInfoDao.instance.findAll(
+                        Filters.and(
+                                Filters.in(SingleTypeInfo._COLLECTION_IDS, ids),
+                                Filters.or(Filters.regex(ApiInfo.ID_URL, "skills/"), Filters.regex(ApiInfo.ID_URL, "agents/"))),
+                        Projections.include(Constants.ID));
+                for (ApiInfo info : infos) {
+                    if (info.getId() == null) continue;
+                    String skill = skillNameFromUrl(info.getId().getUrl());
+                    if (skill != null) skills.add(skill);
+                    String agent = agentNameFromUrl(info.getId().getUrl());
+                    if (agent != null) agents.add(agent);
+                }
+            }
+            assetSkillCount = skills.size();
+            assetBundledAgentCount = agents.size();
+            loggerMaker.infoAndAddToDb("countSkillsAndBundledAgents group=" + g.groupKey + " collections=" + ids.size()
+                    + " skills=" + assetSkillCount + " agents=" + assetBundledAgentCount
+                    + " durationMs=" + (System.currentTimeMillis() - startedAt));
+        } catch (Exception e) {
+            assetSkillCountUnavailable = true;
+            loggerMaker.errorAndAddToDb("countSkillsAndBundledAgents failed for group " + g.groupKey + " after "
+                    + (System.currentTimeMillis() - startedAt) + "ms: " + e.getMessage());
         }
     }
 
@@ -2780,6 +2993,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
      */
     public String fetchAgenticAssetsStats() {
         response = new BasicDBObject();
+        resolveViolationsByCollectionIfRequested();
         try {
             long tStatsStart = System.currentTimeMillis();
             Map<String, Integer> traffic = getOrComputeTrafficMap();
@@ -3435,6 +3649,10 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
         return Comparator.comparing((BasicDBObject r) -> String.valueOf(r.get("endpoint")), String.CASE_INSENSITIVE_ORDER);
     }
 
+    private static String toChildPathKey(String name) {
+        return name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+    }
+
     // Mirrors agenticPageBuilders.js's child row shape within one device, grouped by service name
     // (toChildPathKey(extractServiceName(hostName))) rather than across the whole account.
     private BasicDBObject buildDeviceChildren(String deviceId, List<ApiCollection> collections,
@@ -3451,6 +3669,9 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
         // under the same device to this agent's own owner tag (mcp-client/ai-agent value).
         Map<String, Integer> pluginCountByOwnerTag = new HashMap<>();
         Map<String, String> ownerTagByPathKey = new HashMap<>();
+        Map<String, String> skillNameByKey = new LinkedHashMap<>();
+        Map<String, Set<String>> skillOwnersByKey = new HashMap<>();
+        Map<String, Integer> skillLastTraffic = new HashMap<>();
 
         for (ApiCollection c : collections) {
             if (c == null || c.isDeactivated()) continue;
@@ -3462,7 +3683,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
             String serviceName = extractServiceNameForGrouping(hostName);
             if (StringUtils.isBlank(serviceName)) serviceName = hostName;
-            String pathKey = serviceName.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+            String pathKey = toChildPathKey(serviceName);
             if (StringUtils.isBlank(pathKey)) pathKey = "unknown";
 
             String idStr = String.valueOf(c.getId());
@@ -3539,6 +3760,16 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 int[] acc = childViolations.computeIfAbsent(pathKey, k -> new int[4]);
                 for (int i = 0; i < 4; i++) acc[i] += cv[i];
             }
+            if (c.getSkills() != null) {
+                for (String skill : c.getSkills()) {
+                    if (StringUtils.isBlank(skill)) continue;
+                    String skillKey = toChildPathKey(skill);
+                    if (StringUtils.isBlank(skillKey)) continue;
+                    skillNameByKey.putIfAbsent(skillKey, skill.trim());
+                    skillOwnersByKey.computeIfAbsent(skillKey, k -> new LinkedHashSet<>()).add(child.getString("endpoint"));
+                    skillLastTraffic.merge(skillKey, collTraffic, Math::max);
+                }
+            }
         }
 
         List<BasicDBObject> rows = new ArrayList<>();
@@ -3567,6 +3798,28 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             rows.add(row);
         }
 
+        for (Map.Entry<String, String> e : skillNameByKey.entrySet()) {
+            String skillKey = e.getKey();
+            BasicDBObject standalone = children.get(skillKey);
+            if (standalone != null && AgenticObserveUtil.CLIENT_TYPE_SKILL.equals(standalone.getString("type"))) continue;
+            BasicDBObject row = new BasicDBObject();
+            row.put("path", Arrays.asList(deviceId, "skill-" + skillKey));
+            row.put("id", "device-" + deviceId + "-skill-" + skillKey);
+            row.put("endpoint", formatComponentDisplayName(e.getValue()));
+            row.put("rawServiceName", e.getValue());
+            row.put("type", AgenticObserveUtil.CLIENT_TYPE_SKILL);
+            row.put("skillOwners", new ArrayList<>(skillOwnersByKey.getOrDefault(skillKey, Collections.emptySet())));
+            row.put("riskScore", 0.0);
+            row.put("lastTrafficEpoch", skillLastTraffic.getOrDefault(skillKey, 0));
+            BasicDBObject violationsObj = new BasicDBObject();
+            violationsObj.put("critical", 0);
+            violationsObj.put("high", 0);
+            violationsObj.put("medium", 0);
+            violationsObj.put("low", 0);
+            row.put("violations", violationsObj);
+            rows.add(row);
+        }
+
         BasicDBObject out = new BasicDBObject();
         out.put("rows", rows);
         out.put("total", rows.size());
@@ -3582,6 +3835,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
      */
     public String fetchDeviceEndpointsSummary() {
         response = new BasicDBObject();
+        resolveViolationsByCollectionIfRequested();
         try {
             Map<String, Integer> traffic = getOrComputeTrafficMap();
             Map<String, Double> risk = getOrComputeRiskScoreMap();
@@ -4010,6 +4264,18 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             double risk = AtlasAssetStatusService.ROW_TYPE_SKILL.equals(g.rowType)
                     ? Math.max(g.maxRiskScore, skillRisk) : g.maxRiskScore;
             row.setRiskScore(risk > 0 ? AgenticObserveUtil.roundRiskScore(risk) : 0);
+            // Risk-score tooltip source for the score shown above: whatever produced it, the skill's own factors first on a tie.
+            boolean skillScoreShown = skillRisk > 0 && skillRisk >= g.maxRiskScore;
+            // The reason explains the collection's score, so a skill showing its own higher score has none.
+            if (skillRisk > g.maxRiskScore) row.setBaseRiskScore(null);
+            Object skillFactors = skillScoreShown && skillData != null ? skillData.skillRiskScoreFactors.get(g.name) : null;
+            if (skillFactors instanceof List) {
+                @SuppressWarnings("unchecked")
+                List<BasicDBObject> typed = (List<BasicDBObject>) skillFactors;
+                row.setRiskScoreFactors(typed);
+            } else if (skillRisk <= g.maxRiskScore && !AtlasAssetStatusService.ROW_TYPE_PLUGIN.equals(g.rowType)) {
+                row.setWinningCollectionId(g.winningCollectionId);
+            }
             row.setFirstSeen(g.minStartTs);
             row.setLastSeen(g.maxTrafficTimestamp);
             // Skill and plugin rows borrow their parent agent's flags, so they must not count them again.

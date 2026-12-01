@@ -179,11 +179,11 @@ export default {
         return resp
     },
 
-    async fetchSummary(startTimestamp, endTimestamp) {
+    async fetchSummary(startTimestamp, endTimestamp, summarySection) {
         const resp = await request({
             url: '/api/atlas/guardrails/overview/fetchSummary',
             method: 'post',
-            data: { startTimestamp, endTimestamp }
+            data: { startTimestamp, endTimestamp, summarySection }
         })
         return resp
     },
@@ -246,6 +246,7 @@ export default {
         const resp = await request({
             url: '/api/atlas/guardrails/overview/fetchAttention',
             method: 'post',
+            timeout: 150000,
             data: { startTimestamp, endTimestamp }
         })
         return resp

@@ -26,6 +26,7 @@ public class MaliciousEventDto {
   private String refId;
   private String severity;
   private String metadata;
+  private String overviewBehaviour;
   private Boolean successfulExploit;
   private Status status;
   private Label label;
@@ -188,6 +189,7 @@ public class MaliciousEventDto {
     this.label = builder.label;
     this.host = builder.host;
     this.metadata = builder.metadata;
+    this.overviewBehaviour = builder.overviewBehaviour;
     this.jiraTicketUrl = builder.jiraTicketUrl;
     this.contextSource = builder.contextSource;
     this.sessionId = builder.sessionId;
@@ -218,6 +220,7 @@ public class MaliciousEventDto {
     private String type;
     private String severity;
     private String metadata;
+    private String overviewBehaviour;
     private Status status;
     private Boolean successfulExploit;
     private Label label;
@@ -313,6 +316,11 @@ public class MaliciousEventDto {
       return this;
     }
 
+    public Builder setOverviewBehaviour(String overviewBehaviour) {
+      this.overviewBehaviour = overviewBehaviour;
+      return this;
+    }
+
     public Builder setMetadata(String metadata) { 
       this.metadata = metadata;
       return this;
@@ -391,6 +399,14 @@ public class MaliciousEventDto {
     public MaliciousEventDto build() {
       return new MaliciousEventDto(this);
     }
+  }
+
+  public String getOverviewBehaviour() {
+    return overviewBehaviour;
+  }
+
+  public void setOverviewBehaviour(String overviewBehaviour) {
+    this.overviewBehaviour = overviewBehaviour;
   }
 
   public String getMetadata() {

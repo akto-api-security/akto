@@ -1,7 +1,10 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Badge, Box, Button, HorizontalStack, IndexFiltersMode, ProgressBar, Tag, Text, VerticalStack } from '@shopify/polaris'
 import func from '@/util/func'
+import PersistStore from '../../../../../main/PersistStore'
 import GithubServerTable from '../../../../components/tables/GithubServerTable'
+import { CellType } from '../../../../components/tables/rows/GithubRow'
+import { CollectionIcon } from '../../../../components/shared/CollectionIcon'
 import Dot from './Dot'
 import { fetchAgents } from './inventoryApi'
 import { TABLE_STATE_KEY, ago, createdOn, filterChips, plural } from './inventoryUtils'
@@ -13,6 +16,8 @@ const EXPORT_PAGE = 500
 
 // textValue is what the CSV export writes where the cell is a component.
 const headers = [
+    // The asset's logo, as on the Collections page and the Atlas inventory.
+    { title: '', text: '', value: 'iconComp', isText: CellType.TEXT, boxWidth: '24px' },
     { title: 'Asset', text: 'Asset', value: 'nameComp', textValue: 'name' },
     { title: 'Source', text: 'Source', value: 'sourceComp', textValue: 'platform', filterKey: 'platform' },
     { title: 'Owning teams', text: 'Owning teams', value: 'teamsComp', textValue: 'teamsText' },
@@ -25,21 +30,34 @@ const headers = [
 
 // columnIndex is the column's position, counting the leading one.
 const sortOptions = [
-    { label: 'Risk score', value: 'risk desc', directionLabel: 'Highest first', sortKey: 'risk', columnIndex: 5 },
-    { label: 'Risk score', value: 'risk asc', directionLabel: 'Lowest first', sortKey: 'risk', columnIndex: 5 },
-    { label: 'Last used', value: 'seenTs desc', directionLabel: 'Most recent', sortKey: 'seenTs', columnIndex: 8 },
-    { label: 'Last used', value: 'seenTs asc', directionLabel: 'Least recent', sortKey: 'seenTs', columnIndex: 8 },
-    { label: 'Created', value: 'createdTs desc', directionLabel: 'Newest', sortKey: 'createdTs', columnIndex: 7 },
-    { label: 'Created', value: 'createdTs asc', directionLabel: 'Oldest', sortKey: 'createdTs', columnIndex: 7 },
+    { label: 'Risk score', value: 'risk desc', directionLabel: 'Highest first', sortKey: 'risk', columnIndex: 6 },
+    { label: 'Risk score', value: 'risk asc', directionLabel: 'Lowest first', sortKey: 'risk', columnIndex: 6 },
+    { label: 'Last used', value: 'seenTs desc', directionLabel: 'Most recent', sortKey: 'seenTs', columnIndex: 9 },
+    { label: 'Last used', value: 'seenTs asc', directionLabel: 'Least recent', sortKey: 'seenTs', columnIndex: 9 },
+    { label: 'Created', value: 'createdTs desc', directionLabel: 'Newest', sortKey: 'createdTs', columnIndex: 8 },
+    { label: 'Created', value: 'createdTs asc', directionLabel: 'Oldest', sortKey: 'createdTs', columnIndex: 8 },
 ]
 
 const resourceName = { singular: 'asset', plural: 'assets' }
+
+// The agent's logo. Its id is its collection's id; the collection (loaded by the dashboard, maybe after the
+// table) has the host name and tags the logo is picked from, as on the Collections page. The stored copy
+// keeps the tags as envType (the backend's getter for tagsList).
+function AgentLogo({ id, name }) {
+    const collection = PersistStore((state) => (state.allCollections || []).find((c) => c.id === id))
+    return (
+        <Box>
+            <CollectionIcon hostName={collection?.hostName} displayName={collection?.displayName || name} tagsList={collection?.tagsList || collection?.envType || []} />
+        </Box>
+    )
+}
 
 function rowOf(agent, generatedAt, colors) {
     const high = agent.risk >= HIGH_RISK_AT
     return {
         id: agent.id,
         name: agent.name,
+        iconComp: <AgentLogo id={agent.id} name={agent.name} />,
         nameComp: (
             <VerticalStack gap="0">
                 <Text as="span" fontWeight="semibold">{agent.name}</Text>

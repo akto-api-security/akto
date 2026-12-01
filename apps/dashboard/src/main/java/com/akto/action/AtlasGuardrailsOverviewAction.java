@@ -21,13 +21,14 @@ public class AtlasGuardrailsOverviewAction extends UserAction {
 
     @Getter @Setter private int startTimestamp;
     @Getter @Setter private int endTimestamp;
+    @Setter private String summarySection;
 
     @Getter private BasicDBObject response = new BasicDBObject();
 
     public String fetchSummary() {
         try {
             InsightDataBundle bundle = insightService.getOrLoadBundle(buildCtx());
-            this.response = overviewService.buildKpis(bundle);
+            this.response = overviewService.buildKpis(bundle, summarySection);
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error building Atlas guardrails overview KPIs: " + e.getMessage());

@@ -94,7 +94,7 @@ public class ViolationSpikeProvider extends AbstractInsightProvider {
             String employee = employeeKey(e, bundle);
             if (employee != null) {
                 if (current) employees.computeIfAbsent(employee, k -> new Spike(employeeName(e, k), KIND_EMPLOYEE, k, null)).add(e, bundle);
-                else if (employees.containsKey(employee)) employees.get(employee).previous++;
+                else if (employees.containsKey(employee)) employees.get(employee).previous += AtlasGuardrailUtils.eventCount(e);
             }
             List<Integer> ids = resolver.resolveEvent(e.getHost(), e.getActor());
             ApiCollection c = ids.isEmpty() ? null : collectionsById.get(ids.get(0));
@@ -107,7 +107,7 @@ public class ViolationSpikeProvider extends AbstractInsightProvider {
                 agents.computeIfAbsent(key, k -> new Spike(asset == null ? c.getHostName() : asset.getName(), KIND_AGENT, k,
                         asset == null ? c.getHostName() : null)).add(e, bundle);
             } else if (agents.containsKey(key)) {
-                agents.get(key).previous++;
+                agents.get(key).previous += AtlasGuardrailUtils.eventCount(e);
             }
         }
     }

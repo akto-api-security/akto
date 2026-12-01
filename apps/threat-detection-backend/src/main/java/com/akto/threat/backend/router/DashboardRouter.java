@@ -38,13 +38,18 @@ import com.akto.threat.backend.service.ThreatApiService;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.google.protobuf.Message;
 import org.bson.Document;
+import org.bson.json.JsonMode;
+import org.bson.json.JsonWriterSettings;
 import io.vertx.core.Vertx;
+import io.vertx.core.json.JsonObject;
+import com.akto.threat.backend.tasks.QRadarForwarder;
 import io.vertx.ext.web.RequestBody;
 import io.vertx.ext.web.Router;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.ArrayList;
+import java.util.Optional;
 import org.apache.commons.lang3.StringUtils;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -67,6 +72,10 @@ public class DashboardRouter implements ARouter {
         this.threatActorService = threatActorService;
         this.threatApiService = threatApiService;
         this.guardrailOverviewService = new GuardrailOverviewService(MaliciousEventDao.instance, dsService);
+    }
+
+    private static boolean isHttpUrl(String url) {
+        return url != null && url.matches("(?i)^https?://\\S+$");
     }
 
     private String getContextSourceHeader(io.vertx.ext.web.RoutingContext ctx) {
@@ -221,7 +230,7 @@ public class DashboardRouter implements ARouter {
                 }
 
                 ProtoMessageUtils.toString(
-                    dsService.listMaliciousRequests(ctx.get("accountId"), req, contextSource, skillEvalMode, configEvalMode, humanResponseFilter)
+                    dsService.listMaliciousRequests(ctx.get("accountId"), req, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, ctx.request().getHeader("x-event-ref-id"))
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             }, false);
 
@@ -481,6 +490,37 @@ public class DashboardRouter implements ARouter {
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             });
         
+        router
+            .post("/fetchQRadarIntegration")
+            .blockingHandler(ctx -> ctx.response().setStatusCode(200)
+                .end(QRadarForwarder.fetchConfig(ctx.get("accountId")).toJson()));
+
+        router
+            .post("/saveQRadarIntegration")
+            .blockingHandler(ctx -> {
+                JsonObject req = ctx.body().asJsonObject();
+                String url = req == null ? null : req.getString("url");
+                if (!isHttpUrl(url)) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s) URL is required").encode());
+                    return;
+                }
+                QRadarForwarder.saveConfig(ctx.get("accountId"), url, req.getString("authToken"), req.getBoolean("enabled", false));
+                ctx.response().setStatusCode(200).end("{}");
+            });
+
+        router
+            .post("/testQRadarIntegration")
+            .blockingHandler(ctx -> {
+                JsonObject req = ctx.body().asJsonObject();
+                String url = req == null ? null : req.getString("url");
+                if (!isHttpUrl(url)) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s) URL is required").encode());
+                    return;
+                }
+                String error = QRadarForwarder.sendTestEvent(ctx.get("accountId"), url, req.getString("authToken"));
+                ctx.response().setStatusCode(200).end(new JsonObject().put("error", error).encode());
+            });
+
         router
             .post("/addSplunkIntegration")
             .blockingHandler(ctx -> {
@@ -754,7 +794,8 @@ public class DashboardRouter implements ARouter {
                         req.getStatus(),
                         ctx.request().getHeader("x-skill-eval-mode"),
                         ctx.request().getHeader("x-config-eval-mode"),
-                        req.hasHostScope() ? ThreatUtils.hostScopeMatch(req.getHostScope()) : null
+                        req.hasHostScope() ? ThreatUtils.hostScopeMatch(req.getHostScope()) : null,
+                        Boolean.parseBoolean(ctx.request().getHeader("x-top-hosts-only"))
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             });
@@ -817,6 +858,26 @@ public class DashboardRouter implements ARouter {
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             });
+
+        router.post("/get_atlas_overview_event_groups").blockingHandler(ctx -> {
+            ListMaliciousRequestsRequest request = ProtoMessageUtils.<ListMaliciousRequestsRequest>toProtoMessage(
+                ListMaliciousRequestsRequest.class, ctx.body().asString()).orElse(null);
+            if (request == null) {
+                ctx.response().setStatusCode(400).end("Invalid request");
+                return;
+            }
+            long periodStart;
+            long staleBefore;
+            try {
+                periodStart = Long.parseLong(Optional.ofNullable(ctx.request().getHeader("x-overview-period-start")).orElse("0"));
+                staleBefore = Long.parseLong(Optional.ofNullable(ctx.request().getHeader("x-overview-stale-before")).orElse("0"));
+            } catch (NumberFormatException e) {
+                ctx.response().setStatusCode(400).end("Invalid overview bucket headers");
+                return;
+            }
+            Document result = guardrailOverviewService.fetchAtlasEventGroups(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx), !"false".equals(ctx.request().getHeader("x-overview-details")), !"false".equals(ctx.request().getHeader("x-overview-behaviour")), periodStart, staleBefore);
+            ctx.response().putHeader("Content-Type", "application/json").end(result.toJson(JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build()));
+        }, false);
 
         overviewRoute(router, "/get_guardrail_action_counts", guardrailOverviewService::fetchActionCounts);
         overviewRoute(router, "/get_guardrail_policy_counts", guardrailOverviewService::fetchPolicyCounts);

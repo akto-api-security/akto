@@ -23,7 +23,6 @@ import NewLayoutTooltip from "./NewLayoutTooltip";
 import api from "../api";
 import {
   fetchAgenticViolationCountsByHost,
-  fetchViolationCountsByCollection,
   fetchAgenticSkillViolationCounts,
 } from "./agenticObserveApi";
 import {
@@ -63,7 +62,9 @@ export default function AgenticAssetsPage() {
   // (not reacted to) by onServerFetch, which AG Grid SSRM calls directly rather than through React
   // re-renders.
   const enrichRef = useRef({
-    violationsByCollectionId: {},
+    // Set once the host counts have loaded: from then on the server computes each row's violations itself
+    // (see AgenticObserveAction.attributeViolations) instead of this page uploading a per-collection map.
+    attributeViolations: false,
     skillViolationsByName: {},
   });
 
@@ -114,9 +115,9 @@ export default function AgenticAssetsPage() {
   const loadStats = useCallback(async () => {
     try {
       // trafficMap/riskScoreMap no longer sent — backend computes both itself when omitted.
-      const { violationsByCollectionId, skillViolationsByName } = enrichRef.current;
+      const { attributeViolations, skillViolationsByName } = enrichRef.current;
       const result = await api.fetchAgenticAssetsStats({
-        startTimestamp, endTimestamp, violationsByCollectionId, skillViolationsByName,
+        startTimestamp, endTimestamp, attributeViolations, skillViolationsByName,
       });
       setStats(result);
     } catch (e) {
@@ -156,15 +157,13 @@ export default function AgenticAssetsPage() {
             logRejected("AgenticAssetsPage tier-2", { violations: hostCountsSettled, skills: skillViolationsSettled });
             const hostCounts = settledValue(hostCountsSettled, {});
             const skillViolationsByName = settledValue(skillViolationsSettled, {});
-            // Host -> collection-id attribution now happens server-side (no raw collection list
-            // needed client-side for this — see attributeViolationCountsToCollections). Skills
-            // aren't attributable by host at all (see skillViolationsByName's own comment), so
+            // Host -> collection-id attribution happens server-side too: from here on the summary/stats
+            // calls carry attributeViolations instead of an uploaded per-collection map. Skills aren't
+            // attributable by host at all (see skillViolationsByName's own comment), so
             // fetchAgenticSkillViolationCounts above already returns them keyed by skill name.
-            const violationsByCollectionId = await fetchViolationCountsByCollection(hostCounts);
-            if (!isMountedRef.current) return;
             enrichRef.current = {
               ...enrichRef.current,
-              violationsByCollectionId,
+              attributeViolations: true,
               skillViolationsByName,
             };
             setHostSeverityCounts(hostCounts);
@@ -195,7 +194,7 @@ export default function AgenticAssetsPage() {
     // AG Grid SSRM sends sortOrder: -1 for asc, 1 for desc — opposite of the backend's Mongo
     // convention (1 asc / -1 desc, matching NhiGovernanceViolationsAction's own onServerFetch).
     const mongoSortOrder = sortOrder ? -sortOrder : -1;
-    const { violationsByCollectionId, skillViolationsByName } = enrichRef.current;
+    const { attributeViolations, skillViolationsByName } = enrichRef.current;
 
     // trafficMap/riskScoreMap omitted — backend computes both server-side now.
     return api.fetchAgenticAssetsSummary({
@@ -207,11 +206,10 @@ export default function AgenticAssetsPage() {
       startTimestamp,
       endTimestamp,
       filters,
-      // Precomputed account-wide already (attributeViolationCountsToCollections, via
-      // fetchViolationCountsByCollection in the Tier-2 mount effect below) — passed straight through
-      // so the server can compute each row's own violations total in-memory instead of the browser
-      // needing every row's raw collectionIds list to do that sum itself.
-      violationsByCollectionId,
+      // The server computes each row's violations total in-memory from its own cached per-collection
+      // counts for [startTimestamp, endTimestamp] once the host counts have loaded (Tier 2), so the
+      // browser neither downloads nor re-uploads the account-wide map on every page/sort.
+      attributeViolations,
       // Skill rows use this instead of violationsByCollectionId — a skill's declaring collection
       // is shared with the agent/device that invoked it, so collection-based attribution can't
       // give a skill its own count (see fetchAgenticSkillViolationCounts's own comment).

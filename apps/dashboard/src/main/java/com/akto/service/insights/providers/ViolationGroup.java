@@ -34,8 +34,8 @@ class ViolationGroup {
     }
 
     void add(DashboardMaliciousEvent e, InsightDataBundle bundle) {
-        count++;
-        if (AtlasGuardrailUtils.BEHAVIOUR_BLOCK.equalsIgnoreCase(e.getBehaviour())) blocked++;
+        count += AtlasGuardrailUtils.eventCount(e);
+        if (AtlasGuardrailUtils.BEHAVIOUR_BLOCK.equalsIgnoreCase(e.getBehaviour())) blocked += AtlasGuardrailUtils.eventCount(e);
         if (severity == null || InsightUtil.severityRank(e.getSeverity()) < InsightUtil.severityRank(severity)) {
             severity = e.getSeverity();
         }

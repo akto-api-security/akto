@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Badge, HorizontalGrid, VerticalStack } from "@shopify/polaris";
+import { HorizontalGrid, VerticalStack } from "@shopify/polaris";
 import { CustomersMajor } from "@shopify/polaris-icons";
 import PageWithMultipleCards from "@/apps/dashboard/components/layouts/PageWithMultipleCards";
 import AskBar from "@/apps/dashboard/components/shared/AskBar";
@@ -91,7 +91,7 @@ function AgenticDiscoveryOverview() {
         <div key="ask" ref={askRef}>
             <AskBar label="Ask Atlas" placeholder={ASK_ATLAS_PLACEHOLDER} suggestions={ASK_ATLAS_SUGGESTIONS} chatScope={ATLAS_DISCOVERY_CHAT_SCOPE} request={askRequest} />
         </div>,
-        <StatTiles key="tiles" tiles={data?.tiles} deviceScope={deviceScope} fleet={fleet} />,
+        <StatTiles key="tiles" tiles={data?.tiles} fleet={fleet} loading={!data && !failed} />,
         <HorizontalGrid key="decisions" columns={{ xs: 1, md: ["twoThirds", "oneThird"] }} gap="4">
             <DecisionsCard
                 deviceScope={deviceScope}
@@ -157,7 +157,6 @@ function AgenticDiscoveryOverview() {
     return (
         <PageWithMultipleCards
             title="Agentic discovery"
-            titleMetadata={<Badge status="info">Beta</Badge>}
             subtitle={`Every AI agent, MCP server, skill and browser AI app${fleet.managedDevices === null ? "" : ` on ${observeFunc.formatNumberWithCommas(fleet.managedDevices)} managed devices`}`}
             isFirstPage
             secondaryActions={<DiscoveryHeaderActions filters={filters} onExport={exportTools} exporting={exporting} />}

@@ -1067,7 +1067,9 @@ public class StartTestAction extends UserAction {
         if (queryMode != null) loggerMaker.debugAndAddToDb("fetchTestingRunResults called for queryMode="+queryMode);
 
         int timeNow = Context.now();
-        List<Bson> testingRunResultFilters = prepareTestRunResultsFilters(testingRunResultSummaryId, queryMode, false);
+        // for the vulnerable tab, leave ignored results out in the query itself: the issue-status filtering below runs
+        // after skip/limit, so a page made up only of ignored results would otherwise come back empty
+        List<Bson> testingRunResultFilters = prepareTestRunResultsFilters(testingRunResultSummaryId, queryMode, queryMode == QueryMode.VULNERABLE);
 
         if(queryMode == QueryMode.SKIPPED_EXEC || queryMode == QueryMode.SKIPPED_EXEC_NEED_CONFIG){
             TestError[] testErrors = TestResult.TestError.values();
