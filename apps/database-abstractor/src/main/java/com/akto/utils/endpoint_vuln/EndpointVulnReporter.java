@@ -137,12 +137,14 @@ public class EndpointVulnReporter {
 
     // A device is looked at most once per interval however often its heartbeat carries the app list; per instance, so it only ever skips work.
     private static final int MIN_INTERVAL_SECONDS = 300;
-    private static final Map<String, Integer> LAST_SUBMITTED = new ConcurrentHashMap<>();
+    static final Map<String, Integer> LAST_SUBMITTED = new ConcurrentHashMap<>();
 
     // true when the device was accepted less than the interval ago, otherwise records this time
     static boolean tooSoon(String deviceId, int now) {
         Integer last = LAST_SUBMITTED.get(deviceId);
         if (last != null && now - last < MIN_INTERVAL_SECONDS) return true;
+        // an entry older than the interval no longer skips anything, so it is dropped as a new one comes in
+        LAST_SUBMITTED.values().removeIf(at -> now - at >= MIN_INTERVAL_SECONDS);
         LAST_SUBMITTED.put(deviceId, now);
         return false;
     }

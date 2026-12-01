@@ -17,6 +17,7 @@ import org.bson.Document;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.akto.action.DbAction;
 import com.akto.dao.context.Context;
 import com.akto.data_actor.DbLayer;
 import com.akto.dao.monitoring.InstalledAppVulnerabilityDao;
@@ -178,6 +179,27 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         assertTrue(EndpointVulnReporter.tooSoon("throttle-1", 1299));
         assertFalse(EndpointVulnReporter.tooSoon("throttle-1", 1300));
         assertFalse(EndpointVulnReporter.tooSoon("throttle-2", 1001));
+    }
+
+    @Test
+    public void throttleEntriesOlderThanTheIntervalAreDroppedAsNewOnesComeIn() {
+        EndpointVulnReporter.tooSoon("trim-old", 5000);
+
+        EndpointVulnReporter.tooSoon("trim-new", 5400);
+
+        assertFalse(EndpointVulnReporter.LAST_SUBMITTED.containsKey("trim-old"));
+        assertTrue(EndpointVulnReporter.LAST_SUBMITTED.containsKey("trim-new"));
+    }
+
+    @Test
+    public void aBulkHeartbeatWithNoListStillSucceeds() {
+        DbAction action = new DbAction();
+
+        action.setModuleInfoList(null);
+        assertEquals("SUCCESS", action.bulkUpdateModuleInfo());
+
+        action.setModuleInfoList(new ArrayList<>());
+        assertEquals("SUCCESS", action.bulkUpdateModuleInfo());
     }
 
     @Test

@@ -712,8 +712,9 @@ public class DbAction extends ActionSupport {
 
     public String bulkUpdateModuleInfo() {
         try {
-            List<EndpointVulnReporter.DeviceApps> deviceApps = moduleInfoList.stream()
-                    .map(EndpointVulnReporter::captureDeviceApps).filter(Objects::nonNull).collect(Collectors.toList());
+            // a null list is an empty bulk here, as it is in DbLayer and the alerts below
+            List<EndpointVulnReporter.DeviceApps> deviceApps = moduleInfoList == null ? Collections.emptyList()
+                    : moduleInfoList.stream().map(EndpointVulnReporter::captureDeviceApps).filter(Objects::nonNull).collect(Collectors.toList());
             DbLayer.bulkUpdateModuleInfo(moduleInfoList);
             String authToken = SkillThreatReporterV3.requestAuthToken();
             deviceApps.forEach(device -> EndpointVulnReporter.submitAppVulnerabilities(device, authToken));
