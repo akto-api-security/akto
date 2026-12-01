@@ -102,21 +102,19 @@ public class JobsCron {
             Job finalJob = job;
             try {
                 JobParams params = finalJob.getJobParams();
-                if(params.getJobType() == JobType.DATADOG_TRAFFIC_COLLECTOR || params.getJobType() == JobType.JIRA_AUTO_CREATE_TICKETS || params.getJobType() == JobType.WIZ_SYNC || params.getJobType() == JobType.WIZ_API_ENDPOINTS_IMPORT || params.getJobType() == JobType.IMPERVA_API_ENDPOINTS_IMPORT || params.getJobType() == JobType.SKILL_REVALIDATION) {
-                    executorService.submit(
-                        () -> {
-                            long startMs = System.currentTimeMillis();
-                            MongoReadStats.startTask("job:" + params.getJobType());
-                            try {
-                                Context.accountId.set(finalJob.getAccountId());
-                                JobExecutorFactory.getExecutor(finalJob.getJobParams().getJobType()).execute(finalJob);
-                            } finally {
-                                logger.info(String.format("%s task=job:%s account=%d took=%dms%s", Constants.CRON_STATS_LOG_TAG,
-                                        params.getJobType(), finalJob.getAccountId(), System.currentTimeMillis() - startMs, MongoReadStats.endTask()));
-                            }
+                executorService.submit(
+                    () -> {
+                        long startMs = System.currentTimeMillis();
+                        MongoReadStats.startTask("job:" + params.getJobType());
+                        try {
+                            Context.accountId.set(finalJob.getAccountId());
+                            JobExecutorFactory.getExecutor(finalJob.getJobParams().getJobType()).execute(finalJob);
+                        } finally {
+                            logger.info(String.format("%s task=job:%s account=%d took=%dms%s", Constants.CRON_STATS_LOG_TAG,
+                                    params.getJobType(), finalJob.getAccountId(), System.currentTimeMillis() - startMs, MongoReadStats.endTask()));
                         }
-                    );
-                }
+                    }
+                );
             } catch (Exception e) {
             }
 

@@ -2557,39 +2557,44 @@ public class InitializerListener implements ServletContextListener {
 
                 int now = Context.now();
 
-                JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
-                agentBaseRiskScoreCron.setUpAgentBaseRiskScoreCronScheduler();
-                toolClassificationCron.setUpToolClassificationCronScheduler();
-                agenticPostureScoreCron.setUpAgenticPostureScoreCronScheduler();
-                // Disabled temporarily: Azure OpenAI input-token cost.
-                // collectionDescriptionCron.setUpCollectionDescriptionCronScheduler();
-                // endpointDescriptionCron.setUpEndpointDescriptionCronScheduler();
-                if(runJobFunctionsAnyway) {
-                    crons.trafficAlertsScheduler();
-                    crons.insertHistoricalDataJob();
-                    if(DashboardMode.isOnPremDeployment()){
-                        crons.insertHistoricalDataJobForOnPrem();
+                if (runJobFunctions > 0 || runJobFunctionsAnyway) {
+
+                    JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
+                    agentBaseRiskScoreCron.setUpAgentBaseRiskScoreCronScheduler();
+                    toolClassificationCron.setUpToolClassificationCronScheduler();
+                    agenticPostureScoreCron.setUpAgenticPostureScoreCronScheduler();
+                    // Disabled temporarily: Azure OpenAI input-token cost.
+                    // collectionDescriptionCron.setUpCollectionDescriptionCronScheduler();
+                    // endpointDescriptionCron.setUpEndpointDescriptionCronScheduler();
+                    if(runJobFunctionsAnyway) {
+                        crons.trafficAlertsScheduler();
+                        crons.insertHistoricalDataJob();
+                        if(DashboardMode.isOnPremDeployment()){
+                            crons.insertHistoricalDataJobForOnPrem();
+                        }
+                        trimCappedCollectionsJob();
+                        setUpThreatActivityWebhookSyncScheduler();
+                        setUpPiiAndTestSourcesScheduler();
+                        cleanInventoryJobRunner();
+                        setUpDefaultPayloadRemover();
+                        setUpDependencyFlowScheduler();
+                        tokenGeneratorCron.tokenGeneratorScheduler();
+                        crons.deleteTestRunsScheduler();
+                        setUpUpdateCustomCollections();
+                        setUpFillCollectionIdArrayJob();
+
+
+                        // CleanInventory.cleanInventoryJobRunner();
+
+                        // MatchingJob.MatchingJobRunner();
                     }
-                    trimCappedCollectionsJob();
-                    setUpThreatActivityWebhookSyncScheduler();
-                    setUpPiiAndTestSourcesScheduler();
-                    cleanInventoryJobRunner();
-                    setUpDefaultPayloadRemover();
-                    setUpDependencyFlowScheduler();
-                    tokenGeneratorCron.tokenGeneratorScheduler();
-                    crons.deleteTestRunsScheduler();
-                    setUpUpdateCustomCollections();
-                    setUpFillCollectionIdArrayJob();
 
-
-                    // CleanInventory.cleanInventoryJobRunner();
-
-                    // MatchingJob.MatchingJobRunner();
+                    int now2 = Context.now();
+                    int diffNow = now2 - now;
+                    logger.debug(String.format("Completed init functions and scheduling jobs at %d , time taken : %d", now2, diffNow));
+                } else {
+                    logger.debug("Skipping init functions and scheduling jobs at " + now);
                 }
-
-                int now2 = Context.now();
-                int diffNow = now2 - now;
-                logger.debug(String.format("Completed init functions and scheduling jobs at %d , time taken : %d", now2, diffNow));
 
                 if(isSaas){
                     alertsForTestingNonFunctional();
