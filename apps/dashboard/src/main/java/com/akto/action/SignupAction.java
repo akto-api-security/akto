@@ -1092,11 +1092,19 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     }
 
     public String registerViaAzure() throws Exception{
+        return registerViaSaml(ConfigType.AZURE, "signup-azure-saml");
+    }
+
+    public String registerViaOneLogin() throws Exception{
+        return registerViaSaml(ConfigType.ONELOGIN, "signup-onelogin-saml");
+    }
+
+    private String registerViaSaml(ConfigType configType, String source) throws Exception{
         Auth auth;
         try {
             SAMLConfig samlConfig = null;
             String relayState = servletRequest.getParameter("RelayState");
-            logger.info("RelayState received in registerViaAzure: " + relayState);
+            logger.info("RelayState received in " + source + ": " + relayState);
             if (relayState == null || relayState.isEmpty()) {
                 logger.errorAndAddToDb("RelayState not found");
                 return ERROR.toUpperCase();
@@ -1132,6 +1140,13 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                 return ERROR.toUpperCase();
             }
 
+            // the Azure endpoint also serves JumpCloud and older generic SAML setups, so only other endpoints check the type
+            if (configType != ConfigType.AZURE && samlConfig.getConfigType() != configType) {
+                logger.errorAndAddToDb("SAML config for RelayState " + relayState + " is not of type " + configType);
+                servletResponse.sendRedirect("/login");
+                return ERROR.toUpperCase();
+            }
+
             try {
                 resolvedAccountId = Integer.valueOf(samlConfig.getId());
             } catch (Exception e) {
@@ -1141,13 +1156,13 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             }
 
             setAccountId(resolvedAccountId);
-            CustomSamlSettings.getInstance(ConfigType.AZURE, this.accountId).setSamlConfig(samlConfig);
+            CustomSamlSettings.getInstance(configType, this.accountId).setSamlConfig(samlConfig);
             Saml2Settings settings = CustomSamlSettings.buildSamlSettingsMap(samlConfig);
-            HttpServletRequest wrappedRequest = SsoUtils.getWrappedRequest(servletRequest,ConfigType.AZURE, this.accountId);
-            logger.debug("Before sending request to Azure Idp");
+            HttpServletRequest wrappedRequest = SsoUtils.getWrappedRequest(servletRequest, configType, this.accountId);
+            logger.debug("Before sending request to " + configType + " Idp");
             auth = new Auth(settings, wrappedRequest, servletResponse);
             auth.processResponse();
-            logger.debug("After processing response from Azure Idp");
+            logger.debug("After processing response from " + configType + " Idp");
             if (!auth.isAuthenticated()) {
                 logger.errorAndAddToDb("Error reason: " + auth.getLastErrorReason(), LogDb.DASHBOARD);
                 servletResponse.sendRedirect("/login");
@@ -1159,7 +1174,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             boolean samlGroupsComplete = false;
             List<String> errors = auth.getErrors();
             if (!errors.isEmpty()) {
-                logger.errorAndAddToDb("Error in authenticating azure user \n" + auth.getLastErrorReason(), LogDb.DASHBOARD);
+                logger.errorAndAddToDb("Error in authenticating " + configType + " user \n" + auth.getLastErrorReason(), LogDb.DASHBOARD);
                 return ERROR.toUpperCase();
             } else {
                 Map<String, List<String>> attributes = auth.getAttributes();
@@ -1184,13 +1199,13 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                 username = nameId;
             }
             shouldLogin = "true";
-            logger.debug("Successful signing with Azure Idp for: "+ useremail);
+            logger.debug("Successful signing with " + configType + " Idp for: "+ useremail);
             PendingInviteCode invite = takeMatchingInvite(useremail);
             if (invite != null) {
                 setAccountId(invite.getAccountId());
                 useremail = invite.getInviteeEmailId();
             }
-            SignupInfo.SamlSsoSignupInfo signUpInfo = new SignupInfo.SamlSsoSignupInfo(username, useremail, Config.ConfigType.AZURE);
+            SignupInfo.SamlSsoSignupInfo signUpInfo = new SignupInfo.SamlSsoSignupInfo(username, useremail, configType);
 
             // Role from the SSO group -> role mapping. Only for the account this SSO config belongs to.
             Map<String, String> groupScopeRoleMapping = null;
@@ -1198,20 +1213,20 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                 groupScopeRoleMapping = SsoRoleMapping.rolesForLogin(useremail, resolvedAccountId, samlConfig.getGroupRoleMapping(),
                         samlGroups, samlConfig.isRemoveAccessWithoutGroup(), samlGroupsComplete);
             }
-            logger.infoAndAddToDb("[Azure SSO] email=" + useremail + ", groups=" + samlGroups + ", groupScopeRoleMapping=" + groupScopeRoleMapping);
+            logger.infoAndAddToDb("[" + configType + " SSO] email=" + useremail + ", groups=" + samlGroups + ", groupScopeRoleMapping=" + groupScopeRoleMapping);
 
             if (groupScopeRoleMapping != null) {
-                boolean rolesChanged = SsoRoleMapping.auditRoleChange(useremail, this.accountId, groupScopeRoleMapping, "signup-azure-saml", servletRequest);
+                boolean rolesChanged = SsoRoleMapping.auditRoleChange(useremail, this.accountId, groupScopeRoleMapping, source, servletRequest);
                 this.scopeRoleMapping = groupScopeRoleMapping;
-                createUserAndRedirect(useremail, username, signUpInfo, this.accountId, Config.ConfigType.AZURE.toString(), null, groupScopeRoleMapping);
+                createUserAndRedirect(useremail, username, signUpInfo, this.accountId, configType.toString(), null, groupScopeRoleMapping);
                 if (rolesChanged) SsoRoleMapping.clearUserCache(useremail, this.accountId);
             } else if (invite != null) {
-                createUserAndRedirect(useremail, username, signUpInfo, this.accountId, Config.ConfigType.AZURE.toString(), inviteRoleOrMember(invite), this.scopeRoleMapping);
+                createUserAndRedirect(useremail, username, signUpInfo, this.accountId, configType.toString(), inviteRoleOrMember(invite), this.scopeRoleMapping);
             } else {
-                createUserAndRedirectWithDefaultRole(useremail, username, signUpInfo, this.accountId, Config.ConfigType.AZURE.toString(), null);
+                createUserAndRedirectWithDefaultRole(useremail, username, signUpInfo, this.accountId, configType.toString(), null);
             }
         } catch (Exception e1) {
-            logger.errorAndAddToDb("Error while signing in via azure sso \n" + e1.getMessage(), LogDb.DASHBOARD);
+            logger.errorAndAddToDb("Error while signing in via " + configType + " sso \n" + e1.getMessage(), LogDb.DASHBOARD);
             servletResponse.sendRedirect("/login");
         }
 

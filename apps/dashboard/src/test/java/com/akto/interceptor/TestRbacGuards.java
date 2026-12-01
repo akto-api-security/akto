@@ -50,7 +50,7 @@ public class TestRbacGuards extends MongoBasedTest {
             "home", "verify-email", "metrics", "detailedMetrics", "mongo-error", "api/inventory/*/openapi", "api/health",
             "auth/login", "dashboard/accessToken", "api/me", "api/saveSubscription", "validate", "api/createNewTeam",
             "signup-email", "signup-google", "signup-github", "authorization-code/callback", "okta-initiate-login",
-            "signup-azure-saml", "trigger-saml-sso", "callback-google-saml", "callback-jumpcloud-saml", "middleware/config",
+            "signup-azure-saml", "trigger-saml-sso", "callback-google-saml", "callback-jumpcloud-saml", "signup-onelogin-saml", "middleware/config",
             "api/deleteApisBasedOnHeader", "api/logout", "auth0-logout", "api/fetchAccountConfig",
             "api/fetchVulnerableRequests",
             "api/fetchParamsStatus", "api/fetchRemediationInfo", "api/fetchActiveTestRunsStatus", "copilot/oauth/callback",

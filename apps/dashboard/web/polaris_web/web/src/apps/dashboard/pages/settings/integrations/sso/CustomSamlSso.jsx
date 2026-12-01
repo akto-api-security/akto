@@ -85,7 +85,7 @@ function CustomSamlSso({ssoType,entityTitle, entityId, loginURL,pageTitle, signi
 
     const handleDelete = async() => {
         handleDeleteOutside()
-        func.setToast(true,false, "Azure SSO credentials deleted successfully.")
+        func.setToast(true,false, "SSO credentials deleted successfully.")
         setShowDeleteModal(false)
         setComponentType(0)
     }

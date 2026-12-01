@@ -67,6 +67,12 @@ function SignUp() {
     onClickFunc: () => { window.location.href = "/trigger-saml-sso" }
   }
 
+  const oneLoginAuthObj = {
+    logo: '/public/onelogin_logo.svg',
+    text: 'Continue with OneLogin SSO',
+    onClickFunc: () => { window.location.href = "/trigger-saml-sso" }
+  }
+
   useEffect(() => {
     resetAll()
     resetStore()
@@ -88,6 +94,9 @@ function SignUp() {
         break;
       case "google_saml":
         copySsoList.push(googleSamlAuthObj);
+        break;
+      case "onelogin":
+        copySsoList.push(oneLoginAuthObj);
         break;
       default:
         break;
