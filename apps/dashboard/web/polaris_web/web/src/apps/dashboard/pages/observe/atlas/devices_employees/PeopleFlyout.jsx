@@ -19,6 +19,7 @@ import { ATLAS_CHAT_SCOPE, ATLAS_DEVICE_QUESTIONS, ATLAS_EMPLOYEE_QUESTIONS } fr
 import { FOOTPRINT_LEGEND, HEALTH_BADGE_STATUS, HEALTH_LABELS, HIGH_RISK_THRESHOLD, MODE_LABELS, formatNumber, osLabel } from "./peopleConstants";
 import { ATLAS_VIOLATION_COLUMNS } from "./ViolationColumns";
 import transform from "./transform";
+import observeFunc from "../../transform";
 
 const FLYOUT_WIDTH = 760;
 
@@ -37,8 +38,18 @@ function deviceStats(device) {
 }
 
 function employeeStats(employee) {
+    const riskColor = employee.riskScore >= HIGH_RISK_THRESHOLD ? "critical" : undefined;
+    const riskValue = (
+        <Text variant="bodyMd" fontWeight="semibold" color={riskColor}>
+            {employee.riskScore}
+        </Text>
+    );
     return [
-        { title: "Risk score", data: employee.riskScore, color: employee.riskScore >= HIGH_RISK_THRESHOLD ? "critical" : undefined },
+        {
+            title: "Risk score",
+            isComp: true,
+            data: observeFunc.wrapRiskScoreTooltip(riskValue, employee.riskScore, null, null, employee.riskScoreFactors),
+        },
         { title: "Devices", data: formatNumber(employee.deviceCount) },
         { title: "AI tools", data: formatNumber(transform.employeeAiToolCount(employee)) },
         { title: "Skills", data: formatNumber(employee.skillCount) },
@@ -263,7 +274,11 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
             header={
                 <>
                     <FlyoutBreadcrumb
-                        items={[{ label: displayName, badge: ready && !isDevice && detail.riskScore ? detail.riskScore : undefined }]}
+                        items={[{
+                            label: displayName,
+                            badge: ready && !isDevice && detail.riskScore ? detail.riskScore : undefined,
+                            badgeFactors: detail?.riskScoreFactors,
+                        }]}
                         onClose={onClose}
                         subtitle={subtitle}
                         asTitle
