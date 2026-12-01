@@ -17,16 +17,13 @@ import com.akto.action.SignupAction;
 import com.akto.action.UserAction;
 import com.akto.dao.ConfigsDao;
 import com.akto.dao.CustomRoleDao;
-import com.akto.dao.UsersDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.Config;
 import com.akto.dto.Config.OktaConfig;
 import com.akto.dto.CustomRole;
 import com.akto.dto.RBAC;
-import com.akto.dto.User;
 import com.akto.util.Constants;
 import com.akto.utils.sso.SsoUtils;
-import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.DeleteResult;
@@ -93,11 +90,7 @@ public class OktaSsoAction extends UserAction {
         DeleteResult result = ConfigsDao.instance.deleteAll(idFilter);
 
         if (result.getDeletedCount() > 0) {
-            for (Object obj : UsersDao.instance.getAllUsersInfoForTheAccount(Context.accountId.get())) {
-                BasicDBObject detailsObj = (BasicDBObject) obj;
-                UsersDao.instance.updateOne("login", detailsObj.getString(User.LOGIN), Updates.set("refreshTokens", new ArrayList<>()));
-                UsersDao.instance.updateOne("login", detailsObj.getString(User.LOGIN), Updates.unset("signupInfoMap.OKTA"));
-            }
+            SsoUtils.logoutUsersOfRemovedSso(accountId, Config.ConfigType.OKTA);
         }
 
         return SUCCESS.toUpperCase();

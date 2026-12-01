@@ -155,6 +155,12 @@ function Integrations() {
       source: '/public/gcp.svg'
     }
 
+    let oneLoginSsoObj={
+      id: 'onelogin_sso',
+      name: 'OneLogin SSO',
+      source: '/public/onelogin_logo.svg'
+    }
+
     let splunkObj ={
       id: 'splunk',
       name:'Splunk SIEM',
@@ -222,7 +228,7 @@ function Integrations() {
       source: '/public/opentelemetry-logo.svg'
     }
 
-    let ssoItems = [githubSsoObj, oktaSsoObj, azureAdSsoObj, googleWorkSpaceObj]
+    let ssoItems = [githubSsoObj, oktaSsoObj, azureAdSsoObj, googleWorkSpaceObj, oneLoginSsoObj]
     const [currItems , setCurrentItems] = useState(getTabItems('all'))
     const tabs = [
         {
