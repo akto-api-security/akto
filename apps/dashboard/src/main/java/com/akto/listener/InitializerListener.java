@@ -2748,7 +2748,7 @@ public class InitializerListener implements ServletContextListener {
                             runInitializerFunctions();
                         }
                     }, "context-initializer-secondary");
-                    JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
+                    // JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
                     if (DashboardMode.isMetered()) {
                         setupUsageScheduler();
                     }
