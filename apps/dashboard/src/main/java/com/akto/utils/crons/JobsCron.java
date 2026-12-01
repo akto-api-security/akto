@@ -13,7 +13,6 @@ import com.akto.dto.jobs.Job;
 import com.akto.dto.jobs.JobExecutorType;
 import com.akto.dto.jobs.JobParams;
 import com.akto.dto.jobs.JobStatus;
-import com.akto.dto.jobs.JobType;
 import com.akto.jobs.JobExecutorFactory;
 import com.akto.jobs.executors.ImpervaApiEndpointsImportJobExecutor;
 import com.akto.jobs.executors.WizApiEndpointsImportJobExecutor;
