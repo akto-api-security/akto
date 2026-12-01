@@ -412,7 +412,7 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             List<Section> sections = LinearTicketRenderer.sections(template, finding);
             LinearTicketRenderer.allocate(sections);
             String description = LinearTicketRenderer.compose(sections,
-                uploadDetailsFile(authToken, title, sections), finding.getAktoIssueUrl());
+                uploadDetailsFile(authToken, title, finding, sections), finding.getAktoIssueUrl());
 
             LinearIssue issue = LinearApiClient.createIssue(authToken, teamId, title, description,
                 resolvePriority(integration.getTeamMappings(), teamId, severity),
@@ -428,14 +428,14 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         }
     }
 
-    private String uploadDetailsFile(String authToken, String title, List<Section> sections) {
+    private String uploadDetailsFile(String authToken, String title, Finding finding, List<Section> sections) {
         if (!LinearTicketRenderer.hasFileSections(sections)) {
             return null;
         }
         try {
             String assetUrl = LinearApiClient.uploadFile(authToken, LinearTicketRenderer.DETAILS_FILE_NAME,
                 MARKDOWN_CONTENT_TYPE,
-                LinearTicketRenderer.fileContent(title, sections).getBytes(StandardCharsets.UTF_8));
+                LinearTicketRenderer.fileContent(title, finding, sections).getBytes(StandardCharsets.UTF_8));
             return "[" + LinearTicketRenderer.DETAILS_FILE_NAME + "](" + assetUrl + ")";
         } catch (Exception e) {
             logger.errorAndAddToDb("Could not attach " + LinearTicketRenderer.DETAILS_FILE_NAME

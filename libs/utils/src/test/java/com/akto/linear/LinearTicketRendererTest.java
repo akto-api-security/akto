@@ -105,7 +105,7 @@ public class LinearTicketRendererTest {
         List<Section> sections = LinearTicketRenderer.sections(template, finding);
         LinearTicketRenderer.allocate(sections);
         String description = LinearTicketRenderer.compose(sections, "[akto-finding-details.md](https://uploads/x)", null);
-        String file = LinearTicketRenderer.fileContent("title", sections);
+        String file = LinearTicketRenderer.fileContent("title", finding, sections);
 
         assertFalse(sections.get(0).isAsFile());
         assertTrue(sections.get(1).isAsFile());
@@ -116,6 +116,9 @@ public class LinearTicketRendererTest {
         assertTrue(description.contains("## Why it was flagged\n\nshort reason"));
         assertFalse(description.contains("Truncated"));
         assertTrue(file.contains(huge));
+        assertTrue(file.startsWith("# title\n\n| Field | Value |\n|---|---|\n| Test | System Prompt Leakage |\n"));
+        assertTrue(file.contains("## Contents\n\n1. Attack conversation\n\n---\n\n## Attack conversation\n\n"));
+        assertFalse(file.contains("Why it was flagged"));
     }
 
     @Test

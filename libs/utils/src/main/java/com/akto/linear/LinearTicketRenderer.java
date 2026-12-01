@@ -164,14 +164,48 @@ public final class LinearTicketRenderer {
         return LinearIntegrationService.fitToLinearLimit(body.toString());
     }
 
-    public static String fileContent(String title, List<Section> sections) {
-        StringBuilder content = new StringBuilder("# ").append(title).append("\n\n");
+    public static String fileContent(String title, Finding finding, List<Section> sections) {
+        List<Section> fileSections = new ArrayList<>();
         for (Section section : sections) {
             if (section.isAsFile()) {
-                content.append(section.getMarkdown());
+                fileSections.add(section);
             }
         }
+
+        StringBuilder content = new StringBuilder("# ").append(title).append("\n\n");
+        content.append("| Field | Value |\n|---|---|\n");
+        tableRow(content, "Test", finding.getTestInfo() == null ? null : finding.getTestInfo().getName());
+        tableRow(content, "Severity", finding.getSeverity() == null ? null : finding.getSeverity().name());
+        tableRow(content, "Endpoint", StringUtils.trimToEmpty(finding.getMethod() + " "
+            + StringUtils.defaultString(finding.getHost()) + StringUtils.defaultString(finding.getEndpoint())));
+        tableRow(content, "Akto issue", finding.getAktoIssueUrl() == null ? null
+            : "[Open in Akto](" + finding.getAktoIssueUrl() + ")");
+        tableRow(content, "Generated", TIME_FORMAT.format(Instant.now()));
+        content.append("\nThese sections did not fit in the Linear ticket description, which is limited to ")
+            .append(String.format("%,d", LinearIntegrationService.MAX_DESCRIPTION_LENGTH))
+            .append(" characters. The rest of the finding is in the ticket.\n\n");
+
+        content.append("## Contents\n\n");
+        for (int i = 0; i < fileSections.size(); i++) {
+            content.append(i + 1).append(". ").append(fileSections.get(i).getHeading()).append("\n");
+        }
+        content.append("\n");
+
+        for (Section section : fileSections) {
+            content.append("---\n\n").append(headed(section));
+        }
         return content.toString();
+    }
+
+    private static void tableRow(StringBuilder content, String field, String value) {
+        if (StringUtils.isNotBlank(value)) {
+            content.append("| ").append(field).append(" | ").append(value.replace("|", "\\|")).append(" |\n");
+        }
+    }
+
+    private static String headed(Section section) {
+        String markdown = StringUtils.removeStart(section.getMarkdown(), "---\n\n");
+        return markdown.startsWith("## ") ? markdown : "## " + section.getHeading() + "\n\n" + markdown;
     }
 
     private static Section render(LinearTicketSection config, Finding finding) {
