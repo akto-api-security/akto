@@ -97,6 +97,31 @@ public class ThreatApiServiceTypeCountTest {
     }
 
     @Test
+    public void evaluationModesNarrowTheEventsLikeTheViolationsTabs() {
+        MaliciousEventDao dao = daoReturning("acc-types-7", Arrays.asList(endpointCount("/v1/messages", 1)));
+
+        new ThreatApiService(dao).getTypeWiseCount("acc-types-7", window(5, 6), "ENDPOINT", "exclude", "exclude");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<Document>> pipeline = ArgumentCaptor.forClass(List.class);
+        verify(dao).aggregateRaw(eq("acc-types-7"), pipeline.capture());
+        String match = pipeline.getValue().get(0).toString();
+        assertTrue(match.contains("evalType"), match);
+        assertTrue(match.contains("$nin") && match.contains("CONFIG") && match.contains("SKILL"), match);
+    }
+
+    @Test
+    public void differentEvaluationModesDoNotShareACacheEntry() {
+        MaliciousEventDao dao = daoReturning("acc-types-8", Arrays.asList(endpointCount("/tool/Bash", 5)));
+        ThreatApiService service = new ThreatApiService(dao);
+
+        service.getTypeWiseCount("acc-types-8", window(1, 2), "ENDPOINT", "exclude", "exclude");
+        service.getTypeWiseCount("acc-types-8", window(1, 2), "ENDPOINT", null, null);
+
+        verify(dao, times(2)).aggregateRaw(eq("acc-types-8"), anyList());
+    }
+
+    @Test
     public void aWindowWithNoEventsIsAnEmptyKnownResultNotAFailure() {
         MaliciousEventDao dao = mock(MaliciousEventDao.class);
         @SuppressWarnings("unchecked") AggregateIterable<Document> iterable = mock(AggregateIterable.class);

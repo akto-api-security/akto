@@ -460,7 +460,9 @@ public class DashboardRouter implements ARouter {
                     threatApiService.getTypeWiseCount(
                         ctx.get("accountId"),
                         req,
-                        contextSource
+                        contextSource,
+                        ctx.request().getHeader("x-skill-eval-mode"),
+                        ctx.request().getHeader("x-config-eval-mode")
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             }, false);

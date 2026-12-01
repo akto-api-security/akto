@@ -495,15 +495,21 @@ public class AbstractThreatDetectionAction extends UserAction {
     String msg = objectMapper.valueToTree(body).toString();
     String contextSourceValue = Context.contextSource.get() != null ? Context.contextSource.get().toString() : "";
 
-    Request request = new Request.Builder()
+    Request.Builder request = new Request.Builder()
         .url(url)
         .post(RequestBody.create(msg, JSON))
         .addHeader("Authorization", "Bearer " + this.getApiToken())
         .addHeader("Content-Type", "application/json")
-        .addHeader("x-context-source", contextSourceValue)
-        .build();
+        .addHeader("x-context-source", contextSourceValue);
+    // Skills Evaluations / Misconfigured Settings partitions (Atlas), as on the other counts (see addEvaluationModeHeaders).
+    if (this.skillEvaluationMode != null && !this.skillEvaluationMode.isEmpty()) {
+      request.addHeader("x-skill-eval-mode", this.skillEvaluationMode);
+    }
+    if (this.configEvaluationMode != null && !this.configEvaluationMode.isEmpty()) {
+      request.addHeader("x-config-eval-mode", this.configEvaluationMode);
+    }
 
-    try (Response resp = httpClient.newCall(request).execute()) {
+    try (Response resp = httpClient.newCall(request.build()).execute()) {
       if (hostScopeRejected(hostScope, resp.code())) {
         return null;
       }
