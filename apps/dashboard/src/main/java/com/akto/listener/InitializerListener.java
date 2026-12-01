@@ -2842,7 +2842,7 @@ public class InitializerListener implements ServletContextListener {
 
 //                        trimCappedCollectionsJob();
                         setUpTestEditorTemplatesScheduler();
-                        JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
+                        // JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
                         setupAutomatedApiGroupsScheduler();
                         setUpPiiAndTestSourcesScheduler();
                         cleanInventoryJobRunner();
