@@ -166,6 +166,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
         weekStart,
         weekEnd,
         generatedAt: now,
+        // The posture score exactly as the posture page shows it: higher = more risk.
         score: {
             value: score.value ?? null,
             delta: score.delta ?? null,

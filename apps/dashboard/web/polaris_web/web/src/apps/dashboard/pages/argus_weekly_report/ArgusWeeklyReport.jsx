@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
+import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
 import { fetchArgusWeeklyReport, resolveWeekStart, SEVERITIES, WEEK } from './argusWeeklyReportData'
 import './styles.css'
 
@@ -46,7 +47,7 @@ function ReportHeader({ page, period, customer, big }) {
         <header className={big ? 'awr-header awr-header-big' : 'awr-header'}>
             <div className="awr-brand-row">
                 <div className="awr-brand">
-                    <div className="awr-logo" />
+                    <img className="awr-logo" src="/public/akto_colored.svg" alt="Akto" />
                     <span className="awr-wordmark">akto</span>
                     <span className="awr-divider" />
                     <span className="awr-product">Argus</span>
@@ -191,7 +192,7 @@ function buildHighlights(r) {
         const pct = Math.round((diff / r.guardrail.violationsLastWeek) * 100)
         items.push(`Guardrail violations ${diff >= 0 ? 'rose' : 'fell'} ${Math.abs(pct)}% compared with last week (${fmt(r.guardrail.violationsLastWeek)} → ${fmt(r.guardrail.violations)}).`)
     } else if (r.score.delta !== null && r.score.delta !== undefined) {
-        items.push(`Your agent risk score ${r.score.delta > 0 ? 'rose' : r.score.delta < 0 ? 'fell' : 'held'}${r.score.delta !== 0 ? ` by ${Math.abs(r.score.delta)} points` : ' steady'} over the last 7 days.`)
+        items.push(`Your agent posture score ${r.score.delta > 0 ? 'rose' : r.score.delta < 0 ? 'fell' : 'held'}${r.score.delta !== 0 ? ` by ${Math.abs(r.score.delta)} points` : ' steady'} over the last 7 days${r.score.delta > 0 ? ', meaning more risk' : r.score.delta < 0 ? ', meaning less risk' : ''}.`)
     }
     return items.slice(0, 3)
 }
@@ -244,7 +245,15 @@ function PageOne({ r, customer, period }) {
             <ReportHeader page={1} period={period} customer={customer} big />
             <section className="awr-score-row">
                 <div className="awr-score-card">
-                    <span className="awr-small awr-strong awr-muted">Agent risk score</span>
+                    <span className="awr-score-head">
+                        <span className="awr-small awr-strong awr-muted">Agent posture score</span>
+                        {/* The same band and label as the posture page's score card. */}
+                        {riskBand(r.score.value) && (
+                            <span className={`awr-pill awr-sev-${riskBand(r.score.value).severity.toLowerCase()}`}>
+                                {RISK_LABEL_FOR_SEVERITY[riskBand(r.score.value).severity]}
+                            </span>
+                        )}
+                    </span>
                     <span className="awr-score-line">
                         <span className="awr-score-value">{fmt(r.score.value)}</span>
                         <span className="awr-muted awr-16">/ 100</span>
@@ -252,7 +261,6 @@ function PageOne({ r, customer, period }) {
                     <span className={`awr-small awr-strong awr-tone-${r.score.deltaTone || 'neutral'}`}>
                         {scoreDelta === null ? 'No score from 7 days ago' : `${scoreDelta > 0 ? '+' : scoreDelta < 0 ? '−' : '±'}${Math.abs(scoreDelta)} pts vs 7 days ago`}
                     </span>
-                    <span className="awr-muted awr-tiny">Higher means more risk</span>
                 </div>
                 <div className="awr-col awr-gap-8 awr-pt-4">
                     <h2 className="awr-h2">This week at a glance</h2>
@@ -352,7 +360,7 @@ function PageOneNoTests({ r, customer, period }) {
 
 function PageTwo({ r, customer, period }) {
     return (
-        <div className="awr-page">
+        <div className="awr-page awr-page-dense">
             <ReportHeader page={2} period={period} customer={customer} />
             <section className="awr-col awr-gap-8">
                 <h2 className="awr-h2">Top open findings</h2>
@@ -423,7 +431,7 @@ function PageTwo({ r, customer, period }) {
 
 function DebugPanel({ r }) {
     const rows = [
-        ['Agent risk score', r.score.value, 'fetchArgusPostureSummary → postureScore.value (latest hourly score, not as of the week)'],
+        ['Agent posture score', r.score.value, 'fetchArgusPostureSummary → postureScore.value (same as the posture page; latest hourly score, not as of the week)'],
         ['Score change', r.score.delta, 'fetchArgusPostureSummary → postureScore.delta (now vs 7 days ago)'],
         ['Agents (total)', r.agents.total, 'fetchArgusPostureSummary → kpis[assets]'],
         ['Guardrail coverage %', r.agents.coveragePercent, 'fetchArgusPostureSummary → kpis[protectionCoverage]'],

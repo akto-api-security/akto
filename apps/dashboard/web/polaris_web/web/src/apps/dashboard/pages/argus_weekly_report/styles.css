@@ -24,6 +24,9 @@
     box-shadow: 0 1px 4px rgba(23, 21, 31, 0.12);
     overflow: hidden;
 }
+/* Page 2 carries two tables: tighter spacing keeps its footer where page 1's is. */
+.awr-page-dense { gap: 16px; }
+
 @media print {
     .awr-scroll { height: auto; overflow: visible; background: #FFFFFF; padding: 0; }
     .awr-page { margin: 0; box-shadow: none; page-break-after: always; break-after: page; }
@@ -49,7 +52,7 @@
 .awr-header-big .awr-title-row { padding-bottom: 18px; border-bottom: 1px solid #E4E2EC; }
 .awr-brand-row { display: flex; justify-content: space-between; align-items: center; }
 .awr-brand { display: flex; align-items: center; gap: 10px; }
-.awr-logo { width: 26px; height: 26px; border-radius: 7px; background: #5B3FD6; }
+.awr-logo { width: 26px; height: 26px; display: block; }
 .awr-wordmark { font-weight: 700; font-size: 21px; letter-spacing: -0.02em; }
 .awr-divider { width: 1px; height: 18px; background: #E4E2EC; }
 .awr-product { font-size: 14px; font-weight: 600; color: #5B3FD6; }
@@ -64,6 +67,9 @@
 
 .awr-score-row { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; }
 .awr-score-card { background: #F6F4FB; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px; }
+.awr-score-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.awr-score-head > span { white-space: nowrap; }
+.awr-score-head .awr-pill { padding: 2px 7px; font-size: 11px; }
 .awr-score-line { display: flex; align-items: baseline; gap: 4px; }
 .awr-score-value { font-size: 52px; font-weight: 600; line-height: 1; color: #5B3FD6; }
 .awr-tone-critical { color: #A1231A; }
@@ -96,7 +102,7 @@
 
 .awr-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .awr-table th { text-align: left; padding: 8px 10px; font-size: 12px; font-weight: 600; color: #5D5A6B; border-bottom: 1px solid #CFCBDA; }
-.awr-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #E4E2EC; vertical-align: top; }
+.awr-table td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #E4E2EC; vertical-align: top; }
 .awr-table .awr-right { text-align: right; }
 .awr-clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .awr-nowrap { white-space: nowrap; }
