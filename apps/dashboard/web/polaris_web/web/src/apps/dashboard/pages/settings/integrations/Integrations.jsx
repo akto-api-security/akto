@@ -158,7 +158,8 @@ function Integrations() {
     let oneLoginSsoObj={
       id: 'onelogin_sso',
       name: 'OneLogin SSO',
-      source: '/public/onelogin_logo.svg'
+      source: '/public/onelogin_logo.svg',
+      badge: 'Beta'
     }
 
     let splunkObj ={

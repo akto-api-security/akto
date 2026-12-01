@@ -104,6 +104,7 @@ function OneLoginSso() {
             handleDeleteOutside={handleDelete}
             samlUrlDocs={'onelogin-saml'}
             pageTitle={"OneLogin SSO SAML"}
+            titleBadge="Beta"
             loading={loading}
             certificateName={"SAML Metadata XML"}
             additionalComponent={<SsoGroupRoleMapping configType={"ONELOGIN"} savedMapping={groupRoleMapping} savedRemoveAccessWithoutGroup={removeAccessWithoutGroup} />}

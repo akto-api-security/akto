@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import StepsComponent from '../components/StepsComponent';
-import { Button, Form, FormLayout, HorizontalStack, LegacyCard, Link, Tag, Text, TextField, VerticalStack } from '@shopify/polaris';
+import { Badge, Button, Form, FormLayout, HorizontalStack, LegacyCard, Link, Tag, Text, TextField, VerticalStack } from '@shopify/polaris';
 import FileUpload from '../../../../components/shared/FileUpload';
 import SpinnerCentered from '../../../../components/progress/SpinnerCentered';
 import IntegrationsLayout from '../IntegrationsLayout';
@@ -11,7 +11,7 @@ import { CancelMajor } from "@shopify/polaris-icons"
 import { usePermissions } from "@/util/permissions"
 import AllowedAction from '../../../../components/shared/AllowedAction';
 
-function CustomSamlSso({ssoType,entityTitle, entityId, loginURL,pageTitle, signinUrl, integrationSteps, cardContent, handleSubmitOutSide, handleDeleteOutside, samlUrlDocs, loading, showCustomInputs, certificateName, isButtonActive, additionalComponent}) {
+function CustomSamlSso({ssoType,entityTitle, entityId, loginURL,pageTitle, titleBadge, signinUrl, integrationSteps, cardContent, handleSubmitOutSide, handleDeleteOutside, samlUrlDocs, loading, showCustomInputs, certificateName, isButtonActive, additionalComponent}) {
     const { canCall } = usePermissions()
     const [componentType, setComponentType] = useState(0) ;
     const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -128,7 +128,7 @@ function CustomSamlSso({ssoType,entityTitle, entityId, loginURL,pageTitle, signi
     
     return (
         <>
-            <IntegrationsLayout title={pageTitle} cardContent={useCardContent} component={azureSSOComponent} docsUrl={"https://docs.akto.io/sso/" + samlUrlDocs} readOnly={!canCall('api/addSAMLSso')} />
+            <IntegrationsLayout title={titleBadge ? <HorizontalStack gap="2" blockAlign="center"><span>{pageTitle}</span><Badge status="info">{titleBadge}</Badge></HorizontalStack> : pageTitle} cardContent={useCardContent} component={azureSSOComponent} docsUrl={"https://docs.akto.io/sso/" + samlUrlDocs} readOnly={!canCall('api/addSAMLSso')} />
             <DeleteModal setShowDeleteModal={setShowDeleteModal} showDeleteModal={showDeleteModal} SsoType={ssoType} onAction={handleDelete} allowed={canCall('api/deleteSamlSso')} />
         </>
     )
