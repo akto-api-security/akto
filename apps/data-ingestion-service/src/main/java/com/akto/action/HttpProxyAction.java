@@ -198,31 +198,6 @@ public class HttpProxyAction extends ActionSupport {
         }
     }
 
-    /**
-     * The Compliance API leg of claude-shield posts Claude's MCP tool calls here as JSON-RPC tools/call.
-     * For the agent's own sandbox shell (Cowork's workspace "bash") it adds the same prompt-injection
-     * skip the inference-hooks path sets (see ProviderGuardrailAction.isShellTool); every other
-     * detector still runs. Metadata that is not a JSON object is left as it is.
-     */
-    static String withShellToolFlag(String connector, String payload, String metadata) {
-        if (!"claude".equalsIgnoreCase(connector) || payload == null || payload.isEmpty()) {
-            return metadata;
-        }
-        try {
-            BasicDBObject rpc = BasicDBObject.parse(payload);
-            Object params = rpc.get("params");
-            if (!"tools/call".equals(rpc.getString("method")) || !(params instanceof BasicDBObject)
-                    || !ProviderGuardrailAction.isShellTool(((BasicDBObject) params).getString("name"))) {
-                return metadata;
-            }
-            BasicDBObject meta = (metadata == null || metadata.isEmpty()) ? new BasicDBObject() : BasicDBObject.parse(metadata);
-            meta.put(ProviderGuardrailAction.SKIP_PROMPT_INJECTION, true);
-            return meta.toJson();
-        } catch (Exception e) {
-            return metadata;
-        }
-    }
-
     private Map<String, Object> buildRequestData() {
         Map<String, Object> requestData = new HashMap<>();
 
@@ -249,7 +224,7 @@ public class HttpProxyAction extends ActionSupport {
         requestData.put("source", source);
         requestData.put("direction", direction);
         requestData.put("tag", buildTagJson());
-        requestData.put("metadata", withShellToolFlag(akto_connector, requestPayload, metadata));
+        requestData.put("metadata", metadata);
         requestData.put("process_id", process_id);
         requestData.put("socket_id", socket_id);
         requestData.put("daemonset_id", daemonset_id);

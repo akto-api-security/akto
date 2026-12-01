@@ -7,17 +7,27 @@ import (
 	"github.com/akto-api-security/akto-endpoint-shield/mcp/types"
 )
 
-func TestSkipsPromptInjection(t *testing.T) {
+func TestIsShellToolCall(t *testing.T) {
 	cases := map[string]bool{
 		``:         false,
 		`not json`: false,
-		`{"event_type":"tool_call","tool_name":"Read"}`:                              false,
-		`{"skip_prompt_injection":false}`:                                            false,
-		`{"event_type":"tool_call","tool_name":"Bash","skip_prompt_injection":true}`: true,
+		// Claude inference hooks (tool_call frames).
+		`{"tool_name":"Bash","tool_use_id":"toolu_1","body":"assistant tool_use Bash {}"}`: true,
+		`{"tool_name":"bash_tool","body":"assistant tool_use bash_tool {}"}`:               true,
+		`{"tool_name":"PowerShell","body":"assistant tool_use PowerShell {}"}`:             false,
+		`{"tool_name":"Grep","body":"assistant tool_use Grep {}"}`:                         false,
+		// MCP tools/call: Cowork hooks and the Compliance API.
+		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"bash","arguments":{"command":"env"}}}`:  true,
+		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"mcp__workspace__bash","arguments":{}}}`: true,
+		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"outlook_email_search","arguments":{}}}`: false,
+		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"bash_history_search","arguments":{}}}`:  false,
+		`{"jsonrpc":"2.0","method":"tools/list","params":{"name":"bash"}}`:                                false,
+		// A prompt that merely mentions bash.
+		`{"body":"user please run bash for me"}`: false,
 	}
-	for metadata, want := range cases {
-		if got := skipsPromptInjection(metadata); got != want {
-			t.Errorf("skipsPromptInjection(%q) = %v, want %v", metadata, got, want)
+	for payload, want := range cases {
+		if got := isShellToolCall(payload); got != want {
+			t.Errorf("isShellToolCall(%q) = %v, want %v", payload, got, want)
 		}
 	}
 }
