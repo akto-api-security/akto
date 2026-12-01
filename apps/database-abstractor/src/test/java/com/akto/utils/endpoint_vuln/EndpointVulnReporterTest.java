@@ -27,6 +27,7 @@ import com.akto.dto.monitoring.ModuleInfo.ModuleType;
 import com.akto.utils.MongoBasedTest;
 import com.akto.utils.endpoint_vuln.EndpointVulnReporter.DeviceApps;
 import com.akto.utils.endpoint_vuln.EndpointVulnReporter.Stats;
+import com.mongodb.client.model.Filters;
 
 public class EndpointVulnReporterTest extends MongoBasedTest {
 
@@ -96,12 +97,29 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         ModuleInfoDao.instance.getMCollection().insertOne(module);
     }
 
-    // what was last reported for the device, as stored on its module_info document
-    @SuppressWarnings("unchecked")
+    // what was last reported for the device, as stored at the top level of its module_info document
     private static Document state(String id) {
-        ModuleInfo module = ModuleInfoDao.instance.findOne("_id", id);
-        Object stored = module.getAdditionalData() == null ? null : module.getAdditionalData().get(DeviceStateStore.STATE_FIELD);
-        return stored == null ? null : new Document((Map<String, Object>) stored);
+        Document module = ModuleInfoDao.instance.getMCollection().withDocumentClass(Document.class).find(Filters.eq("_id", id)).first();
+        return module == null ? null : module.get(DeviceStateStore.STATE_FIELD, Document.class);
+    }
+
+    // a device that has already been reported on; the heartbeat that V2 and bulk would send for it next, with its additionalData replaced
+    private ModuleInfo reportedDeviceAndItsNextHeartbeat() throws Exception {
+        ModuleInfo module = new ModuleInfo();
+        module.setId("hb-dev");
+        module.setName("hb-device");
+        module.setModuleType(ModuleType.MCP_ENDPOINT_SHIELD);
+        module.setLastHeartbeatReceived(Context.now());
+        ModuleInfoDao.instance.getMCollection().insertOne(module);
+        reporter.process(device("hb-dev", "dev-hb", "alice@x.com", "Google Chrome", "15.0"), false);
+
+        ModuleInfo heartbeat = new ModuleInfo();
+        heartbeat.setId("hb-dev");
+        heartbeat.setName("hb-device");
+        heartbeat.setModuleType(ModuleType.MCP_ENDPOINT_SHIELD);
+        heartbeat.setLastHeartbeatReceived(Context.now());
+        heartbeat.setAdditionalData(new HashMap<>(Collections.singletonMap("username", "alice@x.com")));
+        return heartbeat;
     }
 
     @Test
@@ -134,6 +152,32 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
 
         assertTrue(state("d1").getBoolean("vulnerable"));
         assertEquals("alice@x.com", state("d1").getString("actor"));
+    }
+
+    @Test
+    public void theStoredStateSurvivesTheV2HeartbeatThatReplacesAdditionalData() throws Exception {
+        ModuleInfo heartbeat = reportedDeviceAndItsNextHeartbeat();
+
+        DbLayer.updateModuleInfoForHeartbeatV2(heartbeat);
+
+        assertTrue(state("hb-dev").getBoolean("vulnerable"));
+    }
+
+    @Test
+    public void theStoredStateSurvivesTheBulkHeartbeatThatReplacesAdditionalData() throws Exception {
+        ModuleInfo heartbeat = reportedDeviceAndItsNextHeartbeat();
+
+        DbLayer.bulkUpdateModuleInfo(Collections.singletonList(heartbeat));
+
+        assertTrue(state("hb-dev").getBoolean("vulnerable"));
+    }
+
+    @Test
+    public void aDeviceIsLookedAtOncePerIntervalHoweverOftenItBeats() {
+        assertFalse(EndpointVulnReporter.tooSoon("throttle-1", 1000));
+        assertTrue(EndpointVulnReporter.tooSoon("throttle-1", 1299));
+        assertFalse(EndpointVulnReporter.tooSoon("throttle-1", 1300));
+        assertFalse(EndpointVulnReporter.tooSoon("throttle-2", 1001));
     }
 
     @Test

@@ -36,6 +36,7 @@ import java.util.regex.Pattern;
 
 // On an endpoint device's heartbeat that carries its app list, looks each app version up in installed_app_vulnerabilities
 // and keeps one guardrail activity event per device current: raised when vulnerable apps appear or change, closed when gone.
+// That collection is only filled for versions the dashboard has already checked (the agent flyout's Apps tab), and verdicts never expire: an unchecked version counts as clean.
 public class EndpointVulnReporter {
 
     private static final LoggerMaker logger = new LoggerMaker(EndpointVulnReporter.class, LogDb.DB_ABS);
@@ -134,13 +135,30 @@ public class EndpointVulnReporter {
         }
     }
 
+    // A device is looked at most once per interval however often its heartbeat carries the app list; per instance, so it only ever skips work.
+    private static final int MIN_INTERVAL_SECONDS = 300;
+    private static final Map<String, Integer> LAST_SUBMITTED = new ConcurrentHashMap<>();
+
+    // true when the device was accepted less than the interval ago, otherwise records this time
+    static boolean tooSoon(String deviceId, int now) {
+        Integer last = LAST_SUBMITTED.get(deviceId);
+        if (last != null && now - last < MIN_INTERVAL_SECONDS) return true;
+        LAST_SUBMITTED.put(deviceId, now);
+        return false;
+    }
+
     // never throws: the heartbeat that triggered this must not be affected
     public static void submitAppVulnerabilities(DeviceApps device, String authToken) {
         if (device == null || !QUEUED_DEVICES.add(device.deviceId)) return;
+        if (tooSoon(device.deviceId, Context.now())) {
+            QUEUED_DEVICES.remove(device.deviceId);
+            return;
+        }
         try {
             EXECUTOR.execute(() -> run(device, authToken));
         } catch (RejectedExecutionException e) {
             QUEUED_DEVICES.remove(device.deviceId);
+            LAST_SUBMITTED.remove(device.deviceId);
             logger.warnAndAddToDb("endpoint vuln queue full, device " + device.deviceId + " waits for its next app-list heartbeat", LogDb.DB_ABS);
         }
     }
@@ -150,7 +168,10 @@ public class EndpointVulnReporter {
             Context.accountId.set(device.accountId);
             boolean dryRun = !"false".equalsIgnoreCase(System.getenv(DRY_RUN_ENV));
             Stats stats = new EndpointVulnReporter(new DeviceStateStore(), authToken).process(device, dryRun);
-            logger.infoAndAddToDb("endpoint vuln device=" + device.label + " account=" + device.accountId + " dryRun=" + dryRun + " " + stats, LogDb.DB_ABS);
+            // an unchanged device is the common case and is not worth a log row
+            if (stats.emitted + stats.resolved + stats.wouldEmit + stats.wouldResolve > 0) {
+                logger.infoAndAddToDb("endpoint vuln device=" + device.label + " account=" + device.accountId + " dryRun=" + dryRun + " " + stats, LogDb.DB_ABS);
+            }
         } catch (Throwable t) {
             logger.errorAndAddToDb("endpoint vuln run failed for device " + device.deviceId + ": " + t.getMessage(), LogDb.DB_ABS);
         } finally {

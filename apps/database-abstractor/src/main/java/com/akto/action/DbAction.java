@@ -712,7 +712,11 @@ public class DbAction extends ActionSupport {
 
     public String bulkUpdateModuleInfo() {
         try {
+            List<EndpointVulnReporter.DeviceApps> deviceApps = moduleInfoList.stream()
+                    .map(EndpointVulnReporter::captureDeviceApps).filter(Objects::nonNull).collect(Collectors.toList());
             DbLayer.bulkUpdateModuleInfo(moduleInfoList);
+            String authToken = SkillThreatReporterV3.requestAuthToken();
+            deviceApps.forEach(device -> EndpointVulnReporter.submitAppVulnerabilities(device, authToken));
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "error in bulkUpdateModuleInfo " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -745,7 +749,9 @@ public class DbAction extends ActionSupport {
     public String updateModuleInfoForHeartbeatV2() {
         try {
             logEndpointShieldModuleIngest("updateModuleInfoForHeartbeatV2", moduleInfo);
+            EndpointVulnReporter.DeviceApps deviceApps = EndpointVulnReporter.captureDeviceApps(moduleInfo);
             moduleInfo = DbLayer.updateModuleInfoForHeartbeatV2(moduleInfo);
+            EndpointVulnReporter.submitAppVulnerabilities(deviceApps, SkillThreatReporterV3.requestAuthToken());
             StiCountAlert.checkStiCount();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "error in updateModuleInfoForHeartbeat " + e.toString());
