@@ -91,7 +91,7 @@ function AgentDetail() {
                 />
             </Box>
 
-            <AgentDiscoverGraph apiCollectionId={collectionId} />
+            <AgentDiscoverGraph apiCollectionId={collectionId} maxHeight={500} />
 
             <Section id="scoreBreakdown" title="Score breakdown">
                 <VerticalStack gap="4">
