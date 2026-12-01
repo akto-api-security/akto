@@ -293,18 +293,18 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
                         <VerticalStack gap="5">
                             {isDevice && <DeviceActions device={detail} onOpen={onOpen} onUpdated={onUpdated} queued={queuedIds.includes(detail.moduleId)} />}
                             <AskBar
-                                key={`${target.kind}:${target.id}`}
+                                key={`ask:${target.kind}:${target.id}`}
                                 label="Ask Atlas"
                                 placeholder={`Ask Atlas about ${target.id}`}
                                 suggestions={questions}
                                 chatScope={ATLAS_CHAT_SCOPE}
                             />
                             <SummaryCardInfo summaryItems={isDevice ? deviceStats(detail) : employeeStats(detail)} />
-                            <Footprint key={`${target.kind}:${target.id}`} kind={target.kind} detail={detail} />
+                            <Footprint key={`footprint:${target.kind}:${target.id}`} kind={target.kind} detail={detail} />
                             <RiskAnalysis factors={riskFactors} onOpenViolations={() => setSelectedTab(tabs.findIndex((tab) => tab.id === "violations"))} />
                             <DetailGrid items={isDevice ? deviceDetails(detail) : employeeDetails(detail)} labelWidth="160px" />
                             <UserAnalysisSection
-                                key={`${target.kind}:${target.id}`}
+                                key={`analysis:${target.kind}:${target.id}`}
                                 username={isDevice ? detail.owner : detail.username}
                             />
                         </VerticalStack>
