@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import org.bson.codecs.pojo.annotations.BsonIgnore;
+import org.bson.types.ObjectId;
 import org.junit.After;
 import org.junit.Test;
 
@@ -27,18 +28,35 @@ import com.akto.dto.testing.TestingRunConfig;
 import com.akto.dto.type.URLMethods;
 import com.akto.test_editor.filter.data_operands_impl.ValidationResult;
 import com.akto.testing.kafka_utils.TestingConfigurations;
+import com.akto.testing.smart_testing.SmartTestingRun;
 import com.akto.testing.yaml_tests.YamlTestTemplate;
 
 /**
  * Smart testing in the default testing module: the run's settings (smart testing on/off, custom prompt, smart agent)
- * are set for every run, so one account's run never inherits another's, and a template that only smart testing may
- * run is skipped exactly as before unless the run turns smart testing on.
+ * are set for every run and a test sees only its own run's, so one account's run never inherits another's, and a
+ * template that only smart testing may run is skipped exactly as before unless the run turns smart testing on.
  */
 public class SmartTestingRunSettingsTest extends MongoBasedTest {
+
+    private static final ObjectId RUN_A = new ObjectId();
+    private static final ObjectId RUN_B = new ObjectId();
 
     @After
     public void resetSettings() {
         TestingConfigurations.getInstance().setSmartTesting(null);
+        SmartTestingRun.unbind();
+    }
+
+    // what TestExecutor.init sets for a run (inputs read from the database are left out here)
+    private static void start(TestingRun run, ObjectId summaryId) {
+        TestingConfigurations.getInstance().setSmartTesting(SmartTestingRun.wanted(run)
+                ? new SmartTestingRun(summaryId, true, run.getAutomatedTestsCustomPrompt(), run.getSmartAgentConfig(), null, null, null)
+                : SmartTestingRun.OFF);
+    }
+
+    // what a test of the given run sees (TestExecutor.runTestNew binds it)
+    private static SmartTestingRun seenBy(ObjectId summaryId) {
+        return TestingConfigurations.getInstance().getSmartTesting().forSummary(summaryId);
     }
 
     private static TestingRun run(boolean smart, String prompt, String agentName) {
@@ -56,53 +74,58 @@ public class SmartTestingRunSettingsTest extends MongoBasedTest {
     @Test
     public void runSettingsAreTakenFromTheRun() {
         TestingRun run = run(true, "use id 42", "Agent A");
-        TestingConfigurations.getInstance().setSmartTesting(run);
+        start(run, RUN_A);
 
-        TestingConfigurations config = TestingConfigurations.getInstance();
-        assertTrue(config.isRunAutomatedTests());
-        assertEquals("use id 42", config.getAutomatedTestsCustomPrompt());
-        assertSame(run.getSmartAgentConfig(), config.getSmartAgentConfig());
+        SmartTestingRun settings = seenBy(RUN_A);
+        assertTrue(settings.isOn());
+        assertEquals("use id 42", settings.getCustomPrompt());
+        assertSame(run.getSmartAgentConfig(), settings.getSmartAgent());
     }
 
     @Test
     public void nextAccountsRunNeverInheritsThePreviousRunsSettings() {
         // account A ran with smart testing, a prompt and a smart agent
-        TestingConfigurations.getInstance().setSmartTesting(run(true, "account A's ids", "Account A agent"));
+        start(run(true, "account A's ids", "Account A agent"), RUN_A);
         // account B's run has none of them
-        TestingConfigurations.getInstance().setSmartTesting(run(false, null, null));
+        start(run(false, null, null), RUN_B);
 
-        TestingConfigurations config = TestingConfigurations.getInstance();
-        assertFalse(config.isRunAutomatedTests());
-        assertNull(config.getAutomatedTestsCustomPrompt());
-        assertNull(config.getSmartAgentConfig());
+        assertSame(SmartTestingRun.OFF, seenBy(RUN_B));
     }
 
     @Test
     public void nextAccountsSmartRunUsesOnlyItsOwnAgentAndPrompt() {
-        TestingConfigurations.getInstance().setSmartTesting(run(true, "account A's ids", "Account A agent"));
-        TestingConfigurations.getInstance().setSmartTesting(run(true, null, "Account B agent"));
+        start(run(true, "account A's ids", "Account A agent"), RUN_A);
+        start(run(true, null, "Account B agent"), RUN_B);
 
-        TestingConfigurations config = TestingConfigurations.getInstance();
-        assertTrue(config.isRunAutomatedTests());
-        assertNull(config.getAutomatedTestsCustomPrompt());
-        assertEquals("Account B agent", config.getSmartAgentConfig().getProfileName());
+        SmartTestingRun settings = seenBy(RUN_B);
+        assertTrue(settings.isOn());
+        assertNull(settings.getCustomPrompt());
+        assertEquals("Account B agent", settings.getSmartAgent().getProfileName());
+    }
+
+    @Test
+    public void aTestLeftOverFromTheLastRunNeverGetsTheNextRunsSettings() {
+        // account A's run hit its time limit with tests still running; account B's smart run starts
+        start(run(false, null, null), RUN_A);
+        start(run(true, "account B's ids", "Account B agent"), RUN_B);
+        // A's leftover test neither gets B's agent and prompt nor turns smart testing on
+        assertSame(SmartTestingRun.OFF, seenBy(RUN_A));
+        assertSame(SmartTestingRun.OFF, seenBy(null));
     }
 
     @Test
     public void noRunMeansSmartTestingOff() {
-        TestingConfigurations.getInstance().setSmartTesting(run(true, "p", "a"));
+        start(run(true, "p", "a"), RUN_A);
         TestingConfigurations.getInstance().setSmartTesting(null);
 
-        TestingConfigurations config = TestingConfigurations.getInstance();
-        assertFalse(config.isRunAutomatedTests());
-        assertNull(config.getAutomatedTestsCustomPrompt());
-        assertNull(config.getSmartAgentConfig());
+        assertSame(SmartTestingRun.OFF, seenBy(RUN_A));
+        assertFalse(SmartTestingRun.wanted(null));
     }
 
     @Test
     public void everyRunTypeSetsTheSettings_evenAWorkflowRunThatStopsEarly() {
         // the previous run (another account) had smart testing on
-        TestingConfigurations.getInstance().setSmartTesting(run(true, "account A's ids", "Account A agent"));
+        start(run(true, "account A's ids", "Account A agent"), RUN_A);
 
         // a workflow-type run (testIdConfig 1) without smart testing; its endpoints are not a workflow, so
         // workflowInit stops at once - the settings must already be this run's
@@ -112,10 +135,7 @@ public class SmartTestingRunSettingsTest extends MongoBasedTest {
         Context.accountId.set(ACCOUNT_ID); // the run loop sets the account before each account's run
         new TestExecutor().init(workflowRun, null, null, false);
 
-        TestingConfigurations config = TestingConfigurations.getInstance();
-        assertFalse(config.isRunAutomatedTests());
-        assertNull(config.getAutomatedTestsCustomPrompt());
-        assertNull(config.getSmartAgentConfig());
+        assertSame(SmartTestingRun.OFF, TestingConfigurations.getInstance().getSmartTesting());
     }
 
     private static YamlTestTemplate template(boolean onlySmartTesting, boolean agenticTestingAllowed) {
@@ -132,7 +152,8 @@ public class SmartTestingRunSettingsTest extends MongoBasedTest {
 
     @Test
     public void smartOnlyTemplateIsSkippedAsBeforeWhenTheRunHasSmartTestingOff() {
-        TestingConfigurations.getInstance().setSmartTesting(run(false, null, null));
+        start(run(false, null, null), RUN_A);
+        SmartTestingRun.bind(seenBy(RUN_A));
         ValidationResult result = template(true, true).filter();
         assertFalse(result.getIsValid());
         assertEquals("This test runs only in smart testing", result.getValidationReason());
@@ -140,7 +161,8 @@ public class SmartTestingRunSettingsTest extends MongoBasedTest {
 
     @Test
     public void smartOnlyTemplateGoesOnWhenTheRunHasSmartTestingOn() {
-        TestingConfigurations.getInstance().setSmartTesting(run(true, null, null));
+        start(run(true, null, null), RUN_A);
+        SmartTestingRun.bind(seenBy(RUN_A));
         assertTrue(template(true, true).filter().getIsValid());
     }
 
@@ -152,10 +174,8 @@ public class SmartTestingRunSettingsTest extends MongoBasedTest {
 
     @Test
     public void defaultsAreOff() {
-        TestingRun fresh = new TestingRun();
-        TestingConfigurations.getInstance().setSmartTesting(fresh);
-        assertFalse(TestingConfigurations.getInstance().isRunAutomatedTests());
-        assertNull(TestingConfigurations.getInstance().getAutomatedTestsCustomPrompt());
-        assertNull(TestingConfigurations.getInstance().getSmartAgentConfig());
+        assertFalse(SmartTestingRun.wanted(new TestingRun()));
+        assertSame(SmartTestingRun.OFF, SmartTestingRun.current());
+        assertFalse(SmartTestingRun.OFF.isOn());
     }
 }

@@ -65,6 +65,7 @@ import com.akto.dto.testing.AiSummaryEntry;
 import com.akto.dto.testing.SmartAgentConfig;
 import com.akto.testing.smart_testing.SmartTestingInputs;
 import com.akto.testing.smart_testing.SmartTestingProcess;
+import com.akto.testing.smart_testing.SmartTestingRun;
 import com.akto.dto.testing.YamlTestResult;
 import com.akto.dto.testing.info.SingleTestPayload;
 import com.akto.dto.test_run_findings.TestingIssuesId;
@@ -140,29 +141,34 @@ public class TestExecutor {
     public static final int ALLOWED_REQUEST_PER_HOUR = 100;
     private static final AtomicInteger totalTestsToBeExecuted = new AtomicInteger(0);
 
+    // read from this module's own database for this run's account; smart testing calls nothing in Akto
+    private static SmartTestingRun smartTestingFor(TestingRun testingRun, ObjectId summaryId) {
+        SmartTestingInputs.newRun();
+        if (!SmartTestingRun.wanted(testingRun)) {
+            return SmartTestingRun.OFF;
+        }
+        SmartAgentConfig agentWithFiles = SmartTestingInputs.withFileContents(testingRun.getSmartAgentConfig(), Context.accountId.get());
+        List<Map<String, Object>> agentModels = SmartTestingInputs.agentModels();
+        loggerMaker.infoAndAddToDb(SmartTestingInputs.runStartLine(agentWithFiles, agentModels) + " (run " + testingRun.getHexId() + ")", LogDb.TESTING);
+        String note = SmartTestingInputs.unreadableFilesNote(agentWithFiles);
+        if (note != null) {
+            loggerMaker.errorAndAddToDb("Smart testing: " + note, LogDb.TESTING);
+        }
+        String skipReason = SmartTestingInputs.noModelSkipReason(agentModels);
+        if (skipReason == null && !SmartTestingProcess.ensureRunning()) {
+            skipReason = "smart testing could not be started in the testing module";
+        }
+        if (skipReason != null) {
+            loggerMaker.errorAndAddToDb("Smart testing: every smart test of this run is skipped: " + skipReason, LogDb.TESTING);
+        }
+        return new SmartTestingRun(summaryId, true, testingRun.getAutomatedTestsCustomPrompt(), agentWithFiles, agentModels, note, skipReason);
+    }
+
     public void init(TestingRun testingRun, ObjectId summaryId, SyncLimit syncLimit, boolean shouldInitOnly) {
         totalTestsToBeExecuted.set(0);
         // smart testing, as in mini-testing: set for every run (API-wise and workflow), so one account's settings never
         // carry over to the next run; off and empty unless this run turns it on
-        TestingConfigurations.getInstance().setSmartTesting(testingRun);
-        SmartTestingInputs.newRun();
-        if (TestingConfigurations.getInstance().isRunAutomatedTests()) {
-            // read from this module's own database for this run's account; smart testing calls nothing in Akto
-            SmartAgentConfig agentWithFiles = SmartTestingInputs.withFileContents(testingRun.getSmartAgentConfig(), Context.accountId.get());
-            List<Map<String, Object>> agentModels = SmartTestingInputs.agentModels();
-            TestingConfigurations.getInstance().setSmartTestingData(agentWithFiles, agentModels);
-            loggerMaker.infoAndAddToDb(SmartTestingInputs.runStartLine(agentWithFiles, agentModels) + " (run " + testingRun.getHexId() + ")", LogDb.TESTING);
-            List<String> notes = new ArrayList<>();
-            for (String note : Arrays.asList(SmartTestingInputs.noModelNote(agentModels), SmartTestingInputs.unreadableFilesNote(agentWithFiles))) {
-                if (note == null) continue;
-                loggerMaker.errorAndAddToDb("Smart testing: " + note, LogDb.TESTING);
-                notes.add(note);
-            }
-            if (!notes.isEmpty()) {
-                TestingConfigurations.getInstance().setSmartTestingNote(String.join(" ", notes));
-            }
-            SmartTestingProcess.ensureRunning();
-        }
+        TestingConfigurations.getInstance().setSmartTesting(smartTestingFor(testingRun, summaryId));
         if (testingRun.getTestIdConfig() != 1) {
             apiWiseInit(testingRun, summaryId, false, new ArrayList<>(), syncLimit, shouldInitOnly);
         } else {
@@ -734,8 +740,9 @@ public class TestExecutor {
         Map<String , Integer> totalCountIssues = testingRunResultSummary.getCountIssues();
 
         loggerMaker.debugAndAddToDb("Finished updating TestingRunResultSummariesDao", LogDb.TESTING);
-        if (TestingConfigurations.getInstance().isRunAutomatedTests()) {
-            loggerMaker.infoAndAddToDb("Smart testing done for summary " + summaryId + ": " + TestingConfigurations.getInstance().smartTestingSummary(), LogDb.TESTING);
+        SmartTestingRun smartTesting = TestingConfigurations.getInstance().getSmartTesting().forSummary(summaryId);
+        if (smartTesting.isOn()) {
+            loggerMaker.infoAndAddToDb("Smart testing done for summary " + summaryId + ": " + smartTesting.summary(), LogDb.TESTING);
         }
         if(totalCountIssues != null && totalCountIssues.getOrDefault(Severity.HIGH.toString(),0) > 0){
             ActivitiesDao.instance.insertActivity("High Vulnerability detected", totalCountIssues.get(Severity.HIGH.toString()) + " HIGH vulnerabilites detected");
@@ -1208,6 +1215,18 @@ public class TestExecutor {
 
     public TestingRunResult runTestNew(ApiInfo.ApiInfoKey apiInfoKey, ObjectId testRunId, SampleMessageStore sampleMessageStore, AuthMechanism attackerAuthMechanism, List<CustomAuthType> customAuthTypes,
                                        ObjectId testRunResultSummaryId, TestConfig testConfig, TestingRunConfig testingRunConfig, boolean debug, List<TestingRunResult.TestLog> testLogs, RawApi rawApi) {
+        // a test sees only its own run's smart testing settings: one left over from an earlier run never gets a later run's
+        SmartTestingRun.bind(TestingConfigurations.getInstance().getSmartTesting().forSummary(testRunResultSummaryId));
+        try {
+            return runTestWithSmartTesting(apiInfoKey, testRunId, sampleMessageStore, attackerAuthMechanism, customAuthTypes,
+                    testRunResultSummaryId, testConfig, testingRunConfig, debug, testLogs, rawApi);
+        } finally {
+            SmartTestingRun.unbind();
+        }
+    }
+
+    private TestingRunResult runTestWithSmartTesting(ApiInfo.ApiInfoKey apiInfoKey, ObjectId testRunId, SampleMessageStore sampleMessageStore, AuthMechanism attackerAuthMechanism, List<CustomAuthType> customAuthTypes,
+                                       ObjectId testRunResultSummaryId, TestConfig testConfig, TestingRunConfig testingRunConfig, boolean debug, List<TestingRunResult.TestLog> testLogs, RawApi rawApi) {
 
         String testSuperType = testConfig.getInfo().getCategory().getName();
         String testSubType = testConfig.getInfo().getSubCategory();
@@ -1304,7 +1323,7 @@ public class TestExecutor {
         }
         int endTime = Context.now();
         boolean templateAllowsAutomated = varMap.containsKey("agenticTestingAllowed") && Boolean.TRUE.equals(varMap.get("agenticTestingAllowed"));
-        boolean runAutomatedPentest = TestingConfigurations.getInstance().isRunAutomatedTests() && templateAllowsAutomated;
+        boolean runAutomatedPentest = SmartTestingRun.current().isOn() && templateAllowsAutomated;
 
         boolean vulnerable = false;
         for (GenericTestResult testResult: testResults.getTestResults()) {

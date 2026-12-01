@@ -1,6 +1,7 @@
 # Smart testing's engine, bundled into this module (not deployed separately): only its code is taken from its image;
-# the testing module starts it locally when a run turns smart testing on (SmartTestingProcess).
-ARG SMART_TESTING_IMAGE=public.ecr.aws/aktosecurity/akto-ai-automated-testing:latest
+# the testing module starts it locally when a run turns smart testing on (SmartTestingProcess). Pinned: the engine must
+# support what this module sends (AKTO_CALLS_ENABLED=false, HOST, template, agentModels, accountId, /health).
+ARG SMART_TESTING_IMAGE=public.ecr.aws/aktosecurity/akto-ai-automated-testing:1.7.3@sha256:a7fbfaea0477f80fbcb9065171e6e28407c3638dfc1909be468ca2f19373653a
 FROM ${SMART_TESTING_IMAGE} AS smart-testing
 
 FROM eclipse-temurin:17-jre-noble

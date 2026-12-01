@@ -66,7 +66,10 @@ import com.akto.agent.AutomatedAgenticTestExecutor;
 import com.akto.agent.PentestExecutionResult;
 import com.akto.dto.testing.AiSummaryEntry;
 import com.akto.testing.ApiExecutorUtil;
-import com.akto.testing.kafka_utils.TestingConfigurations;
+import com.akto.testing.smart_testing.SmartTestingRun;
+import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
+import org.apache.commons.lang3.math.NumberUtils;
 
 
 public class Executor {
@@ -80,6 +83,24 @@ public class Executor {
     // smart testing's client, created on first use only: runs without smart testing never load it
     private static final class SmartTesting {
         private static final AutomatedAgenticTestExecutor CLIENT = new AutomatedAgenticTestExecutor();
+        // the engine shares this container's memory with the JVM: capping its concurrent tests caps its memory
+        // ponytail: default not load-tested; tune with SMART_TESTING_MAX_CONCURRENT
+        private static final Semaphore SLOTS = new Semaphore(Math.max(1, NumberUtils.toInt(System.getenv("SMART_TESTING_MAX_CONCURRENT"), 4)), true);
+    }
+
+    // one call to smart testing, waiting for a free slot; interrupted while waiting = no result (the template's verdict stands)
+    private static PentestExecutionResult withSmartTestingSlot(Supplier<PentestExecutionResult> call) {
+        try {
+            SmartTesting.SLOTS.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new PentestExecutionResult(Collections.emptyList(), null);
+        }
+        try {
+            return call.get();
+        } finally {
+            SmartTesting.SLOTS.release();
+        }
     }
 
 
@@ -169,7 +190,8 @@ public class Executor {
         boolean onlySmartTestingAllowed = varMap.containsKey("onlySmartTestingAllowed") && Boolean.TRUE.equals(varMap.get("onlySmartTestingAllowed"));
         // smart testing (as in mini-testing): only when the run turns it on and the template allows it
         boolean templateAllowsAutomated = varMap.containsKey("agenticTestingAllowed") && Boolean.TRUE.equals(varMap.get("agenticTestingAllowed"));
-        boolean runAutomatedPentest = TestingConfigurations.getInstance().isRunAutomatedTests() && templateAllowsAutomated;
+        SmartTestingRun smartTesting = SmartTestingRun.current();
+        boolean runAutomatedPentest = smartTesting.isOn() && templateAllowsAutomated;
         List<AiSummaryEntry> aiSummaryTraces = null;
 
         boolean allowAllCombinations = executionListBuilder.isAllowAllCombinations();
@@ -220,14 +242,18 @@ public class Executor {
         boolean vulnerable = false;
         // Smart testing module: every attempt the template marks vulnerable is verified as it is found. A rejected
         // one is marked not vulnerable and the remaining payloads are still sent.
-        boolean verifyFindings = TestingConfigurations.getInstance().isRunAutomatedTests();
+        boolean verifyFindings = smartTesting.isOn() && smartTesting.getSkipReason() == null;
         String verificationSubType = varMap.containsKey("testSubType") ? varMap.get("testSubType").toString() : "unknown";
         RawApi verificationBaseline = null;
         String smartTestingSkipReason = null;
 
-        if (runAutomatedPentest) {
+        if (runAutomatedPentest && smartTesting.getSkipReason() != null) {
+            // no model, models unreadable or engine down: skipped visibly instead of sent and reported as not vulnerable
+            smartTestingSkipReason = smartTesting.getSkipReason();
+            smartTesting.countTest(false, true);
+        } else if (runAutomatedPentest) {
             String testSubType = varMap.containsKey("testSubType") ? varMap.get("testSubType").toString() : "unknown";
-            RawApi preparedForPentest = applyPreRequestScript(origRawApi, testingRunConfig);
+            RawApi preparedForPentest = prepareForSmartTesting(origRawApi, testingRunConfig);
             String testingRunResultSummaryIdHex = testingRunConfig != null && testingRunConfig.getTestRunResultSummaryId() != null
                     ? testingRunConfig.getTestRunResultSummaryId().toHexString() : null;
             // tells smart testing which run this call belongs to, so the dashboard can show it live
@@ -235,11 +261,10 @@ public class Executor {
                     apiInfoKey != null ? apiInfoKey.getApiCollectionId() : null,
                     apiInfoKey != null && apiInfoKey.getMethod() != null ? apiInfoKey.getMethod().name() : null,
                     apiInfoKey != null ? apiInfoKey.getUrl() : null);
-            PentestExecutionResult pentestResult =
-                    SmartTesting.CLIENT.executeAgenticTest(preparedForPentest, testSubType,
-                            TestingConfigurations.getInstance().getAutomatedTestsCustomPrompt(),
-                            TestingConfigurations.getInstance().getSmartAgentConfig(), runContext,
-                            SmartTestingInputs.forTest(testSubType, TestingConfigurations.getInstance().getAgentModels()));
+            Map<String, Object> inputs = SmartTestingInputs.forTest(testSubType, smartTesting.getAgentModels());
+            PentestExecutionResult pentestResult = withSmartTestingSlot(() ->
+                    SmartTesting.CLIENT.executeAgenticTest(preparedForPentest, testSubType, smartTesting.getCustomPrompt(),
+                            smartTesting.getSmartAgent(), runContext, inputs));
             List<TestResult> automatedAgenticResults = pentestResult.getTestResults();
             aiSummaryTraces = pentestResult.getAiSummaryTraces();
             smartTestingSkipReason = pentestResult.getSkipReason();
@@ -258,7 +283,7 @@ public class Executor {
                 loggerMaker.infoAndAddToDb("Smart test " + testSubType + " on " + apiInfoKey + ": skipped"
                         + (smartTestingSkipReason != null ? " (" + smartTestingSkipReason + ")" : " (no result from smart testing)"), LogDb.TESTING);
             }
-            TestingConfigurations.getInstance().countSmartTest(vulnerable, automatedAgenticResults == null || automatedAgenticResults.isEmpty());
+            smartTesting.countTest(vulnerable, automatedAgenticResults == null || automatedAgenticResults.isEmpty());
         } else if (onlySmartTestingAllowed) {
             // do not execute normal testing
             loggerMaker.infoAndAddToDb("Skipping normal testing as only smart testing is allowed", LogDb.TESTING);
@@ -307,27 +332,33 @@ public class Executor {
                         ExecutionResult attempt = new ExecutionResult(singleReq.getSuccess(), singleReq.getErrMsg(), testReq.getRequest(), testResponse);
                         res = validate(attempt, sampleRawApi, varMap, logId, validatorNode, apiInfoKey);
                         if (res != null && res.getVulnerable() && verifyFindings) {
-                            if (verificationBaseline == null) {
-                                verificationBaseline = applyPreRequestScript(origRawApi, testingRunConfig);
-                            }
-                            // sendRequest already ran the pre-request script on this request
-                            RawApi vulnerableAttempt = new RawApi(testReq.getRequest(), testResponse, null);
-                            PentestExecutionResult verification = SmartTesting.CLIENT.verifyFinding(
-                                    verificationBaseline, vulnerableAttempt, verificationSubType,
-                                    TestingConfigurations.getInstance().getSmartAgentConfig(),
-                                    SmartTestingInputs.forTest(verificationSubType, TestingConfigurations.getInstance().getAgentModels()));
-                            List<TestResult> verdicts = verification.getTestResults();
-                            if (verdicts != null && !verdicts.isEmpty()) {
-                                boolean confirmed = verdicts.get(verdicts.size() - 1).getVulnerable();
-                                res.setVulnerable(confirmed);
-                                aiSummaryTraces = verification.getAiSummaryTraces();
-                                loggerMaker.infoAndAddToDb("Smart testing verified " + verificationSubType + " on " + apiInfoKey + ": "
-                                        + (confirmed ? "confirmed" : "rejected, marked not vulnerable"), LogDb.TESTING);
-                                TestingConfigurations.getInstance().countSmartVerification();
-                            } else {
-                                // couldn't judge it (down, timed out, skipped): the template's verdict stands
-                                loggerMaker.infoAndAddToDb("Smart testing could not verify " + verificationSubType + " on " + apiInfoKey
-                                        + ": the template's result stands", LogDb.TESTING);
+                            // its own try: a failed verification never loses the template's finding
+                            try {
+                                if (verificationBaseline == null) {
+                                    verificationBaseline = prepareForSmartTesting(origRawApi, testingRunConfig);
+                                }
+                                // sendRequest already ran the pre-request script on this request
+                                RawApi vulnerableAttempt = new RawApi(testReq.getRequest(), testResponse, null);
+                                RawApi baseline = verificationBaseline;
+                                Map<String, Object> inputs = SmartTestingInputs.forTest(verificationSubType, smartTesting.getAgentModels());
+                                PentestExecutionResult verification = withSmartTestingSlot(() -> SmartTesting.CLIENT.verifyFinding(
+                                        baseline, vulnerableAttempt, verificationSubType, smartTesting.getSmartAgent(), inputs));
+                                List<TestResult> verdicts = verification.getTestResults();
+                                if (verdicts != null && !verdicts.isEmpty()) {
+                                    boolean confirmed = verdicts.get(verdicts.size() - 1).getVulnerable();
+                                    res.setVulnerable(confirmed);
+                                    aiSummaryTraces = verification.getAiSummaryTraces();
+                                    loggerMaker.infoAndAddToDb("Smart testing verified " + verificationSubType + " on " + apiInfoKey + ": "
+                                            + (confirmed ? "confirmed" : "rejected, marked not vulnerable"), LogDb.TESTING);
+                                    smartTesting.countVerification();
+                                } else {
+                                    // couldn't judge it (down, timed out, skipped): the template's verdict stands
+                                    loggerMaker.infoAndAddToDb("Smart testing could not verify " + verificationSubType + " on " + apiInfoKey
+                                            + ": the template's result stands", LogDb.TESTING);
+                                }
+                            } catch (Exception e) {
+                                loggerMaker.errorAndAddToDb("Smart testing verification failed for " + verificationSubType + " on " + apiInfoKey
+                                        + ", the template's result stands: " + e.getMessage(), LogDb.TESTING);
                             }
                         }
                     }
@@ -362,14 +393,13 @@ public class Executor {
         }
 
         yamlTestResult = new YamlTestResult(result, workflowTest);
-        yamlTestResult.setAiSummaryTraces(withSmartTestingNote(aiSummaryTraces, runAutomatedPentest));
+        yamlTestResult.setAiSummaryTraces(withSmartTestingNote(aiSummaryTraces, smartTesting.getNote(), runAutomatedPentest));
 
         return yamlTestResult;
     }
 
     // a smart test's steps start with the run's note (e.g. agent files that could not be read), so it is seen on the result
-    static List<AiSummaryEntry> withSmartTestingNote(List<AiSummaryEntry> traces, boolean smartTest) {
-        String note = TestingConfigurations.getInstance().getSmartTestingNote();
+    static List<AiSummaryEntry> withSmartTestingNote(List<AiSummaryEntry> traces, String note, boolean smartTest) {
         if (!smartTest || note == null) {
             return traces;
         }
@@ -383,7 +413,7 @@ public class Executor {
 
     // what smart testing receives as the captured request: the run's auth hash and advanced settings applied, as
     // sendRequest would apply them to a normal test request
-    private static RawApi applyPreRequestScript(RawApi rawApi, TestingRunConfig testingRunConfig) {
+    private static RawApi prepareForSmartTesting(RawApi rawApi, TestingRunConfig testingRunConfig) {
         if (rawApi == null) {
             return null;
         }

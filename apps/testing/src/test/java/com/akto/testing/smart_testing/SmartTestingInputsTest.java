@@ -25,7 +25,6 @@ import com.akto.dto.agents.Model;
 import com.akto.dto.agents.ModelType;
 import com.akto.dto.testing.SmartAgentConfig;
 import com.akto.dto.testing.SmartAgentKnowledgeFile;
-import com.akto.testing.kafka_utils.TestingConfigurations;
 import com.akto.dto.testing.TestingRun;
 
 /** What this module reads for smart testing is always the run's own account's, and is never reused across runs. */
@@ -59,7 +58,6 @@ public class SmartTestingInputsTest {
         SmartTestingInputs.fileSource = files;
         SmartTestingInputs.blobStorageConfigured = blobConfigured;
         SmartTestingInputs.newRun();
-        TestingConfigurations.getInstance().setSmartTesting(null);
     }
 
     private static Model model(String name, String key) {
@@ -118,9 +116,9 @@ public class SmartTestingInputsTest {
     }
 
     @Test
-    public void unreadableModelsMeanNoneNotAFailedRun() {
+    public void unreadableModelsAreNotTheSameAsNoModel() {
         SmartTestingInputs.modelSource = () -> { throw new IllegalStateException("db down"); };
-        assertTrue(SmartTestingInputs.agentModels().isEmpty());
+        assertNull(SmartTestingInputs.agentModels());
     }
 
     @Test
@@ -157,18 +155,16 @@ public class SmartTestingInputsTest {
     }
 
     @Test
-    public void aNewRunClearsTheLastRunsModelsAndAgent() {
-        TestingRun previous = new TestingRun();
-        previous.setRunAutomatedTests(true);
-        TestingConfigurations.getInstance().setSmartTesting(previous);
-        TestingConfigurations.getInstance().setSmartTestingData(new SmartAgentConfig(),
-                Collections.singletonList(Collections.<String, Object>singletonMap("name", "account A model")));
-
-        TestingConfigurations.getInstance().setSmartTesting(new TestingRun());
-
-        assertNull(TestingConfigurations.getInstance().getAgentModels());
-        assertNull(TestingConfigurations.getInstance().getSmartAgentConfig());
-        assertFalse(TestingConfigurations.getInstance().isRunAutomatedTests());
+    public void theKillSwitchKeepsSmartTestingOff() {
+        TestingRun run = new TestingRun();
+        run.setRunAutomatedTests(true);
+        SmartTestingRun.disabled = true;
+        try {
+            assertFalse(SmartTestingRun.wanted(run));
+        } finally {
+            SmartTestingRun.disabled = false;
+        }
+        assertTrue(SmartTestingRun.wanted(run));
     }
 
     @Test
@@ -211,16 +207,10 @@ public class SmartTestingInputsTest {
     }
 
     @Test
-    public void aNewRunClearsTheLastRunsNote() {
-        TestingConfigurations.getInstance().setSmartTestingNote("account A's files could not be read");
-        TestingConfigurations.getInstance().setSmartTesting(new TestingRun());
-        assertNull(TestingConfigurations.getInstance().getSmartTestingNote());
-    }
-    @Test
-    public void anAccountWithoutAModelGetsANote() {
-        assertTrue(SmartTestingInputs.noModelNote(Collections.<Map<String, Object>>emptyList()).contains("No model is configured"));
-        assertTrue(SmartTestingInputs.noModelNote(null).contains("No model is configured"));
-        assertNull(SmartTestingInputs.noModelNote(Collections.singletonList(Collections.<String, Object>singletonMap("name", "m"))));
+    public void withoutAModelOrWhenModelsCantBeReadSmartTestsAreSkippedWithTheReason() {
+        assertTrue(SmartTestingInputs.noModelSkipReason(Collections.<Map<String, Object>>emptyList()).contains("no model is configured"));
+        assertTrue(SmartTestingInputs.noModelSkipReason(null).contains("could not be read"));
+        assertNull(SmartTestingInputs.noModelSkipReason(Collections.singletonList(Collections.<String, Object>singletonMap("name", "m"))));
     }
 
     @Test
@@ -240,13 +230,12 @@ public class SmartTestingInputsTest {
 
     @Test
     public void runCountersStartAtZeroForEveryRun() {
-        TestingConfigurations config = TestingConfigurations.getInstance();
-        config.setSmartTesting(new TestingRun());
-        config.countSmartTest(true, false);
-        config.countSmartTest(false, true);
-        config.countSmartVerification();
-        assertEquals("2 smart test(s): 1 vulnerable, 1 skipped; 1 template finding(s) verified by smart testing", config.smartTestingSummary());
-        config.setSmartTesting(new TestingRun());
-        assertEquals("0 smart test(s): 0 vulnerable, 0 skipped; 0 template finding(s) verified by smart testing", config.smartTestingSummary());
+        SmartTestingRun run = new SmartTestingRun(null, true, null, null, null, null, null);
+        run.countTest(true, false);
+        run.countTest(false, true);
+        run.countVerification();
+        assertEquals("2 smart test(s): 1 vulnerable, 1 skipped; 1 template finding(s) verified by smart testing", run.summary());
+        assertEquals("0 smart test(s): 0 vulnerable, 0 skipped; 0 template finding(s) verified by smart testing",
+                new SmartTestingRun(null, true, null, null, null, null, null).summary());
     }
 }

@@ -4,6 +4,8 @@ import java.io.File;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
 import com.akto.log.LoggerMaker;
@@ -21,6 +23,10 @@ public final class SmartTestingProcess {
     private static final LoggerMaker loggerMaker = new LoggerMaker(SmartTestingProcess.class, LogDb.TESTING);
     private static final String HOME = System.getenv().getOrDefault("SMART_TESTING_HOME", "/app/smart-testing");
     private static final int START_TIMEOUT_SECS = 60;
+    // all the engine gets from this module's environment: never its database, blob storage or Kafka credentials
+    static final List<String> INHERITED_ENV = Arrays.asList("PATH", "HOME", "LANG", "TZ", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+            "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "LOG_LEVEL", "PENTEST_TIMEOUT_SECS",
+            "PENTEST_MAX_ATTEMPTS", "AZURE_API_VERSION", "OLLAMA_MODEL_URL", "BLOCKED_NAMES");
 
     private static Process process;
     private static boolean hookAdded;
@@ -46,10 +52,16 @@ public final class SmartTestingProcess {
             ProcessBuilder builder = new ProcessBuilder(python(), "main.py").directory(new File(HOME)).redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(new File(System.getProperty("java.io.tmpdir"), "smart-testing.log")));
             Map<String, String> env = builder.environment();
+            env.clear();
+            for (String name : INHERITED_ENV) {
+                String value = System.getenv(name);
+                if (value != null) env.put(name, value);
+            }
+            env.put("HOST", "127.0.0.1"); // reachable from this container only
             env.put("PORT", String.valueOf(uri.getPort() > 0 ? uri.getPort() : 8000));
             env.put("AKTO_CALLS_ENABLED", "false"); // no cyborg / database-abstractor: everything comes with each request
-            env.put("PLANNER_MODEL", env.getOrDefault("SMART_TESTING_PLANNER_MODEL", "akto-agent"));
-            env.put("VALIDATOR_MODEL", env.getOrDefault("SMART_TESTING_VALIDATOR_MODEL", "akto-agent"));
+            env.put("PLANNER_MODEL", System.getenv().getOrDefault("SMART_TESTING_PLANNER_MODEL", "akto-agent"));
+            env.put("VALIDATOR_MODEL", System.getenv().getOrDefault("SMART_TESTING_VALIDATOR_MODEL", "akto-agent"));
             env.put("RUN_ARTIFACTS_DIR", new File(System.getProperty("java.io.tmpdir"), "smart-testing-runs").getPath());
             env.put("ENDPOINT_NOTES_FILE", new File(HOME, "state/endpoint_notes.json").getPath());
             process = builder.start();

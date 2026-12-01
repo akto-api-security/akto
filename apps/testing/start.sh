@@ -25,8 +25,15 @@ fi
 MEM_LIMIT_MB=$((MEM_LIMIT_BYTES / 1024 / 1024))
 echo "Detected container memory limit: ${MEM_LIMIT_MB} MB"
 
-# 4. Calculate 80% of that limit for Xmx
-XMX_MEM=$((MEM_LIMIT_MB * 80 / 100))
+# 4. Calculate 80% of that limit for Xmx, after keeping memory for the bundled smart testing engine (a separate
+#    process in this container): min(1024 MB, 25%) by default, SMART_TESTING_RESERVE_MB overrides (0 = none)
+RESERVE_MB=0
+if [ -f /app/smart-testing/main.py ]; then
+    DEFAULT_RESERVE_MB=$((MEM_LIMIT_MB / 4 < 1024 ? MEM_LIMIT_MB / 4 : 1024))
+    RESERVE_MB=${SMART_TESTING_RESERVE_MB:-$DEFAULT_RESERVE_MB}
+fi
+echo "Memory kept for smart testing: ${RESERVE_MB} MB"
+XMX_MEM=$(((MEM_LIMIT_MB - RESERVE_MB) * 80 / 100))
 echo "Calculated -Xmx value: ${XMX_MEM} MB"
 
 # 5. Run Java with the dynamically calculated -Xmx

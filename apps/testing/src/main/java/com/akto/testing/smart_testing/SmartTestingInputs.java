@@ -23,6 +23,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.utils.blob.AzureBlobClient;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 
 /**
  * What smart testing needs, read by this module from its own database, so smart testing makes no call to Akto
@@ -32,6 +33,7 @@ import com.mongodb.client.model.Filters;
 public final class SmartTestingInputs {
 
     private static final LoggerMaker loggerMaker = new LoggerMaker(SmartTestingInputs.class, LogDb.TESTING);
+    private static final int MAX_MODELS = 50;
 
     // the template's YAML by "<account>:<template id>"; a template id names the same YAML for the whole run
     private static final Map<String, String> templates = new ConcurrentHashMap<>();
@@ -41,7 +43,8 @@ public final class SmartTestingInputs {
         YamlTemplate template = YamlTemplateDao.instance.findOne(Filters.eq("_id", id));
         return template != null ? template.getContent() : null;
     };
-    static Supplier<List<Model>> modelSource = () -> AgentModelDao.instance.findAll(Filters.empty());
+    static Supplier<List<Model>> modelSource = () -> AgentModelDao.instance.findAll(Filters.empty(), 0, MAX_MODELS, null,
+            Projections.include(Model._NAME, "type", Model._PARAMS));
     static BiFunction<Integer, String, String> fileSource = (accountId, sha256) -> {
         byte[] data = AzureBlobClient.getInstance().download(AzureBlobClient.buildBlobName(accountId, sha256));
         return data != null ? new String(data, StandardCharsets.UTF_8) : null;
@@ -72,7 +75,7 @@ public final class SmartTestingInputs {
         return inputs;
     }
 
-    /** The account's models, as smart testing reads them ({name, type, params}); empty when none is set up. */
+    /** The account's models, as smart testing reads them ({name, type, params}); empty when none is set up, null when they can't be read. */
     public static List<Map<String, Object>> agentModels() {
         List<Map<String, Object>> out = new ArrayList<>();
         try {
@@ -86,6 +89,7 @@ public final class SmartTestingInputs {
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Smart testing: could not read the account's models: " + e.getMessage(), LogDb.TESTING);
+            return null;
         }
         return out;
     }
@@ -149,11 +153,11 @@ public final class SmartTestingInputs {
         return "The smart agent's file(s) " + String.join(", ", names) + " could not be read, so this test ran without them: " + why + ".";
     }
 
-    /** Null when the account has a model; otherwise why its smart tests can't be judged. */
-    public static String noModelNote(List<Map<String, Object>> agentModels) {
-        if (agentModels != null && !agentModels.isEmpty()) return null;
-        return "No model is configured for this account (its agent models), so smart testing cannot judge results: "
-                + "every smart test is reported as not vulnerable until a model is added.";
+    /** Null when the account has a model; otherwise why its smart tests are skipped instead of sent. */
+    public static String noModelSkipReason(List<Map<String, Object>> agentModels) {
+        if (agentModels == null) return "the account's models could not be read";
+        if (agentModels.isEmpty()) return "no model is configured for this account (add one under its agent models)";
+        return null;
     }
 
     /** The run's smart testing setup in one line, for the run's log (names and counts only, never keys or file text). */
