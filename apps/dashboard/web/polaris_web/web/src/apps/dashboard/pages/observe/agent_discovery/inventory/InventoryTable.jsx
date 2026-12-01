@@ -1,11 +1,10 @@
 import { useCallback, useMemo, useState } from 'react'
 import { Badge, Box, Button, HorizontalStack, IndexFiltersMode, ProgressBar, Tag, Text, VerticalStack } from '@shopify/polaris'
 import func from '@/util/func'
-import PersistStore from '../../../../../main/PersistStore'
 import GithubServerTable from '../../../../components/tables/GithubServerTable'
 import { CellType } from '../../../../components/tables/rows/GithubRow'
-import { CollectionIcon } from '../../../../components/shared/CollectionIcon'
 import Dot from './Dot'
+import AgentLogo from './AgentLogo'
 import { fetchAgents } from './inventoryApi'
 import { TABLE_STATE_KEY, ago, createdOn, filterChips, plural } from './inventoryUtils'
 
@@ -39,18 +38,6 @@ const sortOptions = [
 ]
 
 const resourceName = { singular: 'asset', plural: 'assets' }
-
-// The agent's logo. Its id is its collection's id; the collection (loaded by the dashboard, maybe after the
-// table) has the host name and tags the logo is picked from, as on the Collections page. The stored copy
-// keeps the tags as envType (the backend's getter for tagsList).
-function AgentLogo({ id, name }) {
-    const collection = PersistStore((state) => (state.allCollections || []).find((c) => c.id === id))
-    return (
-        <Box>
-            <CollectionIcon hostName={collection?.hostName} displayName={collection?.displayName || name} tagsList={collection?.tagsList || collection?.envType || []} />
-        </Box>
-    )
-}
 
 function rowOf(agent, generatedAt, colors) {
     const high = agent.risk >= HIGH_RISK_AT
