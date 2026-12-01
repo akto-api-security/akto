@@ -84,6 +84,7 @@ function AgentDetail() {
 
             <Box id="agent">
                 <AgentHeaderCard
+                    collectionId={collectionId}
                     header={detail.header}
                     redTeam={detail.redTeam}
                     guardrailActivity={detail.guardrailActivity}
