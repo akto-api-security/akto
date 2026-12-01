@@ -58,6 +58,8 @@ public class ProviderGuardrailAction extends ActionSupport {
     private static final String MCP_PATH = "/mcp";
     private static final String TOOL_CALL_SEGMENT = "/tool-call";
     private static final String THIRD_PARTY_TOOL = "third_party";
+    // Read by guardrails-service: leave the prompt-injection detector out for this request.
+    private static final String SKIP_PROMPT_INJECTION = "skip_prompt_injection";
 
     static {
         gateway.setDataPublisher(new KafkaDataPublisher());
@@ -149,6 +151,18 @@ public class ProviderGuardrailAction extends ActionSupport {
             }
         }
         return null;
+    }
+
+    /**
+     * The agent's own shell: Claude Code's Bash, the Claude app's bash_tool, and Cowork's sandbox
+     * shell (mcp__workspace__bash). The agent writes these commands itself, so they cannot carry an
+     * injection the agent has not already read, and that text was judged when it arrived (as a tool
+     * result or user turn). Their credential lookups read as injection to the prompt-injection
+     * detector; every other detector still runs on them.
+     */
+    static boolean isShellTool(String toolName) {
+        String name = toolName == null ? "" : toolName.toLowerCase();
+        return name.equals("bash") || name.equals("bash_tool") || name.endsWith(MCP_SEPARATOR + "bash");
     }
 
     private static String toolPathSegment(String toolName) {
@@ -244,6 +258,9 @@ public class ProviderGuardrailAction extends ActionSupport {
         }
         meta.put("event_type", frame.eventType);
         if (call != null) {
+            if (isShellTool(call.name)) {
+                meta.put(SKIP_PROMPT_INJECTION, true);
+            }
             meta.put("tool_name", call.name);
             meta.put("tool_use_id", call.id);
             if (call.info != null) {

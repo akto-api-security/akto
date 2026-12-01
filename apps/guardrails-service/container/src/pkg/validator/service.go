@@ -2479,6 +2479,9 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	if !ok {
 		return &mcp.ValidationResult{Allowed: true, ModifiedPayload: payload}, "", nil
 	}
+	if skipsPromptInjection(params.Metadata) {
+		policies = withoutPromptInjection(policies)
+	}
 
 	// [GUARDRAIL_FLOW] 2/3 — policies that APPLY to this request after server/device/approval filtering.
 	s.logger.Info("[GUARDRAIL_FLOW] policies applied to request",
