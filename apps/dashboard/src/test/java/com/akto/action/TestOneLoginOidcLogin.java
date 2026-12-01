@@ -60,6 +60,8 @@ public class TestOneLoginOidcLogin extends MongoBasedTest {
     private String issuer;
     private String userInfoJson;
     private final AtomicInteger tokenRequests = new AtomicInteger();
+    // a OneLogin app whose token endpoint authentication is set to "POST" instead of "Basic"
+    private boolean tokenEndpointAcceptsPostOnly;
 
     @Before
     public void startOneLogin() throws IOException {
@@ -72,8 +74,11 @@ public class TestOneLoginOidcLogin extends MongoBasedTest {
             tokenRequests.incrementAndGet();
             String expectedAuth = "Basic " + Base64.getEncoder().encodeToString((CLIENT_ID + ":" + CLIENT_SECRET).getBytes(StandardCharsets.UTF_8));
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            boolean valid = expectedAuth.equals(exchange.getRequestHeaders().getFirst("Authorization"))
-                    && body.contains("grant_type=authorization_code") && body.contains("code=" + CODE);
+            String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+            boolean clientValid = tokenEndpointAcceptsPostOnly
+                    ? authorization == null && body.contains("client_id=" + CLIENT_ID) && body.contains("client_secret=" + CLIENT_SECRET)
+                    : expectedAuth.equals(authorization);
+            boolean valid = clientValid && body.contains("grant_type=authorization_code") && body.contains("code=" + CODE);
             respond(exchange, valid ? 200 : 401, valid ? "{\"access_token\":\"" + ACCESS_TOKEN + "\",\"token_type\":\"Bearer\"}" : "{\"error\":\"invalid_client\"}");
         });
         oneLogin.createContext("/oidc/2/me", exchange -> {
@@ -229,5 +234,19 @@ public class TestOneLoginOidcLogin extends MongoBasedTest {
         } catch (Exception e) {
             assertTrue(e.getMessage(), e.getMessage().contains("token_endpoint"));
         }
+    }
+
+    @Test
+    public void appSetToPostAuthenticationStillSignsIn() throws Exception {
+        tokenEndpointAcceptsPostOnly = true;
+        String email = "post-auth@" + DOMAIN;
+        UsersDao.instance.getMCollection().deleteMany(Filters.eq(User.LOGIN, email));
+        userInfoJson = "{\"sub\":\"3\",\"email\":\"" + email + "\",\"groups\":[\"engineering\"]}";
+        HttpServletResponse response = mock(HttpServletResponse.class);
+
+        assertEquals("SUCCESS", callback(NONCE, response).registerViaOneLoginOidc());
+        verify(response, never()).sendRedirect("/login");
+        assertEquals("Basic is rejected, then POST succeeds", 2, tokenRequests.get());
+        assertNotNull(UsersDao.instance.findOne(Filters.eq(User.LOGIN, email)));
     }
 }

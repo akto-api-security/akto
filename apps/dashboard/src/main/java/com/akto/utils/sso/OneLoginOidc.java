@@ -34,6 +34,7 @@ public class OneLoginOidc {
     // groups is returned only when requested and the app's Groups parameter is mapped
     private static final String SCOPES = "openid email profile groups";
     private static final String CLIENT_SECRET_BASIC = "client_secret_basic";
+    private static final String CLIENT_SECRET_POST = "client_secret_post";
     private static final List<String> REQUIRED_ENDPOINTS = Arrays.asList("authorization_endpoint", "token_endpoint", "userinfo_endpoint");
 
     private OneLoginOidc() {}
@@ -70,26 +71,45 @@ public class OneLoginOidc {
     /** Exchanges the authorization code for an access token and returns the user's userinfo claims. */
     public static Map<String, Object> fetchUserInfo(OneLoginOidcConfig config, String code) throws HttpResponseException {
         Map<String, Object> provider = discover(config.getIssuerUrl());
+        Object authMethods = provider.get("token_endpoint_auth_methods_supported");
 
+        // Each OneLogin app authenticates at the token endpoint with either "Basic" or "POST"; the provider lists
+        // both, so Basic (the OIDC default) is tried first and POST when the app rejects it
+        Map<String, Object> token;
+        if (supportsAuthMethod(authMethods, CLIENT_SECRET_BASIC)) {
+            try {
+                token = requestToken(provider, config, code, true);
+            } catch (HttpResponseException e) {
+                boolean clientRejected = e.getStatusCode() == 400 || e.getStatusCode() == 401;
+                if (!clientRejected || !supportsAuthMethod(authMethods, CLIENT_SECRET_POST)) {
+                    throw e;
+                }
+                token = requestToken(provider, config, code, false);
+            }
+        } else {
+            token = requestToken(provider, config, code, false);
+        }
+
+        String accessToken = (String) token.get("access_token");
+        return CustomHttpRequest.getRequest((String) provider.get("userinfo_endpoint"), "Bearer " + accessToken, false);
+    }
+
+    private static Map<String, Object> requestToken(Map<String, Object> provider, OneLoginOidcConfig config, String code,
+                                                    boolean clientSecretBasic) throws HttpResponseException {
         FormBody.Builder form = new FormBody.Builder()
                 .add("grant_type", "authorization_code")
                 .add("code", code)
                 .add("redirect_uri", config.getRedirectUri());
-        Request.Builder tokenRequest = new Request.Builder()
+        Request.Builder request = new Request.Builder()
                 .url((String) provider.get("token_endpoint"))
                 .header("Accept", "application/json");
-
-        // OneLogin apps authenticate at the token endpoint with either "Basic" or "POST"
-        if (supportsClientSecretBasic(provider.get("token_endpoint_auth_methods_supported"))) {
+        if (clientSecretBasic) {
             String credentials = urlEncode(config.getClientId()) + ":" + urlEncode(config.getClientSecret());
-            tokenRequest.header("Authorization", "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8)));
+            request.header("Authorization", "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8)));
         } else {
             form.add("client_id", config.getClientId()).add("client_secret", config.getClientSecret());
         }
-
-        Map<String, Object> token = CustomHttpRequest.s(tokenRequest.post(form.build()).build(), false);
-        String accessToken = (String) token.get("access_token");
-        return CustomHttpRequest.getRequest((String) provider.get("userinfo_endpoint"), "Bearer " + accessToken, false);
+        return CustomHttpRequest.s(request.post(form.build()).build(), false);
     }
 
     /**
@@ -127,9 +147,9 @@ public class OneLoginOidc {
         return cookie;
     }
 
-    // client_secret_basic is the OIDC default when the provider does not list its methods
-    private static boolean supportsClientSecretBasic(Object methods) {
-        return !(methods instanceof List) || ((List<?>) methods).contains(CLIENT_SECRET_BASIC);
+    // a provider that does not list its methods supports client_secret_basic, the OIDC default
+    private static boolean supportsAuthMethod(Object methods, String method) {
+        return methods instanceof List ? ((List<?>) methods).contains(method) : CLIENT_SECRET_BASIC.equals(method);
     }
 
     private static String stripTrailingSlash(String url) {
