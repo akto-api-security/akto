@@ -58,10 +58,8 @@ public class LoggerMaker  {
 
     protected static final Logger internalLogger = LoggerFactory.getLogger(LoggerMaker.class);
 
-    // DISABLE_DB_LOGS=true stops every log from being written to the database (console logging is unaffected).
-    // BLOCK_LOGS=true is the older name for the same switch and is still honoured.
-    private static final boolean shouldNotSendLogs =
-        "true".equalsIgnoreCase(System.getenv("DISABLE_DB_LOGS")) || "true".equals(System.getenv("BLOCK_LOGS"));
+    // BLOCK_LOGS=true stops every log from being written to the database (console logging is unaffected).
+    private static final boolean shouldNotSendLogs = "true".equals(System.getenv("BLOCK_LOGS"));
 
     public static boolean isDbLoggingDisabled() {
         return shouldNotSendLogs || (accountSettings != null && accountSettings.isBlockLogs());
