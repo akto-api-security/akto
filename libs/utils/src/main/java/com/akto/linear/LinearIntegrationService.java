@@ -1,22 +1,33 @@
 package com.akto.linear;
 
 import com.akto.dao.LinearIntegrationDao;
+import com.akto.dao.test_editor.YamlTemplateDao;
+import com.akto.dao.testing.AgentConversationResultDao;
+import com.akto.dao.testing.TestingRunDao;
+import com.akto.dao.testing.TestingRunResultDao;
+import com.akto.dao.testing.VulnerableTestingRunResultDao;
 import com.akto.dao.testing_run_findings.TestingRunIssuesDao;
 import com.akto.dao.context.Context;
-import com.akto.dto.HttpResponseParams;
 import com.akto.dto.linear_integration.LinearIntegration;
 import com.akto.dto.linear_integration.LinearTeamMapping;
+import com.akto.dto.linear_integration.LinearTicketSection;
+import com.akto.dto.linear_integration.LinearTicketTemplate;
+import com.akto.dto.test_editor.YamlTemplate;
 import com.akto.jobs.executors.LinearTicketSyncJobExecutor;
 import com.akto.dto.test_editor.Info;
 import com.akto.dto.test_run_findings.TestingIssuesId;
 import com.akto.dto.test_run_findings.TestingRunIssues;
-import com.akto.dto.testing.GenericTestResult;
+import com.akto.dto.testing.AgentConversationResult;
+import com.akto.dto.testing.GenericAgentConversation;
 import com.akto.dto.testing.TestResult;
+import com.akto.dto.testing.TestingRun;
 import com.akto.dto.testing.TestingRunResult;
 import com.akto.linear.LinearApiClient.LinearIssue;
 import com.akto.linear.LinearApiClient.LinearIssueState;
 import com.akto.linear.LinearApiClient.LinearTeam;
 import com.akto.linear.LinearApiClient.LinearWorkflowState;
+import com.akto.linear.LinearTicketRenderer.Finding;
+import com.akto.linear.LinearTicketRenderer.Section;
 import com.akto.log.LoggerMaker;
 import com.akto.ticketing.ATicketIntegrationService;
 import com.akto.ticketing.TicketSyncScheduler;
@@ -24,22 +35,30 @@ import com.akto.util.Constants;
 import com.akto.util.Pair;
 import com.akto.util.enums.GlobalEnums;
 import com.akto.util.enums.GlobalEnums.Severity;
-import com.akto.utils.CurlUtils;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.ReturnDocument;
+import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.bson.conversions.Bson;
+import org.bson.types.ObjectId;
 
 @NoArgsConstructor
 public class LinearIntegrationService extends ATicketIntegrationService<LinearIntegration> {
@@ -61,7 +80,14 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
     static final int MAX_DESCRIPTION_LENGTH = 250000;
     private static final String CODE_FENCE = "```";
     private static final String TRUNCATION_NOTE =
-        "\n\n> Truncated to fit Linear's description limit. The full request and response are in Akto.\n";
+        "\n\n> Truncated to fit Linear's description limit. The full finding is in Akto.\n";
+    private static final String MARKDOWN_CONTENT_TYPE = "text/markdown";
+    private static final int MAX_CONVERSATION_TURNS = 100;
+    private static final int MAX_TEMPLATE_SECTIONS = 40;
+    private static final int MAX_CUSTOM_SECTIONS = 10;
+    private static final int MAX_CUSTOM_HEADING_LENGTH = 200;
+    private static final int MAX_CUSTOM_BODY_LENGTH = 10000;
+    private static final int MAX_TITLE_FORMAT_LENGTH = 500;
 
     static {
         DEFAULT_SEVERITY_TO_PRIORITY.put(Severity.CRITICAL.name(), PRIORITY_URGENT);
@@ -260,6 +286,7 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         LinearIntegration integration = LinearIntegrationDao.instance.findOne(new BasicDBObject());
         if (integration != null) {
             integration.setApiToken(null);
+            integration.setTicketTemplate(templateOf(integration));
         }
         return integration;
     }
@@ -380,23 +407,21 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         String teamId, String workItemType, String aktoDashboardHost) {
 
         try {
-            String method = issueId.getApiInfoKey().getMethod().name();
-            Pair<String, String> endpointDetails = getEndpointDetails(issueId.getApiInfoKey().getUrl());
-            String title = String.format("Akto Report - %s (%s - %s)", testInfo.getName(), method,
-                endpointDetails.getSecond());
-
-            String aktoIssueUrl = StringUtils.isNotBlank(aktoDashboardHost)
-                ? aktoDashboardHost + "/dashboard/issues?result=" + testingRunResult.getId().toHexString()
-                : null;
-
-            String description = buildDescription(testInfo, testingRunResult, severity, method,
-                endpointDetails, aktoIssueUrl);
+            LinearTicketTemplate template = templateOf(integration);
+            Finding finding = buildFinding(template, testInfo, testingRunResult, severity, aktoDashboardHost);
+            String title = LinearTicketRenderer.title(template, finding);
+            List<Section> sections = LinearTicketRenderer.sections(template, finding);
+            if (template.isAttachOversizedSections()) {
+                LinearTicketRenderer.markOversizedAsFiles(sections);
+            }
+            String description = LinearTicketRenderer.compose(sections,
+                uploadOversizedSections(authToken, title, sections));
 
             LinearIssue issue = LinearApiClient.createIssue(authToken, teamId, title, description,
                 resolvePriority(integration.getTeamMappings(), teamId, severity),
                 resolveInitialStateId(authToken, teamId, issueId));
 
-            linkAktoIssue(authToken, issue, aktoIssueUrl, testInfo, severity);
+            linkAktoIssue(authToken, issue, finding.getAktoIssueUrl(), testInfo, severity);
 
             return new TicketInfo(issue.getIdentifier(), issue.getUrl());
         } catch (Exception e) {
@@ -404,6 +429,246 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
                 LoggerMaker.LogDb.DASHBOARD);
             return null;
         }
+    }
+
+    private Map<Section, String> uploadOversizedSections(String authToken, String title, List<Section> sections) {
+        Map<Section, String> references = new IdentityHashMap<>();
+        for (Section section : sections) {
+            if (!section.isAsFile()) {
+                continue;
+            }
+            try {
+                String assetUrl = LinearApiClient.uploadFile(authToken, section.getFileName(), MARKDOWN_CONTENT_TYPE,
+                    LinearTicketRenderer.fileContent(title, section).getBytes(StandardCharsets.UTF_8));
+                references.put(section, "[" + section.getFileName() + "](" + assetUrl + ")");
+            } catch (Exception e) {
+                logger.errorAndAddToDb("Could not attach " + section.getFileName() + " to Linear, keeping it inline: "
+                    + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
+            }
+        }
+        return references;
+    }
+
+    private Finding buildFinding(LinearTicketTemplate template, Info testInfo, TestingRunResult testingRunResult,
+        Severity severity, String aktoDashboardHost) {
+        Pair<String, String> endpointDetails = getEndpointDetails(testingRunResult.getApiInfoKey().getUrl());
+        return Finding.builder()
+            .testInfo(testInfo)
+            .testingRunResult(testingRunResult)
+            .severity(severity)
+            .method(testingRunResult.getApiInfoKey().getMethod().name())
+            .host(endpointDetails.getFirst())
+            .endpoint(endpointDetails.getSecond())
+            .aktoIssueUrl(StringUtils.isNotBlank(aktoDashboardHost)
+                ? aktoDashboardHost + "/dashboard/issues?result=" + testingRunResult.getId().toHexString()
+                : null)
+            .conversations(LinearTicketRenderer.needsConversations(template)
+                ? fetchConversations(testingRunResult) : null)
+            .testRunName(LinearTicketRenderer.needsTestRunName(template) ? fetchTestRunName(testingRunResult) : null)
+            .build();
+    }
+
+    private static List<AgentConversationResult> fetchConversations(TestingRunResult testingRunResult) {
+        if (testingRunResult.getTestResults() == null) {
+            return null;
+        }
+        String conversationId = testingRunResult.getTestResults().stream()
+            .filter(result -> result instanceof TestResult)
+            .map(result -> ((TestResult) result).getConversationId())
+            .filter(StringUtils::isNotBlank)
+            .findFirst()
+            .orElse(null);
+        if (conversationId == null) {
+            return null;
+        }
+        try {
+            return AgentConversationResultDao.instance.findAll(
+                Filters.eq(GenericAgentConversation._CONVERSATION_ID, conversationId), 0, MAX_CONVERSATION_TURNS,
+                Sorts.ascending(GenericAgentConversation._LAST_UPDATED_AT, GenericAgentConversation._TIMESTAMP));
+        } catch (Exception e) {
+            logger.errorAndAddToDb("Could not load red-team conversation " + conversationId + " for Linear: "
+                + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
+            return null;
+        }
+    }
+
+    private static String fetchTestRunName(TestingRunResult testingRunResult) {
+        if (testingRunResult.getTestRunId() == null) {
+            return null;
+        }
+        TestingRun testingRun = TestingRunDao.instance.findOne(
+            Filters.eq(Constants.ID, testingRunResult.getTestRunId()), Projections.include(TestingRun.NAME));
+        return testingRun == null ? null : testingRun.getName();
+    }
+
+    static LinearTicketTemplate templateOf(LinearIntegration integration) {
+        LinearTicketTemplate saved = integration == null ? null : integration.getTicketTemplate();
+        if (saved == null || saved.getSections() == null || saved.getSections().isEmpty()) {
+            return LinearTicketTemplate.defaultTemplate();
+        }
+        Set<LinearTicketSection.Type> present = saved.getSections().stream()
+            .map(LinearTicketSection::getType)
+            .collect(Collectors.toSet());
+        List<LinearTicketSection> sections = new ArrayList<>(saved.getSections());
+        LinearTicketTemplate.defaultTemplate().getSections().stream()
+            .filter(section -> !present.contains(section.getType()))
+            .forEach(section -> sections.add(new LinearTicketSection(section.getType(), false)));
+        return new LinearTicketTemplate(
+            StringUtils.defaultIfBlank(saved.getTitleFormat(), LinearTicketTemplate.DEFAULT_TITLE_FORMAT),
+            sections, saved.isAttachOversizedSections());
+    }
+
+    static LinearTicketTemplate sanitizeTemplate(LinearTicketTemplate requested) throws Exception {
+        if (requested == null || requested.getSections() == null || requested.getSections().isEmpty()) {
+            throw new Exception("The ticket template needs at least one section.");
+        }
+        if (requested.getSections().size() > MAX_TEMPLATE_SECTIONS) {
+            throw new Exception("A ticket template can have at most " + MAX_TEMPLATE_SECTIONS + " sections.");
+        }
+        String titleFormat = StringUtils.defaultIfBlank(StringUtils.trim(requested.getTitleFormat()),
+            LinearTicketTemplate.DEFAULT_TITLE_FORMAT);
+        if (titleFormat.length() > MAX_TITLE_FORMAT_LENGTH) {
+            throw new Exception("The title format can be at most " + MAX_TITLE_FORMAT_LENGTH + " characters.");
+        }
+
+        Set<LinearTicketSection.Type> seen = new HashSet<>();
+        int customCount = 0;
+        List<LinearTicketSection> sections = new ArrayList<>();
+        for (LinearTicketSection section : requested.getSections()) {
+            if (section == null || section.getType() == null) {
+                throw new Exception("Every ticket template section needs a type.");
+            }
+            if (section.getType() != LinearTicketSection.Type.CUSTOM) {
+                if (!seen.add(section.getType())) {
+                    throw new Exception("Section " + section.getType() + " is added more than once.");
+                }
+                sections.add(new LinearTicketSection(section.getType(), section.isEnabled()));
+                continue;
+            }
+            if (++customCount > MAX_CUSTOM_SECTIONS) {
+                throw new Exception("You can add at most " + MAX_CUSTOM_SECTIONS + " of your own sections.");
+            }
+            String heading = StringUtils.trimToEmpty(section.getHeading());
+            String body = StringUtils.trimToEmpty(section.getBody());
+            if (heading.isEmpty() && body.isEmpty()) {
+                throw new Exception("Your own sections need a heading or some text.");
+            }
+            if (heading.length() > MAX_CUSTOM_HEADING_LENGTH || body.length() > MAX_CUSTOM_BODY_LENGTH) {
+                throw new Exception("Your own sections can have a heading of up to " + MAX_CUSTOM_HEADING_LENGTH
+                    + " characters and text of up to " + MAX_CUSTOM_BODY_LENGTH + " characters.");
+            }
+            sections.add(new LinearTicketSection(LinearTicketSection.Type.CUSTOM, section.isEnabled(), heading, body));
+        }
+        return new LinearTicketTemplate(titleFormat, sections, requested.isAttachOversizedSections());
+    }
+
+    public LinearIntegration saveTicketTemplate(LinearTicketTemplate requested) throws Exception {
+        LinearIntegration existing = LinearIntegrationDao.instance.findOne(new BasicDBObject());
+        if (existing == null || StringUtils.isBlank(existing.getApiToken())) {
+            throw new Exception("Please save your Linear API key first.");
+        }
+
+        Bson templateUpdate = requested == null
+            ? Updates.unset(LinearIntegration.TICKET_TEMPLATE)
+            : Updates.set(LinearIntegration.TICKET_TEMPLATE, sanitizeTemplate(requested));
+        LinearIntegration updated = LinearIntegrationDao.instance.getMCollection().findOneAndUpdate(
+            new BasicDBObject(),
+            Updates.combine(templateUpdate, Updates.set(LinearIntegration.UPDATED_TS, Context.now())),
+            new FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
+        );
+        if (updated != null) {
+            updated.setApiToken(null);
+            updated.setTicketTemplate(templateOf(updated));
+        }
+        return updated;
+    }
+
+    public TicketPreview previewTicket(LinearTicketTemplate requested, String findingRef, String aktoDashboardHost)
+        throws Exception {
+        LinearTicketTemplate template = requested == null ? templateOf(fetchIntegration()) : sanitizeTemplate(requested);
+        TestingRunResult testingRunResult = resolvePreviewResult(findingRef);
+
+        TestingRunIssues issue = TestingRunIssuesDao.instance.findOne(Filters.eq(Constants.ID,
+            new TestingIssuesId(testingRunResult.getApiInfoKey(), GlobalEnums.TestErrorSource.AUTOMATED_TESTING,
+                testingRunResult.getTestSubType())));
+        Severity severity = issue != null && issue.getSeverity() != null ? issue.getSeverity() : Severity.HIGH;
+
+        YamlTemplate yamlTemplate = YamlTemplateDao.instance.findOne(
+            Filters.eq(Constants.ID, testingRunResult.getTestSubType()), Projections.include(YamlTemplate.INFO));
+        if (yamlTemplate == null || yamlTemplate.getInfo() == null) {
+            throw new Exception("Test template not found for " + testingRunResult.getTestSubType() + ".");
+        }
+
+        Finding finding = buildFinding(template, yamlTemplate.getInfo(), testingRunResult, severity,
+            aktoDashboardHost);
+        List<Section> sections = LinearTicketRenderer.sections(template, finding);
+        if (template.isAttachOversizedSections()) {
+            LinearTicketRenderer.markOversizedAsFiles(sections);
+        }
+        Map<Section, String> references = new IdentityHashMap<>();
+        List<String> attachedFiles = new ArrayList<>();
+        for (Section section : sections) {
+            if (section.isAsFile()) {
+                references.put(section, "`" + section.getFileName() + "` (attached to the ticket as a file)");
+                attachedFiles.add(section.getFileName());
+            }
+        }
+        String description = LinearTicketRenderer.compose(sections, references);
+        return new TicketPreview(LinearTicketRenderer.title(template, finding), description, description.length(),
+            attachedFiles, yamlTemplate.getInfo().getName(), testingRunResult.getId().toHexString());
+    }
+
+    private TestingRunResult resolvePreviewResult(String findingRef) throws Exception {
+        String ref = StringUtils.trimToEmpty(findingRef);
+        if (ref.contains("result=")) {
+            ref = StringUtils.substringBefore(StringUtils.substringBefore(
+                StringUtils.substringAfter(ref, "result="), "&"), "#");
+        }
+
+        if (ref.isEmpty()) {
+            List<TestingRunIssues> latest = TestingRunIssuesDao.instance.findAll(
+                Filters.eq(TestingRunIssues.TEST_RUN_ISSUES_STATUS, GlobalEnums.TestRunIssueStatus.OPEN.name()),
+                0, 1, Sorts.descending(TestingRunIssues.LAST_SEEN));
+            if (latest.isEmpty()) {
+                throw new Exception("No open issues to preview with. Paste an Akto issue link instead.");
+            }
+            TestingIssuesId latestId = latest.get(0).getId();
+            Bson byIssue = Filters.and(
+                Filters.eq(TestingRunResult.TEST_SUB_TYPE, latestId.getTestSubCategory()),
+                Filters.eq(TestingRunResult.API_INFO_KEY, latestId.getApiInfoKey()));
+            TestingRunResult result = TestingRunResultDao.instance.findOne(byIssue);
+            if (result == null) {
+                result = VulnerableTestingRunResultDao.instance.findOne(byIssue);
+            }
+            if (result == null) {
+                throw new Exception("Could not find the test result of the latest issue. Paste an Akto issue link instead.");
+            }
+            return result;
+        }
+
+        if (!ObjectId.isValid(ref)) {
+            throw new Exception("Paste an Akto issue link, for example .../dashboard/issues?result=<id>.");
+        }
+        Bson byId = Filters.eq(Constants.ID, new ObjectId(ref));
+        TestingRunResult result = TestingRunResultDao.instance.findOne(byId);
+        if (result == null) {
+            result = VulnerableTestingRunResultDao.instance.findOne(byId);
+        }
+        if (result == null) {
+            throw new Exception("No test result found for " + ref + ".");
+        }
+        return result;
+    }
+
+    @Getter
+    @AllArgsConstructor
+    public static class TicketPreview {
+        private final String title;
+        private final String description;
+        private final int descriptionLength;
+        private final List<String> attachedFiles;
+        private final String findingName;
+        private final String testingRunResultHexId;
     }
 
     private String resolveInitialStateId(String authToken, String teamId, TestingIssuesId issueId) {
@@ -442,32 +707,17 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
 
     static String buildDescription(Info testInfo, TestingRunResult testingRunResult, Severity severity,
         String method, Pair<String, String> endpointDetails, String aktoIssueUrl) {
-        StringBuilder body = new StringBuilder();
-
-        if (StringUtils.isNotEmpty(endpointDetails.getFirst())) {
-            body.append("**Host:** ").append(endpointDetails.getFirst()).append("\n\n");
-        }
-        body.append("**Endpoint:** ").append(endpointDetails.getSecond()).append("\n\n");
-        body.append("**HTTP Method:** ").append(method).append("\n\n");
-        body.append("**Severity:** ").append(severity.name()).append("\n\n");
-        if (aktoIssueUrl != null) {
-            body.append("[Issue link - Akto Dashboard](").append(aktoIssueUrl).append(")\n\n");
-        }
-
-        appendTextSection(body, "Description", testInfo.getDescription());
-        appendTextSection(body, "Impact", testInfo.getImpact());
-        appendTextSection(body, "Remediation", testInfo.getRemediation());
-        appendListSection(body, "Tags", testInfo.getTags());
-        appendListSection(body, "CWE", testInfo.getCwe());
-        appendListSection(body, "CVE", testInfo.getCve());
-        appendListSection(body, "References", testInfo.getReferences());
-
-        String requestResponseData = buildRequestResponseData(testingRunResult);
-        if (StringUtils.isNotBlank(requestResponseData)) {
-            body.append("---\n\n## Request/Response Details\n\n").append(requestResponseData);
-        }
-
-        return fitToLinearLimit(body.toString());
+        Finding finding = Finding.builder()
+            .testInfo(testInfo)
+            .testingRunResult(testingRunResult)
+            .severity(severity)
+            .method(method)
+            .host(endpointDetails.getFirst())
+            .endpoint(endpointDetails.getSecond())
+            .aktoIssueUrl(aktoIssueUrl)
+            .build();
+        return LinearTicketRenderer.compose(
+            LinearTicketRenderer.sections(LinearTicketTemplate.defaultTemplate(), finding));
     }
 
     static String fitToLinearLimit(String description) {
@@ -483,85 +733,5 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             truncated.append('\n').append(CODE_FENCE);
         }
         return truncated.append(TRUNCATION_NOTE).toString();
-    }
-
-    private static String buildRequestResponseData(TestingRunResult testingRunResult) {
-        try {
-            if (testingRunResult.getTestResults() == null || testingRunResult.getTestResults().isEmpty()) {
-                return "";
-            }
-
-            GenericTestResult gtr = testingRunResult.getTestResults().get(testingRunResult.getTestResults().size() - 1);
-            if (!(gtr instanceof TestResult)) {
-                return "";
-            }
-
-            TestResult testResult = (TestResult) gtr;
-            String originalMessage = testResult.getOriginalMessage();
-            String message = testResult.getMessage();
-
-            if (StringUtils.isBlank(originalMessage) && StringUtils.isBlank(message)) {
-                return "";
-            }
-
-            String origCurl = "";
-            String origResponse = "";
-            String testCurl = "";
-            String testResponse = "";
-
-            if (StringUtils.isNotBlank(originalMessage)) {
-                origCurl = CurlUtils.getCurl(originalMessage);
-                try {
-                    HttpResponseParams origObj = com.akto.runtime.utils.Utils.parseKafkaMessage(originalMessage);
-                    origResponse = origObj.getPayload();
-                } catch (Exception e) {
-                    logger.errorAndAddToDb(e, "Error in building http response params for Linear");
-                }
-            }
-
-            if (StringUtils.isNotBlank(message)) {
-                testCurl = CurlUtils.getCurl(message);
-                BasicDBObject testRespObj = BasicDBObject.parse(message);
-                BasicDBObject testPayloadObj = BasicDBObject.parse(testRespObj.getString("response"));
-                testResponse = testPayloadObj.getString("body");
-            }
-
-            StringBuilder data = new StringBuilder();
-            appendCodeBlock(data, "Test Curl", testCurl);
-            appendCodeBlock(data, "Test API Response", testResponse);
-            appendCodeBlock(data, "Original Curl", origCurl);
-            appendCodeBlock(data, "Original API Response", origResponse);
-            return data.toString();
-
-        } catch (Exception e) {
-            logger.errorAndAddToDb(e, "Error building request/response data: " + e.getMessage(),
-                LoggerMaker.LogDb.DASHBOARD);
-            return "";
-        }
-    }
-
-    private static void appendCodeBlock(StringBuilder data, String heading, String content) {
-        if (StringUtils.isBlank(content)) {
-            return;
-        }
-        data.append("### ").append(heading).append("\n\n```\n").append(content).append("\n```\n\n");
-    }
-
-    private static void appendTextSection(StringBuilder body, String heading, String text) {
-        if (StringUtils.isBlank(text)) {
-            return;
-        }
-        body.append("## ").append(heading).append("\n\n").append(text).append("\n\n");
-    }
-
-    private static void appendListSection(StringBuilder body, String heading, List<String> items) {
-        if (items == null || items.isEmpty()) {
-            return;
-        }
-        body.append("## ").append(heading).append("\n\n");
-        for (String item : items) {
-            body.append("- ").append(item).append("\n");
-        }
-        body.append("\n");
     }
 }

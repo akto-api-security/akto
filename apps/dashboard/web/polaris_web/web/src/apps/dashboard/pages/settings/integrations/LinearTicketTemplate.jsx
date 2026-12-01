@@ -1,0 +1,342 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { Badge, Box, Button, ButtonGroup, Checkbox, Divider, HorizontalStack, LegacyCard, Modal, Text, TextField, VerticalStack } from '@shopify/polaris'
+import { ArrowDownMinor, ArrowUpMinor, DeleteMinor, EditMinor } from '@shopify/polaris-icons'
+import settingFunctions from '../module'
+import AllowedAction from '../../../components/shared/AllowedAction'
+import MarkdownViewer from '../../../components/shared/MarkdownViewer'
+import func from "@/util/func"
+import { usePermissions, whenAllowed } from "@/util/permissions"
+
+const LINEAR_DESCRIPTION_LIMIT = 250000
+const PREVIEW_DELAY_MS = 800
+const PLACEHOLDERS = ['testName', 'severity', 'method', 'endpoint', 'host', 'category', 'testRunName', 'aktoLink']
+
+const SECTION_INFO = {
+    SUMMARY: { label: 'Summary', help: 'Host, endpoint, HTTP method and severity' },
+    AKTO_LINK: { label: 'Akto issue link', help: 'Link back to the finding in Akto' },
+    DESCRIPTION: { label: 'Description', help: 'From the test template' },
+    IMPACT: { label: 'Impact', help: 'From the test template' },
+    REMEDIATION: { label: 'Remediation', help: 'From the test template, the same for every finding of this test' },
+    TAGS: { label: 'Tags', help: 'From the test template' },
+    CWE: { label: 'CWE', help: 'From the test template' },
+    CVE: { label: 'CVE', help: 'From the test template' },
+    REFERENCES: { label: 'References', help: 'From the test template' },
+    REQUEST_RESPONSE: { label: 'Request and response', help: 'Test and original curl with their responses' },
+    ATTACK_CONVERSATION: { label: 'Attack conversation', help: 'Every prompt Akto sent the agent, its reply and the verdict for each turn', redTeam: true },
+    VALIDATION_REASON: { label: 'Why it was flagged', help: 'The reason this finding was marked vulnerable', redTeam: true },
+    FINDING_REMEDIATION: { label: 'Remediation for this finding', help: 'Remediation written for this exact finding during the test run', redTeam: true },
+    TEST_RUN_DETAILS: { label: 'Test run details', help: 'Test run name, category, confidence and time' }
+}
+
+const errorMessageOf = (error, fallback) => error?.response?.data?.actionErrors?.[0] || fallback
+
+const placeholder = (name) => '{{' + name + '}}'
+
+const LinearTicketTemplate = ({ savedTemplate, onSaved }) => {
+
+    const { canCall } = usePermissions()
+    const nextUid = useRef(0)
+    const previewRequest = useRef(0)
+
+    const withUids = (template) => ({
+        ...template,
+        sections: (template?.sections || []).map(section => ({ ...section, uid: nextUid.current++ }))
+    })
+
+    const [draft, setDraft] = useState(() => withUids(savedTemplate))
+    const [isSaving, setIsSaving] = useState(false)
+    const [editingUid, setEditingUid] = useState(null)
+    const [editHeading, setEditHeading] = useState('')
+    const [editBody, setEditBody] = useState('')
+    const [findingRef, setFindingRef] = useState('')
+    const [preview, setPreview] = useState(null)
+    const [previewError, setPreviewError] = useState(null)
+    const [isPreviewLoading, setIsPreviewLoading] = useState(false)
+    const [showMarkdown, setShowMarkdown] = useState(false)
+
+    useEffect(() => {
+        setDraft(withUids(savedTemplate))
+    }, [savedTemplate])
+
+    const toRequest = (template) => ({
+        titleFormat: template.titleFormat,
+        attachOversizedSections: template.attachOversizedSections,
+        sections: template.sections.map(({ type, enabled, heading, body }) => ({ type, enabled, heading, body }))
+    })
+
+    async function refreshPreview(template, ref) {
+        const requestId = ++previewRequest.current
+        setIsPreviewLoading(true)
+        try {
+            const result = await settingFunctions.previewLinearTicket(toRequest(template), ref.trim(), window.location.origin)
+            if (requestId === previewRequest.current) {
+                setPreview(result)
+                setPreviewError(null)
+            }
+        } catch (error) {
+            if (requestId === previewRequest.current) {
+                setPreviewError(errorMessageOf(error, 'Could not build the preview'))
+            }
+        } finally {
+            if (requestId === previewRequest.current) {
+                setIsPreviewLoading(false)
+            }
+        }
+    }
+
+    useEffect(() => {
+        if (!draft?.sections?.length) {
+            return
+        }
+        const timer = setTimeout(() => refreshPreview(draft, findingRef), PREVIEW_DELAY_MS)
+        return () => clearTimeout(timer)
+    }, [draft, findingRef])
+
+    function updateSections(update) {
+        setDraft(prev => ({ ...prev, sections: update(prev.sections) }))
+    }
+
+    function toggleSection(uid, enabled) {
+        updateSections(sections => sections.map(section => section.uid === uid ? { ...section, enabled } : section))
+    }
+
+    function moveSection(index, offset) {
+        updateSections(sections => {
+            const target = index + offset
+            if (target < 0 || target >= sections.length) {
+                return sections
+            }
+            const reordered = [...sections]
+            const [moved] = reordered.splice(index, 1)
+            reordered.splice(target, 0, moved)
+            return reordered
+        })
+    }
+
+    function removeSection(uid) {
+        updateSections(sections => sections.filter(section => section.uid !== uid))
+    }
+
+    function openEditor(section) {
+        setEditingUid(section ? section.uid : 'new')
+        setEditHeading(section?.heading || '')
+        setEditBody(section?.body || '')
+    }
+
+    function closeEditor() {
+        setEditingUid(null)
+        setEditHeading('')
+        setEditBody('')
+    }
+
+    function saveCustomSection() {
+        const heading = editHeading.trim()
+        const body = editBody.trim()
+        if (editingUid === 'new') {
+            updateSections(sections => [...sections, { type: 'CUSTOM', enabled: true, heading, body, uid: nextUid.current++ }])
+        } else {
+            updateSections(sections => sections.map(section => section.uid === editingUid ? { ...section, heading, body } : section))
+        }
+        closeEditor()
+    }
+
+    function insertIntoBody(name) {
+        setEditBody(prev => (prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? prev + ' ' : prev) + placeholder(name))
+    }
+
+    function insertIntoTitle(name) {
+        setDraft(prev => ({ ...prev, titleFormat: (prev.titleFormat || '') + ' ' + placeholder(name) }))
+    }
+
+    async function save(template) {
+        setIsSaving(true)
+        try {
+            const integration = await settingFunctions.saveLinearTicketTemplate(template ? toRequest(template) : null)
+            onSaved(integration?.ticketTemplate)
+            func.setToast(true, false, template ? 'Ticket template saved' : 'Ticket template reset to the Akto default')
+        } catch (error) {
+            func.setToast(true, true, errorMessageOf(error, 'Failed to save the ticket template'))
+        } finally {
+            setIsSaving(false)
+        }
+    }
+
+    const canEdit = canCall('api/saveLinearTicketTemplate')
+    const customCount = (draft?.sections || []).filter(section => section.type === 'CUSTOM').length
+
+    const SectionRows = (draft?.sections || []).map((section, index) => {
+        const isCustom = section.type === 'CUSTOM'
+        const info = SECTION_INFO[section.type] || {}
+        const label = isCustom ? (section.heading || 'Untitled section') : info.label
+        const help = isCustom ? (section.body || '').split('\n')[0] : info.help
+        return (
+            <Box key={section.uid} paddingBlockStart="2" paddingBlockEnd="2">
+                <HorizontalStack align="space-between" blockAlign="start" wrap={false} gap="2">
+                    <HorizontalStack blockAlign="start" wrap={false} gap="2">
+                        <VerticalStack>
+                            <Button plain icon={ArrowUpMinor} accessibilityLabel={`Move ${label} up`} disabled={!canEdit || index === 0} onClick={() => moveSection(index, -1)} />
+                            <Button plain icon={ArrowDownMinor} accessibilityLabel={`Move ${label} down`} disabled={!canEdit || index === draft.sections.length - 1} onClick={() => moveSection(index, 1)} />
+                        </VerticalStack>
+                        <Checkbox
+                            label={
+                                <HorizontalStack gap="2" blockAlign="center">
+                                    <Text as="span">{label}</Text>
+                                    {info.redTeam ? <Badge status="info">Red-team</Badge> : null}
+                                    {isCustom ? <Badge status="attention">Your section</Badge> : null}
+                                </HorizontalStack>
+                            }
+                            helpText={help}
+                            checked={section.enabled}
+                            disabled={!canEdit}
+                            onChange={(checked) => toggleSection(section.uid, checked)}
+                        />
+                    </HorizontalStack>
+                    {isCustom ? (
+                        <AllowedAction allowed={canEdit}>
+                            <ButtonGroup>
+                                <Button plain icon={EditMinor} accessibilityLabel={`Edit ${label}`} onClick={() => openEditor(section)} />
+                                <Button plain destructive icon={DeleteMinor} accessibilityLabel={`Remove ${label}`} onClick={() => removeSection(section.uid)} />
+                            </ButtonGroup>
+                        </AllowedAction>
+                    ) : null}
+                </HorizontalStack>
+            </Box>
+        )
+    })
+
+    const renderPlaceholderButtons = (onPick) => (
+        <HorizontalStack gap="2">
+            {PLACEHOLDERS.map(name => (
+                <Button key={name} size="slim" onClick={() => onPick(name)}>{placeholder(name)}</Button>
+            ))}
+        </HorizontalStack>
+    )
+
+    const PreviewBody = preview ? (
+        <VerticalStack gap="3">
+            <Text variant="bodySm" color="subdued">
+                {`Preview built from "${preview.findingName}". ${preview.descriptionLength.toLocaleString()} of ${LINEAR_DESCRIPTION_LIMIT.toLocaleString()} characters.`}
+            </Text>
+            {preview.attachedFiles?.length > 0 ? (
+                <HorizontalStack gap="2" blockAlign="center">
+                    <Text variant="bodySm">Attached as files:</Text>
+                    {preview.attachedFiles.map(name => <Badge key={name}>{name}</Badge>)}
+                </HorizontalStack>
+            ) : null}
+            <Divider />
+            <Text variant="headingMd" breakWord>{preview.title}</Text>
+            {showMarkdown ? (
+                <TextField label="Markdown sent to Linear" labelHidden value={preview.description} multiline={20} readOnly autoComplete="off" />
+            ) : (
+                <MarkdownViewer markdown={preview.description} noPadding inertLinks />
+            )}
+        </VerticalStack>
+    ) : null
+
+    return (
+        <LegacyCard
+            primaryFooterAction={{
+                content: isSaving ? 'Saving...' : 'Save template',
+                onAction: () => save(draft),
+                disabled: isSaving,
+                loading: isSaving,
+                ...whenAllowed(canEdit)
+            }}
+            secondaryFooterActions={[{
+                content: 'Reset to Akto default',
+                onAction: () => save(null),
+                disabled: isSaving,
+                ...whenAllowed(canEdit)
+            }]}
+        >
+            <LegacyCard.Section>
+                <VerticalStack gap="1">
+                    <Text variant="headingMd">Ticket template</Text>
+                    <Text variant="bodyMd" color="subdued">
+                        Choose what goes into every Linear ticket Akto creates, from the issue page, Akto MCP and auto-create after test runs. Sections without data for a finding are left out.
+                    </Text>
+                </VerticalStack>
+            </LegacyCard.Section>
+            <LegacyCard.Section title="Title">
+                <VerticalStack gap="2">
+                    <TextField
+                        label="Title format"
+                        value={draft?.titleFormat || ''}
+                        onChange={(titleFormat) => setDraft(prev => ({ ...prev, titleFormat }))}
+                        disabled={!canEdit}
+                        autoComplete="off"
+                    />
+                    {canEdit ? renderPlaceholderButtons(insertIntoTitle) : null}
+                </VerticalStack>
+            </LegacyCard.Section>
+            <LegacyCard.Section title="Sections">
+                <VerticalStack gap="2">
+                    {SectionRows}
+                    <AllowedAction allowed={canEdit}>
+                        <Box>
+                            <Button onClick={() => openEditor(null)} disabled={customCount >= 10}>Add your own section</Button>
+                        </Box>
+                    </AllowedAction>
+                    <Divider />
+                    <Checkbox
+                        label="Attach the longest sections as files when a ticket is over Linear's 250,000 character limit"
+                        helpText="Off: the description is cut at the limit instead, and the rest stays in Akto."
+                        checked={!!draft?.attachOversizedSections}
+                        disabled={!canEdit}
+                        onChange={(attachOversizedSections) => setDraft(prev => ({ ...prev, attachOversizedSections }))}
+                    />
+                </VerticalStack>
+            </LegacyCard.Section>
+            <LegacyCard.Section title="Preview">
+                <VerticalStack gap="3">
+                    <HorizontalStack align="space-between" blockAlign="end" gap="3">
+                        <Box minWidth="320px">
+                            <TextField
+                                label="Preview with a finding"
+                                placeholder="Paste an Akto issue link, or leave empty for the latest open issue"
+                                value={findingRef}
+                                onChange={setFindingRef}
+                                autoComplete="off"
+                            />
+                        </Box>
+                        <ButtonGroup segmented>
+                            <Button pressed={!showMarkdown} onClick={() => setShowMarkdown(false)}>Rendered</Button>
+                            <Button pressed={showMarkdown} onClick={() => setShowMarkdown(true)}>Markdown</Button>
+                        </ButtonGroup>
+                    </HorizontalStack>
+                    {previewError ? <Text color="critical">{previewError}</Text> : null}
+                    {isPreviewLoading && !preview ? <Text color="subdued">Building preview...</Text> : PreviewBody}
+                </VerticalStack>
+            </LegacyCard.Section>
+            <Modal
+                open={editingUid !== null}
+                onClose={closeEditor}
+                title={editingUid === 'new' ? 'Add your own section' : 'Edit your section'}
+                primaryAction={{
+                    content: 'Done',
+                    onAction: saveCustomSection,
+                    disabled: editHeading.trim().length === 0 && editBody.trim().length === 0
+                }}
+                secondaryActions={[{ content: 'Cancel', onAction: closeEditor }]}
+            >
+                <Modal.Section>
+                    <VerticalStack gap="4">
+                        <TextField label="Heading" value={editHeading} onChange={setEditHeading} maxLength={200} autoComplete="off" />
+                        <TextField
+                            label="Text"
+                            helpText="Plain English or markdown. Fields below are filled in for each finding."
+                            value={editBody}
+                            onChange={setEditBody}
+                            multiline={6}
+                            maxLength={10000}
+                            autoComplete="off"
+                        />
+                        {renderPlaceholderButtons(insertIntoBody)}
+                    </VerticalStack>
+                </Modal.Section>
+            </Modal>
+        </LegacyCard>
+    )
+}
+
+export default LinearTicketTemplate

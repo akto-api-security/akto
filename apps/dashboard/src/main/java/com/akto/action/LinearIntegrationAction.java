@@ -5,8 +5,10 @@ import com.akto.dto.audit_logs.Operation;
 import com.akto.dto.audit_logs.Resource;
 import com.akto.dto.linear_integration.LinearIntegration;
 import com.akto.dto.linear_integration.LinearTeamMapping;
+import com.akto.dto.linear_integration.LinearTicketTemplate;
 import com.akto.dto.test_run_findings.TestingIssuesId;
 import com.akto.linear.LinearIntegrationService;
+import com.akto.linear.LinearIntegrationService.TicketPreview;
 import com.akto.log.LoggerMaker;
 import com.akto.ticketing.ATicketIntegrationService.TicketCreationResult;
 import com.opensymphony.xwork2.Action;
@@ -34,6 +36,9 @@ public class LinearIntegrationAction extends UserAction {
     private String errorMessage;
     private String aktoDashboardHost;
     private String linearTicket;
+    private LinearTicketTemplate ticketTemplate;
+    private String findingRef;
+    private TicketPreview ticketPreview;
 
     @Audit(description = "User saved Linear API key", resource = Resource.LINEAR_INTEGRATION, operation = Operation.CREATE)
     public String addLinearIntegration() {
@@ -67,6 +72,29 @@ public class LinearIntegrationAction extends UserAction {
         } catch (Exception e) {
             logger.errorAndAddToDb("Error saving Linear bi-directional sync: " + e.getMessage(),
                 LoggerMaker.LogDb.DASHBOARD);
+            addActionError(e.getMessage());
+            return Action.ERROR.toUpperCase();
+        }
+    }
+
+    @Audit(description = "User saved the Linear ticket template", resource = Resource.LINEAR_INTEGRATION, operation = Operation.UPDATE)
+    public String saveLinearTicketTemplate() {
+        try {
+            linearIntegration = new LinearIntegrationService().saveTicketTemplate(ticketTemplate);
+            return Action.SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            logger.errorAndAddToDb("Error saving Linear ticket template: " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
+            addActionError(e.getMessage());
+            return Action.ERROR.toUpperCase();
+        }
+    }
+
+    public String previewLinearTicket() {
+        try {
+            ticketPreview = new LinearIntegrationService().previewTicket(ticketTemplate, findingRef, aktoDashboardHost);
+            return Action.SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            logger.errorAndAddToDb("Error previewing Linear ticket: " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
             addActionError(e.getMessage());
             return Action.ERROR.toUpperCase();
         }

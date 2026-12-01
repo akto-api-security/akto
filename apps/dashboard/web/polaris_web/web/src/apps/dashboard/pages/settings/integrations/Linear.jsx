@@ -6,6 +6,7 @@ import PasswordTextField from '../../../components/layouts/PasswordTextField'
 import DropdownSearch from '../../../components/shared/DropdownSearch'
 import AllowedAction from '../../../components/shared/AllowedAction'
 import SeverityPriorityMapping, { DEFAULT_SEVERITY_TO_PRIORITY } from '../../../components/shared/SeverityPriorityMapping'
+import LinearTicketTemplate from './LinearTicketTemplate'
 import func from "@/util/func"
 import { usePermissions, whenAllowed } from "@/util/permissions"
 import { getDashboardCategory, mapLabel } from '@/apps/main/labelHelper'
@@ -40,6 +41,7 @@ const Linear = () => {
     const [newTeamName, setNewTeamName] = useState('')
     const [newTeamKey, setNewTeamKey] = useState('')
     const [isCreatingTeam, setIsCreatingTeam] = useState(false)
+    const [ticketTemplate, setTicketTemplate] = useState(null)
 
     async function fetchWorkspaceTeams() {
         setLoadingTeams(true)
@@ -61,6 +63,7 @@ const Linear = () => {
             }
             setIsIntegrated(true)
             setSyncEnabled(!!linearInteg.biDirectionalSyncEnabled)
+            setTicketTemplate(linearInteg.ticketTemplate || null)
             const savedTeams = Object.entries(linearInteg.teamMappings || {}).map(([teamId, mapping]) =>
                 newTeamRow(teamId, { ...DEFAULT_SEVERITY_TO_PRIORITY, ...mapping.severityToPriority })
             )
@@ -401,6 +404,7 @@ const Linear = () => {
                     {KeyCard}
                     {isIntegrated ? TeamsCard : null}
                     {isIntegrated ? SyncCard : null}
+                    {isIntegrated && ticketTemplate ? <LinearTicketTemplate savedTemplate={ticketTemplate} onSaved={setTicketTemplate} /> : null}
                     {CreateTeamModal}
                 </VerticalStack>
             }
