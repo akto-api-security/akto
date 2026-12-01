@@ -907,13 +907,7 @@ function GuardrailPolicies() {
                     <AllowedAction allowed={canCall('api/createGuardrailPolicy')}>
                         <Button
                             primary
-                            onClick={() => {
-                                if (func.isDemoAccount()) {
-                                    navigate('/dashboard/guardrails/policies/new');
-                                    return;
-                                }
-                                setShowCreateModal(true);
-                            }}
+                            onClick={() => navigate('/dashboard/guardrails/policies/new')}
                         >
                             Create Guardrail
                         </Button>
