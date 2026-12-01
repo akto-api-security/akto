@@ -1875,11 +1875,11 @@ function Violations() {
             // there's no way to attach a real Badge here. Folding "(Beta)" into the label is the
             // only thing that reliably renders.
             items.push({ id: "needs_approval", content: "Needs Approval (Beta)" });
-            items.push({ id: "skills_evaluations", content: "Skills Evaluations (Beta)" });
-            items.push({ id: "misconfigured_settings", content: "Misconfigured Settings (Beta)" });
             if ((summaryData?.vulnerableAppsCount || 0) > 0 || currentTab === "vulnerable_apps") {
                 items.push({ id: "vulnerable_apps", content: "Vulnerable Apps (Beta)" });
             }
+            items.push({ id: "skills_evaluations", content: "Skills Evaluations (Beta)" });
+            items.push({ id: "misconfigured_settings", content: "Misconfigured Settings (Beta)" });
         }
         if (isAgenticSecurityCategory()) {
             const haCount = summaryData?.humanApprovalCount;
