@@ -148,7 +148,7 @@ public class TestWizIntegrationUtilsStatusSync {
         List<TestingRunIssues> issues = Arrays.asList(
             issue("PARAMETER_POLLUTION", TestRunIssueStatus.OPEN),   // OPEN -> OPEN: no change
             issue("JWT_NONE_ALGO", TestRunIssueStatus.OPEN),         // OPEN -> RESOLVED: FIXED
-            issue("BFLA", TestRunIssueStatus.IGNORED),               // IGNORED -> OPEN: OPEN
+            issue("BFLA", TestRunIssueStatus.IGNORED),               // IGNORED -> OPEN: ignored, never reopened
             issue("REMOVE_TOKENS", TestRunIssueStatus.FIXED),        // FIXED -> REJECTED: IGNORED
             issue("BOLA", TestRunIssueStatus.OPEN));                 // not in wiz: skipped
         Map<String, String> wizStatuses = new HashMap<>();
@@ -160,9 +160,9 @@ public class TestWizIntegrationUtilsStatusSync {
         StatusChangeResult result = WizIntegrationUtils.computeStatusChanges(issues, wizStatuses);
 
         assertEquals(0, result.failedIssues);
-        assertEquals(3, result.statusChanges.size());
+        assertEquals(2, result.statusChanges.size());
         assertEquals(TestRunIssueStatus.FIXED, result.statusChanges.get(issueId("JWT_NONE_ALGO")));
-        assertEquals(TestRunIssueStatus.OPEN, result.statusChanges.get(issueId("BFLA")));
+        assertNull(result.statusChanges.get(issueId("BFLA")));
         assertEquals(TestRunIssueStatus.IGNORED, result.statusChanges.get(issueId("REMOVE_TOKENS")));
     }
 
