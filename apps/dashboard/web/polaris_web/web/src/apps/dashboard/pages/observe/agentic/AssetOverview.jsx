@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Box, Text, VerticalStack } from "@shopify/polaris";
 import AskBar from "@/apps/dashboard/components/shared/AskBar";
@@ -13,6 +13,8 @@ import { CATEGORY_LABELS, summarizeHostSegment } from "./inventoryCategories";
 import formatDisplayName from "./mcpClientHelper";
 import api from "../api";
 import { fetchRecentViolations, guardrailActivityPath } from "./agenticObserveApi";
+import { employeeLink } from "./assetLinks";
+import { openNewLayoutPage } from "../atlas/discovery/shared/openInventory";
 import FootprintGraph from "./FootprintGraph";
 import { ASSET_FOOTPRINT_LEGEND, buildAssetFootprint } from "./assetFootprint";
 import func from "@/util/func";
@@ -91,7 +93,7 @@ function useAssetDevices(asset, enrichMaps, startTimestamp, endTimestamp) {
     return result;
 }
 
-function topEmployeesOf(devices) {
+function topEmployeesOf(devices, onOpen) {
     const byUser = new Map();
     devices.forEach((d) => {
         if (!d.username || d.username === "-") return;
@@ -103,6 +105,7 @@ function topEmployeesOf(devices) {
         .slice(0, TOP_EMPLOYEES)
         .map(([name, u]) => ({
             name,
+            onClick: () => onOpen(name),
             secondary: `${u.devices} device${u.devices === 1 ? "" : "s"}`,
             trailing: u.lastSeen > 0 ? `Last used ${func.prettifyEpoch(u.lastSeen)}` : null,
             trailingTooltip: u.lastSeen > 0 ? func.epochToDateTime(u.lastSeen) : null,
@@ -133,11 +136,15 @@ function Section({ title, children }) {
     );
 }
 
-export default function AssetOverview({ asset, enrichMaps, startTimestamp, endTimestamp }) {
+// onOpenTab(tabId): switches the flyout to one of its tabs ("components", "violations", "devices"), so the figures and
+// risk factors here lead to the data behind them.
+export default function AssetOverview({ asset, enrichMaps, startTimestamp, endTimestamp, onOpenTab }) {
     const navigate = useNavigate();
+    const riskFactorsRef = useRef(null);
+    const openEmployee = useCallback((username) => openNewLayoutPage(navigate, employeeLink(username)), [navigate]);
     const assetDevices = useAssetDevices(asset, enrichMaps, startTimestamp, endTimestamp);
     const violations = useRecentViolations(asset);
-    const topEmployees = useMemo(() => (assetDevices ? topEmployeesOf(assetDevices.devices) : null), [assetDevices]);
+    const topEmployees = useMemo(() => (assetDevices ? topEmployeesOf(assetDevices.devices, openEmployee) : null), [assetDevices, openEmployee]);
     const recentViolations = violations ? Object.values(violations).reduce((sum, n) => sum + n, 0) : 0;
     const buildFootprint = useCallback(({ fullscreen, expanded }) => buildAssetFootprint({
         asset, devices: assetDevices.devices, deviceTotal: assetDevices.total, violations, fullscreen, expanded,
@@ -149,12 +156,23 @@ export default function AssetOverview({ asset, enrichMaps, startTimestamp, endTi
     }), [asset.name, asset.type, asset.collectionIds, asset.assetTagValue]);
 
     const riskLevel = asset.riskScore ? getRiskLevel(asset.riskScore) : null;
+    const openDevices = onOpenTab ? () => onOpenTab("devices") : undefined;
+    const showRiskFactors = riskFactors.length > 0 ? () => riskFactorsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }) : undefined;
+    // Each figure leads to what it counts; First seen is informational. Employees come from the devices, so both open Devices.
     const stats = [
-        { title: "Devices", data: asset.endpointsCount ?? 0 },
-        { title: "Employees", data: asset.employeesCount ?? 0 },
-        ...(riskLevel ? [{ title: "Risk", data: func.toSentenceCase(riskLevel), color: RISK_COLORS[riskLevel] }] : []),
+        { title: "Devices", data: asset.endpointsCount ?? 0, onClick: openDevices },
+        { title: "Employees", data: asset.employeesCount ?? 0, onClick: openDevices },
+        ...(riskLevel ? [{ title: "Risk", data: func.toSentenceCase(riskLevel), color: RISK_COLORS[riskLevel], onClick: showRiskFactors }] : []),
         ...(asset.discoveredAt > 0 ? [{ title: "First seen", data: func.prettifyEpoch(asset.discoveredAt) }] : []),
     ];
+
+    // A risk factor opens where its evidence is; one with nowhere to go is not offered as a button.
+    const openFactor = (factor) => {
+        if (factor.type === "violation") return () => navigate(guardrailActivityPath({ startTimestamp, endTimestamp }));
+        if (factor.type === "personal_account" && onOpenTab) return () => onOpenTab("devices");
+        if (factor.type === "malicious_skill" && onOpenTab) return () => onOpenTab("components");
+        return undefined;
+    };
 
     const toolsSection = TOOLS_SECTION[asset.type];
     const toolItems = (asset.tools || []).map((name) => ({ id: name, title: name }));
@@ -194,13 +212,15 @@ export default function AssetOverview({ asset, enrichMaps, startTimestamp, endTi
                 )}
 
                 {riskFactors.length > 0 && (
-                    <Section title="Risk factors">
-                        <VerticalStack gap="2">
-                            {riskFactors.map((f) => (
-                                <RiskFactorRow key={f.title} factor={f} onClick={f.type === "violation" ? () => navigate(guardrailActivityPath({ startTimestamp, endTimestamp })) : undefined} />
-                            ))}
-                        </VerticalStack>
-                    </Section>
+                    <div ref={riskFactorsRef}>
+                        <Section title="Risk factors">
+                            <VerticalStack gap="2">
+                                {riskFactors.map((f) => (
+                                    <RiskFactorRow key={f.title} factor={f} onClick={openFactor(f)} />
+                                ))}
+                            </VerticalStack>
+                        </Section>
+                    </div>
                 )}
 
                 <Section title="Details">
