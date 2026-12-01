@@ -138,6 +138,7 @@ const PAGE_REQUIRES = {
     '/dashboard/settings/integrations/azure_sso': 'api/fetchSAMLSso',
     '/dashboard/settings/integrations/google_workspace_sso': 'api/fetchSAMLSso',
     '/dashboard/settings/integrations/onelogin_sso': 'api/fetchSAMLSso',
+    '/dashboard/settings/integrations/onelogin_oidc_sso': 'api/fetchOneLoginOidcSso',
     '/dashboard/settings/integrations/github_sso': 'api/fetchGithubSso',
     '/dashboard/settings/integrations/github_app': 'api/fetchGithubAppId',
     '/dashboard/settings/integrations/mcp_registry': 'api/fetchMcpRegistries',

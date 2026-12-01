@@ -96,6 +96,7 @@ function SignUp() {
         copySsoList.push(googleSamlAuthObj);
         break;
       case "onelogin":
+      case "onelogin_oidc":
         copySsoList.push(oneLoginAuthObj);
         break;
       default:

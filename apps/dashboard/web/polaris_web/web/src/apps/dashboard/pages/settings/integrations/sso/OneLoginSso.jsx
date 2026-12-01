@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom';
+import { Link } from '@shopify/polaris';
 import settingFunctions from '../../module';
 import settingRequests from '../../api';
 import CustomSamlSso from './CustomSamlSso';
 import CopyCommand from '../../../../components/shared/CopyCommand';
-import SamlGroupRoleMapping from './SamlGroupRoleMapping';
+import SsoGroupRoleMapping from './SsoGroupRoleMapping';
 
 function OneLoginSso() {
 
+    const navigate = useNavigate()
     const hostname = window.location.origin;
     const entityId = hostname;
     const AcsUrl = hostname + "/signup-onelogin-saml";
@@ -18,7 +21,12 @@ function OneLoginSso() {
     const [groupRoleMapping, setGroupRoleMapping] = useState({})
     const [removeAccessWithoutGroup, setRemoveAccessWithoutGroup] = useState(false)
 
-    const cardContent = "Enable Login via OneLogin on your Akto dashboard";
+    const cardContent = (
+        <>
+            Enable Login via OneLogin on your Akto dashboard using SAML. Prefer OpenID Connect?{' '}
+            <Link onClick={() => navigate('/dashboard/settings/integrations/onelogin_oidc_sso')}>Set up OneLogin with OpenID Connect</Link>
+        </>
+    )
 
     const orgName = window.USER_NAME?.split('@')?.[1]
 
@@ -98,7 +106,7 @@ function OneLoginSso() {
             pageTitle={"OneLogin SSO SAML"}
             loading={loading}
             certificateName={"SAML Metadata XML"}
-            additionalComponent={<SamlGroupRoleMapping configType={"ONELOGIN"} savedMapping={groupRoleMapping} savedRemoveAccessWithoutGroup={removeAccessWithoutGroup} />}
+            additionalComponent={<SsoGroupRoleMapping configType={"ONELOGIN"} savedMapping={groupRoleMapping} savedRemoveAccessWithoutGroup={removeAccessWithoutGroup} />}
         />
     )
 }

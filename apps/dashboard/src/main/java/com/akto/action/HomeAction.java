@@ -85,6 +85,10 @@ public class HomeAction implements Action, SessionAware, ServletResponseAware, S
             if (SSOConfigsDao.getSAMLConfigByAccountId(1000000, Config.ConfigType.ONELOGIN) != null) {
                 servletRequest.setAttribute("activeSso", Config.ConfigType.ONELOGIN);
             }
+
+            if (Config.OneLoginOidcConfig.findByAccountId(1000000) != null) {
+                servletRequest.setAttribute("activeSso", Config.ConfigType.ONELOGIN_OIDC);
+            }
         }
         
         if (InitializerListener.aktoVersion != null && InitializerListener.aktoVersion.contains("akto-release-version")) {
