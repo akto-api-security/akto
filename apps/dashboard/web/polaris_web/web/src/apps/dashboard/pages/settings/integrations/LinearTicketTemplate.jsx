@@ -60,7 +60,6 @@ const LinearTicketTemplate = ({ savedTemplate, onSaved }) => {
 
     const toRequest = (template) => ({
         titleFormat: template.titleFormat,
-        attachOversizedSections: template.attachOversizedSections,
         sections: template.sections.map(({ type, enabled, heading, body }) => ({ type, enabled, heading, body }))
     })
 
@@ -217,10 +216,10 @@ const LinearTicketTemplate = ({ savedTemplate, onSaved }) => {
             <Text variant="bodySm" color="subdued">
                 {`Preview built from "${preview.findingName}". ${preview.descriptionLength.toLocaleString()} of ${LINEAR_DESCRIPTION_LIMIT.toLocaleString()} characters.`}
             </Text>
-            {preview.attachedFiles?.length > 0 ? (
+            {preview.fileSections?.length > 0 ? (
                 <HorizontalStack gap="2" blockAlign="center">
-                    <Text variant="bodySm">Attached as files:</Text>
-                    {preview.attachedFiles.map(name => <Badge key={name}>{name}</Badge>)}
+                    <Text variant="bodySm">{`Moved to the attached ${preview.fileName}:`}</Text>
+                    {preview.fileSections.map(name => <Badge key={name}>{name}</Badge>)}
                 </HorizontalStack>
             ) : null}
             <Divider />
@@ -277,14 +276,9 @@ const LinearTicketTemplate = ({ savedTemplate, onSaved }) => {
                             <Button onClick={() => openEditor(null)} disabled={customCount >= 10}>Add your own section</Button>
                         </Box>
                     </AllowedAction>
-                    <Divider />
-                    <Checkbox
-                        label="Attach the longest sections as files when a ticket is over Linear's 250,000 character limit"
-                        helpText="Off: the description is cut at the limit instead, and the rest stays in Akto."
-                        checked={!!draft?.attachOversizedSections}
-                        disabled={!canEdit}
-                        onChange={(attachOversizedSections) => setDraft(prev => ({ ...prev, attachOversizedSections }))}
-                    />
+                    <Text variant="bodySm" color="subdued">
+                        Linear allows 250,000 characters in a description. Sections that are on by default always stay in the ticket. Other sections are added in this order while they fit, and the rest go whole into an attached akto-finding-details.md file.
+                    </Text>
                 </VerticalStack>
             </LegacyCard.Section>
             <LegacyCard.Section title="Preview">

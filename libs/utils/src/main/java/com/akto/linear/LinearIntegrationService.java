@@ -47,7 +47,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -411,11 +410,9 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             Finding finding = buildFinding(template, testInfo, testingRunResult, severity, aktoDashboardHost);
             String title = LinearTicketRenderer.title(template, finding);
             List<Section> sections = LinearTicketRenderer.sections(template, finding);
-            if (template.isAttachOversizedSections()) {
-                LinearTicketRenderer.markOversizedAsFiles(sections);
-            }
+            LinearTicketRenderer.allocate(sections);
             String description = LinearTicketRenderer.compose(sections,
-                uploadOversizedSections(authToken, title, sections));
+                uploadDetailsFile(authToken, title, sections), finding.getAktoIssueUrl());
 
             LinearIssue issue = LinearApiClient.createIssue(authToken, teamId, title, description,
                 resolvePriority(integration.getTeamMappings(), teamId, severity),
@@ -431,22 +428,20 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         }
     }
 
-    private Map<Section, String> uploadOversizedSections(String authToken, String title, List<Section> sections) {
-        Map<Section, String> references = new IdentityHashMap<>();
-        for (Section section : sections) {
-            if (!section.isAsFile()) {
-                continue;
-            }
-            try {
-                String assetUrl = LinearApiClient.uploadFile(authToken, section.getFileName(), MARKDOWN_CONTENT_TYPE,
-                    LinearTicketRenderer.fileContent(title, section).getBytes(StandardCharsets.UTF_8));
-                references.put(section, "[" + section.getFileName() + "](" + assetUrl + ")");
-            } catch (Exception e) {
-                logger.errorAndAddToDb("Could not attach " + section.getFileName() + " to Linear, keeping it inline: "
-                    + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
-            }
+    private String uploadDetailsFile(String authToken, String title, List<Section> sections) {
+        if (!LinearTicketRenderer.hasFileSections(sections)) {
+            return null;
         }
-        return references;
+        try {
+            String assetUrl = LinearApiClient.uploadFile(authToken, LinearTicketRenderer.DETAILS_FILE_NAME,
+                MARKDOWN_CONTENT_TYPE,
+                LinearTicketRenderer.fileContent(title, sections).getBytes(StandardCharsets.UTF_8));
+            return "[" + LinearTicketRenderer.DETAILS_FILE_NAME + "](" + assetUrl + ")";
+        } catch (Exception e) {
+            logger.errorAndAddToDb("Could not attach " + LinearTicketRenderer.DETAILS_FILE_NAME
+                + " to the Linear ticket, linking to Akto instead: " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
+            return null;
+        }
     }
 
     private Finding buildFinding(LinearTicketTemplate template, Info testInfo, TestingRunResult testingRunResult,
@@ -515,7 +510,7 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             .forEach(section -> sections.add(new LinearTicketSection(section.getType(), false)));
         return new LinearTicketTemplate(
             StringUtils.defaultIfBlank(saved.getTitleFormat(), LinearTicketTemplate.DEFAULT_TITLE_FORMAT),
-            sections, saved.isAttachOversizedSections());
+            sections);
     }
 
     static LinearTicketTemplate sanitizeTemplate(LinearTicketTemplate requested) throws Exception {
@@ -559,7 +554,7 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             }
             sections.add(new LinearTicketSection(LinearTicketSection.Type.CUSTOM, section.isEnabled(), heading, body));
         }
-        return new LinearTicketTemplate(titleFormat, sections, requested.isAttachOversizedSections());
+        return new LinearTicketTemplate(titleFormat, sections);
     }
 
     public LinearIntegration saveTicketTemplate(LinearTicketTemplate requested) throws Exception {
@@ -602,20 +597,14 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         Finding finding = buildFinding(template, yamlTemplate.getInfo(), testingRunResult, severity,
             aktoDashboardHost);
         List<Section> sections = LinearTicketRenderer.sections(template, finding);
-        if (template.isAttachOversizedSections()) {
-            LinearTicketRenderer.markOversizedAsFiles(sections);
-        }
-        Map<Section, String> references = new IdentityHashMap<>();
-        List<String> attachedFiles = new ArrayList<>();
-        for (Section section : sections) {
-            if (section.isAsFile()) {
-                references.put(section, "`" + section.getFileName() + "` (attached to the ticket as a file)");
-                attachedFiles.add(section.getFileName());
-            }
-        }
-        String description = LinearTicketRenderer.compose(sections, references);
+        LinearTicketRenderer.allocate(sections);
+        String description = LinearTicketRenderer.compose(sections,
+            "`" + LinearTicketRenderer.DETAILS_FILE_NAME + "`", finding.getAktoIssueUrl());
+        List<String> fileSections = sections.stream().filter(Section::isAsFile).map(Section::getHeading)
+            .collect(Collectors.toList());
         return new TicketPreview(LinearTicketRenderer.title(template, finding), description, description.length(),
-            attachedFiles, yamlTemplate.getInfo().getName(), testingRunResult.getId().toHexString());
+            fileSections, LinearTicketRenderer.DETAILS_FILE_NAME, yamlTemplate.getInfo().getName(),
+            testingRunResult.getId().toHexString());
     }
 
     private TestingRunResult resolvePreviewResult(String findingRef) throws Exception {
@@ -666,7 +655,8 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         private final String title;
         private final String description;
         private final int descriptionLength;
-        private final List<String> attachedFiles;
+        private final List<String> fileSections;
+        private final String fileName;
         private final String findingName;
         private final String testingRunResultHexId;
     }
@@ -716,8 +706,9 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             .endpoint(endpointDetails.getSecond())
             .aktoIssueUrl(aktoIssueUrl)
             .build();
-        return LinearTicketRenderer.compose(
-            LinearTicketRenderer.sections(LinearTicketTemplate.defaultTemplate(), finding));
+        List<Section> sections = LinearTicketRenderer.sections(LinearTicketTemplate.defaultTemplate(), finding);
+        LinearTicketRenderer.allocate(sections);
+        return LinearTicketRenderer.compose(sections, null, aktoIssueUrl);
     }
 
     static String fitToLinearLimit(String description) {

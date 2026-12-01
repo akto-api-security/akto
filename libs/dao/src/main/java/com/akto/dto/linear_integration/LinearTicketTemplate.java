@@ -25,12 +25,15 @@ public class LinearTicketTemplate {
 
     private String titleFormat = DEFAULT_TITLE_FORMAT;
     private List<LinearTicketSection> sections = new ArrayList<>();
-    private boolean attachOversizedSections = true;
 
     public static LinearTicketTemplate defaultTemplate() {
         List<LinearTicketSection> sections = new ArrayList<>();
         DEFAULT_ENABLED.forEach(type -> sections.add(new LinearTicketSection(type, true)));
         DEFAULT_DISABLED.forEach(type -> sections.add(new LinearTicketSection(type, false)));
-        return new LinearTicketTemplate(DEFAULT_TITLE_FORMAT, sections, true);
+        return new LinearTicketTemplate(DEFAULT_TITLE_FORMAT, sections);
+    }
+
+    public static boolean isDefaultSection(Type type) {
+        return DEFAULT_ENABLED.contains(type);
     }
 }

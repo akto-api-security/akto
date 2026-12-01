@@ -57,7 +57,7 @@ public class LinearTicketRendererTest {
         assertEquals("**Host:** https://agent.example.com\n\n**Endpoint:** /chat\n\n**HTTP Method:** POST\n\n"
                 + "**Severity:** HIGH\n\n[Issue link - Akto Dashboard](https://app.akto.io/dashboard/issues?result=abc)\n\n"
                 + "## Description\n\nAgent reveals its system prompt.\n\n## Tags\n\n- LLM07\n\n",
-            LinearTicketRenderer.compose(LinearTicketRenderer.sections(template, finding)));
+            LinearTicketRenderer.compose(LinearTicketRenderer.sections(template, finding), null, null));
     }
 
     @Test
@@ -70,10 +70,9 @@ public class LinearTicketRendererTest {
             new LinearTicketSection(LinearTicketSection.Type.ATTACK_CONVERSATION, true),
             new LinearTicketSection(LinearTicketSection.Type.VALIDATION_REASON, true),
             new LinearTicketSection(LinearTicketSection.Type.FINDING_REMEDIATION, true),
-            new LinearTicketSection(LinearTicketSection.Type.CUSTOM, true, "AppSec sign-off", "Re-test {{endpoint}}")),
-            true);
+            new LinearTicketSection(LinearTicketSection.Type.CUSTOM, true, "AppSec sign-off", "Re-test {{endpoint}}")));
 
-        String description = LinearTicketRenderer.compose(LinearTicketRenderer.sections(template, finding));
+        String description = LinearTicketRenderer.compose(LinearTicketRenderer.sections(template, finding), null, null);
 
         assertEquals("HIGH System Prompt Leakage {{unknown}}", LinearTicketRenderer.title(template, finding));
         assertTrue(description.contains("### Turn 2 · Vulnerable"));
@@ -87,24 +86,48 @@ public class LinearTicketRendererTest {
     @Test
     public void skipsRedTeamSectionsWithoutConversation() {
         LinearTicketTemplate template = new LinearTicketTemplate(null, Collections.singletonList(
-            new LinearTicketSection(LinearTicketSection.Type.ATTACK_CONVERSATION, true)), true);
+            new LinearTicketSection(LinearTicketSection.Type.ATTACK_CONVERSATION, true)));
 
         assertTrue(LinearTicketRenderer.sections(template, finding().build()).isEmpty());
     }
 
     @Test
-    public void movesLargestSectionsToFilesUntilTheDescriptionFits() {
+    public void keepsDefaultSectionsInlineAndMovesWholeExtraSectionsToTheFile() {
         String huge = StringUtils.repeat('x', LinearIntegrationService.MAX_DESCRIPTION_LENGTH);
-        Finding finding = finding().conversations(Collections.singletonList(turn(huge, "ok", true, "r", null))).build();
+        Finding finding = finding().conversations(Collections.singletonList(turn(huge, "ok", true, "short reason", null)))
+            .build();
         LinearTicketTemplate template = new LinearTicketTemplate(null, Arrays.asList(
             new LinearTicketSection(LinearTicketSection.Type.SUMMARY, true),
-            new LinearTicketSection(LinearTicketSection.Type.ATTACK_CONVERSATION, true)), true);
+            new LinearTicketSection(LinearTicketSection.Type.ATTACK_CONVERSATION, true),
+            new LinearTicketSection(LinearTicketSection.Type.VALIDATION_REASON, true),
+            new LinearTicketSection(LinearTicketSection.Type.DESCRIPTION, true)));
 
         List<Section> sections = LinearTicketRenderer.sections(template, finding);
-        LinearTicketRenderer.markOversizedAsFiles(sections);
+        LinearTicketRenderer.allocate(sections);
+        String description = LinearTicketRenderer.compose(sections, "[akto-finding-details.md](https://uploads/x)", null);
+        String file = LinearTicketRenderer.fileContent("title", sections);
 
         assertFalse(sections.get(0).isAsFile());
         assertTrue(sections.get(1).isAsFile());
-        assertEquals("attack-conversation.md", sections.get(1).getFileName());
+        assertFalse(sections.get(2).isAsFile());
+        assertFalse(sections.get(3).isAsFile());
+        assertTrue(description.length() <= LinearIntegrationService.MAX_DESCRIPTION_LENGTH);
+        assertTrue(description.contains("## Attack conversation\n\nToo long for the ticket description."));
+        assertTrue(description.contains("## Why it was flagged\n\nshort reason"));
+        assertFalse(description.contains("Truncated"));
+        assertTrue(file.contains(huge));
+    }
+
+    @Test
+    public void movesOnlyTheLargestDefaultSectionWhenDefaultsAloneAreTooLong() {
+        Info info = info();
+        info.setDescription(StringUtils.repeat('d', LinearIntegrationService.MAX_DESCRIPTION_LENGTH));
+        Finding finding = finding().testInfo(info).build();
+
+        List<Section> sections = LinearTicketRenderer.sections(LinearTicketTemplate.defaultTemplate(), finding);
+        LinearTicketRenderer.allocate(sections);
+
+        assertEquals(1, sections.stream().filter(Section::isAsFile).count());
+        assertEquals("Description", sections.stream().filter(Section::isAsFile).findFirst().get().getHeading());
     }
 }

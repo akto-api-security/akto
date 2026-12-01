@@ -16,8 +16,8 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +40,9 @@ public final class LinearTicketRenderer {
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{\\s*(\\w+)\\s*\\}\\}");
     private static final Pattern BACKTICK_RUN = Pattern.compile("`+");
     private static final String ROOT_CAUSE_MARKER = "ROOT CAUSE ANALYSIS";
-    private static final int FILE_REFERENCE_RESERVE = 1000;
+    public static final String DETAILS_FILE_NAME = "akto-finding-details.md";
+    private static final int FILE_STUB_RESERVE = 1000;
+    private static final int DESCRIPTION_MARGIN = 1000;
     private static final DateTimeFormatter TIME_FORMAT =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC);
 
@@ -64,7 +66,7 @@ public final class LinearTicketRenderer {
     public static class Section {
         private final String heading;
         private final String markdown;
-        private final String fileName;
+        private boolean core;
         private boolean asFile;
     }
 
@@ -87,95 +89,126 @@ public final class LinearTicketRenderer {
 
     public static List<Section> sections(LinearTicketTemplate template, Finding finding) {
         List<Section> rendered = new ArrayList<>();
-        Set<String> fileNames = new LinkedHashSet<>();
         for (LinearTicketSection config : template.getSections()) {
             if (!config.isEnabled() || config.getType() == null) {
                 continue;
             }
-            Section section = render(config, finding, fileNames);
+            Section section = render(config, finding);
             if (section != null) {
+                section.setCore(LinearTicketTemplate.isDefaultSection(config.getType()));
                 rendered.add(section);
             }
         }
         return rendered;
     }
 
-    public static void markOversizedAsFiles(List<Section> sections) {
-        int total = sections.stream().mapToInt(section -> section.getMarkdown().length()).sum();
-        while (total > LinearIntegrationService.MAX_DESCRIPTION_LENGTH) {
-            Section largest = null;
-            for (Section section : sections) {
-                if (!section.isAsFile() && (largest == null
-                    || section.getMarkdown().length() > largest.getMarkdown().length())) {
-                    largest = section;
+    public static void allocate(List<Section> sections) {
+        int budget = LinearIntegrationService.MAX_DESCRIPTION_LENGTH - DESCRIPTION_MARGIN
+            - FILE_STUB_RESERVE * (int) sections.stream().filter(section -> !section.isCore()).count();
+
+        List<Section> core = new ArrayList<>();
+        int coreTotal = 0;
+        for (Section section : sections) {
+            if (section.isCore()) {
+                core.add(section);
+                coreTotal += section.getMarkdown().length();
+            }
+        }
+        if (coreTotal > budget) {
+            core.sort(Comparator.comparingInt((Section section) -> section.getMarkdown().length()).reversed());
+            for (Section section : core) {
+                if (coreTotal <= budget) {
+                    break;
                 }
+                section.setAsFile(true);
+                coreTotal -= section.getMarkdown().length();
+                budget -= FILE_STUB_RESERVE;
             }
-            if (largest == null || largest.getMarkdown().length() <= FILE_REFERENCE_RESERVE) {
-                return;
+        }
+
+        int remaining = budget - coreTotal;
+        for (Section section : sections) {
+            if (section.isCore()) {
+                continue;
             }
-            largest.setAsFile(true);
-            total = total - largest.getMarkdown().length() + FILE_REFERENCE_RESERVE;
+            if (section.getMarkdown().length() <= remaining) {
+                remaining -= section.getMarkdown().length();
+            } else {
+                section.setAsFile(true);
+            }
         }
     }
 
-    public static String compose(List<Section> sections, Map<Section, String> fileReferences) {
+    public static boolean hasFileSections(List<Section> sections) {
+        return sections.stream().anyMatch(Section::isAsFile);
+    }
+
+    public static String compose(List<Section> sections, String fileReference, String aktoIssueUrl) {
         StringBuilder body = new StringBuilder();
         for (Section section : sections) {
-            String reference = section.isAsFile() ? fileReferences.get(section) : null;
-            if (reference == null) {
+            if (!section.isAsFile()) {
                 body.append(section.getMarkdown());
                 continue;
             }
-            body.append("## ").append(section.getHeading()).append("\n\n")
-                .append("Too long for the ticket description. Full content: ").append(reference).append("\n\n");
+            body.append("## ").append(section.getHeading()).append("\n\n");
+            if (fileReference != null) {
+                body.append("Too long for the ticket description. Full content is in the attached file ")
+                    .append(fileReference).append(".\n\n");
+            } else if (aktoIssueUrl != null) {
+                body.append("Too long for the ticket description. Full content is in [Akto](")
+                    .append(aktoIssueUrl).append(").\n\n");
+            } else {
+                body.append("Too long for the ticket description. Full content is in Akto.\n\n");
+            }
         }
         return LinearIntegrationService.fitToLinearLimit(body.toString());
     }
 
-    public static String compose(List<Section> sections) {
-        return compose(sections, new IdentityHashMap<>());
+    public static String fileContent(String title, List<Section> sections) {
+        StringBuilder content = new StringBuilder("# ").append(title).append("\n\n");
+        for (Section section : sections) {
+            if (section.isAsFile()) {
+                content.append(section.getMarkdown());
+            }
+        }
+        return content.toString();
     }
 
-    public static String fileContent(String title, Section section) {
-        return "# " + title + "\n\n" + section.getMarkdown();
-    }
-
-    private static Section render(LinearTicketSection config, Finding finding, Set<String> fileNames) {
+    private static Section render(LinearTicketSection config, Finding finding) {
         Info info = finding.getTestInfo();
         switch (config.getType()) {
             case SUMMARY:
-                return section("Summary", summary(finding), fileNames);
+                return section("Summary", summary(finding));
             case AKTO_LINK:
                 return finding.getAktoIssueUrl() == null ? null : section("Akto issue link",
-                    "[Issue link - Akto Dashboard](" + finding.getAktoIssueUrl() + ")\n\n", fileNames);
+                    "[Issue link - Akto Dashboard](" + finding.getAktoIssueUrl() + ")\n\n");
             case DESCRIPTION:
-                return textSection("Description", info.getDescription(), fileNames);
+                return textSection("Description", info.getDescription());
             case IMPACT:
-                return textSection("Impact", info.getImpact(), fileNames);
+                return textSection("Impact", info.getImpact());
             case REMEDIATION:
-                return textSection("Remediation", info.getRemediation(), fileNames);
+                return textSection("Remediation", info.getRemediation());
             case TAGS:
-                return listSection("Tags", info.getTags(), fileNames);
+                return listSection("Tags", info.getTags());
             case CWE:
-                return listSection("CWE", info.getCwe(), fileNames);
+                return listSection("CWE", info.getCwe());
             case CVE:
-                return listSection("CVE", info.getCve(), fileNames);
+                return listSection("CVE", info.getCve());
             case REFERENCES:
-                return listSection("References", info.getReferences(), fileNames);
+                return listSection("References", info.getReferences());
             case REQUEST_RESPONSE: {
                 String data = requestResponseData(finding.getTestingRunResult());
                 return StringUtils.isBlank(data) ? null : section("Request/Response Details",
-                    "---\n\n## Request/Response Details\n\n" + data, fileNames);
+                    "---\n\n## Request/Response Details\n\n" + data);
             }
             case ATTACK_CONVERSATION:
-                return attackConversation(finding.getConversations(), fileNames);
+                return attackConversation(finding.getConversations());
             case VALIDATION_REASON:
-                return textSection("Why it was flagged", validationReason(finding.getConversations()), fileNames);
+                return textSection("Why it was flagged", validationReason(finding.getConversations()));
             case FINDING_REMEDIATION:
-                return textSection("Remediation for this finding", findingRemediation(finding.getConversations()),
-                    fileNames);
+                return textSection("Remediation for this finding", findingRemediation(finding.getConversations()));
             case TEST_RUN_DETAILS:
-                return section("Test run details", testRunDetails(finding), fileNames);
+                return section("Test run details", testRunDetails(finding));
             case CUSTOM: {
                 String heading = StringUtils.trimToEmpty(config.getHeading());
                 String body = fill(StringUtils.trimToEmpty(config.getBody()), finding);
@@ -183,35 +216,25 @@ public final class LinearTicketRenderer {
                     return null;
                 }
                 String shownHeading = heading.isEmpty() ? "Notes" : heading;
-                return section(shownHeading, "## " + shownHeading + "\n\n" + body + "\n\n", fileNames);
+                return section(shownHeading, "## " + shownHeading + "\n\n" + body + "\n\n");
             }
             default:
                 return null;
         }
     }
 
-    private static Section section(String heading, String markdown, Set<String> fileNames) {
-        if (StringUtils.isBlank(markdown)) {
-            return null;
-        }
-        String base = StringUtils.defaultIfBlank(
-            heading.toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("(^-+|-+$)", ""), "section");
-        String fileName = base + ".md";
-        for (int i = 2; fileNames.contains(fileName); i++) {
-            fileName = base + "-" + i + ".md";
-        }
-        fileNames.add(fileName);
-        return new Section(heading, markdown, fileName, false);
+    private static Section section(String heading, String markdown) {
+        return StringUtils.isBlank(markdown) ? null : new Section(heading, markdown, false, false);
     }
 
-    private static Section textSection(String heading, String text, Set<String> fileNames) {
+    private static Section textSection(String heading, String text) {
         if (StringUtils.isBlank(text)) {
             return null;
         }
-        return section(heading, "## " + heading + "\n\n" + text + "\n\n", fileNames);
+        return section(heading, "## " + heading + "\n\n" + text + "\n\n");
     }
 
-    private static Section listSection(String heading, List<String> items, Set<String> fileNames) {
+    private static Section listSection(String heading, List<String> items) {
         if (items == null || items.isEmpty()) {
             return null;
         }
@@ -219,7 +242,7 @@ public final class LinearTicketRenderer {
         for (String item : items) {
             body.append("- ").append(item).append("\n");
         }
-        return section(heading, body.append("\n").toString(), fileNames);
+        return section(heading, body.append("\n").toString());
     }
 
     private static String summary(Finding finding) {
@@ -233,7 +256,7 @@ public final class LinearTicketRenderer {
         return body.toString();
     }
 
-    private static Section attackConversation(List<AgentConversationResult> conversations, Set<String> fileNames) {
+    private static Section attackConversation(List<AgentConversationResult> conversations) {
         if (conversations == null || conversations.isEmpty()) {
             return null;
         }
@@ -254,7 +277,7 @@ public final class LinearTicketRenderer {
                 body.append("**Agent response**\n\n").append(fenced(response));
             }
         }
-        return turn == 1 ? null : section("Attack conversation", body.toString(), fileNames);
+        return turn == 1 ? null : section("Attack conversation", body.toString());
     }
 
     private static String validationReason(List<AgentConversationResult> conversations) {
