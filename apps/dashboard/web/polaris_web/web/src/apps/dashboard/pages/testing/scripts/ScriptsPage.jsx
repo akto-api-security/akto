@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ActionList, Badge, Banner, Box, Button, IndexFiltersMode, Popover, Text } from "@shopify/polaris"
 import PageWithMultipleCards from "../../../components/layouts/PageWithMultipleCards"
 import GithubSimpleTable from "../../../components/tables/GithubSimpleTable"
@@ -60,6 +60,7 @@ function ScriptsPage() {
     // { scriptId } to edit an existing script, { createType } to create one, null for no editor
     const [editorState, setEditorState] = useState(null)
     const [createMenuOpen, setCreateMenuOpen] = useState(false)
+    const editorRef = useRef(null)
 
     const [selected, setSelected] = useState(0)
     const [selectedTab, setSelectedTab] = useState("all")
@@ -87,6 +88,11 @@ function ScriptsPage() {
     useEffect(() => {
         fetchScripts()
     }, [])
+
+    // the editor is rendered below the table, so bring it into view when it opens
+    useEffect(() => {
+        if (editorState) editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+    }, [editorState?.scriptId, editorState?.createType])
 
     async function deleteScript(script) {
         try {
@@ -171,14 +177,16 @@ function ScriptsPage() {
     )
 
     const editorComponent = editorState ? (
-        <ScriptEditor
-            key={editorState.scriptId || `new-${editorState.createType}`}
-            scriptId={editorState.scriptId}
-            createType={editorState.createType}
-            canWrite={editorState.scriptId ? canUpdate : canCreate}
-            onSaved={handleSaved}
-            onClose={() => setEditorState(null)}
-        />
+        <div key="script-editor" ref={editorRef}>
+            <ScriptEditor
+                key={editorState.scriptId || `new-${editorState.createType}`}
+                scriptId={editorState.scriptId}
+                createType={editorState.createType}
+                canWrite={editorState.scriptId ? canUpdate : canCreate}
+                onSaved={handleSaved}
+                onClose={() => setEditorState(null)}
+            />
+        </div>
     ) : null
 
     const components = featureGranted
