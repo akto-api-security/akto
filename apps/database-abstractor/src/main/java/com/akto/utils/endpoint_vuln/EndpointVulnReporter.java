@@ -398,6 +398,8 @@ public class EndpointVulnReporter {
         event.put("host", deviceLabel + HOST_SUFFIX);
         event.put("contextSource", CONTEXT_SOURCE);
         event.put("refId", "vulnapps|" + deviceId + "|" + report.hash.substring(0, 16));
+        // the activity table's Evidence column reads this field, not the request payload
+        event.put("evidenceLine", evidence(report));
         return event;
     }
 

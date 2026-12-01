@@ -116,6 +116,7 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         assertEquals("alice@x.com", event.get("actor"));
         assertEquals("ENDPOINT", event.get("contextSource"));
         assertEquals("MEDIUM", event.get("severity"));
+        assertEquals("Google Chrome 15.0 (2 CVEs)", event.get("evidenceLine"));
         assertTrue(((String) event.get("latestApiPayload")).contains("CVE-1"));
         assertTrue(state("d1").getBoolean("vulnerable"));
     }
