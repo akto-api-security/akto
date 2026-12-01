@@ -16,12 +16,6 @@ const SEVERITY_STATUS = { CRITICAL: 'critical', HIGH: 'critical', MEDIUM: 'warni
 const DEFAULT_TYPES = ['SUMMARY', 'AKTO_LINK', 'DESCRIPTION', 'IMPACT', 'REMEDIATION', 'TAGS', 'CWE', 'CVE', 'REFERENCES', 'REQUEST_RESPONSE']
 const DETAILS_FILE_TIP = "Stays in the ticket while it fits. If the ticket goes over Linear's 250,000-character limit, this section goes whole into the attached akto-finding-details.md."
 const DEFAULT_SECTION_TIP = 'Always stays in the ticket description.'
-const SAMPLE_SECTION = {
-    type: 'CUSTOM',
-    enabled: true,
-    heading: 'AppSec sign-off',
-    body: 'Owning team confirms the fix is live in production.\nAkto re-test of {{testName}} on {{endpoint}} passes.\nAppSec reviews and closes within the {{severity}} SLA.'
-}
 
 const SECTION_INFO = {
     SUMMARY: { label: 'Summary', help: 'Host, endpoint, HTTP method and severity' },
@@ -144,10 +138,9 @@ const LinearTicketTemplate = () => {
     }
 
     function openEditor(section) {
-        const source = section || (customCount === 0 ? SAMPLE_SECTION : null)
         setEditingUid(section ? section.uid : 'new')
-        setEditHeading(source?.heading || '')
-        setEditBody(source?.body || '')
+        setEditHeading(section?.heading || '')
+        setEditBody(section?.body || '')
     }
 
     function closeEditor() {
@@ -333,7 +326,7 @@ const LinearTicketTemplate = () => {
                     ) : null}
                 </Box>
             ) : (
-                <Text variant="bodySm" color="subdued">No attachment. Turn on Attack conversation to see how a long section is attached as akto-finding-details.md.</Text>
+                <Text variant="bodySm" color="subdued">No attachment. Turn on Request and response or Attack conversation to see how long sections are attached as akto-finding-details.md.</Text>
             )}
         </VerticalStack>
     )
@@ -378,7 +371,7 @@ const LinearTicketTemplate = () => {
                     <VerticalStack gap="1">
                         <Text variant="headingSm">Sample ticket</Text>
                         <Text variant="bodySm" color="subdued">
-                            Sample red-team finding. In this sample the attack conversation is treated as too long, to show how an attached file looks.
+                            Sample red-team finding. In this sample the request and response and the attack conversation are treated as too long, to show how the attached file looks.
                         </Text>
                     </VerticalStack>
                     <ButtonGroup segmented>
@@ -414,12 +407,13 @@ const LinearTicketTemplate = () => {
                 >
                     <Modal.Section>
                         <VerticalStack gap="4">
-                            <TextField label="Heading" value={editHeading} onChange={setEditHeading} maxLength={200} autoComplete="off" />
+                            <TextField label="Heading" value={editHeading} onChange={setEditHeading} maxLength={200} placeholder="For example: Next steps" autoComplete="off" />
                             <TextField
                                 label="Text"
                                 helpText="Plain English or markdown. Click a field below to add it; it is filled in for each finding."
                                 value={editBody}
                                 onChange={setEditBody}
+                                placeholder={'For example: After the fix is deployed, re-test ' + placeholder('testName') + ' on ' + placeholder('endpoint') + ' in Akto.'}
                                 multiline={6}
                                 maxLength={10000}
                                 autoComplete="off"

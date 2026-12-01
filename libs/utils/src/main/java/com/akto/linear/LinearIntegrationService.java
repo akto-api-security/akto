@@ -580,8 +580,8 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         List<Section> sections = LinearTicketRenderer.sections(template, finding);
         LinearTicketRenderer.allocate(sections);
         for (Section section : sections) {
-            if (template.getSections().get(section.getTemplateIndex()).getType()
-                == LinearTicketSection.Type.ATTACK_CONVERSATION) {
+            LinearTicketSection.Type type = template.getSections().get(section.getTemplateIndex()).getType();
+            if (type == LinearTicketSection.Type.ATTACK_CONVERSATION || type == LinearTicketSection.Type.REQUEST_RESPONSE) {
                 section.setAsFile(true);
             }
         }
