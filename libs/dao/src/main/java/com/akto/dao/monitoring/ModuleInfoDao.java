@@ -104,33 +104,54 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
                 ModuleInfo.ADDITIONAL_DATA + ".email",
                 ModuleInfo.ADDITIONAL_DATA + ".deviceId",
                 ModuleInfo.ADDITIONAL_DATA + ".endpointId",
+                ModuleInfo.ADDITIONAL_DATA + ".provider",
                 ModuleInfo.ADDITIONAL_DATA + ".mcpServers")));
     }
 
     // Pure transform split from the query above; key shapes must match the JS builder exactly.
     public static Map<String, String> buildUsernameLookupMap(List<ModuleInfo> modules) {
         Map<String, String> result = new HashMap<>();
+        Map<String, String> complianceUsernameByLabel = new HashMap<>();
+        Set<String> ambiguousLabels = new HashSet<>();
         for (ModuleInfo m : modules) {
             Map<String, Object> ad = m.getAdditionalData();
             String username = resolveModuleUsername(ad);
             if (username == null) continue;
 
             registerDeviceKey(result, username, m.getName());
+            collectComplianceLabel(complianceUsernameByLabel, ambiguousLabels, m, username);
             if (ad == null) continue;
             registerDeviceKey(result, username, ad.get("deviceId"));
             registerDeviceKey(result, username, ad.get("endpointId"));
+            registerMcpCollectionNames(result, ad.get("mcpServers"), username);
+        }
+        // A Claude Compliance module is named after a person ("Ronnie Swafford") while its collections carry the host label as
+        // device id ("ronnie-swafford"), so that label resolves too. A label two different people share is left out (its hosts
+        // stay unattributed, not guessed), and a key an actual device already owns is never overridden.
+        complianceUsernameByLabel.forEach((label, username) -> {
+            if (!ambiguousLabels.contains(label)) result.putIfAbsent("__deviceId__" + label, username);
+        });
+        return result;
+    }
 
-            Object mcpServers = ad.get("mcpServers");
-            if (!(mcpServers instanceof Map)) continue;
-            for (Object serverObj : ((Map<?, ?>) mcpServers).values()) {
-                if (!(serverObj instanceof Map)) continue;
-                Object collectionName = ((Map<?, ?>) serverObj).get("collectionName");
-                if (collectionName instanceof String && !((String) collectionName).isEmpty()) {
-                    result.put(((String) collectionName).toLowerCase(Locale.ROOT), username);
-                }
+    private static void registerMcpCollectionNames(Map<String, String> target, Object mcpServers, String username) {
+        if (!(mcpServers instanceof Map)) return;
+        for (Object serverObj : ((Map<?, ?>) mcpServers).values()) {
+            if (!(serverObj instanceof Map)) continue;
+            Object collectionName = ((Map<?, ?>) serverObj).get("collectionName");
+            if (collectionName instanceof String && !((String) collectionName).isEmpty()) {
+                target.put(((String) collectionName).toLowerCase(Locale.ROOT), username);
             }
         }
-        return result;
+    }
+
+    // Records a compliance module's host label in the same pass over the modules; a label already taken by a different person is flagged.
+    private static void collectComplianceLabel(Map<String, String> usernameByLabel, Set<String> ambiguous, ModuleInfo m, String username) {
+        if (!ModuleInfo.isClaudeCompliance(m.getAdditionalData())) return;
+        String label = ModuleInfo.hostLabel(m.getName());
+        if (label.isEmpty()) return;
+        String other = usernameByLabel.putIfAbsent(label, username);
+        if (other != null && !other.equalsIgnoreCase(username)) ambiguous.add(label);
     }
 
     // Matches the JS resolveModuleUsername's candidate order and "-" rejection.
