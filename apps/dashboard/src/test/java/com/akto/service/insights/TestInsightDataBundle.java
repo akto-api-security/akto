@@ -2,6 +2,7 @@ package com.akto.service.insights;
 
 import com.akto.MongoBasedTest;
 import com.akto.action.threat_detection.DashboardMaliciousEvent;
+import com.akto.service.guardrails.AtlasOverviewSummary;
 import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.ApiInfoDao;
 import com.akto.dao.context.Context;
@@ -244,18 +245,17 @@ public class TestInsightDataBundle extends MongoBasedTest {
     }
 
     @Test
-    public void testBasicAndCaseOverviewGroupsDoNotWaitForBehaviourGroups() throws Exception {
-        CountDownLatch detailedStarted = new CountDownLatch(1);
-        CountDownLatch releaseDetailed = new CountDownLatch(1);
+    public void testBasicOverviewSummaryDoesNotWaitForBehaviourSummary() throws Exception {
+        CountDownLatch behaviourStarted = new CountDownLatch(1);
+        CountDownLatch releaseBehaviour = new CountDownLatch(1);
         AtomicInteger basicCalls = new AtomicInteger();
-        AtomicInteger caseCalls = new AtomicInteger();
         InsightsThreatBackendAccess access = new InsightsThreatBackendAccess() {
             @Override
-            public List<DashboardMaliciousEvent> overviewEventGroups(int startTs, int endTs, int periodStart, boolean detailed) {
-                if (detailed) {
-                    detailedStarted.countDown();
+            public AtlasOverviewSummary overviewSummary(int startTs, int endTs, int periodStart, long staleBefore, boolean includeBehaviour) {
+                if (includeBehaviour) {
+                    behaviourStarted.countDown();
                     try {
-                        if (!releaseDetailed.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Detailed groups were not released");
+                        if (!releaseBehaviour.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Behaviour summary was not released");
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         throw new IllegalStateException(e);
@@ -263,33 +263,23 @@ public class TestInsightDataBundle extends MongoBasedTest {
                 } else {
                     basicCalls.incrementAndGet();
                 }
-                return new ArrayList<>();
-            }
-
-            @Override
-            public List<DashboardMaliciousEvent> overviewCaseGroups(int startTs, int endTs, int periodStart, long staleBefore) {
-                caseCalls.incrementAndGet();
-                return new ArrayList<>();
+                return AtlasOverviewSummary.EMPTY;
             }
         };
         InsightDataBundle bundle = buildBundle(ctx(ACCOUNT_ID), access);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            Future<List<DashboardMaliciousEvent>> detailed = pool.submit(() -> bundle.overviewEventGroups(100, 200, true));
-            assertTrue(detailedStarted.await(5, TimeUnit.SECONDS));
-            Future<List<DashboardMaliciousEvent>> basic = pool.submit(() -> bundle.overviewEventGroups(100, 200, false));
+            Future<AtlasOverviewSummary> behaviour = pool.submit(() -> bundle.overviewSummary(100, 200, true, 0));
+            assertTrue(behaviourStarted.await(5, TimeUnit.SECONDS));
+            Future<AtlasOverviewSummary> basic = pool.submit(() -> bundle.overviewSummary(100, 200, false, 150));
             assertNotNull(basic.get(2, TimeUnit.SECONDS));
-            Future<List<DashboardMaliciousEvent>> cases = pool.submit(() -> bundle.overviewCaseGroups(100, 200, 150));
-            assertNotNull(cases.get(2, TimeUnit.SECONDS));
-            assertFalse(detailed.isDone());
-            bundle.overviewEventGroups(100, 200, false);
+            assertFalse(behaviour.isDone());
+            bundle.overviewSummary(100, 200, false, 150);
             assertEquals(1, basicCalls.get());
-            bundle.overviewCaseGroups(100, 200, 150);
-            assertEquals(1, caseCalls.get());
-            releaseDetailed.countDown();
-            assertNotNull(detailed.get(5, TimeUnit.SECONDS));
+            releaseBehaviour.countDown();
+            assertNotNull(behaviour.get(5, TimeUnit.SECONDS));
         } finally {
-            releaseDetailed.countDown();
+            releaseBehaviour.countDown();
             pool.shutdownNow();
         }
     }
