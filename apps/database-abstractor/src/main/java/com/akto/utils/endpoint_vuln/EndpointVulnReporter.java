@@ -26,17 +26,20 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 // On an endpoint device's heartbeat that carries its app list, looks each app version up in installed_app_vulnerabilities
 // and keeps one guardrail activity event per device current: raised when vulnerable apps appear or change, closed when gone.
-// That collection is only filled for versions the dashboard has already checked (the agent flyout's Apps tab), and verdicts never expire: an unchecked version counts as clean.
+// That collection is filled by the dashboard's Apps tab and by AppVulnerabilityChecker, which looks up the versions a device reports that have no verdict yet. Verdicts never expire.
+// An app version with no verdict yet is "unchecked", not clean: it raises nothing and never closes an event raised for that app, until its lookup lands and the device's next app list is judged.
 public class EndpointVulnReporter {
 
     private static final LoggerMaker logger = new LoggerMaker(EndpointVulnReporter.class, LogDb.DB_ABS);
@@ -55,11 +58,14 @@ public class EndpointVulnReporter {
     private static final int MAX_APPS_IN_EVENT = 50;
     private static final int MAX_CVES_PER_APP_IN_EVENT = 25;
     private static final int MAX_APPS_IN_OVERVIEW = 20;
+    private static final int MAX_APPS_IN_STATE = 100;
+    private static final int MAX_LABEL_LENGTH = 80;
+    private static final int MAX_ACTOR_LENGTH = 200;
     private static final int LOOKUP_BATCH = 500;
-    // comma-separated account ids, "*" for all, empty (default) leaves the feature off
+    // comma-separated account ids to limit the feature to; unset (default) or "*" means every account
     private static final String ACCOUNTS_ENV = "ENDPOINT_VULN_APPS_ACCOUNTS";
-    // on by default: logs what would be reported without sending anything, set to false to go live
-    private static final String DRY_RUN_ENV = "ENDPOINT_VULN_APPS_DRY_RUN";
+    // set to false to block the events: nothing is sent to the threat backend and no state is saved, and only what would have been done is logged; unset (default) sends them
+    private static final String EVENTS_ENV = "ENDPOINT_VULN_APPS_EVENTS";
     private static final Pattern UNICODE_ESCAPE = Pattern.compile("\\\\u([0-9a-fA-F]{4})");
     private static final Pattern INVISIBLE = Pattern.compile("[\\u200b-\\u200f\\u202a-\\u202e\\u2060\\ufeff]");
 
@@ -79,7 +85,7 @@ public class EndpointVulnReporter {
     }
 
     public static class Stats {
-        public int appsDistinct, emitted, resolved, unchanged, wouldEmit, wouldResolve;
+        public int appsDistinct, emitted, resolved, unchanged, unchecked, wouldEmit, wouldResolve;
 
         @Override
         public String toString() {
@@ -112,7 +118,7 @@ public class EndpointVulnReporter {
     // null for every heartbeat that has nothing to do, which is almost all of them: only app-list heartbeats of enabled accounts count.
     public static DeviceApps captureDeviceApps(ModuleInfo payload) {
         try {
-            if (payload == null || payload.getModuleType() != ModuleType.MCP_ENDPOINT_SHIELD) return null;
+            if (payload == null || payload.getId() == null || payload.getId().isEmpty() || payload.getModuleType() != ModuleType.MCP_ENDPOINT_SHIELD) return null;
             Map<String, Object> additionalData = payload.getAdditionalData();
             if (additionalData == null || !(additionalData.get("installedApps") instanceof List)) return null;
             Integer accountId = Context.accountId.get();
@@ -126,9 +132,10 @@ public class EndpointVulnReporter {
                     apps.add(copy);
                 }
             }
-            String label = payload.getName() == null || payload.getName().trim().isEmpty() ? payload.getId() : payload.getName().trim();
-            String owner = ownerOf(additionalData);
-            return new DeviceApps(accountId, payload.getId(), label, owner == null || owner.equals("-") ? label : owner, apps);
+            String label = pathSafe(payload.getName(), MAX_LABEL_LENGTH);
+            if (label.isEmpty()) label = pathSafe(payload.getId(), MAX_LABEL_LENGTH);
+            String owner = capped(ownerOf(additionalData), MAX_ACTOR_LENGTH);
+            return new DeviceApps(accountId, payload.getId(), label, owner.isEmpty() || owner.equals("-") ? label : owner, apps);
         } catch (Exception e) {
             logger.errorAndAddToDb("endpoint vuln capture failed: " + e.getMessage(), LogDb.DB_ABS);
             return null;
@@ -138,15 +145,24 @@ public class EndpointVulnReporter {
     // A device is looked at most once per interval however often its heartbeat carries the app list; per instance, so it only ever skips work.
     private static final int MIN_INTERVAL_SECONDS = 300;
     static final Map<String, Integer> LAST_SUBMITTED = new ConcurrentHashMap<>();
+    private static volatile int lastSweepAt;
 
     // true when the device was accepted less than the interval ago, otherwise records this time
     static boolean tooSoon(String deviceId, int now) {
         Integer last = LAST_SUBMITTED.get(deviceId);
         if (last != null && now - last < MIN_INTERVAL_SECONDS) return true;
-        // an entry older than the interval no longer skips anything, so it is dropped as a new one comes in
-        LAST_SUBMITTED.values().removeIf(at -> now - at >= MIN_INTERVAL_SECONDS);
+        // an entry older than the interval skips nothing, so they are swept out once per interval instead of on every heartbeat
+        if (now - lastSweepAt >= MIN_INTERVAL_SECONDS) {
+            lastSweepAt = now;
+            LAST_SUBMITTED.values().removeIf(at -> now - at >= MIN_INTERVAL_SECONDS);
+        }
         LAST_SUBMITTED.put(deviceId, now);
         return false;
+    }
+
+    // true when a queued device waited so long that the token it carries may be dead, so the next heartbeat should start over
+    static boolean expired(int queuedAt, int now) {
+        return now - queuedAt > MIN_INTERVAL_SECONDS;
     }
 
     // never throws: the heartbeat that triggered this must not be affected
@@ -154,35 +170,86 @@ public class EndpointVulnReporter {
         if (device == null || !QUEUED_DEVICES.add(device.deviceId)) return;
         if (tooSoon(device.deviceId, Context.now())) {
             QUEUED_DEVICES.remove(device.deviceId);
+            count("throttled", 1);
             return;
         }
+        int queuedAt = Context.now();
         try {
-            EXECUTOR.execute(() -> run(device, authToken));
+            EXECUTOR.execute(() -> run(device, authToken, queuedAt));
         } catch (RejectedExecutionException e) {
             QUEUED_DEVICES.remove(device.deviceId);
             LAST_SUBMITTED.remove(device.deviceId);
+            count("queueFull", 1);
             logger.warnAndAddToDb("endpoint vuln queue full, device " + device.deviceId + " waits for its next app-list heartbeat", LogDb.DB_ABS);
         }
     }
 
-    private static void run(DeviceApps device, String authToken) {
+    private static void run(DeviceApps device, String authToken, int queuedAt) {
+        long started = System.currentTimeMillis();
         try {
             Context.accountId.set(device.accountId);
-            boolean dryRun = !"false".equalsIgnoreCase(System.getenv(DRY_RUN_ENV));
-            Stats stats = new EndpointVulnReporter(new DeviceStateStore(), authToken).process(device, dryRun);
+            boolean eventsBlocked = "false".equalsIgnoreCase(System.getenv(EVENTS_ENV));
+            if (expired(queuedAt, Context.now())) {
+                LAST_SUBMITTED.remove(device.deviceId);
+                count("stale", 1);
+                return;
+            }
+            if (!eventsBlocked && (authToken == null || authToken.trim().isEmpty())) {
+                LAST_SUBMITTED.remove(device.deviceId);
+                count("noToken", 1);
+                return;
+            }
+            Stats stats = new EndpointVulnReporter(new DeviceStateStore(), authToken).process(device, eventsBlocked);
+            count("emitted", stats.emitted);
+            count("resolved", stats.resolved);
+            count("unchanged", stats.unchanged);
+            count("unchecked", stats.unchecked);
             // an unchanged device is the common case and is not worth a log row
             if (stats.emitted + stats.resolved + stats.wouldEmit + stats.wouldResolve > 0) {
-                logger.infoAndAddToDb("endpoint vuln device=" + device.label + " account=" + device.accountId + " dryRun=" + dryRun + " " + stats, LogDb.DB_ABS);
+                logger.infoAndAddToDb("endpoint vuln device=" + device.deviceId + " account=" + device.accountId + " eventsBlocked=" + eventsBlocked + " ms=" + (System.currentTimeMillis() - started) + " " + stats, LogDb.DB_ABS);
             }
         } catch (Throwable t) {
-            logger.errorAndAddToDb("endpoint vuln run failed for device " + device.deviceId + ": " + t.getMessage(), LogDb.DB_ABS);
+            count("failed", 1);
+            if (String.valueOf(t.getMessage()).matches("HTTP 40[13]")) count("authFailed", 1);
+            logger.errorAndAddToDb("endpoint vuln run failed account=" + device.accountId + " device=" + device.deviceId + " ms=" + (System.currentTimeMillis() - started) + ": " + t.getMessage(), LogDb.DB_ABS);
         } finally {
             QUEUED_DEVICES.remove(device.deviceId);
+            logOutcomesIfDue(Context.now());
+            Context.accountId.remove();
         }
     }
 
+    // ---- outcome counts ----
+
+    // How many devices ended each way since the last summary row, so an outage reads as one count instead of a row per device.
+    private static final Map<String, AtomicInteger> OUTCOMES = new ConcurrentHashMap<>();
+    private static final int SUMMARY_EVERY_SECONDS = 600;
+    private static volatile int lastSummaryAt;
+
+    static void count(String outcome, int n) {
+        if (n > 0) OUTCOMES.computeIfAbsent(outcome, k -> new AtomicInteger()).addAndGet(n);
+    }
+
+    // the counts since the last call, emptied
+    static Map<String, Integer> drainOutcomes() {
+        Map<String, Integer> counts = new TreeMap<>();
+        OUTCOMES.forEach((outcome, n) -> {
+            int taken = n.getAndSet(0);
+            if (taken > 0) counts.put(outcome, taken);
+        });
+        return counts;
+    }
+
+    // called from the one worker thread, so the check needs no lock
+    private static void logOutcomesIfDue(int now) {
+        if (now - lastSummaryAt < SUMMARY_EVERY_SECONDS) return;
+        lastSummaryAt = now;
+        Map<String, Integer> counts = drainOutcomes();
+        if (!counts.isEmpty()) logger.infoAndAddToDb("endpoint vuln outcomes since the last summary " + counts, LogDb.DB_ABS);
+    }
+
     static boolean enabled(int accountId, String raw) {
-        if (raw == null) return false;
+        if (raw == null || raw.trim().isEmpty()) return true;
         Set<String> ids = new HashSet<>(Arrays.asList(raw.trim().split("\\s*,\\s*")));
         return ids.contains("*") || ids.contains(String.valueOf(accountId));
     }
@@ -207,44 +274,87 @@ public class EndpointVulnReporter {
         this.authorization = SkillThreatReporterV3.bearer(authToken == null ? "" : authToken.trim());
     }
 
-    public Stats process(DeviceApps device, boolean dryRun) throws Exception {
+    public Stats process(DeviceApps device, boolean eventsBlocked) throws Exception {
         Stats stats = new Stats();
         Map<String, String[]> apps = distinctApps(device.apps);
         stats.appsDistinct = apps.size();
 
-        DeviceReport report = buildReport(apps, findVulnerable(apps.keySet()));
+        Verdicts verdicts = findVerdicts(apps.keySet());
+        requestChecks(device.accountId, uncheckedApps(apps, verdicts));
+        DeviceReport report = buildReport(apps, verdicts.vulnerable);
         State state = stateStore.get(device.deviceId);
-        String endpoint = ENDPOINT_PREFIX + device.label;
+        String endpoint = endpointOf(device.label, device.deviceId);
         String host = device.label + HOST_SUFFIX;
         boolean hasOpen = state != null && state.vulnerable;
+        boolean keyChanged = hasOpen && (!device.actor.equals(state.actor) || !endpoint.equals(state.endpoint));
 
         if (!report.findings.isEmpty()) {
-            if (hasOpen && report.hash.equals(state.hash) && device.actor.equals(state.actor) && endpoint.equals(state.endpoint)) {
+            if (hasOpen && report.hash.equals(state.hash) && !keyChanged) {
                 stats.unchanged++;
                 return stats;
             }
-            if (dryRun) {
-                stats.wouldEmit++;
+            if (eventsBlocked) {
+                // nothing is stored while events are blocked, so a device is logged again only when what it would report changes
+                if (BLOCKED_REPORTED.size() > 100_000) BLOCKED_REPORTED.clear();
+                if (!report.hash.equals(BLOCKED_REPORTED.put(device.deviceId, report.hash))) stats.wouldEmit++;
                 return stats;
             }
-            // a new user or device name is a new event key, so the previous one is closed first
-            if (hasOpen && (!device.actor.equals(state.actor) || !endpoint.equals(state.endpoint))) {
-                resolve(state.actor, state.endpoint);
-            }
-            emit(buildEvent(device.deviceId, device.label, device.actor, report, Context.now()));
-            stateStore.save(device.deviceId, report.hash, true, device.actor, host, endpoint);
+            emit(buildEvent(device.deviceId, device.label, endpoint, device.actor, report, Context.now()));
+            // a new user or device name is a new event key; the new event goes first so a failing close cannot hold it back, and the close is retried on the next heartbeat
+            if (keyChanged) resolve(state.actor, state.endpoint);
+            stateStore.save(device.deviceId, report.hash, true, device.actor, host, endpoint, namesOf(report));
             stats.emitted++;
         } else if (hasOpen && report.appsChecked > 0) {
-            // an empty app list is never taken as "all fixed"
-            if (dryRun) {
+            // an empty app list is never taken as "all fixed", and neither is an app of the event that is still there at a version nobody has checked
+            if (stillUnchecked(state, apps, verdicts)) {
+                stats.unchecked++;
+                return stats;
+            }
+            if (eventsBlocked) {
                 stats.wouldResolve++;
                 return stats;
             }
             resolve(state.actor, state.endpoint);
-            stateStore.save(device.deviceId, report.hash, false, state.actor, state.host, state.endpoint);
+            stateStore.save(device.deviceId, report.hash, false, state.actor, state.host, state.endpoint, state.appNames);
             stats.resolved++;
         }
         return stats;
+    }
+
+    private static final Map<String, String> BLOCKED_REPORTED = new ConcurrentHashMap<>();
+
+    // The app versions of the device that have no verdict yet, as {name, version}.
+    private static List<String[]> uncheckedApps(Map<String, String[]> apps, Verdicts verdicts) {
+        List<String[]> unchecked = new ArrayList<>();
+        for (Map.Entry<String, String[]> app : apps.entrySet()) {
+            if (!verdicts.vulnerable.containsKey(app.getKey()) && !verdicts.clean.contains(app.getKey())) unchecked.add(app.getValue());
+        }
+        return unchecked;
+    }
+
+    // Asks for their CVEs to be looked up in the background, so they have a verdict by the device's next app list; tests override it.
+    void requestChecks(int accountId, List<String[]> unchecked) {
+        if (!unchecked.isEmpty() && AppVulnerabilityChecker.enabled()) AppVulnerabilityChecker.SHARED.enqueue(accountId, unchecked);
+    }
+
+    private static List<String> namesOf(DeviceReport report) {
+        Set<String> names = new LinkedHashSet<>();
+        for (AppFinding f : report.findings) names.add(f.name);
+        return new ArrayList<>(names).subList(0, Math.min(MAX_APPS_IN_STATE, names.size()));
+    }
+
+    // the device id is part of the endpoint so two devices with the same name and user never share an event
+    static String endpointOf(String label, String deviceId) {
+        String id = pathSafe(deviceId, MAX_LABEL_LENGTH);
+        return ENDPOINT_PREFIX + (label.equals(id) ? id : label + "/" + id);
+    }
+
+    private static boolean stillUnchecked(State state, Map<String, String[]> apps, Verdicts verdicts) {
+        if (state.appNames == null || state.appNames.isEmpty()) return false;
+        for (Map.Entry<String, String[]> app : apps.entrySet()) {
+            if (state.appNames.contains(app.getValue()[0]) && !verdicts.clean.contains(app.getKey())) return true;
+        }
+        return false;
     }
 
     // The two calls to the threat backend go through the skill reporter's HTTP call with the heartbeat's own token; tests override them.
@@ -274,21 +384,28 @@ public class EndpointVulnReporter {
     // ".../api/threat_detection/record_malicious_event" -> ".../api/dashboard"
     static String dashboardBase(String recordUrl) {
         int i = recordUrl.indexOf("/threat_detection/");
-        return (i > 0 ? recordUrl.substring(0, i) : recordUrl) + "/dashboard";
+        // failing here is better than posting the close to a route that does not exist
+        if (i <= 0) throw new IllegalStateException("THREAT_DETECTION_API_URL has no /threat_detection/ part to derive the status route from: " + recordUrl);
+        return recordUrl.substring(0, i) + "/dashboard";
     }
 
-    // "name#version" -> CVE ids, read from the shared collection the dashboard fills, only for apps it flagged vulnerable.
-    private static Map<String, List<String>> findVulnerable(Collection<String> keys) {
-        Map<String, List<String>> vulnerable = new HashMap<>();
+    // What the shared collection says about a device's apps by "name#version": vulnerable with CVE ids, checked and clean, or absent (unchecked).
+    static final class Verdicts {
+        final Map<String, List<String>> vulnerable = new HashMap<>();
+        final Set<String> clean = new HashSet<>();
+    }
+
+    private static Verdicts findVerdicts(Collection<String> keys) {
+        Verdicts verdicts = new Verdicts();
         List<String> all = new ArrayList<>(keys);
         for (int i = 0; i < all.size(); i += LOOKUP_BATCH) {
             List<String> chunk = all.subList(i, Math.min(i + LOOKUP_BATCH, all.size()));
-            for (InstalledAppVulnerability doc : InstalledAppVulnerabilityDao.instance.findAll(Filters.and(
-                    Filters.in(InstalledAppVulnerabilityDao.ID, chunk), Filters.eq(InstalledAppVulnerability.MISCONFIGURED_APP, true)))) {
-                if (doc.getVulnIds() != null && !doc.getVulnIds().isEmpty()) vulnerable.put(doc.getId(), doc.getVulnIds());
+            for (InstalledAppVulnerability doc : InstalledAppVulnerabilityDao.instance.findAll(Filters.in(InstalledAppVulnerabilityDao.ID, chunk))) {
+                if (doc.isMisconfiguredApp() && doc.getVulnIds() != null && !doc.getVulnIds().isEmpty()) verdicts.vulnerable.put(doc.getId(), doc.getVulnIds());
+                else verdicts.clean.add(doc.getId());
             }
         }
-        return vulnerable;
+        return verdicts;
     }
 
     private static Map<String, String[]> distinctApps(List<Map<String, Object>> installedApps) {
@@ -310,6 +427,17 @@ public class EndpointVulnReporter {
         }
         m.appendTail(decoded);
         return INVISIBLE.matcher(decoded).replaceAll("").trim();
+    }
+
+    // Text a device supplied that ends up in an event: control and invisible characters removed, capped.
+    static String capped(String value, int max) {
+        String text = sanitize(value).replaceAll("\\p{Cntrl}", "");
+        return text.length() > max ? text.substring(0, max) : text;
+    }
+
+    // The same for text that goes into a URL path, which also loses the characters that split one.
+    static String pathSafe(String value, int max) {
+        return capped(value, max).replaceAll("[/\\\\?#]", "-");
     }
 
     // The device's vulnerable apps: those whose key is flagged in the collection.
@@ -349,9 +477,7 @@ public class EndpointVulnReporter {
     }
 
     // The record_malicious_event body for one device; endpoint and host are fixed per device so the backend keeps one row.
-    static Map<String, Object> buildEvent(String deviceId, String deviceLabel, String actor, DeviceReport report, int now) {
-        String endpoint = ENDPOINT_PREFIX + deviceLabel;
-
+    static Map<String, Object> buildEvent(String deviceId, String deviceLabel, String endpoint, String actor, DeviceReport report, int now) {
         List<Map<String, Object>> apps = new ArrayList<>();
         for (AppFinding f : report.findings.subList(0, Math.min(MAX_APPS_IN_EVENT, report.findings.size()))) {
             List<Map<String, Object>> cves = new ArrayList<>();

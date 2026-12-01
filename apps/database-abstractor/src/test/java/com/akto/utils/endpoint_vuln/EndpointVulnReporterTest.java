@@ -2,6 +2,7 @@ package com.akto.utils.endpoint_vuln;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -13,15 +14,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.bson.Document;
 import org.junit.Before;
 import org.junit.Test;
 
 import com.akto.action.DbAction;
 import com.akto.dao.context.Context;
 import com.akto.data_actor.DbLayer;
+import com.akto.dao.monitoring.EndpointVulnStateDao;
 import com.akto.dao.monitoring.InstalledAppVulnerabilityDao;
 import com.akto.dao.monitoring.ModuleInfoDao;
+import com.akto.dto.monitoring.EndpointVulnState;
 import com.akto.dto.monitoring.InstalledAppVulnerability;
 import com.akto.dto.monitoring.ModuleInfo;
 import com.akto.dto.monitoring.ModuleInfo.ModuleType;
@@ -36,10 +38,16 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
     private static class FakeReporter extends EndpointVulnReporter {
         final List<Map<String, Object>> emitted = new ArrayList<>();
         final List<String> resolved = new ArrayList<>(); // "actor|endpoint"
-        boolean failSends;
+        final List<String> asked = new ArrayList<>(); // "name#version" of the apps whose CVEs were asked for
+        boolean failSends, failResolves;
 
         FakeReporter() {
             super(new DeviceStateStore(), "abc");
+        }
+
+        @Override
+        void requestChecks(int accountId, List<String[]> unchecked) {
+            for (String[] app : unchecked) asked.add(app[0] + "#" + app[1]);
         }
 
         @Override
@@ -50,7 +58,7 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
 
         @Override
         void resolve(String actor, String endpoint) {
-            if (failSends) throw new RuntimeException("HTTP 500");
+            if (failSends || failResolves) throw new RuntimeException("HTTP 500");
             resolved.add(actor + "|" + endpoint);
         }
     }
@@ -62,6 +70,7 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         Context.accountId.set(ACCOUNT_ID);
         InstalledAppVulnerabilityDao.instance.getMCollection().drop();
         ModuleInfoDao.instance.getMCollection().drop();
+        EndpointVulnStateDao.instance.getMCollection().drop();
         for (String id : new String[]{"d1", "d2"}) deviceModule(id);
         reporter = new FakeReporter();
         flag("Google Chrome#15.0", true, "CVE-1", "CVE-2");
@@ -86,8 +95,8 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         return new DeviceApps(ACCOUNT_ID, id, label, actor, apps);
     }
 
-    private Stats run(DeviceApps device, boolean dryRun) throws Exception {
-        return reporter.process(device, dryRun);
+    private Stats run(DeviceApps device, boolean eventsBlocked) throws Exception {
+        return reporter.process(device, eventsBlocked);
     }
 
     // the module_info document a heartbeat has already created for the device
@@ -98,29 +107,9 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         ModuleInfoDao.instance.getMCollection().insertOne(module);
     }
 
-    // what was last reported for the device, as stored at the top level of its module_info document
-    private static Document state(String id) {
-        Document module = ModuleInfoDao.instance.getMCollection().withDocumentClass(Document.class).find(Filters.eq("_id", id)).first();
-        return module == null ? null : module.get(DeviceStateStore.STATE_FIELD, Document.class);
-    }
-
-    // a device that has already been reported on; the heartbeat that V2 and bulk would send for it next, with its additionalData replaced
-    private ModuleInfo reportedDeviceAndItsNextHeartbeat() throws Exception {
-        ModuleInfo module = new ModuleInfo();
-        module.setId("hb-dev");
-        module.setName("hb-device");
-        module.setModuleType(ModuleType.MCP_ENDPOINT_SHIELD);
-        module.setLastHeartbeatReceived(Context.now());
-        ModuleInfoDao.instance.getMCollection().insertOne(module);
-        reporter.process(device("hb-dev", "dev-hb", "alice@x.com", "Google Chrome", "15.0"), false);
-
-        ModuleInfo heartbeat = new ModuleInfo();
-        heartbeat.setId("hb-dev");
-        heartbeat.setName("hb-device");
-        heartbeat.setModuleType(ModuleType.MCP_ENDPOINT_SHIELD);
-        heartbeat.setLastHeartbeatReceived(Context.now());
-        heartbeat.setAdditionalData(new HashMap<>(Collections.singletonMap("username", "alice@x.com")));
-        return heartbeat;
+    // what was last reported for the device
+    private static EndpointVulnState state(String id) {
+        return EndpointVulnStateDao.instance.findOne(Filters.eq("_id", id));
     }
 
     @Test
@@ -130,47 +119,48 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         assertEquals(1, stats.emitted);
         Map<String, Object> event = reporter.emitted.get(0);
         assertEquals("VulnerableInstalledApps", event.get("filterId"));
-        assertEquals("/vulnerable-apps/dev-1", event.get("latestApiEndpoint"));
+        assertEquals("/vulnerable-apps/dev-1/d1", event.get("latestApiEndpoint"));
         assertEquals("dev-1.endpoint.installed-apps", event.get("host"));
         assertEquals("alice@x.com", event.get("actor"));
         assertEquals("ENDPOINT", event.get("contextSource"));
         assertEquals("MEDIUM", event.get("severity"));
         assertEquals("Google Chrome 15.0 (2 CVEs)", event.get("evidenceLine"));
         assertTrue(((String) event.get("latestApiPayload")).contains("CVE-1"));
-        assertTrue(state("d1").getBoolean("vulnerable"));
+        assertTrue(state("d1").isVulnerable());
+        assertEquals(Collections.singletonList("Google Chrome"), state("d1").getAppNames());
     }
 
     @Test
-    public void theStoredStateSurvivesTheDevicesNextHeartbeats() throws Exception {
+    public void theStateOutlivesTheDevicesHeartbeatDocumentThatV2PurgesWhenTheDeviceIsOffline() throws Exception {
+        ModuleInfo offline = new ModuleInfo();
+        offline.setId("offline-dev");
+        offline.setName("offline");
+        offline.setModuleType(ModuleType.MCP_ENDPOINT_SHIELD);
+        offline.setLastHeartbeatReceived(Context.now() - 3600);
+        ModuleInfoDao.instance.getMCollection().insertOne(offline);
+        run(device("offline-dev", "dev-off", "alice@x.com", "Google Chrome", "15.0"), false);
+
+        ModuleInfo other = new ModuleInfo();
+        other.setId("other-dev");
+        other.setName("other");
+        other.setModuleType(ModuleType.MCP_ENDPOINT_SHIELD);
+        other.setLastHeartbeatReceived(Context.now());
+        DbLayer.updateModuleInfoForHeartbeatV2(other);
+
+        assertNull(ModuleInfoDao.instance.findOne(Filters.eq("_id", "offline-dev")));
+        assertTrue(state("offline-dev").isVulnerable());
+        assertEquals(1, run(device("offline-dev", "dev-off", "alice@x.com", "Google Chrome", "16.0"), false).resolved);
+    }
+
+    @Test
+    public void aDeviceWhoseHeartbeatDocumentIsGoneIsStillSavedAndNotReRaisedEveryInterval() throws Exception {
+        ModuleInfoDao.instance.getMCollection().drop();
+
         run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false);
+        Stats second = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false);
 
-        ModuleInfo heartbeat = new ModuleInfo();
-        heartbeat.setId("d1");
-        heartbeat.setModuleType(ModuleType.MCP_ENDPOINT_SHIELD);
-        heartbeat.setLastHeartbeatReceived(Context.now());
-        heartbeat.setAdditionalData(new HashMap<>(Collections.singletonMap("username", "alice@x.com")));
-        DbLayer.updateModuleInfo(heartbeat);
-
-        assertTrue(state("d1").getBoolean("vulnerable"));
-        assertEquals("alice@x.com", state("d1").getString("actor"));
-    }
-
-    @Test
-    public void theStoredStateSurvivesTheV2HeartbeatThatReplacesAdditionalData() throws Exception {
-        ModuleInfo heartbeat = reportedDeviceAndItsNextHeartbeat();
-
-        DbLayer.updateModuleInfoForHeartbeatV2(heartbeat);
-
-        assertTrue(state("hb-dev").getBoolean("vulnerable"));
-    }
-
-    @Test
-    public void theStoredStateSurvivesTheBulkHeartbeatThatReplacesAdditionalData() throws Exception {
-        ModuleInfo heartbeat = reportedDeviceAndItsNextHeartbeat();
-
-        DbLayer.bulkUpdateModuleInfo(Collections.singletonList(heartbeat));
-
-        assertTrue(state("hb-dev").getBoolean("vulnerable"));
+        assertEquals(1, second.unchanged);
+        assertEquals(1, reporter.emitted.size());
     }
 
     @Test
@@ -227,7 +217,20 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         run(device("d2", "dev-2", "bob@x.com", "Google Chrome", "15.0"), false);
 
         assertEquals(2, reporter.emitted.size());
-        assertEquals("/vulnerable-apps/dev-2", reporter.emitted.get(1).get("latestApiEndpoint"));
+        assertEquals("/vulnerable-apps/dev-2/d2", reporter.emitted.get(1).get("latestApiEndpoint"));
+    }
+
+    @Test
+    public void twoDevicesWithTheSameNameAndUserKeepSeparateEventsSoFixingOneLeavesTheOther() throws Exception {
+        run(device("d1", "MacBook-Pro", "alice@x.com", "Google Chrome", "15.0"), false);
+        run(device("d2", "MacBook-Pro", "alice@x.com", "Google Chrome", "15.0"), false);
+        assertFalse(reporter.emitted.get(0).get("latestApiEndpoint").equals(reporter.emitted.get(1).get("latestApiEndpoint")));
+
+        run(device("d1", "MacBook-Pro", "alice@x.com", "Google Chrome", "16.0"), false);
+
+        assertEquals(Collections.singletonList("alice@x.com|/vulnerable-apps/MacBook-Pro/d1"), reporter.resolved);
+        assertTrue(state("d2").isVulnerable());
+        assertEquals(1, run(device("d2", "MacBook-Pro", "alice@x.com", "Google Chrome", "15.0"), false).unchanged);
     }
 
     @Test
@@ -237,8 +240,8 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         Stats stats = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "16.0"), false);
 
         assertEquals(1, stats.resolved);
-        assertEquals(Collections.singletonList("alice@x.com|/vulnerable-apps/dev-1"), reporter.resolved);
-        assertFalse(state("d1").getBoolean("vulnerable"));
+        assertEquals(Collections.singletonList("alice@x.com|/vulnerable-apps/dev-1/d1"), reporter.resolved);
+        assertFalse(state("d1").isVulnerable());
     }
 
     @Test
@@ -253,10 +256,48 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
     }
 
     @Test
-    public void anAppWithNoDocumentIsNotVulnerableSoUpgradingToAnUncheckedVersionResolves() throws Exception {
+    public void onlyTheAppVersionsWithNoVerdictAreAskedFor() throws Exception {
+        run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0", "Slack", "4.1", "Foo", "9.9", "Foo", "9.9"), false);
+
+        assertEquals(Collections.singletonList("Foo#9.9"), reporter.asked);
+    }
+
+    @Test
+    public void upgradingToAnUncheckedVersionKeepsTheEventOpen() throws Exception {
         run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false);
 
         Stats stats = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "99.0"), false);
+
+        assertEquals(1, stats.unchecked);
+        assertEquals(0, stats.resolved);
+        assertTrue(reporter.resolved.isEmpty());
+        assertTrue(state("d1").isVulnerable());
+    }
+
+    @Test
+    public void theEventClosesOnceTheUncheckedVersionHasBeenChecked() throws Exception {
+        run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false);
+        run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "99.0"), false);
+
+        flag("Google Chrome#99.0", false);
+
+        assertEquals(1, run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "99.0"), false).resolved);
+    }
+
+    @Test
+    public void anUncheckedAppThatTheEventIsNotAboutDoesNotHoldItOpen() throws Exception {
+        run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false);
+
+        Stats stats = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "16.0", "Some New App", "1.0"), false);
+
+        assertEquals(1, stats.resolved);
+    }
+
+    @Test
+    public void removingTheVulnerableAppClosesTheEventWhateverElseIsInstalled() throws Exception {
+        run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false);
+
+        Stats stats = run(device("d1", "dev-1", "alice@x.com", "Some New App", "1.0"), false);
 
         assertEquals(1, stats.resolved);
     }
@@ -277,7 +318,7 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         run(device("d1", "dev-1", "alice@x.com"), false);
 
         assertTrue(reporter.resolved.isEmpty());
-        assertTrue(state("d1").getBoolean("vulnerable"));
+        assertTrue(state("d1").isVulnerable());
     }
 
     @Test
@@ -286,18 +327,71 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
 
         run(device("d1", "dev-1", "bob@x.com", "Google Chrome", "15.0"), false);
 
-        assertEquals(Collections.singletonList("alice@x.com|/vulnerable-apps/dev-1"), reporter.resolved);
+        assertEquals(Collections.singletonList("alice@x.com|/vulnerable-apps/dev-1/d1"), reporter.resolved);
         assertEquals("bob@x.com", reporter.emitted.get(1).get("actor"));
-        assertEquals("bob@x.com", state("d1").getString("actor"));
+        assertEquals("bob@x.com", state("d1").getActor());
     }
 
     @Test
-    public void dryRunSendsAndStoresNothing() throws Exception {
-        Stats stats = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), true);
+    public void aFailedCloseOfThePreviousEventDoesNotHoldBackTheNewOneAndIsRetried() throws Exception {
+        run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false);
 
-        assertEquals(1, stats.wouldEmit);
+        reporter.failResolves = true;
+        try {
+            run(device("d1", "dev-1", "bob@x.com", "Google Chrome", "15.0"), false);
+            fail("a failed close must surface so it is retried");
+        } catch (RuntimeException expected) {
+            assertEquals("bob@x.com", reporter.emitted.get(1).get("actor"));
+            assertEquals("alice@x.com", state("d1").getActor());
+        }
+
+        reporter.failResolves = false;
+        run(device("d1", "dev-1", "bob@x.com", "Google Chrome", "15.0"), false);
+
+        assertEquals(Collections.singletonList("alice@x.com|/vulnerable-apps/dev-1/d1"), reporter.resolved);
+        assertEquals("bob@x.com", state("d1").getActor());
+    }
+
+    @Test
+    public void blockedEventsSendAndStoreNothingAndLogADeviceOnlyWhenItsFindingsChange() throws Exception {
+        Stats first = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), true);
+        Stats again = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), true);
+        Stats changed = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0", "Python 3.12.8 (64-bit)", "3.12.8150.0"), true);
+
+        assertEquals(1, first.wouldEmit);
+        assertEquals(0, again.wouldEmit);
+        assertEquals(1, changed.wouldEmit);
         assertTrue(reporter.emitted.isEmpty());
         assertNull(state("d1"));
+    }
+
+    @Test
+    public void deviceTextIsCappedAndCannotSplitTheEndpointPath() {
+        String label = EndpointVulnReporter.pathSafe("a/b\\c?d#e​f\u0007" + new String(new char[200]).replace('\0', 'x'), 80);
+
+        assertEquals(80, label.length());
+        assertTrue(label, label.startsWith("a-b-c-d-ef"));
+        assertEquals("/vulnerable-apps/dev/d-1", EndpointVulnReporter.endpointOf("dev", "d/1"));
+        assertEquals("/vulnerable-apps/d1", EndpointVulnReporter.endpointOf("d1", "d1"));
+        assertEquals("DOMAIN\\user", EndpointVulnReporter.capped("DOMAIN\\user​", 200));
+    }
+
+    @Test
+    public void aQueuedDeviceIsStaleOnceItWaitedLongerThanTheInterval() {
+        assertFalse(EndpointVulnReporter.expired(1000, 1300));
+        assertTrue(EndpointVulnReporter.expired(1000, 1301));
+    }
+
+    @Test
+    public void outcomesAreCountedAndDrainedOnce() {
+        EndpointVulnReporter.drainOutcomes();
+
+        EndpointVulnReporter.count("failed", 2);
+        EndpointVulnReporter.count("failed", 1);
+        EndpointVulnReporter.count("stale", 0);
+
+        assertEquals(Collections.singletonMap("failed", 3), EndpointVulnReporter.drainOutcomes());
+        assertTrue(EndpointVulnReporter.drainOutcomes().isEmpty());
     }
 
     @Test
@@ -317,7 +411,7 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         module.setId("d1");
         module.setModuleType(ModuleType.MCP_ENDPOINT_SHIELD);
         module.setAdditionalData(additionalData);
-        assertNull(EndpointVulnReporter.captureDeviceApps(module)); // ENDPOINT_VULN_APPS_ACCOUNTS is not set: off by default
+        assertNotNull(EndpointVulnReporter.captureDeviceApps(module)); // ENDPOINT_VULN_APPS_ACCOUNTS is not set: every account is enabled by default
 
         module.setModuleType(ModuleType.MINI_RUNTIME);
         assertNull(EndpointVulnReporter.captureDeviceApps(module));
@@ -339,7 +433,7 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
 
         reporter.failSends = false;
         assertEquals(1, run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false).emitted);
-        assertTrue(state("d1").getBoolean("vulnerable"));
+        assertTrue(state("d1").isVulnerable());
     }
 
     @Test
@@ -358,8 +452,15 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         assertTrue(EndpointVulnReporter.enabled(7, "*"));
         assertTrue(EndpointVulnReporter.enabled(7, "1, 7 ,9"));
         assertFalse(EndpointVulnReporter.enabled(7, "1,9"));
-        assertFalse(EndpointVulnReporter.enabled(7, ""));
-        assertFalse(EndpointVulnReporter.enabled(7, null));
+        assertFalse(EndpointVulnReporter.enabled(7, "none"));
+        assertTrue(EndpointVulnReporter.enabled(7, ""));
+        assertTrue(EndpointVulnReporter.enabled(7, null));
         assertEquals("https://tbs.akto.io/api/dashboard", EndpointVulnReporter.dashboardBase("https://tbs.akto.io/api/threat_detection/record_malicious_event"));
+        try {
+            EndpointVulnReporter.dashboardBase("https://tbs.akto.io/record");
+            fail("a url without a threat_detection part must not silently build a wrong route");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("/threat_detection/"));
+        }
     }
 }
