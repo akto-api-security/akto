@@ -10,7 +10,7 @@ import json
 import logging
 from typing import Any
 
-from settings import settings
+from settings import is_on, settings
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ def observes(scanner_name: str, scanner_type: str) -> str | None:
         return None
     if scanner_name == "PromptInjection":
         return "attack"
-    if scanner_name == "Toxicity" and settings.TRIPWIRE_TOXICITY_ENABLED.strip().lower() in ("1", "true", "yes", "on"):
+    if scanner_name == "Toxicity" and is_on(settings.TRIPWIRE_TOXICITY_ENABLED):
         return "toxicity"
     return None
 

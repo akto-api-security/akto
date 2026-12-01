@@ -341,12 +341,16 @@ class ModelMapScanner:
         tripwire, scan = result.get("details") or {}, verdict.get("details") or {}
         flagged = not result.get("is_valid", True)
         if self.scanner_name == "Toxicity":
+            # with probabilities and cutoffs, any other rule for the operator's categories can be checked later
             seen = {
                 "is_toxic": flagged,
                 "toxic_score": tripwire.get("toxic_score"),
+                "scoped_score": tripwire.get("scoped_score"),
                 "category": tripwire.get("category"),
                 "sensitivity": tripwire.get("sensitivity"),
                 "flagged": tripwire.get("flagged"),
+                "cutoffs": tripwire.get("cutoffs"),
+                "probabilities": tripwire.get("probabilities"),
             }
         else:
             seen = {

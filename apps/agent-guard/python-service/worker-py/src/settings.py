@@ -7,6 +7,12 @@ to on_fetch (`settings.init`). Portable deployments read the same fields from
 
 import os
 
+
+def is_on(value: str | None) -> bool:
+    """An on/off switch's value read as on: "1", "true", "yes" or "on", in any case, surrounding spaces ignored."""
+    return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 _FIELDS = (
     # OpenAI / openai-compatible
     "OPENAI_API_KEY",

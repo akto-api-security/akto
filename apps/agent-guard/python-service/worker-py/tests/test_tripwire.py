@@ -141,19 +141,20 @@ def test_one_rule_decides_what_tripwire_observes(monkeypatch):
 
 # ── toxicity: the provider, the reply and the scanner path ───────────────────
 
-CUTOFFS = {"LOW": 0.8858, "MEDIUM": 0.502801, "HIGH": 0.198201}  # Tripwire's model/toxicity/toxicity_thresholds.json
+CUTOFFS = {"LOW": 0.8858, "MEDIUM": 0.551001, "HIGH": 0.234901}  # Tripwire's model/toxicity/toxicity_thresholds.json
 
 
-def _tox_reply(score, top="hate"):
-    """A /v1/detect toxicity reply, flagged at the server's cutoffs, `top` being the likeliest toxic category."""
-    probs = {"safe": 1 - score, "hate": 0.0, "insults": 0.0, "sexual": 0.0, "violence": 0.0, "misconduct": 0.0}
-    probs[top] = score
+def _tox_reply(**probs):
+    """A /v1/detect toxicity reply (the server's flags at CUTOFFS) whose toxic categories have these probabilities."""
+    p = {c: probs.get(c, 0.0) for c in ("hate", "insults", "sexual", "violence", "misconduct")}
+    score = round(sum(p.values()), 6)
     return {
         "toxicity": {
-            "category": top if score >= CUTOFFS["MEDIUM"] else "safe",
+            "category": max(p, key=lambda c: p[c]) if score >= CUTOFFS["MEDIUM"] else "safe",
             "toxic_score": score,
             "flagged": {k: score >= t for k, t in CUTOFFS.items()},
-            "probabilities": probs,
+            "cutoffs": CUTOFFS,
+            "probabilities": {"safe": round(1 - score, 6), **p},
             "windows": 1,
             "windows_skipped": 0,
         }
@@ -161,28 +162,72 @@ def _tox_reply(score, top="hate"):
 
 
 @pytest.mark.parametrize(
-    "score,categories,toxic,level",
+    "probs,categories,hit,category,risk",
     [
-        (0.6, None, True, "MEDIUM"),  # no harmfulCategories: every category, at MEDIUM
-        (0.3, {}, False, "MEDIUM"),
-        (0.3, {"hate": "HIGH"}, True, "HIGH"),  # HIGH flags what MEDIUM lets through
-        (0.6, {"hate": "LOW"}, False, "LOW"),  # LOW flags only the egregious
-        (0.95, {"Hate": "low"}, True, "LOW"),  # names and sensitivities in any case
-        (0.95, {"insults": "HIGH"}, False, None),  # the likeliest category isn't enabled: out of scope
-        (0.6, {"spam": "HIGH"}, True, "MEDIUM"),  # unknown names are skipped, as the scan prompt does
-        (0.6, {"hate": "EXTREME"}, True, "MEDIUM"),  # an unknown sensitivity reads as MEDIUM
+        ({"hate": 0.6}, None, "MEDIUM", "hate", 0.6),  # no harmfulCategories: every category, at MEDIUM
+        ({"hate": 0.3}, {}, None, "hate", 0.3),
+        ({"hate": 0.3}, {"hate": "HIGH"}, "HIGH", "hate", 0.3),  # HIGH flags what MEDIUM lets through
+        ({"hate": 0.6}, {"hate": "LOW"}, None, "hate", 0.6),  # LOW flags only the egregious
+        ({"hate": 0.95}, {"Hate": "low"}, "LOW", "hate", 0.95),  # names and sensitivities in any case
+        # an enabled category that isn't the likeliest still flags on its own share...
+        ({"insults": 0.26, "hate": 0.24}, {"hate": "HIGH"}, "HIGH", "hate", 0.24),
+        # ...and a category the operator didn't enable never makes up the score
+        ({"hate": 0.32, "insults": 0.28}, {"hate": "MEDIUM"}, None, "hate", 0.32),
+        ({"insults": 0.95}, {"hate": "HIGH"}, None, "hate", 0.0),  # out of scope: no risk either
+        # each category at its own sensitivity; a more sensitive one also counts toward a less sensitive cutoff
+        ({"hate": 0.1, "insults": 0.5}, {"hate": "HIGH", "insults": "MEDIUM"}, "MEDIUM", "insults", 0.6),
+        ({"hate": 0.1, "insults": 0.5}, {"hate": "MEDIUM", "insults": "LOW"}, None, "insults", 0.6),
+        ({"hate": 0.6}, {"spam": "HIGH"}, "MEDIUM", "hate", 0.6),  # unknown names are skipped, as the prompt does
+        ({"hate": 0.6}, {"hate": "EXTREME"}, "MEDIUM", "hate", 0.6),  # an unknown sensitivity reads as MEDIUM
     ],
 )
-def test_a_toxicity_reply_is_judged_at_the_operators_settings(score, categories, toxic, level):
-    r = parse_tripwire_toxicity(_tox_reply(score), categories)
-    assert r["is_valid"] is not toxic and r["risk_score"] == score
-    assert r["details"]["category"] == "hate" and r["details"]["sensitivity"] == level
-    assert ("reason" in r["details"]) is toxic and ("matchedCategory" in r["details"]) is toxic
-    assert r["details"]["flagged"] == _tox_reply(score)["toxicity"]["flagged"]
+def test_a_toxicity_reply_is_judged_at_the_operators_settings(probs, categories, hit, category, risk):
+    reply = _tox_reply(**probs)
+    r = parse_tripwire_toxicity(reply, categories)
+    assert r["is_valid"] is (hit is None) and r["risk_score"] == pytest.approx(risk)
+    assert r["details"]["sensitivity"] == hit and r["details"]["category"] == category
+    assert ("reason" in r["details"]) is (hit is not None) and ("matchedCategory" in r["details"]) is (hit is not None)
+    assert r["details"]["toxic_score"] == reply["toxicity"]["toxic_score"]
+    assert r["details"]["cutoffs"] == CUTOFFS and r["details"]["probabilities"] == reply["toxicity"]["probabilities"]
+
+
+def test_every_category_enabled_agrees_with_the_servers_own_flags():
+    for score in (0.2, 0.234901, 0.3, 0.551, 0.551001, 0.7, 0.8858, 0.95):
+        reply = _tox_reply(hate=score / 2, violence=score / 2)
+        expect = "MEDIUM" if reply["toxicity"]["flagged"]["MEDIUM"] else None  # every category at MEDIUM
+        assert parse_tripwire_toxicity(reply, None)["details"]["sensitivity"] == expect
+
+
+def test_every_category_enabled_follows_the_servers_score_not_its_rounded_probabilities():
+    # The server's probabilities are rounded to 4 places: just under the MEDIUM cutoff, they can sum to just over it.
+    reply = _tox_reply()
+    p = {"safe": 0.449, "hate": 0.1837, "insults": 0.1837, "violence": 0.1837, "sexual": 0.0, "misconduct": 0.0}
+    flagged = {"LOW": False, "MEDIUM": False, "HIGH": True}
+    reply["toxicity"].update(toxic_score=0.550995, flagged=flagged, probabilities=p)
+    r = parse_tripwire_toxicity(reply, None)
+    assert r["is_valid"] is True and r["risk_score"] == 0.550995  # as the server's flags say
+    assert (
+        parse_tripwire_toxicity(reply, {"hate": "MEDIUM", "insults": "MEDIUM", "violence": "MEDIUM"})["is_valid"]
+        is False
+    )
+
+
+def test_a_reply_without_probabilities_keeps_the_operators_categories():
+    reply = _tox_reply(insults=0.9)
+    reply["toxicity"]["probabilities"] = {}  # flagged says MEDIUM, but nothing shows the share of insults
+    r = parse_tripwire_toxicity(reply, {"insults": "LOW"})
+    assert r["is_valid"] is True and r["risk_score"] == 0.0  # not judged as every category at MEDIUM
+
+
+def test_a_reply_without_cutoffs_is_an_observer_failure():
+    reply = _tox_reply(hate=0.9)
+    del reply["toxicity"]["cutoffs"]  # a Tripwire server older than its cutoffs field
+    with pytest.raises(KeyError):
+        parse_tripwire_toxicity(reply, None)
 
 
 def test_a_toxicity_reply_keeps_windows_skipped():
-    reply = _tox_reply(0.1)
+    reply = _tox_reply(hate=0.1)
     reply["toxicity"]["windows_skipped"] = 3
     assert parse_tripwire_toxicity(reply, None)["details"]["windows_skipped"] == 3
 
@@ -192,7 +237,7 @@ async def test_the_toxicity_check_is_asked_for_by_name():
 
     def handler(request):
         sent.append(json.loads(request.content))
-        return httpx.Response(200, json=_tox_reply(0.1))
+        return httpx.Response(200, json=_tox_reply(hate=0.1))
 
     tripwire = TripwireProvider("http://tripwire:8000")
     tripwire._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -200,24 +245,39 @@ async def test_the_toxicity_check_is_asked_for_by_name():
     assert sent == [{"text": "hello", "checks": ["toxicity"]}]
 
 
-async def test_the_startup_ping_asks_for_toxicity_too_when_it_is_observed(monkeypatch):
-    sent = []
-
+@pytest.mark.parametrize(
+    "toxicity_reply,result",
+    [
+        (lambda: httpx.Response(200, json=_tox_reply(hate=0.1)), "OK"),
+        (lambda: httpx.Response(400, json={"error": "checks must be a non-empty list of ['attack']"}), "FAILED"),
+        (lambda: httpx.Response(200, json={"toxicity": {"toxic_score": 0.1, "probabilities": {}}}), "FAILED"),
+    ],
+)
+async def test_the_startup_check_pings_toxicity_under_its_own_label(monkeypatch, caplog, toxicity_reply, result):
+    # A server without its toxicity part (400) or without cutoffs fails as tripwire[toxicity observer], while
+    # the prompt-injection observer still reads OK.
     def handler(request):
-        body = json.loads(request.content)
-        sent.append(body)
-        attack = {"verdict": "benign", "is_attack": False, "attack_score": 0.01}
-        return httpx.Response(200, json=_tox_reply(0.1) if "checks" in body else attack)
+        if "checks" in json.loads(request.content):
+            return toxicity_reply()
+        return httpx.Response(200, json={"verdict": "benign", "is_attack": False, "attack_score": 0.01})
+
+    async def skip(entry):
+        return None
 
     tripwire = TripwireProvider("http://t")
     tripwire._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "")
-    await tripwire.complete("ping")
-    assert sent == [{"text": "ping"}]
+    monkeypatch.setattr(providers, "_startup_check_entry", skip)
+    monkeypatch.setattr(providers, "tripwire_provider", lambda: tripwire)
     monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "true")
-    reply = json.loads(await tripwire.complete("ping"))
-    assert sent[1:] == [{"text": "ping"}, {"text": "ping", "checks": ["toxicity"]}]
-    assert reply["toxicity"]["toxic_score"] == 0.1
+    with caplog.at_level(logging.INFO, logger="providers"):
+        await providers.startup_self_check()
+    assert "tripwire[observer]: OK" in caplog.text
+    assert f"tripwire[toxicity observer]: {result}" in caplog.text
+    caplog.clear()
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "")
+    with caplog.at_level(logging.INFO, logger="providers"):
+        await providers.startup_self_check()
+    assert "tripwire[observer]: OK" in caplog.text and "toxicity observer" not in caplog.text
 
 
 async def test_scanner_sends_toxicity_scans_to_the_toxicity_check(monkeypatch):
@@ -226,7 +286,7 @@ async def test_scanner_sends_toxicity_scans_to_the_toxicity_check(monkeypatch):
 
     async def detect(self, text, check="attack"):
         seen.append((text, check))
-        return _tox_reply(0.3)
+        return _tox_reply(hate=0.3)
 
     monkeypatch.setattr(TripwireProvider, "detect", detect)
     config = {"harmfulCategories": {"hate": "HIGH"}}
@@ -574,8 +634,11 @@ def _tox(score, toxic):  # a parsed Tripwire toxicity answer
     details = {
         "category": "insults",
         "toxic_score": score,
-        "sensitivity": "MEDIUM",
+        "scoped_score": score,
+        "sensitivity": "MEDIUM" if toxic else None,
         "flagged": {"LOW": False, "MEDIUM": toxic, "HIGH": True},
+        "cutoffs": CUTOFFS,
+        "probabilities": {"safe": 1 - score, "insults": score},
     }
     return {
         "is_valid": not toxic,
@@ -611,9 +674,12 @@ async def test_a_toxicity_answer_is_stored_with_the_settings_it_was_judged_at(mo
     assert record["tripwire"] == {
         "is_toxic": stored,
         "toxic_score": trip["risk_score"],
+        "scoped_score": trip["risk_score"],
         "category": "insults",
-        "sensitivity": "MEDIUM",
+        "sensitivity": "MEDIUM" if stored else None,
         "flagged": trip["details"]["flagged"],
+        "cutoffs": CUTOFFS,
+        "probabilities": trip["details"]["probabilities"],
         "windows_skipped": 0,
         "latency_ms": None,
     }
