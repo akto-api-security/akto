@@ -284,7 +284,6 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         LinearIntegration integration = LinearIntegrationDao.instance.findOne(new BasicDBObject());
         if (integration != null) {
             integration.setApiToken(null);
-            integration.setTicketTemplate(templateOf(integration));
         }
         return integration;
     }
