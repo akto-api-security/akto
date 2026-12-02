@@ -21,6 +21,8 @@ export const ASK_ATLAS_SUGGESTIONS = [
     "Which agents run in auto-approve mode?",
 ];
 
+export const ATLAS_PEOPLE_ASK_SUGGESTIONS = ASK_ATLAS_SUGGESTIONS.filter((question) => !question.includes("auto-approve"));
+
 export const ARGUS_CHAT_SCOPE = "argus_agent_discovery";
 
 export const ASK_ARGUS_PLACEHOLDER = "Ask about your agents, tools and MCP servers";
