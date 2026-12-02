@@ -179,6 +179,7 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
     const [refreshKey, setRefreshKey] = useState(0)
     const [runTestIds, setRunTestIds] = useState(null)
     const seen = useRef(new Map())
+    const forceNext = useRef(false)
     const chips = filterChips(filter)
     // One filter per column, like the ones on the other tables; the values to pick from come from the assets themselves.
     const filters = useMemo(() => [
@@ -213,8 +214,11 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
         delete scope.env
         try {
             // The table sends -1 for "asc" and 1 for "desc", the reverse of Mongo.
+            const force = forceNext.current
+            forceNext.current = false
             const page = await fetchAgents({
                 ...scope,
+                force,
                 platforms: tableFilters?.platform || [],
                 types: tableFilters?.types || [],
                 teams: tableFilters?.teams || [],
@@ -247,6 +251,7 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
     const reload = () => {
         clearSelection()
         seen.current = new Map()
+        forceNext.current = true
         setRefreshKey((key) => key + 1)
     }
     const { collectionActions, setTagsAction } = useCollectionBulkActions({
