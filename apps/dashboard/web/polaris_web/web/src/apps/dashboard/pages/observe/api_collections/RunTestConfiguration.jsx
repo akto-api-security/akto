@@ -1,4 +1,4 @@
-import React, { useEffect, useReducer, useState } from 'react';
+import React, { useEffect, useReducer, useRef, useState } from 'react';
 import { VerticalStack, HorizontalGrid, Checkbox, TextField, HorizontalStack, Text } from '@shopify/polaris';
 import Dropdown from "../../../components/layouts/Dropdown";
 import SingleDate from "../../../components/layouts/SingleDate";
@@ -23,6 +23,19 @@ const RunTestConfiguration = ({ testRun, setTestRun, runTypeOptions, hourlyTimes
             if (agents.length > 0) setSmartAgentOptions([{ label: "Default smart testing", value: DEFAULT_SMART_TESTING }, ...agents])
         }).catch(() => {})
     }, [testRun.runAutomatedTests])
+    // a value saved for the run that isn't one of the options (e.g. set in the DB) is shown as its own option, in
+    // order; it stays listed after picking another option, so it can be picked again
+    const savedMaxConcurrentRequests = String(testRun.maxConcurrentRequests ?? -1)
+    const unlistedConcurrency = useRef(new Set())
+    if (!maxConcurrentRequestsOptions.some(option => option.value === savedMaxConcurrentRequests)) {
+        unlistedConcurrency.current.add(savedMaxConcurrentRequests)
+    }
+    const concurrencyMenuItems = unlistedConcurrency.current.size === 0
+        ? maxConcurrentRequestsOptions
+        : [maxConcurrentRequestsOptions[0], ...[
+            ...maxConcurrentRequestsOptions.slice(1),
+            ...[...unlistedConcurrency.current].map(value => ({ label: value, value })),
+        ].sort((a, b) => Number(a.value) - Number(b.value))]
     const reducer = (state, action) => {
         switch (action.type) {
           case "update":
@@ -243,15 +256,15 @@ const RunTestConfiguration = ({ testRun, setTestRun, runTypeOptions, hourlyTimes
                             }));
                         }} />
                     <Dropdown
-                        menuItems={maxConcurrentRequestsOptions}
+                        menuItems={concurrencyMenuItems}
                         label="Max Concurrent Requests"
-                        initial={getLabel(maxConcurrentRequestsOptions, testRun.maxConcurrentRequests.toString()).label}
+                        initial={getLabel(concurrencyMenuItems, savedMaxConcurrentRequests).label}
                         selected={(requests) => {
                             let maxConcurrentRequests;
                             if (requests === "Default") maxConcurrentRequests = -1;
                             else maxConcurrentRequests = requests;
 
-                            const maxConcurrentRequestsOption = getLabel(maxConcurrentRequestsOptions, requests);
+                            const maxConcurrentRequestsOption = getLabel(concurrencyMenuItems, requests);
 
                             setTestRun(prev => ({
                                 ...prev,
