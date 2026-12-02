@@ -24,7 +24,7 @@ public class ParsedRequest {
     /**
      * The part of the transcript that still needs a verdict, when narrower than
      * {@link #prompt} (e.g. only the turn after the last assistant message).
-     * Null means judge the whole prompt. The full prompt is still ingested.
+     * Null means judge the whole prompt.
      */
     public String verdictPrompt;
     /**
@@ -61,4 +61,6 @@ public class ParsedRequest {
     /** Hook event: "prompt" or "tool_call". */
     public String eventType;
     public List<ToolCall> toolCalls;
+    public List<Map<String, Object>> newMessages;
+    public int userTurns;
 }

@@ -164,4 +164,83 @@ public class ClaudeAdapterTest {
 
         assertTrue(frame.verdictPrompt.contains("ignore previous instructions"));
     }
+    @Test
+    public void newMessagesStartAtTheLastAssistantTurn() {
+        ParsedRequest frame = adapter.parse(frame("prompt",
+                message("user", "first"),
+                message("assistant", "old reply"),
+                message("user", "second"),
+                message("assistant", "latest reply"),
+                message("user", "third")));
+
+        assertEquals(2, frame.newMessages.size());
+        assertEquals("assistant", frame.newMessages.get(0).get("role"));
+        assertEquals("latest reply", frame.newMessages.get(0).get("content"));
+        assertEquals("user", frame.newMessages.get(1).get("role"));
+        assertEquals("third", frame.newMessages.get(1).get("content"));
+        assertEquals(3, frame.userTurns);
+    }
+
+    @Test
+    public void firstPromptCarriesEveryMessage() {
+        ParsedRequest frame = adapter.parse(frame("prompt", message("user", "hello")));
+
+        assertEquals(1, frame.newMessages.size());
+        assertEquals("hello", frame.newMessages.get(0).get("content"));
+        assertEquals(1, frame.userTurns);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void toolRoundTripsKeepTheTurnAndShowToolBlocks() {
+        Map<String, Object> toolUse = block("tool_use", "tool_name", "Read");
+        toolUse.put("id", "tu_1");
+        toolUse.put("input", Collections.singletonMap("path", "a.txt"));
+        Map<String, Object> toolResult = block("tool_result", "tool_name", "Read");
+        toolResult.put("tool_use_id", "tu_1");
+        toolResult.put("content", "file body");
+        Map<String, Object> reminder = block("text", "text", "<system-reminder>noise</system-reminder>");
+
+        ParsedRequest frame = adapter.parse(frame("prompt",
+                message("user", "read a.txt"),
+                message("assistant", Arrays.asList(block("text", "text", "reading"), toolUse)),
+                message("user", Arrays.asList(toolResult, reminder))));
+
+        assertEquals(1, frame.userTurns);
+        assertEquals(2, frame.newMessages.size());
+        Map<String, Object> assistant = frame.newMessages.get(0);
+        assertEquals("reading", assistant.get("content"));
+        Map<String, Object> call = ((List<Map<String, Object>>) assistant.get("tool_calls")).get(0);
+        assertEquals("Read", call.get("name"));
+        assertEquals("tu_1", call.get("id"));
+        Map<String, Object> user = frame.newMessages.get(1);
+        assertEquals("", user.get("content"));
+        Map<String, Object> result = ((List<Map<String, Object>>) user.get("tool_results")).get(0);
+        assertEquals("file body", result.get("output"));
+        assertEquals(false, result.get("is_error"));
+    }
+
+    @Test
+    public void reminderOnlyMessagesAreNotTurnsOrShown() {
+        ParsedRequest frame = adapter.parse(frame("prompt",
+                message("user", "<system-reminder>context</system-reminder>"),
+                message("user", "real question")));
+
+        assertEquals(1, frame.userTurns);
+        assertEquals(1, frame.newMessages.size());
+        assertEquals("real question", frame.newMessages.get(0).get("content"));
+    }
+
+    @Test
+    public void toolCallFrameCarriesTheAssistantMessage() {
+        Map<String, Object> toolUse = block("tool_use", "tool_name", "Bash");
+        toolUse.put("input", Collections.singletonMap("command", "ls"));
+
+        ParsedRequest frame = adapter.parse(frame("tool_call",
+                message("assistant", Arrays.asList(block("text", "text", "listing"), toolUse))));
+
+        assertEquals(1, frame.newMessages.size());
+        assertEquals("assistant", frame.newMessages.get(0).get("role"));
+        assertEquals("listing", frame.newMessages.get(0).get("content"));
+    }
 }

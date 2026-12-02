@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -74,6 +75,7 @@ public class ClaudeAdapter implements ProviderAdapter {
             msgs = msgs.subList(msgs.size() - 1, msgs.size());
             List<ParsedRequest.ToolCall> calls = collectToolCalls(msgs);
             frame.toolCalls = calls.isEmpty() ? null : calls;
+            frame.newMessages = normalize(msgs);
         }
         frame.prompt = flatten(msgs);
         if (!toolCall) {
@@ -97,9 +99,11 @@ public class ClaudeAdapter implements ProviderAdapter {
     @SuppressWarnings("unchecked")
     private void splitAtLastResponse(ParsedRequest frame, List<Object> msgs) {
         List<Object> judged = msgs;
+        int lastAssistant = -1;
         for (int i = msgs.size() - 1; i >= 0; i--) {
             Object m = msgs.get(i);
             if (m instanceof Map && "assistant".equals(stringOrEmpty(((Map<String, Object>) m).get("role")))) {
+                lastAssistant = i;
                 String response = flatten(msgs.subList(i, i + 1));
                 frame.lastResponse = response.isEmpty() ? null : response;
                 if (i + 1 < msgs.size()) {
@@ -110,6 +114,103 @@ public class ClaudeAdapter implements ProviderAdapter {
         }
         String verdict = flatten(judged, true);
         frame.verdictPrompt = verdict.equals(frame.prompt) ? null : verdict;
+        frame.newMessages = normalize(msgs.subList(Math.max(lastAssistant, 0), msgs.size()));
+        frame.userTurns = countUserTurns(msgs);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int countUserTurns(List<Object> msgs) {
+        int turns = 0;
+        for (Object msgObj : msgs) {
+            if (!(msgObj instanceof Map)) {
+                continue;
+            }
+            Map<String, Object> msg = (Map<String, Object>) msgObj;
+            if ("user".equals(stringOrEmpty(msg.get("role"))) && !userText(msg.get("content")).isEmpty()) {
+                turns++;
+            }
+        }
+        return turns;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String userText(Object content) {
+        if (content instanceof String) {
+            return HarnessContext.strip((String) content);
+        }
+        if (!(content instanceof List)) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Object blockObj : (List<Object>) content) {
+            if (blockObj instanceof Map && "text".equals(stringOrEmpty(((Map<String, Object>) blockObj).get("type")))) {
+                appendLine(sb, HarnessContext.strip(stringOrEmpty(((Map<String, Object>) blockObj).get("text"))));
+            }
+        }
+        return sb.toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> normalize(List<Object> msgs) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object msgObj : msgs) {
+            if (!(msgObj instanceof Map)) {
+                continue;
+            }
+            Map<String, Object> msg = (Map<String, Object>) msgObj;
+            StringBuilder text = new StringBuilder();
+            List<Map<String, Object>> calls = new ArrayList<>();
+            List<Map<String, Object>> results = new ArrayList<>();
+            Object content = msg.get("content");
+            if (content instanceof String) {
+                appendLine(text, HarnessContext.strip((String) content));
+            } else if (content instanceof List) {
+                for (Object blockObj : (List<Object>) content) {
+                    if (!(blockObj instanceof Map)) {
+                        continue;
+                    }
+                    Map<String, Object> block = (Map<String, Object>) blockObj;
+                    switch (stringOrEmpty(block.get("type"))) {
+                        case "tool_use":
+                            Map<String, Object> call = new LinkedHashMap<>();
+                            call.put("id", block.get("id"));
+                            call.put("name", stringOrEmpty(block.get("tool_name")));
+                            call.put("input", block.get("input"));
+                            calls.add(call);
+                            break;
+                        case "tool_result":
+                            Map<String, Object> result = new LinkedHashMap<>();
+                            result.put("tool_use_id", block.get("tool_use_id"));
+                            result.put("name", stringOrEmpty(block.get("tool_name")));
+                            result.put("output", block.get("content"));
+                            result.put("is_error", Boolean.TRUE.equals(block.get("is_error")));
+                            results.add(result);
+                            break;
+                        case "attachment":
+                            appendLine(text, ("attachment " + stringOrEmpty(block.get("file_name"))
+                                    + " " + stringOrEmpty(block.get("text"))).trim());
+                            break;
+                        default:
+                            appendLine(text, HarnessContext.strip(stringOrEmpty(block.get("text"))));
+                            break;
+                    }
+                }
+            }
+            if (text.length() == 0 && calls.isEmpty() && results.isEmpty()) {
+                continue;
+            }
+            Map<String, Object> normalized = new LinkedHashMap<>();
+            normalized.put("role", stringOrEmpty(msg.get("role")));
+            normalized.put("content", text.toString());
+            if (!calls.isEmpty()) {
+                normalized.put("tool_calls", calls);
+            }
+            if (!results.isEmpty()) {
+                normalized.put("tool_results", results);
+            }
+            out.add(normalized);
+        }
+        return out;
     }
 
     @SuppressWarnings("unchecked")

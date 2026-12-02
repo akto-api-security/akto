@@ -18,6 +18,7 @@ import javax.servlet.http.HttpServletRequest;
 import java.io.BufferedReader;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -58,6 +59,14 @@ public class ProviderGuardrailAction extends ActionSupport {
     private static final String MCP_PATH = "/mcp";
     private static final String TOOL_CALL_SEGMENT = "/tool-call";
     private static final String THIRD_PARTY_TOOL = "third_party";
+    private static final int TURN_CACHE_SIZE = 10_000;
+    private static final Map<String, String> TURNS = Collections.synchronizedMap(
+            new LinkedHashMap<String, String>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    return size() > TURN_CACHE_SIZE;
+                }
+            });
 
     static {
         gateway.setDataPublisher(new KafkaDataPublisher());
@@ -115,15 +124,13 @@ public class ProviderGuardrailAction extends ActionSupport {
 
     private Map<String, Object> process(ParsedRequest frame, ParsedRequest.ToolCall call) {
         Map<String, Object> requestData = buildEnvelope(frame, call);
-        // Judge only what is new; the full transcript in requestPayload is still ingested.
-        if (call == null && frame.verdictPrompt != null) {
-            requestData.put(Gateway.GUARDRAILS_REQUEST_PAYLOAD,
-                    toJson(Collections.singletonMap("body", frame.verdictPrompt)));
+        if (call == null) {
+            String judged = frame.verdictPrompt != null ? frame.verdictPrompt : frame.prompt;
+            requestData.put(Gateway.GUARDRAILS_REQUEST_PAYLOAD, toJson(Collections.singletonMap("body", judged)));
         }
-        // The model's last response, judged against response policies and recorded on the trace.
-        // It already reached the user, so the verdict below ignores it (request side only).
         if (call == null && frame.lastResponse != null) {
-            requestData.put("responsePayload", toJson(Collections.singletonMap("body", frame.lastResponse)));
+            requestData.put(Gateway.GUARDRAILS_RESPONSE_PAYLOAD,
+                    toJson(Collections.singletonMap("body", frame.lastResponse)));
             requestData.put("response_guardrails", "true");
         }
         requestData.put("guardrails", "true");
@@ -176,10 +183,26 @@ public class ProviderGuardrailAction extends ActionSupport {
             payload.put("body", call.text);
             payload.put("tool_name", call.name);
             payload.put("tool_use_id", call.id);
+        } else if (frame.newMessages != null && !frame.newMessages.isEmpty()) {
+            putIfPresent(payload, "model", frame.model);
+            payload.put("messages", frame.newMessages);
         } else {
             payload.put("body", frame.prompt);
         }
         return payload;
+    }
+
+    private static String traceId(ParsedRequest frame) {
+        if (frame.sessionId == null || frame.sessionId.trim().isEmpty()) {
+            return frame.requestId;
+        }
+        if (TOOL_CALL_EVENT.equals(frame.eventType)) {
+            String turn = TURNS.get(frame.sessionId);
+            return turn != null ? turn : frame.requestId;
+        }
+        String turn = frame.sessionId + "-turn-" + frame.userTurns;
+        TURNS.put(frame.sessionId, turn);
+        return turn;
     }
 
     /**
@@ -198,7 +221,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         requestHeaders.put("host", host);
         requestHeaders.put("content-type", "application/json");
         putIfPresent(requestHeaders, SESSION_HEADER, frame.sessionId);
-        putIfPresent(requestHeaders, MESSAGE_HEADER, frame.requestId);
+        putIfPresent(requestHeaders, MESSAGE_HEADER, traceId(frame));
         putIfPresent(requestHeaders, USER_EMAIL_HEADER, extractEmail(frame.actor));
 
         Map<String, Object> responseHeaders = new HashMap<>();
