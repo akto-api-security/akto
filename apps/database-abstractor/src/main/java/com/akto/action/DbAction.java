@@ -35,6 +35,8 @@ import com.akto.dao.traffic_collector.TrafficCollectorInfoDao;
 import com.akto.dao.traffic_collector.TrafficCollectorMetricsDao;
 import com.akto.dao.ApiSequencesDao;
 import com.akto.data_actor.DbLayer;
+import com.akto.action.skill_validation_v3.SkillThreatReporterV3;
+import com.akto.utils.endpoint_vuln.EndpointVulnReporter;
 import com.akto.dto.*;
 import com.akto.dto.notifications.CustomWebhook;
 import com.akto.dto.ApiInfo.ApiInfoKey;
@@ -695,7 +697,10 @@ public class DbAction extends ActionSupport {
         try {
             // Dashboard rows come from this heartbeat (lastHeartbeat + username), not from install logs.
             logEndpointShieldModuleIngest("updateModuleInfoForHeartbeat", moduleInfo);
+            // read before DbLayer swaps moduleInfo for the stored document, which still holds installedApps from earlier heartbeats
+            EndpointVulnReporter.DeviceApps deviceApps = EndpointVulnReporter.captureDeviceApps(moduleInfo);
             moduleInfo = DbLayer.updateModuleInfo(moduleInfo);
+            EndpointVulnReporter.submitAppVulnerabilities(deviceApps, SkillThreatReporterV3.requestAuthToken());
             // TODO: in case of modules with fixed names, reset reboot value, if reboot true;
             StiCountAlert.checkStiCount();
         } catch (Exception e) {
@@ -707,7 +712,12 @@ public class DbAction extends ActionSupport {
 
     public String bulkUpdateModuleInfo() {
         try {
+            // a null list is an empty bulk here, as it is in DbLayer and the alerts below
+            List<EndpointVulnReporter.DeviceApps> deviceApps = moduleInfoList == null ? Collections.emptyList()
+                    : moduleInfoList.stream().map(EndpointVulnReporter::captureDeviceApps).filter(Objects::nonNull).collect(Collectors.toList());
             DbLayer.bulkUpdateModuleInfo(moduleInfoList);
+            String authToken = SkillThreatReporterV3.requestAuthToken();
+            deviceApps.forEach(device -> EndpointVulnReporter.submitAppVulnerabilities(device, authToken));
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "error in bulkUpdateModuleInfo " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -740,7 +750,9 @@ public class DbAction extends ActionSupport {
     public String updateModuleInfoForHeartbeatV2() {
         try {
             logEndpointShieldModuleIngest("updateModuleInfoForHeartbeatV2", moduleInfo);
+            EndpointVulnReporter.DeviceApps deviceApps = EndpointVulnReporter.captureDeviceApps(moduleInfo);
             moduleInfo = DbLayer.updateModuleInfoForHeartbeatV2(moduleInfo);
+            EndpointVulnReporter.submitAppVulnerabilities(deviceApps, SkillThreatReporterV3.requestAuthToken());
             StiCountAlert.checkStiCount();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "error in updateModuleInfoForHeartbeat " + e.toString());
