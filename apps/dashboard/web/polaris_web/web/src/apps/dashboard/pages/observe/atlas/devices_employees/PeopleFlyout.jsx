@@ -313,6 +313,7 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
                                 placeholder={`Ask Atlas about ${target.id}`}
                                 suggestions={questions}
                                 chatScope={ATLAS_CHAT_SCOPE}
+                                chatData={{ atlasKind: target.kind, atlasId: target.id, deviceScope }}
                             />
                             <SummaryCardInfo summaryItems={isDevice ? deviceStats(detail) : employeeStats(detail)} />
                             <Footprint key={`footprint:${target.kind}:${target.id}`} kind={target.kind} detail={detail} />

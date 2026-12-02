@@ -10,6 +10,7 @@ import com.akto.dao.AccountSettingsDao;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dto.AccountSettings;
 import com.akto.dto.AgenticUsers;
+import com.akto.dto.User;
 import com.akto.dto.AuthToken;
 import com.akto.dto.DeviceTag;
 import com.akto.dto.monitoring.InstalledAppVulnerability;
@@ -622,6 +623,19 @@ public class ModuleInfoAction extends UserAction {
             statsLogger.error("fetchAtlasPersonDetail failed: " + e.getMessage());
             addActionError("Unable to load details");
             return ERROR.toUpperCase();
+        }
+    }
+
+    public Map<String, Object> atlasPersonDetailForChat(User user, String kind, String id, String scope) {
+        if (user == null || ArgusCollectionScope.isLimited(user)) return null;
+        this.atlasKind = kind;
+        this.atlasId = id;
+        this.deviceScope = scope;
+        try {
+            return atlasPeopleService.detail(loadAtlasSnapshot(), kind, id);
+        } catch (Exception e) {
+            statsLogger.error("atlasPersonDetailForChat failed: " + e.getMessage());
+            return null;
         }
     }
 

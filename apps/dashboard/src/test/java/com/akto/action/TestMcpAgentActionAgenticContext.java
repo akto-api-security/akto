@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class TestMcpAgentActionAgenticContext {
@@ -59,5 +60,64 @@ public class TestMcpAgentActionAgenticContext {
     @Test
     public void theDiscoveryScopeMatchesTheOneThePageSends() {
         assertEquals("argus_agent_discovery", McpAgentAction.SCOPE_AGENT_DISCOVERY);
+    }
+
+    @Test
+    public void thePeopleScopeMatchesTheOneThePanelSends() {
+        assertEquals("atlas_devices_employees", McpAgentAction.SCOPE_ATLAS_PEOPLE);
+    }
+
+    @Test
+    public void aPeoplePanelWithoutATargetFallsBackToTheIdentityContext() {
+        assertNull(McpAgentAction.atlasPersonContext(null, data(McpAgentAction.SCOPE_ATLAS_PEOPLE)));
+        Map<String, Object> blankId = data(McpAgentAction.SCOPE_ATLAS_PEOPLE);
+        blankId.put("atlasKind", "employee");
+        blankId.put("atlasId", " ");
+        assertNull(McpAgentAction.atlasPersonContext(null, blankId));
+        Map<String, Object> otherScope = data("asset");
+        otherScope.put("atlasKind", "employee");
+        otherScope.put("atlasId", "a@b.com");
+        assertNull(McpAgentAction.atlasPersonContext(null, otherScope));
+    }
+
+    @Test
+    public void anEmployeeIsSentAsThePanelShowsItWithItsToolCollections() {
+        Map<String, Object> tool = new HashMap<>();
+        tool.put("name", "claude-ai");
+        tool.put("collectionId", 1234);
+        tool.put("approved", false);
+        Map<String, Object> device = new HashMap<>();
+        device.put("name", "Audie Petrosky");
+        device.put("moduleId", "user_01");
+        device.put("violationHosts", Collections.singletonList("host-a"));
+        device.put("tools", Collections.singletonList(tool));
+        Map<String, Object> detail = new HashMap<>();
+        detail.put("username", "audie.petrosky@wowinc.com");
+        detail.put("riskScore", 3);
+        detail.put("violationHosts", Collections.singletonList("host-a"));
+        detail.put("deviceDetails", Collections.singletonList(device));
+        detail.put("violationStartTimestamp", 1764000000);
+        detail.put("violationEndTimestamp", 1764604800);
+
+        String context = McpAgentAction.atlasPersonPrompt("employee", "audie.petrosky@wowinc.com", detail);
+
+        assertTrue(context.startsWith("CONTEXT SCOPE: Atlas Devices & employees panel for the employee \"audie.petrosky@wowinc.com\"."));
+        assertTrue("never re-searched by name", context.contains("never look it up with akto_agentic_users_search"));
+        assertTrue("the window is a readable date", context.contains("2025-11-24T16:00:00Z to 2025-12-01T16:00:00Z (UTC)"));
+        assertTrue("the tool's collection is there for the agent's tools", context.contains("\"collectionId\":1234"));
+        assertTrue(context.contains("\"riskScore\":3"));
+        assertFalse("hosts are left out", context.contains("host-a"));
+        assertFalse("internal ids are left out", context.contains("user_01"));
+    }
+
+    @Test
+    public void aDeviceIsNamedAsADeviceAndAMissingWindowIsUnknown() {
+        Map<String, Object> detail = new HashMap<>();
+        detail.put("name", "Audie Petrosky");
+
+        String context = McpAgentAction.atlasPersonPrompt("device", "Audie Petrosky", detail);
+
+        assertTrue(context.startsWith("CONTEXT SCOPE: Atlas Devices & employees panel for the device \"Audie Petrosky\"."));
+        assertTrue(context.contains("cover unknown to unknown (UTC)"));
     }
 }

@@ -3,6 +3,7 @@ package com.akto.action;
 import com.akto.dao.ApiCollectionsDao;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.rbac.UsersCollectionsList;
+import com.akto.action.settings.ModuleInfoAction;
 import com.akto.service.scripts.validation.ScriptValidationFeedback;
 import com.akto.service.scripts.validation.TestScriptValidationContextBuilder;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -31,6 +32,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -182,7 +184,9 @@ public class McpAgentAction extends UserAction {
                     // akto_agentic_* tools (collections_search / users_search / skills / audit_data)
                     // — see the agentic_observe system prompt in test-editor-services.
                     if (data != null && data instanceof Map) {
-                        contextString = agenticObserveContext((Map<String, Object>) data);
+                        Map<String, Object> dataMap = (Map<String, Object>) data;
+                        String personContext = atlasPersonContext(getSUser(), dataMap);
+                        contextString = personContext != null ? personContext : agenticObserveContext(dataMap);
                         tokensLimit = 20000;
                     }
                     break;
@@ -523,6 +527,62 @@ public class McpAgentAction extends UserAction {
         } catch (Exception e) {
             return "Agentic Observe Context: " + dataMap.toString();
         }
+    }
+
+    static final String SCOPE_ATLAS_PEOPLE = "atlas_devices_employees";
+    private static final List<String> PERSON_CONTEXT_OMITTED_KEYS = Arrays.asList("violationHosts", "moduleId", "key");
+
+    static String atlasPersonContext(User user, Map<String, Object> dataMap) {
+        if (!SCOPE_ATLAS_PEOPLE.equals(dataMap.get("scope"))) return null;
+        Object kind = dataMap.get("atlasKind");
+        Object id = dataMap.get("atlasId");
+        Object scope = dataMap.get("deviceScope");
+        if (!(kind instanceof String) || !(id instanceof String) || StringUtils.isBlank((String) id)) return null;
+        Map<String, Object> detail = new ModuleInfoAction().atlasPersonDetailForChat(user, (String) kind, (String) id, scope instanceof String ? (String) scope : null);
+        if (detail == null) return null;
+        return atlasPersonPrompt((String) kind, (String) id, detail);
+    }
+
+    static String atlasPersonPrompt(String kind, String id, Map<String, Object> detail) {
+        String subject = "device".equals(kind) ? "device" : "employee";
+        Map<String, Object> shown = withoutOmittedKeys(detail);
+        String window = utcDate(detail.get("violationStartTimestamp")) + " to " + utcDate(detail.get("violationEndTimestamp")) + " (UTC)";
+        String header = "CONTEXT SCOPE: Atlas Devices & employees panel for the " + subject + " \"" + id + "\". "
+            + "The JSON below is exactly what the panel shows the user, so it is already resolved: never say this " + subject
+            + " cannot be found, and never look it up with akto_agentic_users_search. Answer from it first; its counts are the ones the user sees. "
+            + "Violation counts cover " + window + ". "
+            + "For anything it does not include (activity, traffic, individual violations, skill content, comparisons with others), "
+            + "call the akto_agentic_* tools scoped with the collectionId values of its tools as collectionIds. "
+            + "Each tool's approved/personal/misconfigured flags and the unapprovedTools count say which tools need a decision.";
+        try {
+            String json = new ObjectMapper().writeValueAsString(shown);
+            if (json.length() > MAX_TEST_RESULT_CONTEXT_CHARS) {
+                json = json.substring(0, MAX_TEST_RESULT_CONTEXT_CHARS) + "\n[... truncated server-side ...]";
+            }
+            return header + "\n\n" + json;
+        } catch (Exception e) {
+            return header + "\n\n" + shown;
+        }
+    }
+
+    private static Map<String, Object> withoutOmittedKeys(Map<String, Object> source) {
+        Map<String, Object> copy = new HashMap<>();
+        for (Map.Entry<String, Object> entry : source.entrySet()) {
+            if (PERSON_CONTEXT_OMITTED_KEYS.contains(entry.getKey())) continue;
+            Object value = entry.getValue();
+            if (value instanceof List) {
+                List<Object> items = new ArrayList<>();
+                for (Object item : (List<?>) value) items.add(item instanceof Map ? withoutOmittedKeys((Map<String, Object>) item) : item);
+                value = items;
+            }
+            copy.put(entry.getKey(), value);
+        }
+        return copy;
+    }
+
+    private static String utcDate(Object epochSeconds) {
+        if (!(epochSeconds instanceof Number) || ((Number) epochSeconds).longValue() <= 0) return "unknown";
+        return Instant.ofEpochSecond(((Number) epochSeconds).longValue()).toString();
     }
 
     private static void appendIfPresent(StringBuilder sb, String label, Object value) {
