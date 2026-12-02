@@ -7,6 +7,12 @@ to on_fetch (`settings.init`). Portable deployments read the same fields from
 
 import os
 
+
+def is_on(value: str | None) -> bool:
+    """An on/off switch's value read as on: "1", "true", "yes" or "on", in any case, surrounding spaces ignored."""
+    return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 _FIELDS = (
     # OpenAI / openai-compatible
     "OPENAI_API_KEY",
@@ -131,6 +137,9 @@ _FIELDS = (
     # own, so the URL must be internal only.
     "TRIPWIRE_ENABLED",
     "TRIPWIRE_BASE_URL",
+    # With TRIPWIRE_ENABLED also on, Tripwire's toxicity check observes every Toxicity input scan too (same URL;
+    # the server needs its toxicity part, so not TOXICITY=0). Off by default.
+    "TRIPWIRE_TOXICITY_ENABLED",
     # Milliseconds to wait for Tripwire's answer before dropping it (default 5000). The scan never waits for it:
     # a later answer only delays storing that scan's results.
     "TRIPWIRE_TIMEOUT_MS",
@@ -215,6 +224,7 @@ class Settings:
     GEMMA_VLLM_ARBITER_BASE_URL: str
     TRIPWIRE_ENABLED: str
     TRIPWIRE_BASE_URL: str
+    TRIPWIRE_TOXICITY_ENABLED: str
     TRIPWIRE_TIMEOUT_MS: str
     TRIPWIRE_RESULTS_BLOB_URL: str
     QWEN_VLLM_KEY: str

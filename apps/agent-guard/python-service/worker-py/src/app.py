@@ -20,7 +20,7 @@ from constants import get_default_config, get_enrichment_config
 from model_map import build_arbiter
 from ocr import handle_ocr
 from scan_handler import scan_payload, scanners_metadata
-from settings import settings
+from settings import is_on, settings
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ _scan_inflight = 0
 
 
 def _startup_self_check_enabled() -> bool:
-    return os.environ.get("AGW_STARTUP_SELF_CHECK", "true").strip().lower() in ("1", "true", "yes", "on")
+    return is_on(os.environ.get("AGW_STARTUP_SELF_CHECK", "true"))
 
 
 class ScanRequest(BaseModel):
