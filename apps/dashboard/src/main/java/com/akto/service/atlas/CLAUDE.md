@@ -29,23 +29,6 @@ AgenticDiscoveryOverview.jsx → discoveryApi → AtlasDiscoveryAction (serve)
 - **Device metadata cache** is local because the inventory's is private to `AgenticObserveAction`.
 - **No unique index on decision rows.** Two concurrent first-time decisions can insert two rows; both carry the same remarks and the lowest rank wins, so the status is unchanged.
 
-## Ask Atlas
-
-```
-AskBar (chatScope atlas_agentic_discovery, chatData: deviceScope, timeZone, flyout assetKey)
-    → McpAgentAction (routes the scope)  → AtlasDiscoveryAction.chatContext   # same service as the page; null falls back to the identity-only context
-    → AtlasChatTools.load                # tool names + capability from each row's capabilityCollectionIds (≤5, as the flyout), cached 60s per tool
-    → AtlasChatContext.overview / tool   # the page's sections and rules, capped lists with totals, dates in the user's zone
-    → AtlasChatPrompt.of                 # guidance + JSON
-```
-
-- `AtlasChatContext` reuses the page's sections (tiles, decisions, trend rule, personal-user rule, `detail`) through package-private access. Change a page rule in `AtlasDiscoveryService`, not in a copy.
-- Tool names follow the Argus inventory's rule (`/tools?/` URLs, `ArgusInventorySource.toolName`), not the AI inventory's cache, which keeps its own rule. A server with no observed tools is "unknown", never safe.
-- Reads stay bounded at any device count: a few collections per tool (the same tools run on every device) and a row cap.
-- Send counts next to any capped list; the model reads a list's length as the total.
-- Dates are calendar dates in the browser's time zone, so they match the page; UTC when it is missing or unknown.
-- Only suggest questions this context can answer.
-
 ## Tests
 
-`TestAtlasDiscoveryService`, `TestAtlasPeopleSource` and `TestTtlCache` cover the rules, the failure isolation of sections and the cache; `TestAtlasChatContext`, `TestAtlasChatTools` and `TestAtlasChatPrompt` cover Ask Atlas. There are no JS tests.
+`TestAtlasDiscoveryService`, `TestAtlasPeopleSource` and `TestTtlCache` cover the rules, the failure isolation of sections and the cache. There are no JS tests.
