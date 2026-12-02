@@ -61,4 +61,6 @@ public class ParsedRequest {
     /** Hook event: "prompt" or "tool_call". */
     public String eventType;
     public List<ToolCall> toolCalls;
+    public int messageCount;
+    public int lastResponseIndex = -1;
 }

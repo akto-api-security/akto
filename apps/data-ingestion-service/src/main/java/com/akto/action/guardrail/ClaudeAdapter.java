@@ -76,6 +76,7 @@ public class ClaudeAdapter implements ProviderAdapter {
         }
         frame.prompt = flatten(msgs);
         if (!toolCall) {
+            frame.messageCount = msgs.size();
             splitAtLastResponse(frame, msgs);
         }
         return frame;
@@ -98,6 +99,7 @@ public class ClaudeAdapter implements ProviderAdapter {
                 String response = flatten(msgs.subList(i, i + 1));
                 String tail = flatten(msgs.subList(i + 1, msgs.size()));
                 frame.lastResponse = response.isEmpty() ? null : response;
+                frame.lastResponseIndex = i;
                 frame.verdictPrompt = tail.isEmpty() ? null : tail;
                 return;
             }
