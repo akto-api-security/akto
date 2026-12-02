@@ -55,6 +55,7 @@ public class ArgusInventorySource {
     public static class Snapshot {
         private final List<ArgusInventoryRow> rows;
         private final int now;
+        private final List<ArgusInventoryRow> deactivatedRows;
     }
 
     public Snapshot load(InsightContext ctx) {
@@ -69,9 +70,14 @@ public class ArgusInventorySource {
         int now = Context.now();
         InsightDataBundle bundle = insightService.getOrLoadBundle(ctx);
         List<ApiCollection> assets = ArgusDiscoveryService.assetsIn(bundle.collections, environment);
+        List<ApiCollection> deactivated = ArgusPostureUtils.assetsIn(deactivatedAssets(bundle.collections), environment);
+        List<ApiCollection> all = new ArrayList<>(assets);
+        all.addAll(deactivated);
         List<Integer> ids = new ArrayList<>();
-        for (ApiCollection asset : assets) ids.add(asset.getId());
-        Snapshot snapshot = new Snapshot(compose(assets, bundle, readTools(ids), ArgusInventoryDetails.read(ids, now), now), now);
+        for (ApiCollection asset : all) ids.add(asset.getId());
+        List<ArgusInventoryRow> composed = compose(all, bundle, readTools(ids), ArgusInventoryDetails.read(ids, now), now);
+        Snapshot snapshot = new Snapshot(new ArrayList<>(composed.subList(0, assets.size())), now,
+                new ArrayList<>(composed.subList(assets.size(), composed.size())));
         CACHE.put(key, snapshot);
         return snapshot;
     }
@@ -142,6 +148,7 @@ public class ArgusInventorySource {
                     .personal(InsightUtil.isPersonalAccount(asset))
                     .description(StringUtils.defaultString(asset.getDescription()))
                     .outOfTestingScope(asset.getIsOutOfTestingScope())
+                    .hostNameSet(asset.getHostName() != null)
                     .accessType(StringUtils.defaultString(asset.getAccessType()))
                     .tags(asset.getTagsList() == null ? Collections.emptyList() : asset.getTagsList())
                     .sensitiveTypes(details.getSensitive().getOrDefault(id, Collections.emptyList()))
@@ -198,5 +205,13 @@ public class ArgusInventorySource {
         quiet.put("total", total);
         quiet.put("items", items);
         return quiet;
+    }
+
+    private static List<ApiCollection> deactivatedAssets(List<ApiCollection> collections) {
+        List<ApiCollection> out = new ArrayList<>();
+        for (ApiCollection c : collections) {
+            if (c != null && c.isDeactivated() && ArgusPostureUtils.isAgenticInScope(c)) out.add(c);
+        }
+        return out;
     }
 }

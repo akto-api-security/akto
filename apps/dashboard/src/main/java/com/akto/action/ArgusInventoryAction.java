@@ -51,6 +51,7 @@ public class ArgusInventoryAction extends UserAction {
     @Getter @Setter private int sortOrder;
     @Getter @Setter private int skip;
     @Getter @Setter private int limit;
+    @Getter @Setter private String tab;
 
     @Getter private BasicDBObject response = new BasicDBObject();
 
@@ -71,7 +72,7 @@ public class ArgusInventoryAction extends UserAction {
     private String serve(String failureMessage, Function<ArgusInventoryService, BasicDBObject> read) {
         try {
             ArgusInventorySource.Snapshot snapshot = inventorySource.load(context(), environment);
-            response = read.apply(new ArgusInventoryService(snapshot.getRows(), snapshot.getNow()));
+            response = read.apply(new ArgusInventoryService(snapshot.getRows(), snapshot.getNow(), snapshot.getDeactivatedRows()));
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Argus inventory: " + failureMessage + ": " + e.getMessage());
@@ -118,6 +119,7 @@ public class ArgusInventoryAction extends UserAction {
         query.setSortOrder(sortOrder);
         query.setSkip(skip);
         query.setLimit(limit <= 0 ? DEFAULT_PAGE_SIZE : Math.min(limit, MAX_PAGE_SIZE));
+        query.setTab(tab);
         return query;
     }
 

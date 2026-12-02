@@ -3,8 +3,10 @@ import { Badge, Box, Button, HorizontalStack, IndexFiltersMode, ProgressBar, Tag
 import func from '@/util/func'
 import GithubServerTable from '../../../../components/tables/GithubServerTable'
 import TableStore from '../../../../components/tables/TableStore'
+import PersistStore from '../../../../../main/PersistStore'
 import useCollectionBulkActions from '../../api_collections/useCollectionBulkActions'
 import RunTest from '../../api_collections/RunTest'
+import { SERVER_TABS } from '../../api_collections/ApiCollections'
 import transform from '../../transform'
 import { CellType } from '../../../../components/tables/rows/GithubRow'
 import Dot from './Dot'
@@ -90,6 +92,7 @@ const asChoices = (values) => (values || []).map((value) => ({ label: value, val
 const labelsOf = (choices) => Object.fromEntries(choices.map((choice) => [choice.value, choice.label]))
 
 const resourceName = { singular: 'asset', plural: 'assets' }
+const TABS = ['All', 'Hostname', 'Custom', 'Deactivated']
 
 function rowOf(agent, generatedAt, colors) {
     const high = agent.risk >= HIGH_RISK_AT
@@ -179,6 +182,9 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
     const [refreshKey, setRefreshKey] = useState(0)
     const [runTestIds, setRunTestIds] = useState(null)
     const seen = useRef(new Map())
+    const [selectedTab, setSelectedTab] = useState(() => PersistStore.getState().tableSelectedTab?.[window.location.pathname] || 'all')
+    const [tabCounts, setTabCounts] = useState({})
+    const tableTabs = func.getTableTabsContent(TABS, Object.fromEntries(TABS.map((tab) => [func.getKeyFromName(tab), tabCounts[func.getKeyFromName(tab)] || 0])), setSelectedTab, selectedTab, 0)
     const chips = filterChips(filter)
     // One filter per column, like the ones on the other tables; the values to pick from come from the assets themselves.
     const filters = useMemo(() => [
@@ -232,16 +238,18 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
                 sortOrder: sortOrder === -1 ? 1 : -1,
                 skip,
                 limit,
+                tab: SERVER_TABS[selectedTab],
             })
             setMatchCount(page.total)
+            setTabCounts(page.tabCounts || {})
             const rows = page.agents.map((agent) => rowOf(agent, page.generatedAt, colors))
-            page.agents.forEach((agent, index) => seen.current.set(agent.id, { agent, row: rows[index] }))
+            page.agents.forEach((agent, index) => seen.current.set(agent.id, { agent, row: rows[index], deactivated: selectedTab === 'deactivated' }))
             return { value: rows, total: page.total }
         } catch (error) {
             func.setToast(true, true, 'Failed to load the assets')
             return { value: [], total: 0 }
         }
-    }, [filter, colors])
+    }, [filter, colors, selectedTab])
 
     const clearSelection = () => TableStore.getState().setSelectedItems([])
     const reload = () => {
@@ -251,8 +259,8 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
     }
     const { collectionActions, setTagsAction } = useCollectionBulkActions({
         rowOf: (id) => {
-            const agent = seen.current.get(Number(id))?.agent
-            return agent && { deactivated: false, isOutOfTestingScope: agent.outOfTestingScope }
+            const entry = seen.current.get(Number(id))
+            return entry && { deactivated: entry.deactivated, isOutOfTestingScope: entry.agent.outOfTestingScope }
         },
         getTags: () => Object.fromEntries([...seen.current].map(([id, { agent }]) => [id, agent.tags || []])),
         onDone: reload,
@@ -289,7 +297,7 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
             )}
             {/* The key restarts the table's own page and search whenever the filter changes. */}
             <GithubServerTable
-                key={`${JSON.stringify(filter)}-${refreshKey}`}
+                key={`${JSON.stringify(filter)}-${selectedTab}-${refreshKey}`}
                 fetchData={fetchData}
                 resourceName={resourceName}
                 useNewRow={true}
@@ -304,6 +312,9 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
                 pageLimit={PAGE_LIMIT}
                 selectable={true}
                 promotedBulkActions={promotedBulkActions}
+                tableTabs={tableTabs}
+                selected={Math.max(0, tableTabs.findIndex((tab) => tab.id === selectedTab))}
+                onSelect={(index) => setSelectedTab(tableTabs[index].id)}
                 rowClickable={true}
                 onRowClick={(row) => onOpen(row.id)}
                 csvFileName="agent-inventory"

@@ -1,6 +1,7 @@
 package com.akto.service.posture;
 
 import com.akto.util.enums.GlobalEnums.Severity;
+import com.akto.dto.ApiCollectionStats.Tab;
 import com.akto.dto.traffic.CollectionTags;
 import com.mongodb.BasicDBObject;
 import lombok.Getter;
@@ -9,6 +10,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -34,10 +36,16 @@ public class ArgusInventoryService {
 
     private final List<ArgusInventoryRow> rows;
     private final int now;
+    private final List<ArgusInventoryRow> deactivatedRows;
 
     public ArgusInventoryService(List<ArgusInventoryRow> rows, int now) {
+        this(rows, now, Collections.emptyList());
+    }
+
+    public ArgusInventoryService(List<ArgusInventoryRow> rows, int now, List<ArgusInventoryRow> deactivatedRows) {
         this.rows = rows;
         this.now = now;
+        this.deactivatedRows = deactivatedRows;
     }
 
     /** Filter, sort and page for the agents table; a blank field does not filter. */
@@ -81,6 +89,7 @@ public class ArgusInventoryService {
         private int sortOrder;
         private int skip;
         private int limit;
+        private String tab;
     }
 
     /** Everything the Summary and Analytics tabs show. */
@@ -132,8 +141,9 @@ public class ArgusInventoryService {
     /** One page of the agents table, with how many matched. */
     public BasicDBObject pageAgents(Query query) {
         String text = StringUtils.trimToEmpty(query.getText()).toLowerCase(Locale.ROOT);
-        List<ArgusInventoryRow> matched = rows.stream()
-                .filter(row -> matches(row, query, text))
+        List<ArgusInventoryRow> active = rows.stream().filter(row -> matches(row, query, text)).collect(Collectors.toList());
+        List<ArgusInventoryRow> inactive = deactivatedRows.stream().filter(row -> matches(row, query, text)).collect(Collectors.toList());
+        List<ArgusInventoryRow> matched = inTab(active, inactive, query.getTab()).stream()
                 .sorted(rowOrder(query))
                 .collect(Collectors.toList());
         int from = Math.min(Math.max(query.getSkip(), 0), matched.size());
@@ -144,6 +154,7 @@ public class ArgusInventoryService {
         page.put("agents", agents);
         page.put("total", matched.size());
         page.put("generatedAt", now);
+        page.put("tabCounts", tabCounts(active, inactive));
         return page;
     }
 
@@ -499,5 +510,22 @@ public class ArgusInventoryService {
             points.add(point);
         }
         return points;
+    }
+
+    private static List<ArgusInventoryRow> inTab(List<ArgusInventoryRow> active, List<ArgusInventoryRow> inactive, String tab) {
+        if (Tab.DEACTIVATED.name().equals(tab)) return inactive;
+        if (Tab.HOSTNAME.name().equals(tab)) return active.stream().filter(ArgusInventoryRow::isHostNameSet).collect(Collectors.toList());
+        if (Tab.CUSTOM.name().equals(tab)) return active.stream().filter(row -> !row.isHostNameSet()).collect(Collectors.toList());
+        return active;
+    }
+
+    private static BasicDBObject tabCounts(List<ArgusInventoryRow> active, List<ArgusInventoryRow> inactive) {
+        long hostname = active.stream().filter(ArgusInventoryRow::isHostNameSet).count();
+        BasicDBObject counts = new BasicDBObject();
+        counts.put("all", active.size());
+        counts.put(Tab.HOSTNAME.name().toLowerCase(), hostname);
+        counts.put(Tab.CUSTOM.name().toLowerCase(), active.size() - hostname);
+        counts.put(Tab.DEACTIVATED.name().toLowerCase(), inactive.size());
+        return counts;
     }
 }

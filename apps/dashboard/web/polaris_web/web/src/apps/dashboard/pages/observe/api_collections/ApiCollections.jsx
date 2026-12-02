@@ -282,7 +282,7 @@ const SORT_VALUE_TO_SERVER_KEY = {
 }
 
 // the selected tab id -> the tab name the backend filters on
-const SERVER_TABS = {
+export const SERVER_TABS = {
     all: 'ALL',
     hostname: 'HOSTNAME',
     groups: 'GROUP',
