@@ -6,6 +6,7 @@ import com.akto.dao.context.Context;
 import com.akto.dto.Config;
 import com.akto.dto.Config.ConfigType;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Updates;
 import org.bson.conversions.Bson;
 
@@ -24,25 +25,33 @@ public class DatadogAction extends UserAction {
     public String fetchDatadogIntegration() {
         int accId = Context.accountId.get();
         Bson filter = Filters.eq("_id", Config.DatadogForwarderConfig.CONFIG_ID + "_" + accId);
-        datadogForwarderConfig = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter);
+        
+        // Never return the API key to the client
+        Bson projection = Projections.exclude(Config.DatadogForwarderConfig.API_KEY);
+        datadogForwarderConfig = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter, projection);
         return SUCCESS.toUpperCase();
     }
 
     public String addDatadogIntegration() {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            addActionError("API key cannot be empty");
-            return ERROR.toUpperCase();
-        }
-        if (datadogSite == null || datadogSite.trim().isEmpty()) {
-            addActionError("Datadog site cannot be empty");
-            return ERROR.toUpperCase();
-        }
-
         int accId = Context.accountId.get();
         String configId = Config.DatadogForwarderConfig.CONFIG_ID + "_" + accId;
         Bson filter = Filters.eq("_id", configId);
 
         Config.DatadogForwarderConfig existing = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter);
+        
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            if (existing != null && existing.getApiKey() != null) {
+                apiKey = existing.getApiKey();
+            } else {
+                addActionError("API key cannot be empty");
+                return ERROR.toUpperCase();
+            }
+        }
+
+        if (datadogSite == null || datadogSite.trim().isEmpty()) {
+            addActionError("Datadog site cannot be empty");
+            return ERROR.toUpperCase();
+        }
         if (existing != null) {
             Bson updates = Updates.combine(
                 Updates.set(Config.DatadogForwarderConfig.API_KEY, apiKey.trim()),
