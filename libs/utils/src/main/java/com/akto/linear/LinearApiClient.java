@@ -52,6 +52,9 @@ public final class LinearApiClient {
     private static final String ATTACHMENT_CREATE_MUTATION =
         "mutation AttachmentCreate($input: AttachmentCreateInput!) { attachmentCreate(input: $input) { success attachment { id } } }";
 
+    private static final String FILE_UPLOAD_MUTATION =
+        "mutation FileUpload($contentType: String!, $filename: String!, $size: Int!) { fileUpload(contentType: $contentType, filename: $filename, size: $size) { success uploadFile { uploadUrl assetUrl headers { key value } } } }";
+
     @Getter
     @AllArgsConstructor
     public static class LinearTeam {
@@ -221,6 +224,41 @@ public final class LinearApiClient {
 
         mutationPayload(execute(token, ATTACHMENT_CREATE_MUTATION, new BasicDBObject("input", input)),
             "attachmentCreate");
+    }
+
+    public static String uploadFile(String token, String fileName, String contentType, byte[] content)
+        throws Exception {
+        BasicDBObject variables = new BasicDBObject("contentType", contentType)
+            .append("filename", fileName)
+            .append("size", content.length);
+        BasicDBObject uploadFile = asObject(
+            mutationPayload(execute(token, FILE_UPLOAD_MUTATION, variables), "fileUpload").get("uploadFile"),
+            "uploadFile");
+        String uploadUrl = uploadFile.getString("uploadUrl");
+        String assetUrl = uploadFile.getString("assetUrl");
+        if (StringUtils.isAnyBlank(uploadUrl, assetUrl)) {
+            throw new Exception("Linear did not return an upload URL for " + fileName + ".");
+        }
+
+        Request.Builder request = new Request.Builder()
+            .url(uploadUrl)
+            .put(RequestBody.create(content, MediaType.parse(contentType)))
+            .header("Content-Type", contentType)
+            .header("Cache-Control", "public, max-age=31536000");
+        Object headers = uploadFile.get("headers");
+        if (headers instanceof List) {
+            for (Object header : (List<?>) headers) {
+                BasicDBObject pair = asObject(header, "uploadFile.headers");
+                request.header(pair.getString("key"), pair.getString("value"));
+            }
+        }
+
+        try (Response response = client.newCall(request.build()).execute()) {
+            if (!response.isSuccessful()) {
+                throw new Exception("Uploading " + fileName + " to Linear failed with HTTP " + response.code() + ".");
+            }
+        }
+        return assetUrl;
     }
 
     private static BasicDBObject execute(String token, String query, BasicDBObject variables) throws Exception {

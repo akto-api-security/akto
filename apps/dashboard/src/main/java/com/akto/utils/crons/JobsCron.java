@@ -4,9 +4,8 @@ import com.akto.dao.context.Context;
 import com.akto.dao.jobs.JobsDao;
 import com.akto.dto.jobs.Job;
 import com.akto.dto.jobs.JobExecutorType;
-import com.akto.dto.jobs.JobParams;
 import com.akto.dto.jobs.JobStatus;
-import com.akto.dto.jobs.JobType;
+import com.akto.dto.jobs.LinearAutoTicketParams;
 import com.akto.jobs.JobExecutorFactory;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -28,6 +27,8 @@ public class JobsCron {
     private static final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
     private static final ExecutorService executorService = Executors.newFixedThreadPool(2);
     private static final int MAX_HEARTBEAT_THRESHOLD_SECONDS = 300;
+    private static final String JOB_PARAMS_CLASS_FIELD = Job.JOB_PARAMS + "._t";
+    private static final String HANDLED_JOB_PARAMS_CLASS = LinearAutoTicketParams.class.getName();
 
     private static final LoggerMaker logger = new LoggerMaker(JobsCron.class, LogDb.DASHBOARD);
 
@@ -43,7 +44,10 @@ public class JobsCron {
 
             long now = Context.now();
 
-            Bson executorFilter = Filters.eq(Job.JOB_EXECUTOR_TYPE, jobExecutorType.name());
+            Bson executorFilter = Filters.and(
+                Filters.eq(Job.JOB_EXECUTOR_TYPE, jobExecutorType.name()),
+                Filters.eq(JOB_PARAMS_CLASS_FIELD, HANDLED_JOB_PARAMS_CLASS)
+            );
 
             Bson scheduledFilter =
                 Filters.and(executorFilter,
@@ -92,17 +96,14 @@ public class JobsCron {
 
             Job finalJob = job;
             try {
-                JobParams params = finalJob.getJobParams();
-                if(!(params.getJobType() == JobType.DATADOG_TRAFFIC_COLLECTOR || 
-                     params.getJobType() == JobType.JIRA_AUTO_CREATE_TICKETS)) {
-                    executorService.submit(
-                        () -> {
-                            Context.accountId.set(finalJob.getAccountId());
-                            JobExecutorFactory.getExecutor(finalJob.getJobParams().getJobType()).execute(finalJob);
-                        }
-                    );
-                }
+                executorService.submit(
+                    () -> {
+                        Context.accountId.set(finalJob.getAccountId());
+                        JobExecutorFactory.getExecutor(finalJob.getJobParams().getJobType()).execute(finalJob);
+                    }
+                );
             } catch (Exception e) {
+                logger.error("error while submitting job " + finalJob.getId(), e);
             }
 
         }, 0, 5, TimeUnit.SECONDS);
