@@ -6329,6 +6329,20 @@
             </result>
         </action>
 
+        <action name="api/exportSensitiveParamsCsv" class="com.akto.action.observe.InventoryAction" method="exportSensitiveParamsCsv">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <interceptor-ref name="roleAccessInterceptor">
+                <param name="featureLabel">API_COLLECTIONS</param>
+                <param name="accessType">READ</param>
+            </interceptor-ref>
+            <result name="FORBIDDEN" type="json">
+                <param name="statusCode">403</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
         <action name="api/fetchChanges" class="com.akto.action.observe.InventoryAction" method="fetchChanges">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />

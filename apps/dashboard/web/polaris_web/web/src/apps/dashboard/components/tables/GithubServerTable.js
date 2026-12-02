@@ -782,7 +782,7 @@ function GithubServerTable(props) {
 
     // Pages that export on their own get the table's active sort, filters and query, in the same
     // shape fetchData receives them
-    if (props.onExportCsv) return props.onExportCsv({ sortKey, sortOrder: sortOrder == 'asc' ? -1 : 1, filters, queryValue })
+    if (props.onExportCsv) return props.onExportCsv({ sortKey, sortOrder: sortOrder == 'asc' ? -1 : 1, filters, filterOperators, queryValue })
     const fileName = props.csvFileName || props.resourceName?.plural || "export"
 
     func.setToast(true, false, "Exporting CSV, please wait...")
