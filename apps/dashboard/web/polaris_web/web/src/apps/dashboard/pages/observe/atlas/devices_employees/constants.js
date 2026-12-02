@@ -1,5 +1,7 @@
 export const ATLAS_CHAT_SCOPE = "atlas_devices_employees";
 
+export const DEVICE_CHAT_SCOPE = "device";
+
 export const ATLAS_DEVICE_QUESTIONS = [
     "Is guardrail enforcement working on {name}?",
     "Which tools on {name} need a decision?",
