@@ -6,9 +6,12 @@ import com.akto.dto.jobs.Job;
 import com.akto.dto.jobs.JobExecutorType;
 import com.akto.dto.jobs.JobStatus;
 import com.akto.dto.jobs.LinearAutoTicketParams;
+import com.akto.dto.jobs.TicketSyncJobParams;
 import com.akto.jobs.JobExecutorFactory;
+import com.akto.jobs.executors.PortIOTicketSyncJobExecutor;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.util.enums.GlobalEnums.TicketSource;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.ReturnDocument;
@@ -28,7 +31,16 @@ public class JobsCron {
     private static final ExecutorService executorService = Executors.newFixedThreadPool(2);
     private static final int MAX_HEARTBEAT_THRESHOLD_SECONDS = 300;
     private static final String JOB_PARAMS_CLASS_FIELD = Job.JOB_PARAMS + "._t";
-    private static final String HANDLED_JOB_PARAMS_CLASS = LinearAutoTicketParams.class.getName();
+    private static final String TICKET_SOURCE_FIELD = Job.JOB_PARAMS + ".ticketSource";
+    private static final String PROJECT_KEY_FIELD = Job.JOB_PARAMS + ".projectKey";
+    private static final Bson LINEAR_JOBS = Filters.or(
+        Filters.eq(JOB_PARAMS_CLASS_FIELD, LinearAutoTicketParams.class.getName()),
+        Filters.and(
+            Filters.eq(JOB_PARAMS_CLASS_FIELD, TicketSyncJobParams.class.getName()),
+            Filters.eq(TICKET_SOURCE_FIELD, TicketSource.LINEAR.name()),
+            Filters.ne(PROJECT_KEY_FIELD, PortIOTicketSyncJobExecutor.SYNC_KEY)
+        )
+    );
 
     private static final LoggerMaker logger = new LoggerMaker(JobsCron.class, LogDb.DASHBOARD);
 
@@ -46,7 +58,7 @@ public class JobsCron {
 
             Bson executorFilter = Filters.and(
                 Filters.eq(Job.JOB_EXECUTOR_TYPE, jobExecutorType.name()),
-                Filters.eq(JOB_PARAMS_CLASS_FIELD, HANDLED_JOB_PARAMS_CLASS)
+                LINEAR_JOBS
             );
 
             Bson scheduledFilter =
