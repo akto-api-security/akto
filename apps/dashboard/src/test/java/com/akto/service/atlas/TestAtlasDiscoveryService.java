@@ -372,6 +372,9 @@ public class TestAtlasDiscoveryService {
         agent.getDeviceLastSeen().put("desk-one", NOW);
         agent.getDeviceLastSeen().put("browser-one", NOW - DAY);
         assertEquals(Collections.singletonMap("desk-one", NOW), desktop(rows, browsers).getDeviceLastSeen());
+        agent.getDeviceFirstSeen().put("desk-one", NOW - DAY);
+        agent.getDeviceFirstSeen().put("browser-one", NOW - 2 * DAY);
+        assertEquals(Collections.singletonMap("desk-one", NOW - DAY), desktop(rows, browsers).getDeviceFirstSeen());
         // A scoped copy keeps every other field of the row.
         assertEquals("agent-a", desktop(rows, browsers).getName());
         assertEquals(agent.getRiskScore(), desktop(rows, browsers).getRiskScore(), 0);

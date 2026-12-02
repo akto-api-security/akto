@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** Ask Atlas's context, built from the page's own sections so answers keep its numbers. Capped lists carry their totals. */
@@ -24,39 +25,51 @@ public class AtlasChatContext {
     private static final int MCP_LIMIT = 80;
     private static final int TOOL_NAMES_LIMIT = 100;
     private static final int ALTERNATIVES_LIMIT = 5;
+    private static final int SERVER_TOOL_NAMES_LIMIT = 20;
 
     private final AtlasDiscoveryService page;
     private final ZoneId zone;
+    // Tool key -> tool name -> capability (null until classified); AtlasChatTools in production.
+    private final Function<Collection<AtlasTool>, Map<String, Map<String, String>>> toolsOf;
+    // Tool key -> only its tools rated beyond SAFE.
+    private final Function<Collection<AtlasTool>, Map<String, Map<String, String>>> riskyToolsOf;
 
-    public AtlasChatContext(AtlasDiscoveryService page, ZoneId zone) {
+    public AtlasChatContext(AtlasDiscoveryService page, ZoneId zone,
+                            Function<Collection<AtlasTool>, Map<String, Map<String, String>>> toolsOf,
+                            Function<Collection<AtlasTool>, Map<String, Map<String, String>>> riskyToolsOf) {
         this.page = page;
         this.zone = zone;
+        this.toolsOf = toolsOf;
+        this.riskyToolsOf = riskyToolsOf;
     }
 
-    public Map<String, Object> overview(Map<String, Map<String, String>> toolsByKey) {
+    public Map<String, Object> overview() {
         Map<String, Object> out = new LinkedHashMap<>();
         List<String> unavailable = new ArrayList<>();
         out.put("today", date(page.getNow()));
+        // Filled by the sections below; first so a length cap never cuts it off.
+        out.put("unavailableSources", unavailable);
         page.section(out, unavailable, "tiles", page::tiles);
         out.put("toolsTotal", page.getTools().stream().filter(t -> AtlasCategory.ORDER.contains(t.getCategory())).count());
         page.section(out, unavailable, "needsDecision", () -> page.pageDecisions(0, AtlasDiscoveryService.DETAIL_LIST_LIMIT, false));
         page.section(out, unavailable, "personalAccounts", this::personalAccounts);
         page.section(out, unavailable, "newThisWeek", this::newThisWeek);
-        page.section(out, unavailable, "mcpServers", () -> mcpServers(toolsByKey));
-        out.put("unavailableSources", unavailable);
+        page.section(out, unavailable, "mcpServers", this::mcpServers);
         return out;
     }
 
     /** Null when the key is unknown. */
-    public Map<String, Object> tool(String key, Map<String, String> toolCapabilities) {
+    public Map<String, Object> tool(String key) {
         Map<String, Object> out = page.detail(key);
         if (out == null) return null;
         AtlasTool tool = page.find(key);
+        List<String> unavailable = new ArrayList<>();
         // Internal ids, not facts about the tool.
         out.remove("capabilityCollectionIds");
         out.remove(AtlasDiscoveryService.WINNING_COLLECTION_ID);
         out.remove("riskScoreFactors");
         out.put("today", date(page.getNow()));
+        out.put("unavailableSources", unavailable);
         out.put("firstSeen", date(tool.getRow().getFirstSeen()));
         out.put("lastSeen", date(tool.getRow().getLastSeen()));
         for (Object user : (List<?>) out.get("users")) {
@@ -64,7 +77,10 @@ public class AtlasChatContext {
             Map<String, Object> typed = (Map<String, Object>) user;
             typed.put("lastUsed", date((Integer) typed.get("lastUsed")));
         }
-        putTools(out, toolCapabilities);
+        page.section(out, unavailable, "tools", () -> {
+            Map<String, String> observed = toolsOf.apply(Collections.singletonList(tool)).get(key);
+            return toolsSummary(observed, riskyOf(observed), TOOL_NAMES_LIMIT);
+        });
         out.put("firstUsers", firstUsers(tool));
         out.put("approvedAlternatives", approvedAlternatives(tool));
         return out;
@@ -124,26 +140,29 @@ public class AtlasChatContext {
         return out;
     }
 
-    // Servers with observed tools first, so the cap drops the unknown ones.
-    private Map<String, Object> mcpServers(Map<String, Map<String, String>> toolsByKey) {
-        List<AtlasTool> servers = page.getTools().stream().filter(t -> AtlasCategory.MCP.equals(t.getCategory()))
-                .sorted(Comparator.comparing((AtlasTool t) -> !toolsByKey.containsKey(t.key()))
+    // Risky tools are read for every server (classified rows only); names only for the servers listed, so neither read grows with the fleet.
+    private Map<String, Object> mcpServers() {
+        List<AtlasTool> servers = page.getTools().stream().filter(t -> AtlasCategory.MCP.equals(t.getCategory())).collect(Collectors.toList());
+        Map<String, Map<String, String>> risky = riskyToolsOf.apply(servers);
+        List<AtlasTool> listed = servers.stream()
+                .sorted(Comparator.comparing((AtlasTool t) -> !risky.containsKey(t.key()))
                         .thenComparing(Comparator.comparingInt(AtlasTool::devices).reversed())
                         .thenComparing(AtlasTool::key))
+                .limit(MCP_LIMIT)
                 .collect(Collectors.toList());
+        Map<String, Map<String, String>> observed = toolsOf.apply(listed);
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (AtlasTool server : servers.subList(0, Math.min(MCP_LIMIT, servers.size()))) {
+        for (AtlasTool server : listed) {
             Map<String, Object> row = brief(server);
             row.put("local", server.getRow().isLocalMcp());
             row.put("malicious", server.getRow().isMalicious());
-            putTools(row, toolsByKey.get(server.key()));
+            row.put("tools", toolsSummary(observed.get(server.key()), risky.getOrDefault(server.key(), Collections.emptyMap()), SERVER_TOOL_NAMES_LIMIT));
             rows.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        long observed = servers.stream().filter(t -> toolsByKey.containsKey(t.key())).count();
         out.put("total", servers.size());
-        out.put("withObservedTools", observed);
-        out.put("withUnknownTools", servers.size() - observed);
+        out.put("withRiskyTools", risky.size());
+        out.put("listed", rows.size());
         out.put("servers", rows);
         return out;
     }
@@ -180,17 +199,26 @@ public class AtlasChatContext {
         return row;
     }
 
-    // riskyTools: rated beyond SAFE; a null rating is unclassified.
-    private static void putTools(Map<String, Object> row, Map<String, String> capabilities) {
-        Map<String, String> observed = capabilities == null ? Collections.<String, String>emptyMap() : capabilities;
+    // observed: every tool name seen (null rating = unclassified); risky: those rated beyond SAFE. Both lists may be capped; the counts are not.
+    private static Map<String, Object> toolsSummary(Map<String, String> observed, Map<String, String> risky, int namesLimit) {
+        Map<String, String> seen = observed == null ? Collections.<String, String>emptyMap() : observed;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("observed", seen.size());
+        out.put("classified", seen.values().stream().filter(Objects::nonNull).count());
+        out.put("names", capped(seen.keySet(), namesLimit));
+        out.put("riskyCount", risky.size());
+        out.put("risky", risky.entrySet().stream().limit(TOOL_NAMES_LIMIT)
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a, TreeMap::new)));
+        return out;
+    }
+
+    private static Map<String, String> riskyOf(Map<String, String> observed) {
         Map<String, String> risky = new TreeMap<>();
+        if (observed == null) return risky;
         observed.forEach((name, capability) -> {
-            if (capability != null && !ToolCapabilityClassifier.SAFE.equals(capability) && risky.size() < TOOL_NAMES_LIMIT) risky.put(name, capability);
+            if (capability != null && !ToolCapabilityClassifier.SAFE.equals(capability)) risky.put(name, capability);
         });
-        row.put("toolsObserved", observed.size());
-        row.put("toolsClassified", observed.values().stream().filter(Objects::nonNull).count());
-        row.put("tools", capped(observed.keySet(), TOOL_NAMES_LIMIT));
-        row.put("riskyTools", risky);
+        return risky;
     }
 
     private static List<String> capped(Collection<String> values, int limit) {

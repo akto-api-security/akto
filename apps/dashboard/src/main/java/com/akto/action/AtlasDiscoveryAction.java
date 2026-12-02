@@ -262,10 +262,9 @@ public class AtlasDiscoveryAction extends UserAction {
             String assetKey = textOf(chatData.get("assetKey"));
             AtlasDiscoveryService service = buildService(user);
             if (service == null) return null;
-            AtlasChatContext chat = new AtlasChatContext(service, AtlasChatPrompt.zoneOf(textOf(chatData.get("timeZone"))));
-            Map<String, Map<String, String>> tools = AtlasChatTools.load(service);
+            AtlasChatContext chat = new AtlasChatContext(service, AtlasChatPrompt.zoneOf(textOf(chatData.get("timeZone"))), AtlasChatTools::load, AtlasChatTools::risky);
             boolean flyout = StringUtils.isNotBlank(assetKey);
-            Map<String, Object> context = flyout ? chat.tool(assetKey, tools.get(assetKey)) : chat.overview(tools);
+            Map<String, Object> context = flyout ? chat.tool(assetKey) : chat.overview();
             return context == null ? null : AtlasChatPrompt.of(context, flyout);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Atlas discovery: Ask Atlas context failed: " + e.getMessage());
