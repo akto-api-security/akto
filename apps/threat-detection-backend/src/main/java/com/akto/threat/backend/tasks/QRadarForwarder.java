@@ -32,6 +32,7 @@ import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -45,6 +46,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
@@ -109,6 +112,13 @@ public class QRadarForwarder {
       .readTimeout(10, TimeUnit.SECONDS)
       .callTimeout(15, TimeUnit.SECONDS)
       .build();
+  // socket writes have no timeout, so a receiver that stops reading is cut off here, like the HTTP callTimeout
+  private static final int SYSLOG_SEND_SECONDS = 15;
+  private static final ScheduledExecutorService syslogDeadlines = Executors.newSingleThreadScheduledExecutor(r -> {
+    Thread t = new Thread(r, "qradar-syslog-deadline");
+    t.setDaemon(true);
+    return t;
+  });
   private static final String OWNER = System.getenv().getOrDefault("HOSTNAME", "threat-backend") + ":" + UUID.randomUUID();
 
   private static MongoClient mongoClient;
@@ -269,7 +279,9 @@ public class QRadarForwarder {
    * clean write and close counts as delivered; any failure is an outage and the same batch is resent later.
    */
   private static SendResult sendSyslog(URI uri, List<?> events) {
-    try (Socket plain = new Socket()) {
+    Socket plain = new Socket();
+    ScheduledFuture<?> deadline = syslogDeadlines.schedule(() -> closeQuietly(plain), SYSLOG_SEND_SECONDS, TimeUnit.SECONDS);
+    try {
       plain.connect(new InetSocketAddress(uri.getHost(), uri.getPort()), 5000);
       plain.setSoTimeout(10000);
       Socket socket = plain;
@@ -282,12 +294,23 @@ public class QRadarForwarder {
         socket = ssl;
       }
       try (Writer out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
-        String header = String.format(SYSLOG_HEADER, Instant.now());
+        // RFC 5424 allows at most 6 fractional digits; Instant.toString can print 9
+        String header = String.format(SYSLOG_HEADER, Instant.now().truncatedTo(ChronoUnit.MILLIS));
         for (Object event : events) out.write(header + toLeef(asDocument(event)) + "\n");
       }
       return new SendResult(0, null);
     } catch (Exception e) {
       return new SendResult(-1, "QRadar unreachable: " + e.getMessage());
+    } finally {
+      deadline.cancel(false);
+      closeQuietly(plain);
+    }
+  }
+
+  private static void closeQuietly(Socket socket) {
+    try {
+      socket.close();
+    } catch (Exception ignored) {
     }
   }
 
@@ -309,7 +332,12 @@ public class QRadarForwarder {
   /** Skips empty values; escapes the ^ separator and line breaks so an event stays on one line. */
   private static void appendLeef(StringBuilder leef, String key, Object value) {
     if (value == null || value.toString().isEmpty()) return;
-    String escaped = value.toString().replace("^", "\\^").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t");
+    String text = value.toString();
+    if (value instanceof Document || value instanceof List) { // e.g. owaspCategories: as JSON, not Java's toString
+      String json = new Document("v", value).toJson(RELAXED);
+      text = json.substring(json.indexOf(':') + 1, json.length() - 1).trim();
+    }
+    String escaped = text.replace("^", "\\^").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t");
     if (leef.charAt(leef.length() - 1) != '|') leef.append('^');
     leef.append(key).append('=').append(escaped);
   }
@@ -329,9 +357,9 @@ public class QRadarForwarder {
     return event instanceof BsonDocument ? Document.parse(((BsonDocument) event).toJson(RELAXED)) : (Document) event;
   }
 
+  /** By prefix, not URI.create: http(s) URLs may hold characters URI rejects, and must keep working. */
   private static boolean isSyslog(String url) {
-    String scheme = URI.create(url).getScheme();
-    return "tcp".equalsIgnoreCase(scheme) || "tls".equalsIgnoreCase(scheme);
+    return url.regionMatches(true, 0, "tcp://", 0, 6) || url.regionMatches(true, 0, "tls://", 0, 6);
   }
 
   private static SendResult post(String url, String authToken, String body) {
