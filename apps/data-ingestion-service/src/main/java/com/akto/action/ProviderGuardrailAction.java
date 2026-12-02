@@ -3,7 +3,6 @@ package com.akto.action;
 import com.akto.action.guardrail.ParsedRequest;
 import com.akto.action.guardrail.ProviderAdapter;
 import com.akto.action.guardrail.ProviderRegistry;
-import com.akto.action.guardrail.TurnTracker;
 import com.akto.dao.context.Context;
 import com.akto.gateway.Gateway;
 import com.akto.log.LoggerMaker;
@@ -44,7 +43,6 @@ public class ProviderGuardrailAction extends ActionSupport {
 
     private static final LoggerMaker loggerMaker = new LoggerMaker(ProviderGuardrailAction.class, LoggerMaker.LogDb.DATA_INGESTION);
     private static final Gateway gateway = Gateway.getInstance();
-    private static final TurnTracker TURNS = new TurnTracker();
     private static final ObjectMapper objectMapper = new ObjectMapper();
     private static final String INFERENCE_HOOKS_TAG = "inference-hooks";
     private static final String AGENT_EMAIL_TAG = "ai-agent-email";
@@ -116,49 +114,21 @@ public class ProviderGuardrailAction extends ActionSupport {
     }
 
     private Map<String, Object> process(ParsedRequest frame, ParsedRequest.ToolCall call) {
-        String traceId = traceId(frame);
-        boolean promptFrame = !TOOL_CALL_EVENT.equals(frame.eventType);
-        if (promptFrame && frame.sessionId != null) {
-            TURNS.startTurn(frame.sessionId, traceId);
-            recordPreviousReply(frame);
+        Map<String, Object> requestData = buildEnvelope(frame, call);
+        // Judge only what is new; the full transcript in requestPayload is still ingested.
+        if (call == null && frame.verdictPrompt != null) {
+            requestData.put(Gateway.GUARDRAILS_REQUEST_PAYLOAD,
+                    toJson(Collections.singletonMap("body", frame.verdictPrompt)));
         }
-        Map<String, Object> requestData = buildEnvelope(frame, call, traceId);
         // The model's last response, judged against response policies and recorded on the trace.
         // It already reached the user, so the verdict below ignores it (request side only).
-        if (promptFrame && frame.sessionId == null && frame.lastResponse != null) {
-            requestData.put("responsePayload", toJson(responsePayload(frame, frame.lastResponse)));
+        if (call == null && frame.lastResponse != null) {
+            requestData.put("responsePayload", toJson(Collections.singletonMap("body", frame.lastResponse)));
             requestData.put("response_guardrails", "true");
         }
         requestData.put("guardrails", "true");
         requestData.put("ingest_data", "true");
         return extractGuardrailsResult(gateway.processHttpProxy(requestData));
-    }
-
-    private static String traceId(ParsedRequest frame) {
-        if (frame.sessionId == null) {
-            return frame.requestId;
-        }
-        if (TOOL_CALL_EVENT.equals(frame.eventType)) {
-            String turn = TURNS.currentTurn(frame.sessionId);
-            return turn != null ? turn : frame.requestId;
-        }
-        return TurnTracker.turnId(frame.sessionId, frame.messageCount);
-    }
-
-    private void recordPreviousReply(ParsedRequest frame) {
-        if (frame.lastResponse == null || frame.lastResponseIndex < 0) {
-            return;
-        }
-        String replyTurn = TurnTracker.turnId(frame.sessionId, frame.lastResponseIndex);
-        if (!TURNS.firstReply(frame.sessionId, replyTurn)) {
-            return;
-        }
-        Map<String, Object> requestData = buildEnvelope(frame, null, replyTurn);
-        requestData.put("requestPayload", toJson(Collections.singletonMap("body", "")));
-        requestData.put("responsePayload", toJson(responsePayload(frame, frame.lastResponse)));
-        requestData.put("response_guardrails", "true");
-        requestData.put("ingest_data", "true");
-        gateway.processHttpProxy(requestData);
     }
 
     private static String[] mcpTarget(ParsedRequest.ToolCall call) {
@@ -192,15 +162,6 @@ public class ProviderGuardrailAction extends ActionSupport {
         }
     }
 
-    private static Map<String, Object> responsePayload(ParsedRequest frame, String body) {
-        Map<String, Object> payload = new HashMap<>();
-        putIfPresent(payload, "model", frame.model);
-        if (body != null) {
-            payload.put("body", body);
-        }
-        return payload;
-    }
-
     private Map<String, Object> requestPayload(ParsedRequest frame, ParsedRequest.ToolCall call, String[] mcp) {
         Map<String, Object> payload = new HashMap<>();
         if (mcp != null) {
@@ -216,7 +177,7 @@ public class ProviderGuardrailAction extends ActionSupport {
             payload.put("tool_name", call.name);
             payload.put("tool_use_id", call.id);
         } else {
-            payload.put("body", frame.verdictPrompt != null ? frame.verdictPrompt : frame.prompt);
+            payload.put("body", frame.prompt);
         }
         return payload;
     }
@@ -226,7 +187,7 @@ public class ProviderGuardrailAction extends ActionSupport {
      * (one per provider); important metadata (webhook/request id, session, tenant,
      * model, actor) is carried through so it is recorded and available to policies.
      */
-    private Map<String, Object> buildEnvelope(ParsedRequest frame, ParsedRequest.ToolCall call, String traceId) {
+    private Map<String, Object> buildEnvelope(ParsedRequest frame, ParsedRequest.ToolCall call) {
         String[] mcp = mcpTarget(call);
         String app = normalizeApp(frame.application);
         String host = mcp != null
@@ -237,7 +198,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         requestHeaders.put("host", host);
         requestHeaders.put("content-type", "application/json");
         putIfPresent(requestHeaders, SESSION_HEADER, frame.sessionId);
-        putIfPresent(requestHeaders, MESSAGE_HEADER, traceId);
+        putIfPresent(requestHeaders, MESSAGE_HEADER, frame.requestId);
         putIfPresent(requestHeaders, USER_EMAIL_HEADER, extractEmail(frame.actor));
 
         Map<String, Object> responseHeaders = new HashMap<>();
@@ -307,7 +268,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         envelope.put("path", path);
         envelope.put("method", "POST");
         envelope.put("requestPayload", toJson(requestPayload(frame, call, mcp)));
-        envelope.put("responsePayload", toJson(responsePayload(frame, null)));
+        envelope.put("responsePayload", "{}");
         envelope.put("requestHeaders", toJson(requestHeaders));
         envelope.put("responseHeaders", toJson(responseHeaders));
         envelope.put("ip", "0.0.0.0");

@@ -77,7 +77,6 @@ public class ClaudeAdapter implements ProviderAdapter {
         }
         frame.prompt = flatten(msgs);
         if (!toolCall) {
-            frame.messageCount = msgs.size();
             splitAtLastResponse(frame, msgs);
         }
         return frame;
@@ -103,7 +102,6 @@ public class ClaudeAdapter implements ProviderAdapter {
             if (m instanceof Map && "assistant".equals(stringOrEmpty(((Map<String, Object>) m).get("role")))) {
                 String response = flatten(msgs.subList(i, i + 1));
                 frame.lastResponse = response.isEmpty() ? null : response;
-                frame.lastResponseIndex = i;
                 if (i + 1 < msgs.size()) {
                     judged = msgs.subList(i + 1, msgs.size());
                 }

@@ -60,8 +60,6 @@ public class ClaudeAdapterTest {
 
         assertEquals("latest reply", frame.lastResponse);
         assertEquals("third", frame.verdictPrompt);
-        assertEquals(5, frame.messageCount);
-        assertEquals(3, frame.lastResponseIndex);
     }
 
     @Test
