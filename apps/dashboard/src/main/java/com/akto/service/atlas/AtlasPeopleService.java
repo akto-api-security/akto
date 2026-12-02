@@ -1126,6 +1126,7 @@ public class AtlasPeopleService {
             if (device == null) device = findDeviceByAlias(snapshot, id);
             if (device == null) return null;
             Map<String, Object> detail = device.toDetailMap();
+            attachRiskScoreFactors(Collections.singletonList(detail), Collections.singletonList(device.riskCollectionId));
             detail.put("violationStartTimestamp", snapshot.violationStartTimestamp);
             detail.put("violationEndTimestamp", snapshot.violationEndTimestamp);
             return detail;
@@ -1133,6 +1134,7 @@ public class AtlasPeopleService {
         for (EmployeeRow employee : snapshot.employees) {
             if (!employee.username.equalsIgnoreCase(id)) continue;
             Map<String, Object> detail = employee.toMap();
+            attachRiskScoreFactors(Collections.singletonList(detail), Collections.singletonList(employee.riskCollectionId));
             List<Map<String, Object>> devices = new ArrayList<>();
             for (DeviceRow device : devicesOf(snapshot, employee)) devices.add(device.toDetailMap());
             detail.put("deviceDetails", devices);
