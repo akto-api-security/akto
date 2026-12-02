@@ -25,6 +25,7 @@ public class ArgusInventoryAction extends UserAction {
 
     private final ArgusInventorySource inventorySource = new ArgusInventorySource();
 
+    @Getter @Setter private String environment;
     @Getter @Setter private String flag;
     @Getter @Setter private String posture;
     @Getter @Setter private String platform;
@@ -34,6 +35,16 @@ public class ArgusInventoryAction extends UserAction {
     @Getter @Setter private String quad;
     @Getter @Setter private String used;
     @Getter @Setter private String tool;
+    @Getter @Setter private List<String> types;
+    @Getter @Setter private List<String> teams;
+    @Getter @Setter private List<String> tags;
+    @Getter @Setter private List<String> sensitive;
+    @Getter @Setter private List<String> severities;
+    @Getter @Setter private List<String> accessTypes;
+    @Getter @Setter private String coverageBand;
+    @Getter @Setter private String testedBand;
+    @Getter @Setter private String outOfScope;
+    @Getter @Setter private String policy;
     @Getter @Setter private Integer week;
     @Getter @Setter private String queryValue;
     @Getter @Setter private String sortKey;
@@ -59,7 +70,7 @@ public class ArgusInventoryAction extends UserAction {
 
     private String serve(String failureMessage, Function<ArgusInventoryService, BasicDBObject> read) {
         try {
-            ArgusInventorySource.Snapshot snapshot = inventorySource.load(context());
+            ArgusInventorySource.Snapshot snapshot = inventorySource.load(context(), environment);
             response = read.apply(new ArgusInventoryService(snapshot.getRows(), snapshot.getNow()));
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
@@ -91,6 +102,16 @@ public class ArgusInventoryAction extends UserAction {
         query.setQuad(quad);
         query.setUsed(used);
         query.setTool(tool);
+        query.setTypes(types);
+        query.setTeams(teams);
+        query.setTags(tags);
+        query.setSensitive(sensitive);
+        query.setSeverities(severities);
+        query.setAccessTypes(accessTypes);
+        query.setCoverageBand(coverageBand);
+        query.setTestedBand(testedBand);
+        query.setOutOfScope(outOfScope);
+        query.setPolicy(policy);
         query.setWeek(week);
         query.setText(queryValue);
         query.setSortKey(sortKey);

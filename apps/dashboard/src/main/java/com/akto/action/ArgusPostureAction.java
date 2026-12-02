@@ -387,7 +387,7 @@ public class ArgusPostureAction extends UserAction {
     // A point-in-time inventory. The page sends the same window as its changes call, so both share one bundle load.
     public String fetchArgusDiscoveryOverview() {
         try {
-            this.response = discoveryService.build(insightService.getOrLoadBundle(buildCtx()), Context.now());
+            this.response = discoveryService.build(insightService.getOrLoadBundle(buildCtx()), Context.now(), environment);
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error building Argus discovery overview: " + e.getMessage());

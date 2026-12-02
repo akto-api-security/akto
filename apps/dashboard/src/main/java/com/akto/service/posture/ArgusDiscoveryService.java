@@ -47,13 +47,23 @@ public class ArgusDiscoveryService {
             "AWS_BEDROCK", "AWS Bedrock", "aws-vpc", "AWS VPC", "k8s-svc", "Kubernetes");
 
     public BasicDBObject build(InsightDataBundle bundle, int now) {
-        List<ApiCollection> assets = assetsIn(bundle.collections);
+        return build(bundle, now, null);
+    }
+
+    // The same, for one environment bucket of the Posture page (blank or "all" is every environment).
+    public BasicDBObject build(InsightDataBundle bundle, int now, String environment) {
+        List<ApiCollection> assets = assetsIn(bundle.collections, environment);
         List<Integer> ids = assets.stream().map(ApiCollection::getId).collect(Collectors.toList());
         Map<Integer, Integer> lastSeen = ApiInfoDao.instance.getLastTrafficSeenForCollections(ids);
         Bson inScope = Filters.in(ApiInfo.ID_API_COLLECTION_ID, ids);
         long tools = ApiInfoDao.instance.count(Filters.and(inScope, Filters.regex(ApiInfo.ID_URL, ToolClassificationCron.TOOL_URL)));
         long privileged = ApiInfoDao.instance.count(Filters.and(inScope, ArgusPostureService.privilegedToolFilter()));
         return compose(assets, bundle, lastSeen, tools, privileged, now);
+    }
+
+    // The assets of one environment bucket, in the same order.
+    static List<ApiCollection> assetsIn(List<ApiCollection> collections, String environment) {
+        return ArgusPostureUtils.assetsIn(assetsIn(collections), environment);
     }
 
     // In-scope, active assets, riskiest first so every list below shows the worst ones.
@@ -89,20 +99,21 @@ public class ArgusDiscoveryService {
         List<ApiCollection> exposed = filter(servers, c -> subScore(c, PostureScoreCategory.ACCESS_AUTH) >= EXPOSED_AT);
         todos.add(todo("exposedMcp", "Exposed MCP server", Severity.CRITICAL, " reachable from the internet with no authentication",
                 "Public clients were seen calling them and no authentication was recorded. Anyone who finds them can call their tools.",
-                exposed, "MCP server", countChip(filter(exposed, unreviewed).size(), "unreviewed")));
+                exposed, "MCP server", chip(filter(exposed, unreviewed).size(), "unreviewed", "exposedUnreviewed", AgenticObserveUtil.CLIENT_TYPE_MCP_SERVER),
+                "exposed", AgenticObserveUtil.CLIENT_TYPE_MCP_SERVER));
         todos.add(todo("supplyChain", "Supply chain", Severity.CRITICAL, " flagged as malicious",
                 "Tool analysis found malicious behavior in their tool definitions. Remove them from every agent that uses them.",
-                filter(servers, InsightUtil::isMaliciousMcpServer), "MCP server", Collections.emptyList()));
+                filter(servers, InsightUtil::isMaliciousMcpServer), "MCP server", Collections.<Chip>emptyList(), "malicious", AgenticObserveUtil.CLIENT_TYPE_MCP_SERVER));
         todos.add(todo("dangerousTool", "Dangerous tool", Severity.HIGH, " with tools that can delete data, write to critical systems or read credentials",
                 "Remove the tools they don't need, or require approval before each call.",
-                filter(assets, c -> subScore(c, PostureScoreCategory.OVERPRIVILEGED_TOOLS) >= DESTRUCTIVE_AT), "asset", Collections.emptyList()));
+                filter(assets, c -> subScore(c, PostureScoreCategory.OVERPRIVILEGED_TOOLS) >= DESTRUCTIVE_AT), "asset", Collections.<Chip>emptyList(), "dangerous", null));
         List<ApiCollection> uncovered = filter(assets, c -> uncoveredIds.contains(c.getId()));
         todos.add(todo("coverage", "Coverage", Severity.HIGH, " without a guardrail policy",
                 "Nothing checks their prompts or tool calls. Apply a policy to each.",
-                uncovered, "asset", countChip(filter(uncovered, c -> c.getStartTs() >= weekStart).size(), "new this week")));
+                uncovered, "asset", chip(filter(uncovered, c -> c.getStartTs() >= weekStart).size(), "new this week", "noPolicyNew", null), "noPolicy", null));
         todos.add(todo("stale", "Stale assets", Severity.LOW, " with no traffic in 30 days",
                 "Retire the ones nobody uses so they stop being something to defend.",
-                stale, "asset", Collections.emptyList()));
+                stale, "asset", Collections.<Chip>emptyList(), "dormant", null));
         todos.removeIf(t -> t == null);
         todos.sort(Comparator.comparingInt((BasicDBObject t) -> InsightUtil.severityRank(t.getString("severity")))
                 .thenComparing(Comparator.comparingInt((BasicDBObject t) -> t.getInt("count")).reversed()));
@@ -155,25 +166,55 @@ public class ArgusDiscoveryService {
         long withData = shadow.stream().filter(sensitive).count();
         long observed = shadow.stream().filter(observedOnly).count();
         Severity severity = withData > 0 ? Severity.CRITICAL : observed > 0 ? Severity.HIGH : Severity.MEDIUM;
-        List<String> chips = new ArrayList<>();
-        chips.addAll(countChip(withData, "with sensitive data"));
-        chips.addAll(countChip(observed, "observed only"));
-        chips.addAll(countChip(shadow.stream().filter(personal).count(), "personal account"));
+        List<Chip> chips = new ArrayList<>();
+        chips.addAll(chip(withData, "with sensitive data", "comboShadow", null));
+        chips.addAll(chip(observed, "observed only", "shadowObserved", null));
+        chips.addAll(chip(shadow.stream().filter(personal).count(), "personal account", "shadowPersonal", null));
         return todo("shadowAi", "Shadow AI", severity, " that nobody has reviewed, with risk signals",
                 "Seen in traffic with no approval on record. Observed only means the traffic was never routed through the gateway.",
-                shadow, "AI agent", chips);
+                shadow, "AI agent", chips, "shadow", null);
+    }
+
+    // A to-do's chip: its text, and the inventory table filter that lists exactly the assets it counts.
+    private static final class Chip {
+        final String text;
+        final String flag;
+        final String type;
+
+        Chip(String text, String flag, String type) {
+            this.text = text;
+            this.flag = flag;
+            this.type = type;
+        }
+    }
+
+    private static List<Chip> chip(long count, String label, String flag, String type) {
+        return count > 0 ? Collections.singletonList(new Chip(count + " " + label, flag, type)) : Collections.emptyList();
     }
 
     // One to-do, or null when nothing needs doing. Assets are the first few, already riskiest first.
+    // flag (and type, when the count is only one type) is the inventory table filter that lists exactly the counted assets;
+    // chipFilters holds the same for each chip, in the same order.
     private static BasicDBObject todo(String id, String kind, Severity severity, String titleTail, String why,
-                                      List<ApiCollection> affected, String noun, List<String> chips) {
+                                      List<ApiCollection> affected, String noun, List<Chip> chips, String flag, String type) {
         if (affected.isEmpty()) return null;
         List<BasicDBObject> shown = affected.stream().limit(ASSETS_PER_TODO)
                 .map(c -> new BasicDBObject("id", c.getId()).append("name", ArgusPostureUtils.agentDisplayName(c)))
                 .collect(Collectors.toList());
-        return new BasicDBObject("id", id).append("kind", kind).append("severity", severity.name())
+        List<String> chipTexts = new ArrayList<>();
+        List<BasicDBObject> chipFilters = new ArrayList<>();
+        for (Chip chip : chips) {
+            chipTexts.add(chip.text);
+            BasicDBObject filter = new BasicDBObject("flag", chip.flag);
+            if (chip.type != null) filter.append("type", chip.type);
+            chipFilters.add(filter);
+        }
+        BasicDBObject todo = new BasicDBObject("id", id).append("kind", kind).append("severity", severity.name())
                 .append("title", affected.size() + " " + plural(noun, affected.size()) + titleTail)
-                .append("why", why).append("chips", chips).append("count", affected.size()).append("assets", shown);
+                .append("why", why).append("chips", chipTexts).append("chipFilters", chipFilters)
+                .append("count", affected.size()).append("assets", shown).append("flag", flag);
+        if (type != null) todo.append("type", type);
+        return todo;
     }
 
     // Per platform (the collection's source tag): how many assets, and how many have a guardrail policy.
