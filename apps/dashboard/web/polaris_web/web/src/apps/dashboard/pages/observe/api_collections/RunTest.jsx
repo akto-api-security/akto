@@ -320,12 +320,13 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                     tests: updatedTests,
                     overriddenTestAppUrl: testIdConfig.testingRunConfig.overriddenTestAppUrl,
                     hasOverriddenTestAppUrl: testIdConfig?.testingRunConfig?.overriddenTestAppUrl?.length > 0,
-                    maxConcurrentRequests: testIdConfig.maxConcurrentRequests,
-                    testRunTime: testIdConfig.testRunTime,
+                    // a run saved without these (or with null) falls back to Default instead of breaking the dialog
+                    maxConcurrentRequests: testIdConfig.maxConcurrentRequests ?? -1,
+                    testRunTime: testIdConfig.testRunTime ?? -1,
                     testRoleId: testIdConfig.testingRunConfig.testRoleId,
                     preRequestScriptId: testIdConfig?.testingRunConfig?.preRequestScriptId ?? null,
                     postRequestScriptId: testIdConfig?.testingRunConfig?.postRequestScriptId ?? null,
-                    testRunTimeLabel: (testIdConfig.testRunTime === -1) ? "30 minutes" : getLabel(testRunTimeOptions, testIdConfig.testRunTime.toString())?.label,
+                    testRunTimeLabel: ((testIdConfig.testRunTime ?? -1) === -1) ? "30 minutes" : getLabel(testRunTimeOptions, testIdConfig.testRunTime.toString())?.label,
                     testRoleLabel: getLabel(testRolesArr, testIdConfig?.testingRunConfig?.testRoleId)?.label,
                     runTypeLabel: func.getRunTypeLabel(testRunType, testIdConfig?.periodInSeconds),
                     testName: testIdConfig.name,
@@ -568,7 +569,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
         return abc
     }, [])
 
-    const maxConcurrentRequestsOptions = [{ label: "Default", value: "-1" }, ...maxRequests, {label: '200', value: '200'}, {label: '300', value: '300'}, {label: '500', value: '500'}]
+    const maxConcurrentRequestsOptions = [{ label: "Default", value: "-1" }, {label: '1', value: '1'}, {label: '5', value: '5'}, ...maxRequests, {label: '200', value: '200'}, {label: '300', value: '300'}, {label: '500', value: '500'}]
 
     const maxAgentTokensOptions = [
         { label: "No limit", value: "-1" },
@@ -728,7 +729,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
             return {label: ''}
         }
         const obj = objList.find(obj => obj.value === value)
-        return obj !== null ? obj : {label: ''}
+        return obj || {label: ''} // a saved value with no option (e.g. set in the DB) must not break the page
     }
 
     // Same predicate as `filteredTests` above — "select all" must only ever act on what's

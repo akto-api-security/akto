@@ -1660,7 +1660,7 @@ function ApiEndpoints(props) {
             })
         }
 
-        if (isSkillCollection) {
+        if (isSkillCollection && isEndpointSecurityCategory()) {
             const selectedSkillEndpoints = selectedResources.map(id =>
                 (endpointData["all"] || []).find(e => e.id === id)
             ).filter(e => e?.endpoint?.includes('/skills/'))

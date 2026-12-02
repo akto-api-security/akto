@@ -1,7 +1,8 @@
 import { Text, Button, HorizontalStack, Badge, Box } from "@shopify/polaris"
 import PageWithMultipleCards from "../../../components/layouts/PageWithMultipleCards"
 import GithubServerTable from "../../../components/tables/GithubServerTable"
-import { useReducer, useState } from "react"
+import { useReducer, useRef, useState } from "react"
+import { saveAs } from "file-saver"
 import values from "@/util/values";
 import {produce} from "immer"
 import api from "../api"
@@ -15,6 +16,9 @@ import SaveAsCollectionModal from "../api_collections/api_query_component/SaveAs
 import { getDashboardCategory, mapLabel } from "../../../../main/labelHelper";
 import { usePermissions } from "@/util/permissions";
 import AllowedAction from "../../../components/shared/AllowedAction";
+
+// matches SENSITIVE_EXPORT_ROW_LIMIT in InventoryAction
+const EXPORT_ROW_LIMIT = 1000000
 
 const headings = [
     {
@@ -122,7 +126,7 @@ const convertDataIntoTableFormat = (endpoint, apiCollectionMap) => {
     temp['apiCollectionId'] = endpoint.apiCollectionId
     temp['detected_timestamp'] = func.prettifyEpoch(endpoint.timestamp)
     temp['timestamp'] = endpoint.timestamp
-    temp['location'] = (endpoint.isHeader ? "Header" : (endpoint.isUrlParam ? "URL param" : (endpoint.isQueryParam ? "Query param" : "Payload")))
+    temp['location'] = (endpoint.isHeader ? "Header" : (endpoint.isUrlParam ? "URL param" : ((endpoint.isQueryParam || endpoint.param?.endsWith("_queryParam")) ? "Query param" : "Payload")))
     temp['isHeader'] = endpoint.isHeader
     temp["paramLocation"] = endpoint.responseCode < 0 ? "Request" : "Response"
     temp['keyValue'] = key
@@ -153,6 +157,7 @@ function SensitiveDataExposure() {
     const subType = params.subType;
     const apiCollectionMap = PersistStore(state => state.collectionsMap)
     const [modal, setModal] = useState(false)
+    const totalRowsRef = useRef(0)
     const { canCall } = usePermissions()
 
     const filtersMap = PersistStore(state => state.filtersMap)
@@ -230,12 +235,17 @@ function SensitiveDataExposure() {
     }
 
     filters = func.getCollectionFilters(filters)
-    async function fetchData(sortKey, sortOrder, skip, limit, filters, filterOperators, queryValue){
-        setLoading(true);
+    const prepareChangesFilters = (filters, filterOperators) => {
         const isRequestValues = filters?.hasOwnProperty('isRequest') ? (filters.isRequest || []) : [];
         delete filters['isRequest']
         filters['subType'] = [subType]
         filterOperators['subType']="OR"
+        return isRequestValues
+    }
+
+    async function fetchData(sortKey, sortOrder, skip, limit, filters, filterOperators, queryValue){
+        setLoading(true);
+        const isRequestValues = prepareChangesFilters(filters, filterOperators)
         let ret = []
         let total = 0;
         await api.fetchChanges(sortKey, sortOrder, skip, limit, filters, filterOperators, startTimestamp, endTimestamp, true, isRequestValues, queryValue).then((res)=>{
@@ -248,7 +258,17 @@ function SensitiveDataExposure() {
         })
 
         setLoading(false);
+        totalRowsRef.current = total
         return {value: ret, total: total};
+    }
+
+    async function exportCsv({ sortKey, sortOrder, filters, filterOperators, queryValue }) {
+        const isRequestValues = prepareChangesFilters(filters, filterOperators)
+        const capped = totalRowsRef.current > EXPORT_ROW_LIMIT
+        func.setToast(true, false, capped ? `Exporting the first ${EXPORT_ROW_LIMIT.toLocaleString()} rows, please wait...` : "Exporting CSV, please wait...")
+        const blob = await api.exportSensitiveParamsCsv(sortKey || 'timestamp', sortOrder, filters, filterOperators, startTimestamp, endTimestamp, isRequestValues, queryValue)
+        saveAs(blob, `${subType}-sensitive-data.csv`)
+        func.setToast(true, false, "CSV exported successfully")
     }
 
 const handleReset = async () => {
@@ -283,6 +303,7 @@ const primaryActions = (
                 disambiguateLabel={disambiguateLabel}
                 loading={loading}
                 fetchData={fetchData}
+                onExportCsv={exportCsv}
                 filters={filters}
                 hideQueryField={false}
                 getStatus={func.getTestResultStatus}

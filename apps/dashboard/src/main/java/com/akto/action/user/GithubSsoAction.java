@@ -6,22 +6,18 @@ import com.akto.action.UserAction;
 import com.akto.action.testing.StartTestAction;
 import com.akto.dao.AccountSettingsDao;
 import com.akto.dao.ConfigsDao;
-import com.akto.dao.UsersDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.AccountSettings;
 import com.akto.dto.Config;
-import com.akto.dto.User;
 import com.akto.github.GithubUtils;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.DashboardMode;
 import com.akto.util.http_util.CoreHTTPClient;
 import com.akto.utils.sso.SsoUtils;
-import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.DeleteResult;
-import java.util.ArrayList;
 import okhttp3.OkHttpClient;
 import org.apache.commons.lang3.StringUtils;
 import org.kohsuke.github.GitHub;
@@ -46,11 +42,7 @@ public class GithubSsoAction extends UserAction {
         DeleteResult result = ConfigsDao.instance.deleteAll(Filters.eq("_id", "GITHUB-ankush"));
 
         if (result.getDeletedCount() > 0) {
-            for (Object obj : UsersDao.instance.getAllUsersInfoForTheAccount(Context.accountId.get())) {
-                BasicDBObject detailsObj = (BasicDBObject) obj;
-                UsersDao.instance.updateOne("login", detailsObj.getString(User.LOGIN), Updates.set("refreshTokens", new ArrayList<>()));
-                UsersDao.instance.updateOne("login", detailsObj.getString(User.LOGIN), Updates.unset("signupInfoMap.GITHUB"));
-            }
+            SsoUtils.logoutUsersOfRemovedSso(Context.accountId.get(), Config.ConfigType.GITHUB);
         }
 
         return SUCCESS.toUpperCase();

@@ -1,5 +1,7 @@
 package com.akto.action.threat_detection;
 
+import com.akto.util.AgenticEventType;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -62,6 +64,19 @@ public class OwnAgentThreatStats {
                 result.add(new ThreatCategoryCount(
                     categoryDisplayNames.getOrDefault(category, category), entry.getKey().get(1), entry.getValue()));
             });
+        return result;
+    }
+
+    /* Events by type (AgenticEventType, from each event's url), most first; category carries the type, subCategory is empty. */
+    public List<ThreatCategoryCount> typeCounts() {
+        Map<String, Integer> counts = new HashMap<>();
+        for (DashboardMaliciousEvent e : events) {
+            counts.merge(AgenticEventType.of(e.getUrl()), 1, Integer::sum);
+        }
+        List<ThreatCategoryCount> result = new ArrayList<>();
+        counts.entrySet().stream()
+            .sorted((a, b) -> b.getValue() - a.getValue())
+            .forEach(entry -> result.add(new ThreatCategoryCount(entry.getKey(), "", entry.getValue())));
         return result;
     }
 

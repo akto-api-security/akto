@@ -13,10 +13,10 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 import java.util.Calendar;
-import java.util.List;
 import java.io.IOException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -42,8 +42,8 @@ public final class ThreatDetectionBackendClient {
     private ThreatDetectionBackendClient() {
     }
 
-    public static List<Map<String, Object>> atlasOverviewEventGroups(int accountId, int startTs, int endTs,
-            String contextSource, Map<String, Object> filters, boolean detailed, boolean includeBehaviour, long periodStart, long staleBefore) throws Exception {
+    public static Map<String, Object> atlasOverviewSummary(int accountId, int startTs, int endTs,
+            String contextSource, Map<String, Object> filters, boolean includeBehaviour, long periodStart, long staleBefore) throws Exception {
         Map<String, Object> filter = new HashMap<>(filters);
         Map<String, Integer> range = new HashMap<>();
         if (startTs > 0) range.put("start", startTs);
@@ -51,11 +51,10 @@ public final class ThreatDetectionBackendClient {
         filter.put("detected_at_time_range", range);
         Map<String, Object> body = new HashMap<>();
         body.put("filter", filter);
-        Request request = new Request.Builder().url(backendUrl() + "/api/dashboard/get_atlas_overview_event_groups")
+        Request request = new Request.Builder().url(backendUrl() + "/api/dashboard/get_atlas_overview_summary")
             .post(RequestBody.create(objectMapper.writeValueAsString(body), JSON))
             .addHeader("Authorization", "Bearer " + apiToken(accountId))
             .addHeader("x-context-source", contextSource == null ? "" : contextSource)
-            .addHeader("x-overview-details", Boolean.toString(detailed))
             .addHeader("x-overview-behaviour", Boolean.toString(includeBehaviour))
             .addHeader("x-overview-period-start", Long.toString(periodStart))
             .addHeader("x-overview-stale-before", Long.toString(staleBefore)).build();
@@ -63,7 +62,7 @@ public final class ThreatDetectionBackendClient {
             if (!response.isSuccessful() || response.body() == null) throw new IOException("Overview aggregation failed: " + response.code());
             Map<String, Object> result = objectMapper.readValue(response.body().string(), new TypeReference<Map<String, Object>>() {});
             if (!(result.get("groups") instanceof List)) throw new IOException("Overview aggregation returned no groups");
-            return objectMapper.convertValue(result.get("groups"), new TypeReference<List<Map<String, Object>>>() {});
+            return result;
         }
     }
 

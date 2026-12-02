@@ -226,6 +226,9 @@ public class ThreatUtils {
     }
 
     public static final Pattern CONFIG_ENDPOINT_PATTERN = Pattern.compile("/config/");
+    public static final Pattern VULN_APPS_ENDPOINT_PATTERN = Pattern.compile("^/vulnerable-apps/");
+    // value of the config eval mode header that narrows a list to the Vulnerable Apps partition
+    public static final String VULN_APPS_MODE = "vulnApps";
     public static final boolean USE_EVAL_TYPE_READS = Boolean.parseBoolean(
         System.getenv().getOrDefault("USE_EVAL_TYPE_READS", "true"));
     public static final String EVAL_TYPE_INDEX = "idx_context_evalType_detectedAt";
@@ -240,6 +243,9 @@ public class ThreatUtils {
         }
         if (CONFIG_ENDPOINT_PATTERN.matcher(latestApiEndpoint).find()) {
             return MaliciousEventDto.EVAL_TYPE_CONFIG;
+        }
+        if (VULN_APPS_ENDPOINT_PATTERN.matcher(latestApiEndpoint).find()) {
+            return MaliciousEventDto.EVAL_TYPE_APP_VULN;
         }
         return null;
     }
@@ -411,6 +417,9 @@ public class ThreatUtils {
             conditions.add(new Document("latestApiEndpoint", CONFIG_ENDPOINT_PATTERN));
         } else if ("exclude".equalsIgnoreCase(configEvalMode)) {
             conditions.add(new Document("latestApiEndpoint", new Document("$not", CONFIG_ENDPOINT_PATTERN)));
+            conditions.add(new Document("latestApiEndpoint", new Document("$not", VULN_APPS_ENDPOINT_PATTERN)));
+        } else if (VULN_APPS_MODE.equalsIgnoreCase(configEvalMode)) {
+            conditions.add(new Document("latestApiEndpoint", VULN_APPS_ENDPOINT_PATTERN));
         }
         return conditions;
     }
@@ -426,7 +435,11 @@ public class ThreatUtils {
         if ("only".equalsIgnoreCase(configEvalMode)) {
             conditions.add(new Document(MaliciousEventDto.EVAL_TYPE, MaliciousEventDto.EVAL_TYPE_CONFIG));
         } else if ("exclude".equalsIgnoreCase(configEvalMode)) {
+            // Active shows neither misconfigured settings nor vulnerable apps
             excluded.add(MaliciousEventDto.EVAL_TYPE_CONFIG);
+            excluded.add(MaliciousEventDto.EVAL_TYPE_APP_VULN);
+        } else if (VULN_APPS_MODE.equalsIgnoreCase(configEvalMode)) {
+            conditions.add(new Document(MaliciousEventDto.EVAL_TYPE, MaliciousEventDto.EVAL_TYPE_APP_VULN));
         }
         if (!excluded.isEmpty()) {
             conditions.add(new Document(MaliciousEventDto.EVAL_TYPE, new Document("$nin", excluded)));
