@@ -7,7 +7,6 @@ import DropdownSearch from '../../../components/shared/DropdownSearch'
 import AllowedAction from '../../../components/shared/AllowedAction'
 import SeverityPriorityMapping, { DEFAULT_SEVERITY_TO_PRIORITY } from '../../../components/shared/SeverityPriorityMapping'
 import func from "@/util/func"
-import { useNavigate } from 'react-router-dom'
 import { usePermissions, whenAllowed } from "@/util/permissions"
 import { getDashboardCategory, mapLabel } from '@/apps/main/labelHelper'
 
@@ -18,7 +17,6 @@ const errorMessageOf = (error, fallback) => error?.response?.data?.actionErrors?
 const Linear = () => {
 
     const { canCall } = usePermissions()
-    const navigate = useNavigate()
     const nextRowId = useRef(0)
 
     const newTeamRow = (teamId = '', severityToPriority = DEFAULT_SEVERITY_TO_PRIORITY) => ({
@@ -42,7 +40,6 @@ const Linear = () => {
     const [newTeamName, setNewTeamName] = useState('')
     const [newTeamKey, setNewTeamKey] = useState('')
     const [isCreatingTeam, setIsCreatingTeam] = useState(false)
-    const [ticketTemplate, setTicketTemplate] = useState(null)
 
     async function fetchWorkspaceTeams() {
         setLoadingTeams(true)
@@ -64,7 +61,6 @@ const Linear = () => {
             }
             setIsIntegrated(true)
             setSyncEnabled(!!linearInteg.biDirectionalSyncEnabled)
-            setTicketTemplate(linearInteg.ticketTemplate || null)
             const savedTeams = Object.entries(linearInteg.teamMappings || {}).map(([teamId, mapping]) =>
                 newTeamRow(teamId, { ...DEFAULT_SEVERITY_TO_PRIORITY, ...mapping.severityToPriority })
             )
@@ -358,24 +354,6 @@ const Linear = () => {
         </LegacyCard>
     )
 
-    const templateSections = ticketTemplate?.sections || []
-    const customSectionCount = templateSections.filter(section => section.type === 'CUSTOM').length
-    const TemplateCard = (
-        <LegacyCard>
-            <LegacyCard.Section>
-                <HorizontalStack align="space-between" blockAlign="center" gap="4">
-                    <VerticalStack gap="2">
-                        <Text variant="headingMd">Ticket template</Text>
-                        <Text variant="bodyMd" color="subdued">
-                            {`Choose the sections in every Linear ticket Akto creates, add your own, and preview the result. ${templateSections.filter(section => section.enabled).length} of ${templateSections.length} sections on${customSectionCount > 0 ? `, ${customSectionCount} of your own` : ''}.`}
-                        </Text>
-                    </VerticalStack>
-                    <Button onClick={() => navigate('/dashboard/settings/integrations/linear/ticket-template')}>Customize template</Button>
-                </HorizontalStack>
-            </LegacyCard.Section>
-        </LegacyCard>
-    )
-
     const CreateTeamModal = (
         <Modal
             open={createModalActive}
@@ -423,7 +401,6 @@ const Linear = () => {
                     {KeyCard}
                     {isIntegrated ? TeamsCard : null}
                     {isIntegrated ? SyncCard : null}
-                    {isIntegrated && ticketTemplate ? TemplateCard : null}
                     {CreateTeamModal}
                 </VerticalStack>
             }

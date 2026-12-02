@@ -980,22 +980,6 @@ const settingRequests = {
         })
     },
 
-    saveLinearTicketTemplate(ticketTemplate) {
-        return request({
-            url: '/api/saveLinearTicketTemplate',
-            method: 'post',
-            data: { ticketTemplate }
-        })
-    },
-
-    previewLinearTicket(ticketTemplate, aktoDashboardHost) {
-        return request({
-            url: '/api/previewLinearTicket',
-            method: 'post',
-            data: { ticketTemplate, aktoDashboardHost }
-        })
-    },
-
     removeLinearIntegration() {
         return request({
             url: '/api/removeLinearIntegration',

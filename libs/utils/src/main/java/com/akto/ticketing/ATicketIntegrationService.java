@@ -91,22 +91,7 @@ public abstract class ATicketIntegrationService<T> {
             throw new Exception(getIntegrationName() + " authentication token is missing.");
         }
 
-        List<String> testSubCategories = testingIssuesIdList.stream()
-            .map(TestingIssuesId::getTestSubCategory)
-            .distinct()
-            .collect(Collectors.toList());
-
-        List<YamlTemplate> yamlTemplates = YamlTemplateDao.instance.findAll(
-            Filters.in(Constants.ID, testSubCategories),
-            Projections.include(YamlTemplate.INFO)
-        );
-
-        Map<String, Info> testSubCategoryToInfoMap = new HashMap<>();
-        for (YamlTemplate template : yamlTemplates) {
-            if (template != null && template.getInfo() != null) {
-                testSubCategoryToInfoMap.put(template.getId(), template.getInfo());
-            }
-        }
+        Map<String, Info> testSubCategoryToInfoMap = fetchTestInfo(testingIssuesIdList);
 
         for (TestingIssuesId issueId : testingIssuesIdList) {
             try {
@@ -118,12 +103,7 @@ public abstract class ATicketIntegrationService<T> {
                     continue;
                 }
 
-                TestingRunResult testingRunResult = TestingRunResultDao.instance.findOne(
-                    Filters.and(
-                        Filters.eq(TestingRunResult.TEST_SUB_TYPE, issueId.getTestSubCategory()),
-                        Filters.eq(TestingRunResult.API_INFO_KEY, issueId.getApiInfoKey())
-                    )
-                );
+                TestingRunResult testingRunResult = findTestingRunResult(issueId);
 
                 if (testingRunResult == null) {
                     logger.errorAndAddToDb("TestingRunResult not found for issue: " + issueId,
@@ -179,6 +159,35 @@ public abstract class ATicketIntegrationService<T> {
         String message = buildResultMessage(testingIssuesIdList.size(), successCount, failCount, existingCount);
 
         return new TicketCreationResult(successCount, failCount, existingCount, message);
+    }
+
+    protected static Map<String, Info> fetchTestInfo(List<TestingIssuesId> testingIssuesIdList) {
+        List<String> testSubCategories = testingIssuesIdList.stream()
+            .map(TestingIssuesId::getTestSubCategory)
+            .distinct()
+            .collect(Collectors.toList());
+
+        List<YamlTemplate> yamlTemplates = YamlTemplateDao.instance.findAll(
+            Filters.in(Constants.ID, testSubCategories),
+            Projections.include(YamlTemplate.INFO)
+        );
+
+        Map<String, Info> testSubCategoryToInfoMap = new HashMap<>();
+        for (YamlTemplate template : yamlTemplates) {
+            if (template != null && template.getInfo() != null) {
+                testSubCategoryToInfoMap.put(template.getId(), template.getInfo());
+            }
+        }
+        return testSubCategoryToInfoMap;
+    }
+
+    protected static TestingRunResult findTestingRunResult(TestingIssuesId issueId) {
+        return TestingRunResultDao.instance.findOne(
+            Filters.and(
+                Filters.eq(TestingRunResult.TEST_SUB_TYPE, issueId.getTestSubCategory()),
+                Filters.eq(TestingRunResult.API_INFO_KEY, issueId.getApiInfoKey())
+            )
+        );
     }
 
     protected void validateInput(List<TestingIssuesId> testingIssuesIdList, String projectIdentifier) throws Exception {

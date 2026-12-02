@@ -102,7 +102,8 @@ public class McpOAuthUtils {
             "/api/refreshInsightNarrative",
             "/api/retrieveAllCollectionTests",
             "/api/startTest",
-            "/api/triggerArgusPostureRegenerate")));
+            "/api/triggerArgusPostureRegenerate",
+            "/api/updateLinearTickets")));
 
     private static final int MAX_REDIRECT_URI_LENGTH = 2048;
     private static final List<String> LOOPBACK_HOSTS = Arrays.asList("localhost", "127.0.0.1", "[::1]");

@@ -119,7 +119,6 @@ import AzureDataExplorer from "../dashboard/pages/settings/integrations/AzureDat
 import ServiceNow from "../dashboard/pages/settings/integrations/ServiceNow";
 import DevRev from "../dashboard/pages/settings/integrations/DevRev";
 import Linear from "../dashboard/pages/settings/integrations/Linear";
-import LinearTicketTemplate from "../dashboard/pages/settings/integrations/LinearTicketTemplate";
 import PortIO from "../dashboard/pages/settings/integrations/PortIO";
 import Wiz from "@/apps/dashboard/pages/settings/integrations/Wiz.jsx";
 import McpRegistry from "../dashboard/pages/settings/integrations/McpRegistry";
@@ -612,10 +611,6 @@ const router = createBrowserRouter([
                     {
                         path: "integrations/linear",
                         element: <Linear/>,
-                    },
-                    {
-                        path: "integrations/linear/ticket-template",
-                        element: <LinearTicketTemplate/>,
                     },
                     {
                         path: "integrations/port",

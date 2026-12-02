@@ -424,20 +424,6 @@ const settingFunctions = {
       })
       return trafficData
     },
-    saveLinearTicketTemplate: async function(ticketTemplate) {
-      let linearIntegration = null
-      await settingRequests.saveLinearTicketTemplate(ticketTemplate).then((resp)=>{
-        linearIntegration = resp.linearIntegration
-      })
-      return linearIntegration
-    },
-    previewLinearTicket: async function(ticketTemplate, aktoDashboardHost) {
-      let ticketPreview = null
-      await settingRequests.previewLinearTicket(ticketTemplate, aktoDashboardHost).then((resp)=>{
-        ticketPreview = resp.ticketPreview
-      })
-      return ticketPreview
-    },
     removeLinearIntegration: async function() {
       let trafficData = {}
       await settingRequests.removeLinearIntegration().then((resp)=>{

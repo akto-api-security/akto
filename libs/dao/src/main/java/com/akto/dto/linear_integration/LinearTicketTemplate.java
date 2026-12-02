@@ -23,6 +23,11 @@ public class LinearTicketTemplate {
     private static final List<Type> DEFAULT_DISABLED = Arrays.asList(Type.ATTACK_CONVERSATION,
         Type.VALIDATION_REASON, Type.FINDING_REMEDIATION, Type.TEST_RUN_DETAILS);
 
+    private static final List<Type> AGENTIC_ORDER = Arrays.asList(Type.SUMMARY, Type.AKTO_LINK,
+        Type.DESCRIPTION, Type.IMPACT, Type.VALIDATION_REASON, Type.ATTACK_CONVERSATION, Type.REMEDIATION,
+        Type.FINDING_REMEDIATION, Type.REQUEST_RESPONSE, Type.TAGS, Type.CWE, Type.CVE, Type.REFERENCES,
+        Type.TEST_RUN_DETAILS);
+
     private String titleFormat = DEFAULT_TITLE_FORMAT;
     private List<LinearTicketSection> sections = new ArrayList<>();
 
@@ -30,6 +35,12 @@ public class LinearTicketTemplate {
         List<LinearTicketSection> sections = new ArrayList<>();
         DEFAULT_ENABLED.forEach(type -> sections.add(new LinearTicketSection(type, true)));
         DEFAULT_DISABLED.forEach(type -> sections.add(new LinearTicketSection(type, false)));
+        return new LinearTicketTemplate(DEFAULT_TITLE_FORMAT, sections);
+    }
+
+    public static LinearTicketTemplate agenticTemplate() {
+        List<LinearTicketSection> sections = new ArrayList<>();
+        AGENTIC_ORDER.forEach(type -> sections.add(new LinearTicketSection(type, true)));
         return new LinearTicketTemplate(DEFAULT_TITLE_FORMAT, sections);
     }
 

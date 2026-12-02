@@ -200,6 +200,13 @@ public final class LinearApiClient {
         mutationPayload(execute(token, ISSUE_UPDATE_MUTATION, variables), "issueUpdate");
     }
 
+    public static void updateIssueContent(String token, String issueId, String title, String description)
+        throws Exception {
+        BasicDBObject variables = new BasicDBObject("id", issueId)
+            .append("input", new BasicDBObject("title", title).append("description", description));
+        mutationPayload(execute(token, ISSUE_UPDATE_MUTATION, variables), "issueUpdate");
+    }
+
     private static LinearIssueState toIssueState(BasicDBObject issue) {
         BasicDBObject state = issue.get("state") instanceof BasicDBObject ? (BasicDBObject) issue.get("state") : null;
         BasicDBObject team = issue.get("team") instanceof BasicDBObject ? (BasicDBObject) issue.get("team") : null;
