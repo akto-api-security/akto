@@ -43,6 +43,8 @@ public final class LinearApiClient {
         "query IssuesUpdated($first: Int!, $after: String, $filter: IssueFilter) { issues(first: $first, after: $after, filter: $filter) { nodes { id identifier updatedAt state { id type } team { id } } pageInfo { hasNextPage endCursor } } }";
     private static final String ISSUE_QUERY =
         "query IssueByIdentifier($id: String!) { issue(id: $id) { id identifier url updatedAt state { id type } team { id } } }";
+    private static final String ISSUE_CONTENT_QUERY =
+        "query IssueContent($id: String!) { issue(id: $id) { id identifier url title description } }";
     private static final String TEAM_STATES_QUERY =
         "query TeamStates($id: String!) { team(id: $id) { states { nodes { id type position } } } }";
     private static final String ISSUE_UPDATE_MUTATION =
@@ -83,6 +85,16 @@ public final class LinearApiClient {
         private final String stateType;
         private final String teamId;
         private final String url;
+    }
+
+    @Getter
+    @AllArgsConstructor
+    public static class LinearIssueContent {
+        private final String id;
+        private final String identifier;
+        private final String url;
+        private final String title;
+        private final String description;
     }
 
     @Getter
@@ -179,6 +191,13 @@ public final class LinearApiClient {
             execute(token, ISSUE_QUERY, new BasicDBObject("id", identifier)).get("issue"), "issue"));
     }
 
+    public static LinearIssueContent fetchIssueContent(String token, String identifier) throws Exception {
+        BasicDBObject issue = asObject(
+            execute(token, ISSUE_CONTENT_QUERY, new BasicDBObject("id", identifier)).get("issue"), "issue");
+        return new LinearIssueContent(issue.getString("id"), issue.getString("identifier"), issue.getString("url"),
+            issue.getString("title"), StringUtils.defaultString(issue.getString("description")));
+    }
+
     public static List<LinearWorkflowState> fetchTeamStates(String token, String teamId) throws Exception {
         BasicDBObject team = asObject(
             execute(token, TEAM_STATES_QUERY, new BasicDBObject("id", teamId)).get("team"), "team");
@@ -202,8 +221,14 @@ public final class LinearApiClient {
 
     public static void updateIssueContent(String token, String issueId, String title, String description)
         throws Exception {
-        BasicDBObject variables = new BasicDBObject("id", issueId)
-            .append("input", new BasicDBObject("title", title).append("description", description));
+        BasicDBObject input = new BasicDBObject();
+        if (title != null) {
+            input.append("title", title);
+        }
+        if (description != null) {
+            input.append("description", description);
+        }
+        BasicDBObject variables = new BasicDBObject("id", issueId).append("input", input);
         mutationPayload(execute(token, ISSUE_UPDATE_MUTATION, variables), "issueUpdate");
     }
 

@@ -19,6 +19,7 @@ import com.akto.dto.testing.TestResult;
 import com.akto.dto.testing.TestingRun;
 import com.akto.dto.testing.TestingRunResult;
 import com.akto.linear.LinearApiClient.LinearIssue;
+import com.akto.linear.LinearApiClient.LinearIssueContent;
 import com.akto.linear.LinearApiClient.LinearIssueState;
 import com.akto.linear.LinearApiClient.LinearTeam;
 import com.akto.linear.LinearApiClient.LinearWorkflowState;
@@ -450,23 +451,14 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             throw new Exception("Pass a team, or the issues whose Linear tickets should be updated.");
         }
 
-        LinearIntegration integration = fetchIntegration();
-        if (integration == null || StringUtils.isBlank(integration.getApiToken())) {
-            throw new Exception("Linear Integration is not configured.");
-        }
+        LinearIntegration integration = configuredIntegration();
         String authToken = integration.getApiToken();
         LinearTicketTemplate template = requestedTemplate == null ? null : sanitizeTemplate(requestedTemplate);
 
-        List<Bson> filters = new ArrayList<>(Arrays.asList(
-            Filters.eq(TestingRunIssues.TICKET_SOURCE, GlobalEnums.TicketSource.LINEAR.name()),
-            Filters.ne(TestingRunIssues.TICKET_CREATED_VIA, CREATED_VIA_LINKED),
-            Filters.regex(TestingRunIssues.TICKET_ID, ticketIdPattern(integration, authToken, teamId))));
-        if (!issueIds.isEmpty()) {
-            filters.add(Filters.in(Constants.ID, issueIds));
-        }
-        Bson filter = Filters.and(filters);
+        Bson filter = Filters.and(ticketsFilter(integration, authToken, issueIds, teamId),
+            Filters.ne(TestingRunIssues.TICKET_CREATED_VIA, CREATED_VIA_LINKED));
 
-        long matching = TestingRunIssuesDao.instance.count(filter);
+        long matching = countMatching(filter, issueIds);
         if (dryRun) {
             int missing = issueIds.isEmpty() ? 0 : (int) Math.max(0, issueIds.size() - matching);
             return new TicketCreationResult((int) Math.min(matching, MAX_TICKETS_PER_UPDATE), 0, missing,
@@ -523,6 +515,175 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             .findFirst()
             .orElseThrow(() -> new Exception("Linear team " + teamId + " was not found in the workspace."));
         return "^" + Pattern.quote(teamKey) + "-\\d+$";
+    }
+
+    public LinearIssueContent fetchTicket(List<TestingIssuesId> testingIssuesIdList) throws Exception {
+        LinearIntegration integration = configuredIntegration();
+        TestingRunIssues issue = ticketedIssue(testingIssuesIdList);
+        return LinearApiClient.fetchIssueContent(integration.getApiToken(), issue.getTicketId());
+    }
+
+    public TicketCreationResult editTickets(List<TestingIssuesId> testingIssuesIdList, String teamId, String title,
+        List<LinearTicketSection> sectionsToSet, List<String> sectionsToRemove, boolean dryRun) throws Exception {
+        List<TestingIssuesId> issueIds = testingIssuesIdList == null ? new ArrayList<>()
+            : testingIssuesIdList.stream().distinct().collect(Collectors.toList());
+        if (issueIds.isEmpty() && StringUtils.isBlank(teamId)) {
+            throw new Exception("Pass a team, or the issues whose Linear tickets should be edited.");
+        }
+        Map<String, String> toSet = sanitizeSectionEdits(sectionsToSet);
+        List<String> toRemove = sectionsToRemove == null ? new ArrayList<>() : sectionsToRemove.stream()
+            .filter(StringUtils::isNotBlank).map(String::trim).distinct().collect(Collectors.toList());
+        String newTitle = StringUtils.trimToNull(title);
+        if (newTitle != null && (issueIds.size() != 1 || StringUtils.isNotBlank(teamId))) {
+            throw new Exception("A new title can only be set on one ticket at a time.");
+        }
+        if (toSet.isEmpty() && toRemove.isEmpty() && newTitle == null) {
+            throw new Exception("Pass sections to add or change, sections to remove, or a new title.");
+        }
+
+        LinearIntegration integration = configuredIntegration();
+        String authToken = integration.getApiToken();
+        Bson filter = ticketsFilter(integration, authToken, issueIds, teamId);
+        long matching = countMatching(filter, issueIds);
+        List<TestingRunIssues> issues = TestingRunIssuesDao.instance.findAll(filter, 0, MAX_TICKETS_PER_UPDATE,
+            Sorts.ascending(TestingRunIssues.TICKET_LAST_UPDATED_AT));
+        int skipped = issueIds.isEmpty() ? 0 : (int) Math.max(0, issueIds.size() - matching);
+
+        List<String> edited = new ArrayList<>();
+        List<String> unchanged = new ArrayList<>();
+        List<String> failed = new ArrayList<>();
+        for (TestingRunIssues issue : issues) {
+            try {
+                LinearIssueContent current = LinearApiClient.fetchIssueContent(authToken, issue.getTicketId());
+                LinearTicketSectionEditor.Result result = LinearTicketSectionEditor.apply(current.getDescription(),
+                    toSet, toRemove);
+                boolean titleChanged = newTitle != null && !newTitle.equals(current.getTitle());
+                if (!result.isChanged() && !titleChanged) {
+                    unchanged.add(current.getIdentifier());
+                    continue;
+                }
+                if (result.getDescription().length() > MAX_DESCRIPTION_LENGTH) {
+                    throw new Exception("the edited description would be " + result.getDescription().length()
+                        + " characters; Linear allows " + MAX_DESCRIPTION_LENGTH);
+                }
+                edited.add(current.getIdentifier() + describeSectionEdit(result, titleChanged));
+                if (!dryRun) {
+                    LinearApiClient.updateIssueContent(authToken, current.getId(), titleChanged ? newTitle : null,
+                        result.isChanged() ? result.getDescription() : null);
+                    TestingRunIssuesDao.instance.updateOneNoUpsert(Filters.eq(Constants.ID, issue.getId()),
+                        Updates.set(TestingRunIssues.TICKET_LAST_UPDATED_AT, Context.now()));
+                }
+            } catch (Exception e) {
+                logger.errorAndAddToDb("Error editing Linear ticket " + issue.getTicketId() + ": " + e.getMessage(),
+                    LoggerMaker.LogDb.DASHBOARD);
+                failed.add(issue.getTicketId() + " (" + e.getMessage() + ")");
+            }
+        }
+
+        StringBuilder message = new StringBuilder(dryRun ? "Preview, nothing was changed. Would edit " : "Edited ")
+            .append(edited.size()).append(" tickets");
+        if (!edited.isEmpty()) {
+            message.append(": ").append(String.join("; ", edited));
+        }
+        message.append(". Already up to date ").append(unchanged.size());
+        if (!unchanged.isEmpty()) {
+            message.append(" (").append(String.join(", ", unchanged)).append(")");
+        }
+        message.append(". Failed ").append(failed.size());
+        if (!failed.isEmpty()) {
+            message.append(": ").append(String.join("; ", failed));
+        }
+        message.append(". Skipped ").append(skipped).append(" (no Linear ticket).");
+        long remaining = matching - issues.size();
+        if (remaining > 0) {
+            message.append(" ").append(remaining).append(" more matching tickets were not ")
+                .append(dryRun ? "checked" : "edited").append(" in this call: call again.");
+        }
+        return new TicketCreationResult(edited.size(), failed.size(), skipped, message.toString());
+    }
+
+    private static Map<String, String> sanitizeSectionEdits(List<LinearTicketSection> sectionsToSet) throws Exception {
+        Map<String, String> sections = new LinkedHashMap<>();
+        if (sectionsToSet == null) {
+            return sections;
+        }
+        if (sectionsToSet.size() > MAX_CUSTOM_SECTIONS) {
+            throw new Exception("You can add or change at most " + MAX_CUSTOM_SECTIONS + " sections at a time.");
+        }
+        for (LinearTicketSection section : sectionsToSet) {
+            String heading = section == null ? "" : StringUtils.trimToEmpty(section.getHeading());
+            String body = section == null ? "" : StringUtils.trimToEmpty(section.getBody());
+            if (heading.isEmpty() || body.isEmpty()) {
+                throw new Exception("Every section to add or change needs a heading and text.");
+            }
+            if (heading.length() > MAX_CUSTOM_HEADING_LENGTH || body.length() > MAX_CUSTOM_BODY_LENGTH) {
+                throw new Exception("A section can have a heading of up to " + MAX_CUSTOM_HEADING_LENGTH
+                    + " characters and text of up to " + MAX_CUSTOM_BODY_LENGTH + " characters.");
+            }
+            sections.put(heading, body);
+        }
+        return sections;
+    }
+
+    private static String describeSectionEdit(LinearTicketSectionEditor.Result result, boolean titleChanged) {
+        List<String> parts = new ArrayList<>();
+        if (!result.getAdded().isEmpty()) {
+            parts.add("added " + String.join(", ", result.getAdded()));
+        }
+        if (!result.getReplaced().isEmpty()) {
+            parts.add("changed " + String.join(", ", result.getReplaced()));
+        }
+        if (!result.getRemoved().isEmpty()) {
+            parts.add("removed " + String.join(", ", result.getRemoved()));
+        }
+        if (!result.getMissing().isEmpty()) {
+            parts.add("not present " + String.join(", ", result.getMissing()));
+        }
+        if (titleChanged) {
+            parts.add("new title");
+        }
+        return " (" + String.join("; ", parts) + ")";
+    }
+
+    private static long countMatching(Bson filter, List<TestingIssuesId> issueIds) {
+        if (issueIds.isEmpty()) {
+            return TestingRunIssuesDao.instance.count(filter);
+        }
+        return TestingRunIssuesDao.instance.findAll(filter, Projections.include(Constants.ID)).size();
+    }
+
+    private Bson ticketsFilter(LinearIntegration integration, String authToken, List<TestingIssuesId> issueIds,
+        String teamId) throws Exception {
+        List<Bson> filters = new ArrayList<>(Arrays.asList(
+            Filters.eq(TestingRunIssues.TICKET_SOURCE, GlobalEnums.TicketSource.LINEAR.name()),
+            Filters.regex(TestingRunIssues.TICKET_ID, ticketIdPattern(integration, authToken, teamId))));
+        if (!issueIds.isEmpty()) {
+            filters.add(Filters.in(Constants.ID, issueIds));
+        }
+        return Filters.and(filters);
+    }
+
+    private LinearIntegration configuredIntegration() throws Exception {
+        LinearIntegration integration = fetchIntegration();
+        if (integration == null || StringUtils.isBlank(integration.getApiToken())) {
+            throw new Exception("Linear Integration is not configured.");
+        }
+        return integration;
+    }
+
+    private static TestingRunIssues ticketedIssue(List<TestingIssuesId> testingIssuesIdList) throws Exception {
+        if (testingIssuesIdList == null || testingIssuesIdList.size() != 1) {
+            throw new Exception("Pass exactly one issue.");
+        }
+        TestingRunIssues issue = TestingRunIssuesDao.instance.findOne(
+            Filters.eq(Constants.ID, testingIssuesIdList.get(0)));
+        if (issue == null) {
+            throw new Exception("Issue not found.");
+        }
+        if (StringUtils.isBlank(issue.getLinearIssueUrl()) || StringUtils.isBlank(issue.getTicketId())) {
+            throw new Exception("This issue has no Linear ticket.");
+        }
+        return issue;
     }
 
     private String uploadDetailsFile(String authToken, String title, Finding finding, List<Section> sections) {

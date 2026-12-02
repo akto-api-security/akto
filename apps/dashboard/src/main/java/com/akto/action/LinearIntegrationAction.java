@@ -5,8 +5,10 @@ import com.akto.dto.audit_logs.Operation;
 import com.akto.dto.audit_logs.Resource;
 import com.akto.dto.linear_integration.LinearIntegration;
 import com.akto.dto.linear_integration.LinearTeamMapping;
+import com.akto.dto.linear_integration.LinearTicketSection;
 import com.akto.dto.linear_integration.LinearTicketTemplate;
 import com.akto.dto.test_run_findings.TestingIssuesId;
+import com.akto.linear.LinearApiClient.LinearIssueContent;
 import com.akto.linear.LinearIntegrationService;
 import com.akto.log.LoggerMaker;
 import com.akto.ticketing.ATicketIntegrationService.TicketCreationResult;
@@ -37,6 +39,10 @@ public class LinearIntegrationAction extends UserAction {
     private String linearTicket;
     private LinearTicketTemplate ticketTemplate;
     private boolean dryRun;
+    private String title;
+    private List<LinearTicketSection> sectionsToSet;
+    private List<String> sectionsToRemove;
+    private LinearIssueContent linearTicketContent;
 
     @Audit(description = "User saved Linear API key", resource = Resource.LINEAR_INTEGRATION, operation = Operation.CREATE)
     public String addLinearIntegration() {
@@ -155,6 +161,31 @@ public class LinearIntegrationAction extends UserAction {
             return Action.SUCCESS.toUpperCase();
         } catch (Exception e) {
             logger.errorAndAddToDb("Error updating Linear tickets: " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
+            addActionError(e.getMessage());
+            return Action.ERROR.toUpperCase();
+        }
+    }
+
+    public String fetchLinearTicket() {
+        try {
+            linearTicketContent = new LinearIntegrationService().fetchTicket(testingIssuesIdList);
+            return Action.SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            logger.errorAndAddToDb("Error fetching Linear ticket: " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
+            addActionError(e.getMessage());
+            return Action.ERROR.toUpperCase();
+        }
+    }
+
+    @Audit(description = "User edited Linear tickets", resource = Resource.LINEAR_INTEGRATION, operation = Operation.UPDATE)
+    public String editLinearTicket() {
+        try {
+            TicketCreationResult result = new LinearIntegrationService().editTickets(testingIssuesIdList, teamId, title,
+                sectionsToSet, sectionsToRemove, dryRun);
+            errorMessage = result.getMessage();
+            return Action.SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            logger.errorAndAddToDb("Error editing Linear tickets: " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
             addActionError(e.getMessage());
             return Action.ERROR.toUpperCase();
         }
