@@ -27,7 +27,6 @@ import com.akto.util.Constants;
 import com.akto.util.GroupByTimeRange;
 import com.akto.utils.AccountHTTPCallParserAktoPolicyInfo;
 import com.mongodb.BasicDBObject;
-import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.model.*;
 import com.opensymphony.xwork2.Action;
@@ -46,7 +45,6 @@ import org.bson.conversions.Bson;
 
 import java.net.URI;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 public class InventoryAction extends UserAction {
@@ -1105,13 +1103,7 @@ public class InventoryAction extends UserAction {
 
         int pageLimit = Math.min(limit == 0 ? 50 : limit, 200);
 
-        Bson query = Filters.and(prepareFilters("STI"), getSearchFilters(searchKey));
-        List<SingleTypeInfo> list = new ArrayList<>();
-        FindIterable<SingleTypeInfo> cursor = SingleTypeInfoDao.instance.getMCollection().find(query).sort(sort).skip(skip).limit(pageLimit).maxTime(30, TimeUnit.SECONDS);
-        if (filters != null && filters.get(SingleTypeInfo.SUB_TYPE) != null && !filters.get(SingleTypeInfo.SUB_TYPE).isEmpty()) {
-            cursor.hint(Indexes.ascending(SingleTypeInfo.SUB_TYPE, SingleTypeInfo._RESPONSE_CODE));
-        }
-        cursor.into(list);
+        List<SingleTypeInfo> list = SingleTypeInfoDao.instance.findAll(Filters.and(prepareFilters("STI"), getSearchFilters(searchKey)), skip,pageLimit, sort);
         return list;
     }
 
