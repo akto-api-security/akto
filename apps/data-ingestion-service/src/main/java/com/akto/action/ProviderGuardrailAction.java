@@ -123,7 +123,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         // The model's last response, judged against response policies and recorded on the trace.
         // It already reached the user, so the verdict below ignores it (request side only).
         if (call == null && frame.lastResponse != null) {
-            requestData.put("responsePayload", toJson(Collections.singletonMap("body", frame.lastResponse)));
+            requestData.put("responsePayload", toJson(responsePayload(frame, frame.lastResponse)));
             requestData.put("response_guardrails", "true");
         }
         requestData.put("guardrails", "true");
@@ -160,6 +160,15 @@ public class ProviderGuardrailAction extends ActionSupport {
         if (value != null && !value.trim().isEmpty()) {
             target.put(key, value);
         }
+    }
+
+    private static Map<String, Object> responsePayload(ParsedRequest frame, String body) {
+        Map<String, Object> payload = new HashMap<>();
+        putIfPresent(payload, "model", frame.model);
+        if (body != null) {
+            payload.put("body", body);
+        }
+        return payload;
     }
 
     private Map<String, Object> requestPayload(ParsedRequest frame, ParsedRequest.ToolCall call, String[] mcp) {
@@ -268,7 +277,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         envelope.put("path", path);
         envelope.put("method", "POST");
         envelope.put("requestPayload", toJson(requestPayload(frame, call, mcp)));
-        envelope.put("responsePayload", "{}");
+        envelope.put("responsePayload", toJson(responsePayload(frame, null)));
         envelope.put("requestHeaders", toJson(requestHeaders));
         envelope.put("responseHeaders", toJson(responseHeaders));
         envelope.put("ip", "0.0.0.0");
