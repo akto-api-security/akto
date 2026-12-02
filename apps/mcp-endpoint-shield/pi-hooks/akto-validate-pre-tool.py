@@ -14,6 +14,7 @@ import json
 import sys
 
 from akto_pi_common import (
+    AKTO_INGEST_NON_MCP_TOOLS,
     AKTO_INGEST_ON_REQUEST,
     AKTO_SYNC_MODE,
     MCP_INGEST_PATH,
@@ -108,7 +109,11 @@ def main() -> None:
     )
 
     if not AKTO_SYNC_MODE:
-        ingest(build_tool_payload(tool_name, tool_input, **payload_args), logger)
+        # Observational only. tool_result records the call with its output, so a
+        # request-time record is a duplicate unless AKTO_INGEST_ON_REQUEST asks for
+        # it; built-in tools also follow AKTO_INGEST_NON_MCP_TOOLS, as at tool_result.
+        if AKTO_INGEST_ON_REQUEST and (is_mcp or AKTO_INGEST_NON_MCP_TOOLS):
+            ingest(build_tool_payload(tool_name, tool_input, **payload_args), logger)
         sys.exit(0)
 
     if not tool_input:

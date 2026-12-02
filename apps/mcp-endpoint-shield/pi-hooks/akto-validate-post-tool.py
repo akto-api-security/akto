@@ -25,8 +25,11 @@ from akto_pi_common import (
     build_mirror_payload,
     build_tools_call_jsonrpc,
     build_tools_call_result_jsonrpc,
+    apply_warn_resubmit_flow,
+    block_reason_text,
     call_guardrails,
     emit_block,
+    fingerprint,
     heartbeat,
     ingest,
     mark_blocked,
@@ -130,10 +133,17 @@ def main() -> None:
             response_guardrails=True,
             ingest_data=(is_mcp or AKTO_INGEST_NON_MCP_TOOLS),
         )
-        if not verdict.allowed:
-            reason = verdict.reason or "Policy violation"
-            emit_block(f"Tool response blocked: {reason}", logger)
-            ingest(mark_blocked(payload, reason, is_mcp=is_mcp), logger)
+        # alert -> allow (server-side alert only); warn -> block once, allow the
+        # identical retry; block -> block. Same resolution as prompts and tool calls.
+        allowed = apply_warn_resubmit_flow(
+            verdict,
+            "posttool",
+            fingerprint("tool_result", tool_name, normalize_tool_output(tool_response)),
+            logger,
+        )
+        if not allowed:
+            emit_block(block_reason_text(verdict, "tool response"), logger)
+            ingest(mark_blocked(payload, verdict.reason or "Policy violation", is_mcp=is_mcp), logger)
             sys.exit(0)
         logger.info(f"Tool response allowed for {tool_name}")
         # The guardrails call above already ingested this result, so nothing more to do.

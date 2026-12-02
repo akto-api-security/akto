@@ -63,8 +63,10 @@ def main() -> None:
     logger.info(f"Processing prompt (length: {len(prompt)} chars)")
 
     if not AKTO_SYNC_MODE:
-        # Observational only: record the prompt and get out of the way.
-        ingest(build_prompt_payload(prompt, session_info), logger)
+        # Observational only. agent_end records the prompt with its reply, so a
+        # request-time record is a duplicate unless AKTO_INGEST_ON_REQUEST asks for it.
+        if AKTO_INGEST_ON_REQUEST:
+            ingest(build_prompt_payload(prompt, session_info), logger)
         sys.exit(0)
 
     verdict = call_guardrails(

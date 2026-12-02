@@ -134,6 +134,26 @@ interface Decision {
 
 const ALLOW: Decision = { decision: "allow" };
 
+/**
+ * The decision on the last line of a validator's stdout. `undefined` when there is
+ * none (the validators print nothing when they allow); an error string when the
+ * line is not a JSON object, which the caller treats as allow.
+ */
+function parseDecision(stdout: string): { decision?: Decision; error?: string } {
+	const lines = stdout.trim().split("\n");
+	const lastLine = lines[lines.length - 1]?.trim();
+	if (!lastLine) return {};
+	try {
+		const parsed: unknown = JSON.parse(lastLine);
+		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+			return { error: `decision is not an object: ${lastLine.slice(0, 100)}` };
+		}
+		return { decision: parsed as Decision };
+	} catch (e) {
+		return { error: errorMessage(e) };
+	}
+}
+
 // ── Logging ─────────────────────────────────────────────────────────────────
 
 type Level = "INFO" | "WARN" | "ERROR";
@@ -233,21 +253,25 @@ function runValidator(
 		const finish = (result: Decision, outcome: Record<string, unknown>, level: Level = "INFO") => {
 			if (settled) return;
 			settled = true;
-			if (timer) clearTimeout(timer);
-			signal?.removeEventListener("abort", onAbort);
-			log(
-				"VALIDATION",
-				{
-					script,
-					...context,
-					decision: result.decision ?? "allow",
-					...(result.updatedInput ? { modified: true } : {}),
-					...outcome,
-					durationMs: Date.now() - startedAt,
-				},
-				level,
-			);
-			resolve(result);
+			try {
+				if (timer) clearTimeout(timer);
+				signal?.removeEventListener("abort", onAbort);
+				log(
+					"VALIDATION",
+					{
+						script,
+						...context,
+						decision: result.decision ?? "allow",
+						...(result.updatedInput ? { modified: true } : {}),
+						...outcome,
+						durationMs: Date.now() - startedAt,
+					},
+					level,
+				);
+			} finally {
+				// Whatever happens above, the pi event must not be left waiting.
+				resolve(result);
+			}
 		};
 
 		// Hoisted: finish() refers to it before the spawn below.
@@ -270,12 +294,19 @@ function runValidator(
 
 		signal?.addEventListener("abort", onAbort);
 
+		let stdout = "";
 		timer = setTimeout(() => {
-			child.kill("SIGKILL");
-			finish(ALLOW, { failOpen: "timeout", timeoutMs: VALIDATOR_TIMEOUT_MS }, "WARN");
+			child?.kill("SIGKILL");
+			// The validators print their decision before ingesting the record, so a
+			// slow ingest must not turn an Akto block (or rewrite) into an allow.
+			const { decision } = parseDecision(stdout);
+			if (decision) {
+				finish(decision, { timedOutAfterDecision: true, timeoutMs: VALIDATOR_TIMEOUT_MS }, "WARN");
+			} else {
+				finish(ALLOW, { failOpen: "timeout", timeoutMs: VALIDATOR_TIMEOUT_MS }, "WARN");
+			}
 		}, VALIDATOR_TIMEOUT_MS);
 
-		let stdout = "";
 		let stderr = "";
 		child.stdout?.on("data", (chunk) => (stdout += chunk.toString()));
 		child.stderr?.on("data", (chunk) => (stderr += chunk.toString()));
@@ -286,16 +317,14 @@ function runValidator(
 
 		child.on("close", (code) => {
 			if (stderr.trim()) log("VALIDATION_STDERR", { script, ...context, stderr: stderr.slice(0, 500) }, "WARN");
-			const lines = stdout.trim().split("\n");
-			const lastLine = lines[lines.length - 1];
-			if (lastLine && lastLine.trim()) {
-				try {
-					finish(JSON.parse(lastLine) as Decision, { exitCode: code });
-					return;
-				} catch (e) {
-					finish(ALLOW, { failOpen: "unparseable", exitCode: code, error: errorMessage(e) }, "ERROR");
-					return;
-				}
+			const { decision, error } = parseDecision(stdout);
+			if (decision) {
+				finish(decision, { exitCode: code });
+				return;
+			}
+			if (error) {
+				finish(ALLOW, { failOpen: "unparseable", exitCode: code, error }, "ERROR");
+				return;
 			}
 			// No decision line: the validators print nothing when they allow.
 			finish(ALLOW, code === 0 ? { exitCode: code } : { exitCode: code, failOpen: "exit" }, code === 0 ? "INFO" : "ERROR");
@@ -427,6 +456,8 @@ export default function (pi: ExtensionAPI) {
 	// extension's transform of the same input stands.
 	pi.on("input", (event, ctx) =>
 		failOpen("input", ctx, undefined, async () => {
+			// Reset first, so agent_end never pairs a reply with an earlier prompt.
+			lastPrompt = event.text || "";
 			if (!groupEnabled("prompt")) return undefined;
 			const prompt = event.text || "";
 			if (!prompt.trim()) return undefined;
@@ -454,7 +485,6 @@ export default function (pi: ExtensionAPI) {
 				return { action: "handled" as const };
 			}
 
-			lastPrompt = prompt;
 			return undefined;
 		}),
 	);

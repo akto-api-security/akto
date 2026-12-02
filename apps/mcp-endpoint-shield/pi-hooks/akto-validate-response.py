@@ -26,6 +26,7 @@ from akto_pi_common import (
     emit_block,
     heartbeat,
     ingest,
+    is_alert_behaviour,
     mark_blocked,
     read_input,
     resolve_session_info,
@@ -69,7 +70,8 @@ def main() -> None:
         verdict = call_guardrails(
             payload, logger, guardrails=False, response_guardrails=True, ingest_data=False
         )
-        if not verdict.allowed:
+        # alert-only policies are recorded server-side and not shown to the user.
+        if not verdict.allowed and not is_alert_behaviour(verdict.behaviour):
             reason = verdict.reason or "Policy violation"
             # Reported, not blocked: the reply has already reached the user.
             emit_block(f"Response flagged: {reason}", logger)
