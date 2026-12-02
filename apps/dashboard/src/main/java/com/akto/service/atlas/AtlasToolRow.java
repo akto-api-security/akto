@@ -66,4 +66,7 @@ public class AtlasToolRow {
     // A skill's own risk-score factors when its own score is the one shown; empty otherwise.
     @Builder.Default
     private List<BasicDBObject> riskScoreFactors = new ArrayList<>();
+    // Device -> first time this tool was seen on it.
+    @Builder.Default
+    private Map<String, Integer> deviceFirstSeen = new HashMap<>();
 }

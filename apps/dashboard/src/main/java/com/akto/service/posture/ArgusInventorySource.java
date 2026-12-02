@@ -144,7 +144,7 @@ public class ArgusInventorySource {
     }
 
     // The tool's name from its URL, or null for the MCP methods and all-caps path parameters, which are not tools.
-    private static String toolName(ApiInfo tool) {
+    public static String toolName(ApiInfo tool) {
         String name = ToolClassificationCron.toolNameFromUrl(tool.getId().getUrl().replaceAll("/+$", ""));
         if (name.isEmpty() || MCP_METHODS.contains(name) || name.equals(name.toUpperCase(Locale.ROOT))) return null;
         return name;

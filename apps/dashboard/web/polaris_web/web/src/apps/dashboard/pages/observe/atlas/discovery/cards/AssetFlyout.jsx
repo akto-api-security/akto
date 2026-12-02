@@ -15,11 +15,11 @@ import useToolDetail from "../shared/useToolDetail";
 import useToolViolations from "../shared/useToolViolations";
 import useToolCapabilities from "../useToolCapabilities";
 import {
-    ASSET_STATUS, ATLAS_DISCOVERY_CHAT_SCOPE, CAPABILITY_TITLES, CATEGORY_LABELS, GUARDRAIL_POLICIES_PATH, INSTALL_METHODS, LOAD_STATE, VIOLATION_WINDOW_LABEL,
+    ASSET_STATUS, ATLAS_DISCOVERY_CHAT_SCOPE, BROWSER_TIME_ZONE, CAPABILITY_TITLES, CATEGORY_LABELS, GUARDRAIL_POLICIES_PATH, INSTALL_METHODS, LOAD_STATE, VIOLATION_WINDOW_LABEL,
 } from "../constants";
 import { capabilityTags, formatDate, plural, signalsOf } from "../transform";
 
-const askSuggestions = (name) => [`Who installed ${name} first?`, `What did ${name} access this week?`, `Is there an approved alternative to ${name}?`];
+const askSuggestions = (name) => [`Who used ${name} first?`, `Is there an approved alternative to ${name}?`];
 
 // Same tile as the employee flyout (critical colour from the high-risk threshold), with the AI inventory's risk-score tooltip.
 function riskTile(detail) {
@@ -148,6 +148,7 @@ export default function AssetFlyout({ row, deviceScope, refreshKey, onClose, onU
                     placeholder={`Ask Atlas about ${row.name}`}
                     suggestions={askSuggestions(row.name)}
                     chatScope={ATLAS_DISCOVERY_CHAT_SCOPE}
+                    chatData={{ assetKey: key, deviceScope, timeZone: BROWSER_TIME_ZONE }}
                 />
             )}
             stats={detail && statsOf(detail, statActions)}

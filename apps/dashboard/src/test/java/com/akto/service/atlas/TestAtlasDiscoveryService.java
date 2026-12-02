@@ -23,8 +23,8 @@ import static org.junit.Assert.assertTrue;
 
 public class TestAtlasDiscoveryService {
 
-    private static final int NOW = 1_800_000_000;
-    private static final int DAY = 24 * 60 * 60;
+    static final int NOW = 1_800_000_000;
+    static final int DAY = 24 * 60 * 60;
 
     // The client type each row type gets from AgenticAssetGrouping.
     private static final Map<String, String> CLIENT_TYPES = new HashMap<>();
@@ -35,7 +35,7 @@ public class TestAtlasDiscoveryService {
         CLIENT_TYPES.put("plugin", "Plugin");
     }
 
-    private static AtlasToolRow tool(String rowType, String key, double risk, int firstSeen, String... devices) {
+    static AtlasToolRow tool(String rowType, String key, double risk, int firstSeen, String... devices) {
         AtlasToolRow row = new AtlasToolRow();
         row.setRowType(rowType);
         row.setGroupKey(key);
@@ -54,13 +54,13 @@ public class TestAtlasDiscoveryService {
         return map;
     }
 
-    private static AtlasDiscoveryService service(List<AtlasToolRow> rows, Map<String, AtlasAssetStatus> decisions, Set<String> allowlist) {
+    static AtlasDiscoveryService service(List<AtlasToolRow> rows, Map<String, AtlasAssetStatus> decisions, Set<String> allowlist) {
         return new AtlasDiscoveryService(rows, decisions, allowlist, new AtlasPeople(users("d1", "user.one", "d2", "user.two"),
                 users("user.one", "Platform")), NOW);
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> section(Map<String, Object> overview, String name) {
+    static Map<String, Object> section(Map<String, Object> overview, String name) {
         return (Map<String, Object>) overview.get(name);
     }
 
