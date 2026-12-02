@@ -464,7 +464,10 @@ def save_session_state(
             row.pop(drop, None)
         data[key] = row
         os.makedirs(os.path.dirname(SESSION_STATE_PATH), exist_ok=True)
-        tmp_path = SESSION_STATE_PATH + ".tmp"
+        # Per-process temp name: two hooks of one session can save at once (pi runs
+        # SessionStart alongside the first prompt), and a shared ".tmp" made the
+        # slower one fail its rename.
+        tmp_path = f"{SESSION_STATE_PATH}.{os.getpid()}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(data, f)
             f.write("\n")

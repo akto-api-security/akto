@@ -502,7 +502,7 @@ def load_warn_pending(kind: str, logger: logging.Logger) -> Set[str]:
 
 def save_warn_pending(kind: str, hashes: Set[str], logger: logging.Logger) -> None:
     path = _warn_state_path(kind)
-    tmp_path = path + ".tmp"
+    tmp_path = f"{path}.{os.getpid()}.tmp"  # per process: concurrent hooks must not share it
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
         with open(tmp_path, "w", encoding="utf-8") as f:

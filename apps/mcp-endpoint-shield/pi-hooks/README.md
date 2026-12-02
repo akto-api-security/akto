@@ -163,12 +163,42 @@ pi cancels a running validator.
 | `LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING, ERROR |
 | `LOG_PAYLOADS` | `false` | Log request/response payload previews |
 | `AKTO_CONFIG_FILE` | `~/.pi/akto/config` | Path of the KEY=VALUE config file |
+| `AKTO_FLAGS_FILE` | `~/.akto-endpoint-shield/config/config.env` | File the live enable flags are read from |
+| `ENABLE_PROMPT_HOOKS_PI` | (on) | `false` turns off prompt and response checks (`input`, `agent_end`) |
+| `ENABLE_MCP_HOOKS_PI` | (on) | `false` turns off tool checks (`tool_call`, `tool_result`), MCP and built-in |
+
+## Enable Flags
+
+`ENABLE_PROMPT_HOOKS_PI` and `ENABLE_MCP_HOOKS_PI` switch the two hook groups off
+without restarting pi. They are re-read on every event, first from
+`AKTO_FLAGS_FILE` (the Akto Endpoint Shield's `config.env`, which the agent
+updates when the setting changes in the Akto dashboard), then from the
+environment, then from `~/.pi/akto/config`. Only the literal `false` disables a
+group; a disabled group passes events through untouched. With both set to
+`false`, the Endpoint Shield also uninstalls the extension.
+
+## Coexistence With Other Extensions
+
+pi runs every extension's handlers in turn. This extension returns a result only
+when Akto blocks or rewrites something, so other extensions' input transforms,
+tool blocks and result patches are left as they are. Every handler is wrapped so
+an internal error is logged (`HANDLER_ERROR`) and the event is allowed; pi would
+otherwise treat a throwing `tool_call` handler as a block and skip the extensions
+after it.
 
 ## Viewing Logs
 
 Default log directory: `~/.pi/akto/logs/`
 
-- `akto-guardrails.log`: extension activity (init, decisions, timeouts)
+- `akto-guardrails.log`: extension activity, one line per event, rotated to
+  `akto-guardrails.log.1` at 10 MB. Format: `<time> <LEVEL> [<EVENT>] <json>`.
+  - `EXTENSION_INIT`: config seen at load (ingestion URL set, sync mode, flag state, Python, timeout)
+  - `VALIDATION`: every validator run, with `session`, `event`, `tool`, `decision`,
+    `durationMs`, and `failOpen` (`timeout`, `spawn`, `unparseable`, `exit`, `aborted`) when it was allowed by default
+  - `PROMPT_BLOCKED`, `TOOL_BLOCKED`, `TOOL_INPUT_MODIFIED`, `TOOL_RESULT_BLOCKED`, `RESPONSE_FLAGGED`
+  - `HOOKS_DISABLED` / `HOOKS_ENABLED`: a live flag changed
+  - `VALIDATION_STDERR`, `SCRIPT_NOT_FOUND`, `HANDLER_ERROR`: problems, all fail open
+  - `LOG_LEVEL=ERROR` keeps only ERROR lines
 - `validate-prompt.log`: prompt validation
 - `validate-pre-tool.log`: tool request validation
 - `validate-post-tool.log`: tool output validation and ingestion
