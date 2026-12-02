@@ -25,7 +25,6 @@ public class DatadogAction extends UserAction {
     public String fetchDatadogIntegration() {
         int accId = Context.accountId.get();
         Bson filter = Filters.eq("_id", Config.DatadogForwarderConfig.CONFIG_ID + "_" + accId);
-        
         // Never return the API key to the client
         Bson projection = Projections.exclude(Config.DatadogForwarderConfig.API_KEY);
         datadogForwarderConfig = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter, projection);
@@ -38,23 +37,20 @@ public class DatadogAction extends UserAction {
         Bson filter = Filters.eq("_id", configId);
 
         Config.DatadogForwarderConfig existing = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter);
-        
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            if (existing != null && existing.getApiKey() != null) {
-                apiKey = existing.getApiKey();
-            } else {
-                addActionError("API key cannot be empty");
-                return ERROR.toUpperCase();
-            }
-        }
 
+        // The API key is only read from the request when creating the integration
+        if (existing == null && (apiKey == null || apiKey.trim().isEmpty())) {
+            addActionError("API key cannot be empty");
+            return ERROR.toUpperCase();
+        }
         if (datadogSite == null || datadogSite.trim().isEmpty()) {
             addActionError("Datadog site cannot be empty");
             return ERROR.toUpperCase();
         }
+
         if (existing != null) {
+            // Updates keep the saved API key; to change it, delete and re-add the integration
             Bson updates = Updates.combine(
-                Updates.set(Config.DatadogForwarderConfig.API_KEY, apiKey.trim()),
                 Updates.set(Config.DatadogForwarderConfig.DATADOG_SITE, datadogSite.trim()),
                 Updates.set(Config.DatadogForwarderConfig.ENABLED, enabled)
             );
@@ -73,29 +69,42 @@ public class DatadogAction extends UserAction {
     public String deleteDatadogIntegration() {
         int accId = Context.accountId.get();
         Bson filter = Filters.eq("_id", Config.DatadogForwarderConfig.CONFIG_ID + "_" + accId);
+        if (ConfigsDao.instance.findOne(filter) == null) {
+            addActionError("No Datadog integration found to delete");
+            return ERROR.toUpperCase();
+        }
         ConfigsDao.instance.deleteAll(filter);
         return SUCCESS.toUpperCase();
     }
 
     public String testDatadogIntegration() {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
+        // Testing always uses the saved integration
+        Bson filter = Filters.eq("_id", Config.DatadogForwarderConfig.CONFIG_ID + "_" + Context.accountId.get());
+        Config.DatadogForwarderConfig saved = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter);
+        if (saved == null) {
+            addActionError("No Datadog integration found. Save the integration before testing the connection.");
+            return ERROR.toUpperCase();
+        }
+        String savedApiKey = saved.getApiKey();
+        String savedSite = saved.getDatadogSite();
+        if (savedApiKey == null || savedApiKey.trim().isEmpty()) {
             addActionError("API key cannot be empty");
             return ERROR.toUpperCase();
         }
-        if (datadogSite == null || datadogSite.trim().isEmpty()) {
+        if (savedSite == null || savedSite.trim().isEmpty()) {
             addActionError("Datadog site cannot be empty");
             return ERROR.toUpperCase();
         }
 
         String testPayload = "[{\"ddsource\":\"akto\",\"service\":\"akto-datadog-traffic-processor\",\"ddtags\":\"env:test\",\"hostname\":\"akto-datadog-traffic-processor\",\"message\":\"Akto Datadog integration test\"}]";
-        String endpointUrl = "https://http-intake.logs." + datadogSite.trim() + "/v1/input";
+        String endpointUrl = "https://http-intake.logs." + savedSite.trim() + "/v1/input";
 
         try {
             URL url = new URL(endpointUrl);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("DD-API-KEY", apiKey.trim());
+            conn.setRequestProperty("DD-API-KEY", savedApiKey.trim());
             conn.setDoOutput(true);
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(5000);
