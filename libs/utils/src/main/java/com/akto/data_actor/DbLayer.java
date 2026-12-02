@@ -4303,6 +4303,35 @@ public class DbLayer {
         McpAuditInfoDao.instance.updateOneNoUpsert(filter, updates);
     }
 
+    /** The LLM's stored assessment for this prompt hash (shared by all accounts), or null when there is none. */
+    public static SkillValidationCache fetchSkillValidationCache(String hash) {
+        if (hash == null || hash.isEmpty()) return null;
+        try {
+            return SkillValidationCacheDao.instance.findByHash(hash);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in fetchSkillValidationCache: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Stores the LLM's assessment for this prompt hash so no account sends the same skill again, until
+     * ttlSeconds have passed; model is the one that answered.
+     */
+    public static void saveSkillValidationCache(String hash, Map<String, Object> response, String model, int ttlSeconds) {
+        if (hash == null || hash.isEmpty() || response == null) return;
+        try {
+            int now = Context.now();
+            SkillValidationCacheDao.instance.updateOne(Filters.eq("_id", hash), Updates.combine(
+                    Updates.set(SkillValidationCache.RESPONSE, response),
+                    Updates.set(SkillValidationCache.MODEL, model),
+                    Updates.set(SkillValidationCache.CREATED_AT, now),
+                    Updates.set(SkillValidationCache.EXPIRES_AT, new Date((now + (long) ttlSeconds) * 1000L))));
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in saveSkillValidationCache: " + e.getMessage());
+        }
+    }
+
     public static List<GuardrailPolicies> fetchGuardrailPolicies(Integer updatedAfter, CONTEXT_SOURCE contextSource) {
         try {
             List<Bson> filters = new ArrayList<>();

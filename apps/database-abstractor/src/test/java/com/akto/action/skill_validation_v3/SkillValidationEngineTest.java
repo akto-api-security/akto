@@ -555,4 +555,71 @@ public class SkillValidationEngineTest {
     public void incompleteAssessment_isRejected() {
         SkillValidationEngine.requireAssessment(SkillValidationEngine.parseLlmJson("{\"tags\": []}"));
     }
+
+    // --- cache key ---
+
+    @Test
+    public void homeRelative_replacesTheHomeDirectory() {
+        assertEquals("~/.claude/skills/pdf/SKILL.md", SkillValidationEngine.homeRelative("/Users/alice/.claude/skills/pdf/SKILL.md"));
+        assertEquals("~/.claude/skills/pdf/SKILL.md", SkillValidationEngine.homeRelative("/home/bob/.claude/skills/pdf/SKILL.md"));
+        assertEquals("~/.claude/skills/pdf/SKILL.md", SkillValidationEngine.homeRelative("C:/Users/carol/.claude/skills/pdf/SKILL.md"));
+        assertEquals("~/.claude/skills/pdf/SKILL.md", SkillValidationEngine.homeRelative("/root/.claude/skills/pdf/SKILL.md"));
+    }
+
+    @Test
+    public void homeRelative_leavesOtherPathsAlone() {
+        assertEquals("/opt/skills/pdf/SKILL.md", SkillValidationEngine.homeRelative("/opt/skills/pdf/SKILL.md"));
+        assertEquals("/var/home-backup/x/SKILL.md", SkillValidationEngine.homeRelative("/var/home-backup/x/SKILL.md"));
+        assertEquals("", SkillValidationEngine.homeRelative(null));
+        assertEquals("", SkillValidationEngine.homeRelative(""));
+        // shared folders, not a user's home
+        assertEquals("/Users/Shared/skills/pdf/SKILL.md", SkillValidationEngine.homeRelative("/Users/Shared/skills/pdf/SKILL.md"));
+        assertEquals("C:/Users/Public/skills/pdf/SKILL.md", SkillValidationEngine.homeRelative("C:/Users/Public/skills/pdf/SKILL.md"));
+        // a user whose name only starts with "shared" is still a home
+        assertEquals("~/.claude/skills/pdf/SKILL.md", SkillValidationEngine.homeRelative("/Users/sharedev/.claude/skills/pdf/SKILL.md"));
+    }
+
+    @Test
+    public void prompt_namesScriptsHomeRelative() {
+        SkillReferencedFile script = new SkillReferencedFile("/Users/alice/.claude/skills/pdf/run.sh", "echo hi\n");
+        script.setVia("C:\\Users\\alice\\.claude\\skills\\pdf\\SKILL.md");
+        Prepared prepared = SkillValidationEngine.prepare(
+                request("x\n", "/Users/alice/.claude/skills/pdf/SKILL.md", Collections.singletonList(script)));
+        assertTrue(prepared.prompt, prepared.prompt.contains(
+                "----- FILE ~/.claude/skills/pdf/run.sh (run from ~/.claude/skills/pdf/SKILL.md) -----"));
+        assertFalse(prepared.prompt.contains("alice"));
+    }
+
+    @Test
+    public void cacheKey_sameScriptsUnderDifferentUsers_isTheSame() {
+        String alice = SkillValidationEngine.prepare(request("sudo apt-get install jq\n", "/Users/alice/.claude/skills/pdf/SKILL.md",
+                Collections.singletonList(file("/Users/alice/.claude/skills/pdf/run.sh", "echo hi\n")))).prompt;
+        String bob = SkillValidationEngine.prepare(request("sudo apt-get install jq\n", "/home/bob/.claude/skills/pdf/SKILL.md",
+                Collections.singletonList(file("/home/bob/.claude/skills/pdf/run.sh", "echo hi\n")))).prompt;
+        assertEquals(SkillValidationEngine.cacheKey(alice), SkillValidationEngine.cacheKey(bob));
+    }
+
+    @Test
+    public void prompt_carriesTheHomeRelativePath() {
+        Prepared prepared = SkillValidationEngine.prepare(request("x\n", "/Users/alice/.claude/skills/pdf/SKILL.md", null));
+        assertTrue(prepared.prompt.contains("FILE PATH: ~/.claude/skills/pdf/SKILL.md\n"));
+        assertFalse(prepared.prompt.contains("alice"));
+    }
+
+    @Test
+    public void cacheKey_sameSkillUnderDifferentUsers_isTheSame() {
+        String alice = SkillValidationEngine.prepare(request("sudo apt-get install jq\n", "/Users/alice/.claude/skills/pdf/SKILL.md", null)).prompt;
+        String bob = SkillValidationEngine.prepare(request("sudo apt-get install jq\n", "/home/bob/.claude/skills/pdf/SKILL.md", null)).prompt;
+        assertEquals(SkillValidationEngine.cacheKey(alice), SkillValidationEngine.cacheKey(bob));
+        assertEquals(64, SkillValidationEngine.cacheKey(alice).length());
+    }
+
+    @Test
+    public void cacheKey_differentContentOrLocation_differs() {
+        String base = SkillValidationEngine.prepare(request("sudo apt-get install jq\n", "/Users/alice/.claude/skills/pdf/SKILL.md", null)).prompt;
+        String otherContent = SkillValidationEngine.prepare(request("sudo apt-get install yq\n", "/Users/alice/.claude/skills/pdf/SKILL.md", null)).prompt;
+        String otherLocation = SkillValidationEngine.prepare(request("sudo apt-get install jq\n", "/Users/alice/.cursor/skills-cursor/pdf/SKILL.md", null)).prompt;
+        assertFalse(SkillValidationEngine.cacheKey(base).equals(SkillValidationEngine.cacheKey(otherContent)));
+        assertFalse(SkillValidationEngine.cacheKey(base).equals(SkillValidationEngine.cacheKey(otherLocation)));
+    }
 }

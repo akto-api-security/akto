@@ -123,6 +123,25 @@ public final class LlmServiceChains {
         return chain;
     }
 
+    /**
+     * The model tried first for this service, as {@link #modelId}: the one that answers whenever
+     * nothing is failing. Replies stored from any other model (an older config, a fallback) are stale.
+     */
+    public static String primaryModelId(String service, ModelTier handlerTier) {
+        return modelId(chainFor(service, handlerTier).get(0));
+    }
+
+    /**
+     * Which model an entry calls: provider and model (or Azure tier). Unlike {@link #label} it never
+     * uses the display name, so renaming an entry does not make it a different model.
+     */
+    public static String modelId(Model model) {
+        String modelName = model.getParams() != null ? model.getParams().get(Model.PARAM_MODEL) : null;
+        if (notBlank(modelName)) return model.getType() + ":" + modelName.trim();
+        ModelTier tier = tierOf(model);
+        return model.getType() + ":" + (tier != null ? tier.name() : model.getName());
+    }
+
     public static ModelTier tierOf(Model model) {
         try {
             return ModelTier.valueOf(model.getParams().get(Model.PARAM_TIER));
