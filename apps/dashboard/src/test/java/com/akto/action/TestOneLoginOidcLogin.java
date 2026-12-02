@@ -88,6 +88,8 @@ public class TestOneLoginOidcLogin extends MongoBasedTest {
         oneLogin.start();
 
         ConfigsDao.instance.getMCollection().deleteMany(Filters.eq("configType", ConfigType.ONELOGIN_OIDC.name()));
+        // User._id is the current epoch second, so two sign-ups within one second collide
+        UsersDao.instance.getMCollection().deleteMany(new BasicDBObject());
         if (AccountsDao.instance.findOne(Filters.eq("_id", ACCOUNT_ID)) == null) {
             AccountsDao.instance.insertOne(new Account(ACCOUNT_ID, "OneLogin OIDC test account"));
         }
