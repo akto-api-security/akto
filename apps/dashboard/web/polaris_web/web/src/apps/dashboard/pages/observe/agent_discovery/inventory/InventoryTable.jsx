@@ -1,7 +1,10 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { Badge, Box, Button, HorizontalStack, IndexFiltersMode, ProgressBar, Tag, Text, VerticalStack } from '@shopify/polaris'
 import func from '@/util/func'
 import GithubServerTable from '../../../../components/tables/GithubServerTable'
+import TableStore from '../../../../components/tables/TableStore'
+import useCollectionBulkActions from '../../api_collections/useCollectionBulkActions'
+import RunTest from '../../api_collections/RunTest'
 import transform from '../../transform'
 import { CellType } from '../../../../components/tables/rows/GithubRow'
 import Dot from './Dot'
@@ -173,6 +176,9 @@ export async function exportAgents() {
 // The assets (agents and MCP servers) that pass the filter, paged by the backend, with chips that say what is filtered and a way to remove each.
 function InventoryTable({ platforms, posture, choices, colors, filter, onFilter, onOpen }) {
     const [matchCount, setMatchCount] = useState(null)
+    const [refreshKey, setRefreshKey] = useState(0)
+    const [runTestIds, setRunTestIds] = useState(null)
+    const seen = useRef(new Map())
     const chips = filterChips(filter)
     // One filter per column, like the ones on the other tables; the values to pick from come from the assets themselves.
     const filters = useMemo(() => [
@@ -228,12 +234,42 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
                 limit,
             })
             setMatchCount(page.total)
-            return { value: page.agents.map((agent) => rowOf(agent, page.generatedAt, colors)), total: page.total }
+            const rows = page.agents.map((agent) => rowOf(agent, page.generatedAt, colors))
+            page.agents.forEach((agent, index) => seen.current.set(agent.id, { agent, row: rows[index] }))
+            return { value: rows, total: page.total }
         } catch (error) {
             func.setToast(true, true, 'Failed to load the assets')
             return { value: [], total: 0 }
         }
     }, [filter, colors])
+
+    const clearSelection = () => TableStore.getState().setSelectedItems([])
+    const reload = () => {
+        clearSelection()
+        seen.current = new Map()
+        setRefreshKey((key) => key + 1)
+    }
+    const { collectionActions, setTagsAction } = useCollectionBulkActions({
+        rowOf: (id) => {
+            const agent = seen.current.get(Number(id))?.agent
+            return agent && { deactivated: false, isOutOfTestingScope: agent.outOfTestingScope }
+        },
+        getTags: () => Object.fromEntries([...seen.current].map(([id, { agent }]) => [id, agent.tags || []])),
+        onDone: reload,
+    })
+    const promotedBulkActions = (selected) => [
+        {
+            content: 'Export as CSV',
+            onAction: () => func.exportTableAsCSV(headers, selected.map((id) => seen.current.get(Number(id))?.row).filter(Boolean), 'agent-inventory'),
+        },
+        ...collectionActions(selected),
+        ...(selected.length > 1 ? [{
+            content: <Button id="bulk-run-test-button" primary>Run test</Button>,
+            onAction: () => setRunTestIds(selected),
+            requires: 'api/startTest',
+        }] : []),
+        setTagsAction(selected),
+    ]
 
     const remove = (key) => {
         const rest = { ...filter }
@@ -253,7 +289,7 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
             )}
             {/* The key restarts the table's own page and search whenever the filter changes. */}
             <GithubServerTable
-                key={JSON.stringify(filter)}
+                key={`${JSON.stringify(filter)}-${refreshKey}`}
                 fetchData={fetchData}
                 resourceName={resourceName}
                 useNewRow={true}
@@ -266,11 +302,22 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
                 disambiguateLabel={disambiguateLabel}
                 sortOptions={sortOptions}
                 pageLimit={PAGE_LIMIT}
-                selectable={false}
+                selectable={true}
+                promotedBulkActions={promotedBulkActions}
                 rowClickable={true}
                 onRowClick={(row) => onOpen(row.id)}
                 csvFileName="agent-inventory"
             />
+            {runTestIds && (
+                <RunTest
+                    apiCollectionIds={runTestIds}
+                    endpoints={[]}
+                    filtered={false}
+                    runTestFromOutside={true}
+                    closeRunTest={() => { setRunTestIds(null); clearSelection() }}
+                    disabled={false}
+                />
+            )}
         </VerticalStack>
     )
 }
