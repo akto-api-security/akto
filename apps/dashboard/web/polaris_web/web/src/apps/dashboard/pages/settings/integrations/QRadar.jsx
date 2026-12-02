@@ -54,9 +54,9 @@ function QRadar() {
                     <TextField
                         value={url}
                         onChange={setUrl}
-                        label="HTTP Receiver URL"
+                        label="Receiver URL"
                         placeholder="https://qradar.example.com:12469"
-                        helpText='QRadar log source using the HTTP Receiver protocol, with Event Parsing Method "Event Per JSON Array" and JSON Path Expression /"events".'
+                        helpText='HTTP Receiver log source: http(s)://host:port, with Event Parsing Method "Event Per JSON Array" and JSON Path Expression /"events". TCP or TLS Syslog log source: tcp://host:514 or tls://host:6514, one LEEF event per line.'
                     />
                     <PasswordTextField
                         text={authToken}
