@@ -568,7 +568,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
         return abc
     }, [])
 
-    const maxConcurrentRequestsOptions = [{ label: "Default", value: "-1" }, ...maxRequests, {label: '200', value: '200'}, {label: '300', value: '300'}, {label: '500', value: '500'}]
+    const maxConcurrentRequestsOptions = [{ label: "Default", value: "-1" }, {label: '1', value: '1'}, {label: '5', value: '5'}, ...maxRequests, {label: '200', value: '200'}, {label: '300', value: '300'}, {label: '500', value: '500'}]
 
     const maxAgentTokensOptions = [
         { label: "No limit", value: "-1" },
@@ -728,7 +728,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
             return {label: ''}
         }
         const obj = objList.find(obj => obj.value === value)
-        return obj !== null ? obj : {label: ''}
+        return obj || {label: ''} // a saved value with no option (e.g. set in the DB) must not break the page
     }
 
     // Same predicate as `filteredTests` above — "select all" must only ever act on what's
