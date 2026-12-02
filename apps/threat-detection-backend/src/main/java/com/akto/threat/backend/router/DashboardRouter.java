@@ -74,8 +74,9 @@ public class DashboardRouter implements ARouter {
         this.guardrailOverviewService = new GuardrailOverviewService(MaliciousEventDao.instance, dsService);
     }
 
-    private static boolean isHttpUrl(String url) {
-        return url != null && url.matches("(?i)^https?://\\S+$");
+    /** http(s):// for an HTTP Receiver; tcp://host:port or tls://host:port for a TCP or TLS Syslog log source. */
+    private static boolean isQRadarUrl(String url) {
+        return url != null && (url.matches("(?i)^https?://\\S+$") || url.matches("(?i)^(tcp|tls)://[^\\s:/]+:\\d+/?$"));
     }
 
     private static Long longHeader(io.vertx.ext.web.RoutingContext ctx, String name) {
@@ -538,8 +539,8 @@ public class DashboardRouter implements ARouter {
             .blockingHandler(ctx -> {
                 JsonObject req = ctx.body().asJsonObject();
                 String url = req == null ? null : req.getString("url");
-                if (!isHttpUrl(url)) {
-                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s) URL is required").encode());
+                if (!isQRadarUrl(url)) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s)://, tcp://host:port or tls://host:port URL is required").encode());
                     return;
                 }
                 QRadarForwarder.saveConfig(ctx.get("accountId"), url, req.getString("authToken"), req.getBoolean("enabled", false));
@@ -551,8 +552,8 @@ public class DashboardRouter implements ARouter {
             .blockingHandler(ctx -> {
                 JsonObject req = ctx.body().asJsonObject();
                 String url = req == null ? null : req.getString("url");
-                if (!isHttpUrl(url)) {
-                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s) URL is required").encode());
+                if (!isQRadarUrl(url)) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s)://, tcp://host:port or tls://host:port URL is required").encode());
                     return;
                 }
                 String error = QRadarForwarder.sendTestEvent(ctx.get("accountId"), url, req.getString("authToken"));
