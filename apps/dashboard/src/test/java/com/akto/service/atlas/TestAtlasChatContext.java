@@ -59,6 +59,7 @@ public class TestAtlasChatContext {
         assertEquals(Collections.singletonList("user.one"), personal.get("employees"));
         assertEquals(1, ((List<Map<String, Object>>) personal.get("tools")).get(0).get("personalEmployeeCount"));
         assertEquals(Collections.singletonMap("UNAPPROVED", 1L), personal.get("toolsByStatus"));
+        assertEquals(Collections.singletonMap("UNAPPROVED", 1), personal.get("employeesByStatus"));
 
         // Same tools as the chart's last bar; skills are only counted.
         Map<String, Object> lastBar = ((List<Map<String, Object>>) overview.get("newToolsTrend")).get(11);

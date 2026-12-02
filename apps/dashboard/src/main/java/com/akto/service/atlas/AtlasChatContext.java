@@ -84,7 +84,7 @@ public class AtlasChatContext {
                 .limit(LIST_LIMIT)
                 .map(e -> {
                     Map<String, Object> row = brief(e.getKey());
-                    row.put("personalDevices", e.getKey().getRow().getPersonalDevices());
+                    row.put("personalAccountDevices", e.getKey().getRow().getPersonalDevices());
                     row.put("personalEmployeeCount", e.getValue().size());
                     row.put("personalEmployees", capped(e.getValue(), LIST_LIMIT));
                     return row;
@@ -93,6 +93,12 @@ public class AtlasChatContext {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("toolsTotal", usersByTool.size());
         out.put("toolsByStatus", usersByTool.keySet().stream().collect(Collectors.groupingBy(t -> t.getStatus().name(), TreeMap::new, Collectors.counting())));
+        // Distinct employees, so the model never adds up per-tool counts that overlap.
+        Map<String, Set<String>> usersByStatus = new TreeMap<>();
+        usersByTool.forEach((tool, users) -> usersByStatus.computeIfAbsent(tool.getStatus().name(), s -> new TreeSet<>()).addAll(users));
+        Map<String, Integer> employeesByStatus = new TreeMap<>();
+        usersByStatus.forEach((status, users) -> employeesByStatus.put(status, users.size()));
+        out.put("employeesByStatus", employeesByStatus);
         out.put("employeesTotal", employees.size());
         out.put("employees", capped(employees, LIST_LIMIT));
         out.put("tools", rows);

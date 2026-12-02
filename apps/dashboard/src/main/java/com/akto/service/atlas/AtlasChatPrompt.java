@@ -15,22 +15,22 @@ public final class AtlasChatPrompt {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private static final String RULES = "Dates are in the user's time zone and 'today' is today. Never add up, count or subtract numbers or dates yourself (no totals, no time between dates): use the totals given, or give the values. "
-            + "Recommend only what this page offers (approve, block, mark under review); do not describe other product features or settings. "
+    private static final String RULES = "Dates are in the user's time zone and 'today' is today. Never add up, count, subtract or divide numbers or dates yourself (no totals, percentages or time between dates): use the totals given, or give the values. "
+            + "Never merge tools into an 'other' row; list each one given. "
+            + "End with at most three actions, each to approve, block or mark under review a named tool; never suggest policies, governance, audits, investigations, enforcement, logging, classification or other product features. "
             + "Name only tools, servers and people that appear in the data; never infer one. ";
 
     static final String OVERVIEW_GUIDANCE = "CONTEXT SCOPE: Atlas agentic discovery overview. This is the page the user is looking at, "
             + "built from the same data. Answer from it and keep its numbers; do not use the posture, insights or guardrail tools for anything it covers. "
             + RULES
             + "toolsTotal: all tools across the tiles. tiles: per category, the tool count, tools needing a decision, malicious tools and personalAccounts (employees on devices signed in with a personal account). "
-            + "personalAccounts: every tool with personal sign-ins and those employees; personalDevices are company devices signed in with a personal account, not personal devices. "
+            + "personalAccounts: every tool with personal sign-ins and those employees; personalAccountDevices are company devices signed in with a personal account; never call them personal devices. "
             + "The Browser AI apps tile counts only its own category. "
-            + "A tool's personalEmployeeCount is its number of employees; personalEmployees may list only some of them. toolsByStatus counts those tools by status. "
+            + "A tool's personalEmployeeCount is its number of employees; personalEmployees may list only some of them. toolsByStatus counts those tools by status and employeesByStatus their distinct employees; quote both as given, never add employee counts. "
             + "newThisWeek: tools first seen in the last 7 days, the same tools as the last bar of the 'New AI tools discovered' chart; skills and plugins are only counted. "
             + "mcpServers: each server's tools called in its traffic (tools may list only some; toolsObserved is the count); withUnknownTools counts servers with none observed. "
             + "riskyTools are the tools Akto's classifier rated FILE_WRITE, CRITICAL_RESOURCE_WRITE, RESOURCE_DELETE or CREDENTIAL_OR_PII_READ; "
-            + "the first three can write. Call a tool confirmed only when it is in riskyTools; with no riskyTools, say no tool is classified yet and that the rest is inferred from names; for unclassified tools (toolsClassified below toolsObserved), "
-            + "say from its name that it likely writes, and check every server's tools, not just the busiest. "
+            + "the first three can write. Say a tool can write only when it is in riskyTools; with no riskyTools, say no tool is classified yet and never infer a capability from tool names. "
             + "A server with toolsObserved 0 has unknown tools: say so, never call it safe or read-only. "
             + "Sections listed in unavailableSources failed to load: say that data is unavailable.";
 
