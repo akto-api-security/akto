@@ -152,20 +152,6 @@ public class LinearIntegrationAction extends UserAction {
         }
     }
 
-    @Audit(description = "User updated Linear tickets", resource = Resource.LINEAR_INTEGRATION, operation = Operation.UPDATE)
-    public String updateLinearTickets() {
-        try {
-            TicketCreationResult result = new LinearIntegrationService()
-                .updateTickets(testingIssuesIdList, teamId, ticketTemplate, dryRun, aktoDashboardHost);
-            errorMessage = result.getMessage();
-            return Action.SUCCESS.toUpperCase();
-        } catch (Exception e) {
-            logger.errorAndAddToDb("Error updating Linear tickets: " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
-            addActionError(e.getMessage());
-            return Action.ERROR.toUpperCase();
-        }
-    }
-
     public String fetchLinearTicket() {
         try {
             linearTicketContent = new LinearIntegrationService().fetchTicket(testingIssuesIdList);

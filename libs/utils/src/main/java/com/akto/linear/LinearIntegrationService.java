@@ -78,8 +78,7 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         "\n\n> Truncated to fit Linear's description limit. The full finding is in Akto.\n";
     private static final String MARKDOWN_CONTENT_TYPE = "text/markdown";
     private static final int MAX_CONVERSATION_TURNS = 100;
-    static final int MAX_TICKETS_PER_UPDATE = 25;
-    static final String CREATED_VIA_LINKED = "LINKED";
+    static final int MAX_TICKETS_PER_EDIT = 25;
     private static final String ANY_TICKET_ID_PATTERN = "^[A-Za-z0-9]+-\\d+$";
     private static final int MAX_TEMPLATE_SECTIONS = 40;
     private static final int MAX_CUSTOM_SECTIONS = 10;
@@ -255,7 +254,6 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
             ),
             Updates.combine(
                 ticketInfoUpdates(ticket.getIdentifier(), ticket.getUrl()),
-                Updates.set(TestingRunIssues.TICKET_CREATED_VIA, CREATED_VIA_LINKED),
                 Updates.set(TestingRunIssues.LAST_UPDATED, Context.now())
             )
         ).getModifiedCount();
@@ -405,7 +403,7 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         String teamId, String workItemType, String aktoDashboardHost) {
 
         try {
-            RenderedTicket ticket = render(integration, null, authToken, testInfo, testingRunResult, severity,
+            RenderedTicket ticket = render(integration, authToken, testInfo, testingRunResult, severity,
                 aktoDashboardHost);
 
             LinearIssue issue = LinearApiClient.createIssue(authToken, teamId, ticket.title, ticket.description,
@@ -429,10 +427,10 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         private final String aktoIssueUrl;
     }
 
-    private RenderedTicket render(LinearIntegration integration, LinearTicketTemplate override, String authToken,
-        Info testInfo, TestingRunResult testingRunResult, Severity severity, String aktoDashboardHost) {
+    private RenderedTicket render(LinearIntegration integration, String authToken, Info testInfo,
+        TestingRunResult testingRunResult, Severity severity, String aktoDashboardHost) {
         String conversationId = conversationIdOf(testingRunResult);
-        LinearTicketTemplate template = override != null ? override : templateOf(integration, conversationId != null);
+        LinearTicketTemplate template = templateOf(integration, conversationId != null);
         Finding finding = buildFinding(template, conversationId, testInfo, testingRunResult, severity,
             aktoDashboardHost);
         String title = LinearTicketRenderer.title(template, finding);
@@ -441,67 +439,6 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         String description = LinearTicketRenderer.compose(sections,
             uploadDetailsFile(authToken, title, finding, sections), finding.getAktoIssueUrl());
         return new RenderedTicket(title, description, finding.getAktoIssueUrl());
-    }
-
-    public TicketCreationResult updateTickets(List<TestingIssuesId> testingIssuesIdList, String teamId,
-        LinearTicketTemplate requestedTemplate, boolean dryRun, String aktoDashboardHost) throws Exception {
-        List<TestingIssuesId> issueIds = testingIssuesIdList == null ? new ArrayList<>()
-            : testingIssuesIdList.stream().distinct().collect(Collectors.toList());
-        if (issueIds.isEmpty() && StringUtils.isBlank(teamId)) {
-            throw new Exception("Pass a team, or the issues whose Linear tickets should be updated.");
-        }
-
-        LinearIntegration integration = configuredIntegration();
-        String authToken = integration.getApiToken();
-        LinearTicketTemplate template = requestedTemplate == null ? null : sanitizeTemplate(requestedTemplate);
-
-        Bson filter = Filters.and(ticketsFilter(integration, authToken, issueIds, teamId),
-            Filters.ne(TestingRunIssues.TICKET_CREATED_VIA, CREATED_VIA_LINKED));
-
-        long matching = countMatching(filter, issueIds);
-        if (dryRun) {
-            int missing = issueIds.isEmpty() ? 0 : (int) Math.max(0, issueIds.size() - matching);
-            return new TicketCreationResult((int) Math.min(matching, MAX_TICKETS_PER_UPDATE), 0, missing,
-                String.format("%d Akto-created Linear tickets match; %d would be updated per call (up to %d). "
-                    + "Skipped %d (no Akto-created Linear ticket). Nothing was changed.",
-                    matching, Math.min(matching, MAX_TICKETS_PER_UPDATE), MAX_TICKETS_PER_UPDATE, missing));
-        }
-        List<TestingRunIssues> issues = TestingRunIssuesDao.instance.findAll(filter, 0, MAX_TICKETS_PER_UPDATE,
-            Sorts.ascending(TestingRunIssues.TICKET_LAST_UPDATED_AT));
-        Map<String, Info> infoByTest = fetchTestInfo(
-            issues.stream().map(TestingRunIssues::getId).collect(Collectors.toList()));
-
-        int updated = 0;
-        int failed = 0;
-        for (TestingRunIssues issue : issues) {
-            try {
-                TestingRunResult testingRunResult = findTestingRunResult(issue.getId());
-                Info testInfo = infoByTest.get(issue.getId().getTestSubCategory());
-                if (testingRunResult == null || testInfo == null) {
-                    throw new Exception("Test result or test details not found");
-                }
-                RenderedTicket ticket = render(integration, template, authToken, testInfo, testingRunResult,
-                    issue.getSeverity() != null ? issue.getSeverity() : Severity.HIGH, aktoDashboardHost);
-                LinearIssueState linearIssue = LinearApiClient.fetchIssue(authToken, issue.getTicketId());
-                LinearApiClient.updateIssueContent(authToken, linearIssue.getId(), ticket.title, ticket.description);
-                TestingRunIssuesDao.instance.updateOneNoUpsert(Filters.eq(Constants.ID, issue.getId()),
-                    Updates.set(TestingRunIssues.TICKET_LAST_UPDATED_AT, Context.now()));
-                updated++;
-            } catch (Exception e) {
-                logger.errorAndAddToDb("Error updating Linear ticket " + issue.getTicketId() + " for issue "
-                    + issue.getId() + ": " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
-                failed++;
-            }
-        }
-
-        int skipped = issueIds.isEmpty() ? 0 : (int) Math.max(0, issueIds.size() - matching);
-        long remaining = matching - issues.size();
-        String message = String.format(
-            "Updated %d tickets. Failed %d. Skipped %d (no Akto-created Linear ticket).", updated, failed, skipped);
-        if (remaining > 0) {
-            message += String.format(" %d more matching tickets were not updated in this call: call again.", remaining);
-        }
-        return new TicketCreationResult(updated, failed, skipped, message);
     }
 
     private String ticketIdPattern(LinearIntegration integration, String authToken, String teamId) throws Exception {
@@ -545,7 +482,7 @@ public class LinearIntegrationService extends ATicketIntegrationService<LinearIn
         String authToken = integration.getApiToken();
         Bson filter = ticketsFilter(integration, authToken, issueIds, teamId);
         long matching = countMatching(filter, issueIds);
-        List<TestingRunIssues> issues = TestingRunIssuesDao.instance.findAll(filter, 0, MAX_TICKETS_PER_UPDATE,
+        List<TestingRunIssues> issues = TestingRunIssuesDao.instance.findAll(filter, 0, MAX_TICKETS_PER_EDIT,
             Sorts.ascending(TestingRunIssues.TICKET_LAST_UPDATED_AT));
         int skipped = issueIds.isEmpty() ? 0 : (int) Math.max(0, issueIds.size() - matching);
 
