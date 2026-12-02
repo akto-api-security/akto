@@ -72,6 +72,7 @@ _CONNECTOR_LOG_DIR: Dict[str, str] = {
     "opencode":         "~/.config/opencode/akto/logs",
     "kiro_cli":         "~/.kiro/akto/logs",
     "amp":              "~/.config/amp/akto/logs",
+    "pi":               "~/.pi/akto/logs",
 }
 _default_log_dir = _CONNECTOR_LOG_DIR.get(AKTO_CONNECTOR, f"~/akto/{AKTO_CONNECTOR}-hooks/logs")
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", _default_log_dir))
@@ -235,6 +236,16 @@ _SESSION_FIELD_MAP: Dict[str, Dict[str, Any]] = {
         "message_id_strategy": "passthrough",
         "state_key": "session_id",
         "extra_fields": ("cwd", "hook_event_name"),
+    },
+    # pi: the extension forwards pi's session id as both session and conversation,
+    # and mints a message id per prompt on the input event, so it passes through.
+    "pi": {
+        "session_id_field": "session_id",
+        "conversation_field": "conversation_id",
+        "message_id_field": "message_id",
+        "message_id_strategy": "passthrough",
+        "state_key": "session_id",
+        "extra_fields": ("cwd", "hook_event_name", "model"),
     },
     # NOTE: codex_cli not yet verified against docs; uses the default map until confirmed.
 }

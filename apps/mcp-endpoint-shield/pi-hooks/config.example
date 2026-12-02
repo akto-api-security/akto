@@ -1,0 +1,14 @@
+# Akto Guardrails for pi: copy to ~/.pi/akto/config (chmod 600).
+# KEY=VALUE per line. Environment variables of the same name take precedence.
+
+AKTO_DATA_INGESTION_URL=https://your-ingestion-service-url
+AKTO_API_TOKEN=your-akto-api-token
+AKTO_SYNC_MODE=true
+MODE=argus
+# DEVICE_ID=
+# AKTO_TIMEOUT=5
+# AKTO_RESPONSE_GUARDRAILS=true
+# AKTO_INGEST_NON_MCP_TOOLS=false
+# AKTO_HEARTBEAT_ENABLED=false
+# LOG_DIR=~/.pi/akto/logs
+# LOG_LEVEL=INFO
