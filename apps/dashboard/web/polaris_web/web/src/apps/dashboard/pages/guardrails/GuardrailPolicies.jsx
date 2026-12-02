@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { EmptySearchResult, VerticalStack, Button, Badge, Text, Tag, HorizontalStack, Popover, ActionList, Scrollable, Avatar, Box, Banner } from '@shopify/polaris';
 import { CancelMinor, ViewMinor, ChecklistMajor } from '@shopify/polaris-icons';
-import CreateGuardrailPage from "./components/CreateGuardrailPage";
+import CreatePolicyWizard from "./wizard/CreatePolicyWizard";
 import BackfillReplayModal from "./components/BackfillReplayModal";
 import InsightsFlyout from "@/apps/dashboard/pages/observe/agentic/insights/InsightsFlyout";
 import InsightsEntryButton from "@/apps/dashboard/pages/observe/agentic/insights/InsightsEntryButton";
@@ -741,7 +741,7 @@ function GuardrailPolicies() {
                 negatedTargetDeviceIds: guardrailData.negatedTargetDeviceIds || false,
                 negatedTargetUserNames: guardrailData.negatedTargetUserNames || false,
                 // Identities behind the selected targets (both targetDeviceIds and
-                // targetUserNames) — CreateGuardrailPage already resolved these from
+                // targetUserNames) — the create form already resolved these from
                 // fetchAgenticUsers; re-fetched authoritatively by the backend on save.
                 userMetadata: guardrailData.userMetadata || [],
                 applyOnResponse: guardrailData.applyOnResponse || false,
@@ -751,7 +751,7 @@ function GuardrailPolicies() {
                     : null,
                 url: guardrailData.url || '',
                 confidenceScore: guardrailData.confidenceScore || 0,
-                active: true,
+                active: guardrailData.active !== false,
                 skipEnterpriseAccounts: guardrailData.skipEnterpriseAccounts || false
             };
 
@@ -769,7 +769,7 @@ function GuardrailPolicies() {
                 false,
                 wasEdit ? "Guardrail updated successfully" : "Guardrail created successfully"
             );
-            // Closing/navigation is handled once by onClose, which CreateGuardrailPage
+            // Closing/navigation is handled once by onClose, which the create form
             // always calls right after this (see handleSave). Skip the refetch when
             // we're about to navigate away entirely.
             if (!openedViaDeepLink) {
@@ -786,7 +786,7 @@ function GuardrailPolicies() {
     // If showing create/edit page, render the full page component
     if (showCreateModal) {
         return (
-            <CreateGuardrailPage
+            <CreatePolicyWizard
                 onClose={() => {
                     // Leaving the page entirely — don't reveal the table (and let its
                     // own filter->URL sync effect fire and race with this navigation).
@@ -907,7 +907,13 @@ function GuardrailPolicies() {
                     <AllowedAction allowed={canCall('api/createGuardrailPolicy')}>
                         <Button
                             primary
-                            onClick={() => navigate('/dashboard/guardrails/policies/new')}
+                            onClick={() => {
+                                setEditingPolicy(null);
+                                setIsEditMode(false);
+                                setIsPreset(false);
+                                setCreateInitialStep(1);
+                                setShowCreateModal(true);
+                            }}
                         >
                             Create Guardrail
                         </Button>

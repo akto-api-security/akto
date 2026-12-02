@@ -30,6 +30,7 @@ const DeviceUserTargetingCard = ({
     usersLoading,
     deviceList = [],
     showUserConditionError = false,
+    hideAllToggle = false,
 }) => {
     const [userConditions, userDispatch] = useReducer(conditionsReducer, null, () => {
         // A negated DEVICE/USER row with zero values ("Exclude nothing") is meaningful — keep it.
@@ -123,6 +124,14 @@ const DeviceUserTargetingCard = ({
         }
     };
 
+    const conditionRows = !applyToAllUsers ? (
+        <ConditionRows conditions={userConditions} typeOptions={userTypeOptions} dispatch={userDispatch} operator="AND" showError={showUserConditionError} getNegationProps={userNegationProps} getOptionsForType={getOptionsForType} orTypes={USER_OR_TYPES} />
+    ) : null;
+
+    if (hideAllToggle) {
+        return conditionRows;
+    }
+
     return (
             <Box borderColor="border" borderWidth="1" borderRadius="2" background="bg-surface">
                 <Box padding="4">
@@ -204,7 +213,7 @@ const DeviceUserTargetingCard = ({
                             />
                             {!applyToAllUsers && (
                                 <Box paddingInlineStart="6">
-                                    <ConditionRows conditions={userConditions} typeOptions={userTypeOptions} dispatch={userDispatch} operator="AND" showError={showUserConditionError} getNegationProps={userNegationProps} getOptionsForType={getOptionsForType} orTypes={USER_OR_TYPES} />
+                                    {conditionRows}
                                 </Box>
                             )}
                         </VerticalStack>

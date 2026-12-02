@@ -1,16 +1,17 @@
-import { useNavigate } from 'react-router-dom';
-import { NavGroup, NavItemState } from '../types';
+import { Badge } from '@shopify/polaris';
+import { NavGroup, NavItemState } from '../navGroups';
 
 interface SectionNavProps {
   groups: NavGroup[];
   progressLabel: string;
   progressPct: number;
   progressComplete?: boolean;
+  onSelect: (stepNumber: number) => void;
 }
 
 function markFor(state: NavItemState): string {
-  if (state === 'done') return '✓';
-  if (state === 'set') return '•';
+  if (state === 'done' || state === 'set') return '•';
+  if (state === 'error') return '!';
   return '';
 }
 
@@ -19,9 +20,8 @@ export default function SectionNav({
   progressLabel,
   progressPct,
   progressComplete = false,
+  onSelect,
 }: SectionNavProps) {
-  const navigate = useNavigate();
-
   return (
     <nav aria-label="Policy sections">
       <div className="gw-progress-card">
@@ -46,41 +46,39 @@ export default function SectionNav({
               const className = [
                 'guardrail-nav-item',
                 isCurrent ? 'active' : '',
-                !item.navigable ? 'is-disabled' : '',
               ]
                 .filter(Boolean)
                 .join(' ');
 
-              const content = (
-                <>
-                  <span className={`step-indicator ${item.state}`}>{markFor(item.state)}</span>
-                  <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                    <span className={`gw-nav-label ${isCurrent ? 'is-current' : ''}`}>{item.label}</span>
-                    {item.sub ? <span className="gw-nav-sub">{item.sub}</span> : null}
-                  </span>
-                </>
-              );
-
-              if (!item.navigable || !item.href) {
-                return (
-                  <div
-                    key={item.id}
-                    className={className}
-                    aria-disabled="true"
-                  >
-                    {content}
-                  </div>
-                );
-              }
+              const indicatorClass =
+                item.state === 'current'
+                  ? 'current'
+                  : item.state === 'error'
+                    ? 'error'
+                    : item.state === 'set' || item.state === 'done'
+                      ? 'configured'
+                      : 'pending';
 
               return (
                 <button
                   key={item.id}
                   type="button"
                   className={className}
-                  onClick={() => navigate(item.href!)}
+                  onClick={() => onSelect(item.number)}
+                  aria-current={isCurrent ? 'step' : undefined}
                 >
-                  {content}
+                  <span className={`step-indicator ${indicatorClass}`}>{markFor(item.state)}</span>
+                  <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                    <span className={`gw-nav-label ${isCurrent ? 'is-current' : ''}`}>
+                      {item.label}
+                      {item.beta ? (
+                        <span style={{ marginLeft: 6, display: 'inline-flex', verticalAlign: 'middle' }}>
+                          <Badge status="info">Beta</Badge>
+                        </span>
+                      ) : null}
+                    </span>
+                    {item.sub ? <span className="gw-nav-sub">{item.sub}</span> : null}
+                  </span>
                 </button>
               );
             })}

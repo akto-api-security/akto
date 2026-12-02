@@ -1,24 +1,22 @@
 import { ReactNode, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Button, HorizontalStack, Icon } from '@shopify/polaris';
+import { HorizontalStack, Icon } from '@shopify/polaris';
 import { CancelMajor } from '@shopify/polaris-icons';
 import SectionNav from './SectionNav';
-import { NavGroup } from '../types';
+import { NavGroup } from '../navGroups';
 import '../wizard.css';
 import '../../components/createGuardrailPage.css';
 
 interface WizardShellProps {
   title: string;
-  subtitle: string;
-  yamlLabel: string;
-  onYamlClick?: () => void;
+  subtitle?: string;
   groups: NavGroup[];
   progressLabel: string;
   progressPct: number;
   progressComplete?: boolean;
+  onSelectStep: (stepNumber: number) => void;
   main: ReactNode;
   aside: ReactNode;
-  footer: ReactNode;
+  footer?: ReactNode;
   onClose?: () => void;
 }
 
@@ -33,28 +31,20 @@ function ShieldIcon() {
 export default function WizardShell({
   title,
   subtitle,
-  yamlLabel,
-  onYamlClick,
   groups,
   progressLabel,
   progressPct,
   progressComplete,
+  onSelectStep,
   main,
   aside,
   footer,
   onClose,
 }: WizardShellProps) {
-  const navigate = useNavigate();
-
   useEffect(() => {
     document.body.classList.add('guardrail-page-open');
     return () => document.body.classList.remove('guardrail-page-open');
   }, []);
-
-  const handleClose = () => {
-    if (onClose) onClose();
-    else navigate('/dashboard/guardrails/policies');
-  };
 
   return (
     <div className="guardrail-page-wrapper gw-wizard">
@@ -65,15 +55,12 @@ export default function WizardShell({
           </span>
           <div>
             <h1 className="gw-header-title">{title}</h1>
-            <div className="gw-header-sub">{subtitle}</div>
+            {subtitle ? <div className="gw-header-sub">{subtitle}</div> : null}
           </div>
         </HorizontalStack>
-        <HorizontalStack gap="2" blockAlign="center">
-          <Button onClick={onYamlClick}>{yamlLabel}</Button>
-          <button type="button" className="gw-close-btn" aria-label="Close" onClick={handleClose}>
-            <Icon source={CancelMajor} />
-          </button>
-        </HorizontalStack>
+        <button type="button" className="gw-close-btn" aria-label="Close" onClick={onClose}>
+          <Icon source={CancelMajor} />
+        </button>
       </div>
 
       <div className="guardrail-page-container">
@@ -83,6 +70,7 @@ export default function WizardShell({
             progressLabel={progressLabel}
             progressPct={progressPct}
             progressComplete={progressComplete}
+            onSelect={onSelectStep}
           />
         </div>
 
