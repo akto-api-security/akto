@@ -210,12 +210,25 @@ public class KafkaUtils {
         }
     }
 
+    // unset or invalid -> null, which keeps the Kafka default (1 MB)
+    static Integer parseOptionalPositiveInt(String value) {
+        if (value == null || value.trim().isEmpty()) return null;
+        try {
+            int parsed = Integer.parseInt(value.trim());
+            return parsed > 0 ? parsed : null;
+        } catch (NumberFormatException e) {
+            logger.error("Invalid AKTO_KAFKA_PRODUCER_MAX_REQUEST_SIZE: " + value);
+            return null;
+        }
+    }
+
     public void initKafkaProducer() {
         String kafkaBrokerUrl = getCachedEnv("AKTO_KAFKA_BROKER_URL");
         int batchSize = Integer.parseInt(getCachedEnv("AKTO_KAFKA_PRODUCER_BATCH_SIZE"));
         int kafkaLingerMS = Integer.parseInt(getCachedEnv("AKTO_KAFKA_PRODUCER_LINGER_MS"));
-        kafkaProducer = new Kafka(kafkaBrokerUrl, kafkaLingerMS, batchSize);
-        logger.info("Kafka Producer Init " + Context.now());
+        Integer maxRequestSize = parseOptionalPositiveInt(getCachedEnv("AKTO_KAFKA_PRODUCER_MAX_REQUEST_SIZE"));
+        kafkaProducer = new Kafka(kafkaBrokerUrl, kafkaLingerMS, batchSize, maxRequestSize);
+        logger.info("Kafka Producer Init maxRequestSize=" + (maxRequestSize == null ? "default" : maxRequestSize) + " " + Context.now());
     }
 
 
