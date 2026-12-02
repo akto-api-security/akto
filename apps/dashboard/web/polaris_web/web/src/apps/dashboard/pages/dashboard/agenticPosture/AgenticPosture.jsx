@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Box, Button, HorizontalStack, Text, VerticalStack } from '@shopify/polaris'
+import { Box, Button, HorizontalGrid, HorizontalStack, Text, VerticalStack } from '@shopify/polaris'
 import { RefreshMajor } from '@shopify/polaris-icons'
 import { produce } from 'immer'
 import PageWithMultipleCards from '../../../components/layouts/PageWithMultipleCards'
@@ -13,15 +13,20 @@ import postureDataSource from './postureDataSource'
 import EnvironmentTabs from './overview/EnvironmentTabs'
 import PostureScoreCard from './overview/PostureScoreCard'
 import KpiGrid from './overview/KpiGrid'
-import DangerousPathsSection from './overview/DangerousPathsSection'
 import HighestRiskAgentsTable from './overview/HighestRiskAgentsTable'
 // import RiskByDomainSection from './overview/RiskByDomainSection'
 import InsightCardsSection from './overview/InsightCardsSection'
-import CoverageGovernanceSection from './overview/CoverageGovernanceSection'
 import ChangesSinceLastWeekSection from './overview/ChangesSinceLastWeekSection'
 import dashboardApi from '../api'
 import { usePermissions } from '@/util/permissions'
 import AllowedAction from '../../../components/shared/AllowedAction'
+import { useSnoozed } from '../../observe/agent_discovery/discoveryApi'
+import TodoCard from '../../observe/agent_discovery/TodoCard'
+import { fetchInventory } from '../../observe/agent_discovery/inventory/inventoryApi'
+import { ALL_ASSETS_URL, INVENTORY_PATH, openAssets, platformColors } from '../../observe/agent_discovery/inventory/inventoryUtils'
+import PostureMixCard from './overview/PostureMixCard'
+import QuietIdentitiesCard from './overview/QuietIdentitiesCard'
+import RiskyCombinationsSection from './overview/RiskyCombinationsSection'
 
 function SectionHeading({ title, description, action }) {
     return (
@@ -47,6 +52,12 @@ function Section({ title, description, action, children }) {
 // Drills that page through agents show 10 rows per page; the rest keep the flyout's default.
 const DRILL_PAGE_SIZE = { highRiskAgents: 10, postureScore: 10 }
 const REGENERATE_POLL_MS = 5000
+const POLICIES_PATH = '/dashboard/guardrails/policies'
+const VIOLATIONS_PATH = '/dashboard/guardrails/violations'
+const ISSUES_PATH = '/dashboard/issues'
+const IDENTITIES_PATH = '/dashboard/nhi/identities'
+// The Ask Argus bar lives on the Overview page; a to-do's Ask Argus button opens it there with the question.
+const OVERVIEW_PATH = '/dashboard/observe/agent-discovery'
 
 const DEFAULT_DATE_RANGE = func.getDefaultDateRange(values.ranges[3]) // "Last 30 days" by default; "All time" for selected accounts
 
@@ -62,7 +73,7 @@ function dateRangeFromSearchParams(searchParams) {
 
 function AgenticPosture() {
     const navigate = useNavigate()
-    const { canCall } = usePermissions()
+    const { canCall, canOpen } = usePermissions()
     const [searchParams, setSearchParams] = useSearchParams()
     const [currDateRange, dispatchCurrDateRange] = useReducer(
         produce((draft, action) => func.dateRangeReducer(draft, action)),
@@ -77,6 +88,11 @@ function AgenticPosture() {
     const [insightCards, setInsightCards] = useState([])
     const [insightSummaries, setInsightSummaries] = useState({})
     const [insightSummariesLoading, setInsightSummariesLoading] = useState(false)
+    // The discovery and inventory numbers load apart from the posture summary, so a slow one never holds the page up.
+    const [discovery, setDiscovery] = useState(null)
+    const [inventory, setInventory] = useState(null)
+    const [governanceLoading, setGovernanceLoading] = useState(true)
+    const snoozed = useSnoozed()
 
     const getTimeEpoch = (key) => Math.floor(Date.parse(currDateRange.period[key]) / 1000)
 
@@ -148,6 +164,31 @@ function AgenticPosture() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currDateRange, selectedEnv, refreshKey])
 
+    // To-dos, the posture mix, combinations and quiet identities, for the selected environment.
+    useEffect(() => {
+        let cancelled = false
+        async function loadGovernance() {
+            setGovernanceLoading(true)
+            const startTimestamp = getTimeEpoch('since')
+            const endTimestamp = getTimeEpoch('until')
+            const [discoveryResp, inventoryResp] = await Promise.all([
+                canCall('api/fetchArgusDiscoveryOverview')
+                    ? dashboardApi.fetchArgusDiscoveryOverview(startTimestamp, endTimestamp, selectedEnv).catch((error) => { console.error('fetchArgusDiscoveryOverview failed:', error); return null })
+                    : null,
+                canCall('api/fetchArgusInventory')
+                    ? fetchInventory(selectedEnv).catch((error) => { console.error('fetchArgusInventory failed:', error); return null })
+                    : null,
+            ])
+            if (cancelled) return
+            setDiscovery(discoveryResp)
+            setInventory(inventoryResp)
+            setGovernanceLoading(false)
+        }
+        loadGovernance()
+        return () => { cancelled = true }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [currDateRange, selectedEnv, refreshKey])
+
     // Resume polling if a regeneration was already running when the page opened.
     useEffect(() => {
         dashboardApi.fetchArgusPostureRegenerateStatus()
@@ -213,6 +254,59 @@ function AgenticPosture() {
     const openAgent = (collectionId) => navigate(`/dashboard/agentic-posture/agent/${encodeURIComponent(collectionId)}`)
     const openKpiLink = (kpi) => { if (kpi.linkGroupKey) openAgent(kpi.linkGroupKey) }
 
+    // Every number here opens the assets behind it, in the environment this page is showing.
+    const envFilter = selectedEnv && selectedEnv !== 'all' ? { env: selectedEnv } : {}
+    const showAssets = (filter = {}) => openAssets(navigate, { ...filter, ...envFilter })
+    const colors = useMemo(() => (inventory ? platformColors(inventory.platforms) : {}), [inventory])
+    const reloadGovernance = () => setRefreshKey((k) => k + 1)
+
+    // Where the fix is made: policies for coverage, the asset itself when there is one, else the assets the count is of.
+    const reviewTodo = (todo) => {
+        if (todo.id === 'coverage') navigate(POLICIES_PATH)
+        else if (todo.count === 1) openAgent(todo.assets[0].id)
+        else showAssets({ flag: todo.flag, type: todo.type })
+    }
+    const openTodoAssets = (todo, chip) => showAssets({ flag: (chip || todo).flag, type: (chip || todo).type })
+    // Each change count opens the assets, issues, violations or policies it counts.
+    const openChange = (row) => {
+        switch (row.id) {
+            case 'newAgents': return showAssets({ flag: 'new' })
+            case 'newTools': return showAssets({ flag: 'newTools' })
+            case 'newPrivilegedTools': return showAssets({ flag: 'newPrivilegedTools' })
+            case 'newFindings':
+            case 'resolvedFindings': return navigate(ISSUES_PATH)
+            case 'maliciousEvents': return navigate(VIOLATIONS_PATH)
+            case 'policiesChanged': return navigate(POLICIES_PATH)
+            case 'postureScoreChange': return openDrill('postureScore')
+            default: return undefined
+        }
+    }
+    const askAboutTodo = (todo) => navigate(OVERVIEW_PATH, { state: { ask: `Explain this and how to fix it: ${todo.title}` } })
+    // The critical combinations (exposed with dangerous tools, shadow AI with sensitive data) are the dangerous paths; the rest are risky combinations.
+    const criticalCombos = inventory ? inventory.combos.filter((combo) => combo.tone === 'critical') : []
+    const riskyCombos = inventory ? inventory.combos.filter((combo) => combo.tone !== 'critical') : []
+
+    // Shadow AI and unreviewed MCP servers are governance numbers, so they sit with the other KPI tiles.
+    const governanceKpis = useMemo(() => {
+        if (!discovery) return []
+        const { shadowAi, mcpServers } = discovery.kpis
+        const shadowNote = shadowAi.value === 0 ? ['None found', 'success']
+            : shadowAi.sensitive > 0 ? [`${shadowAi.sensitive.toLocaleString()} with sensitive data`, 'critical']
+            : ['None with sensitive data seen', 'warning']
+        return [
+            {
+                id: 'shadowAi', label: 'Shadow AI', value: shadowAi.value, footnote: 'unreviewed, with a risk signal',
+                secondaryFootnote: shadowNote[0], secondaryTone: shadowNote[1], filter: { flag: 'shadow' },
+            },
+            {
+                id: 'unreviewedMcp', label: 'Unreviewed MCP Servers', value: mcpServers.unreviewed, footnote: `of ${mcpServers.value.toLocaleString()} MCP servers`,
+                secondaryFootnote: mcpServers.unreviewed > 0 ? 'Nobody has approved or rejected them' : 'All reviewed',
+                secondaryTone: mcpServers.unreviewed > 0 ? 'warning' : 'success', filter: { flag: 'unreviewed', type: 'MCP Server' },
+            },
+        ]
+    }, [discovery])
+    const openTodos = discovery ? discovery.todos.filter((todo) => !snoozed.isSnoozed(todo.id)) : []
+
     // Highest-risk rows carry a real ApiCollection id as groupKey, so they open the collection page.
 
     const topbar = (
@@ -245,8 +339,8 @@ function AgenticPosture() {
                         <PostureScoreCard postureScore={pageData.postureScore} onOpenBreakdown={() => openDrill('postureScore')} />
                     </div>
                     <div style={{ flex: '2.4 1 560px', minWidth: '320px', display: 'grid' }}>
-                        <KpiGrid kpis={pageData.kpis} onOpenLink={openKpiLink} onOpenDrill={openDrill}
-                            onOpenRoute={(route) => navigate(route)} />
+                        <KpiGrid kpis={pageData.kpis} extraKpis={governanceKpis} onOpenLink={openKpiLink} onOpenDrill={openDrill}
+                            onOpenRoute={(route) => (route === ALL_ASSETS_URL ? showAssets() : navigate(route))} onOpenAssets={showAssets} />
                     </div>
                 </div>
             </Section>
@@ -254,32 +348,62 @@ function AgenticPosture() {
             <Section
                 title="Highest-Risk Agents"
                 description="Ranked by blast radius — privilege held, data reached, and controls missing."
-                action={<Button onClick={() => openDrill('highRiskAgents')}>View all agents</Button>}
+                action={<Button onClick={() => (canOpen(INVENTORY_PATH) ? showAssets({ flag: 'atRisk' }) : openDrill('highRiskAgents'))}>View all agents</Button>}
             >
                 <HighestRiskAgentsTable agents={pageData.highestRiskAgents} onOpenAgent={openAgent} />
             </Section>
+
+            {(governanceLoading || discovery || inventory) && (
+                <Section title="What to do first" description="Most severe first, from what Argus has seen in your traffic.">
+                    {governanceLoading && !discovery && !inventory ? (
+                        <Box padding="8"><SpinnerCentered /></Box>
+                    ) : (
+                        <HorizontalGrid columns={discovery && inventory ? { xs: 1, lg: ['twoThirds', 'oneThird'] } : 1} gap="4">
+                            {discovery && (
+                                <TodoCard
+                                    showHeader={false}
+                                    todos={openTodos}
+                                    snoozedCount={discovery.todos.length - openTodos.length}
+                                    onReview={reviewTodo}
+                                    onOpenAsset={(asset) => openAgent(asset.id)}
+                                    onOpenAssets={openTodoAssets}
+                                    onAsk={askAboutTodo}
+                                    onSnooze={(todo) => snoozed.snooze(todo.id)}
+                                    onShowSnoozed={snoozed.clear}
+                                />
+                            )}
+                            {inventory && (
+                                <VerticalStack gap="4">
+                                    <PostureMixCard counts={inventory.counts} posture={inventory.posture} onOpen={showAssets} />
+                                    <QuietIdentitiesCard quiet={inventory.quiet} generatedAt={inventory.generatedAt} onIdentities={() => navigate(IDENTITIES_PATH)} onRevoked={reloadGovernance} />
+                                </VerticalStack>
+                            )}
+                        </HorizontalGrid>
+                    )}
+                </Section>
+            )}
 
             <Section title="Insights" description="Red-team, guardrail activity, and observability — the account-wide picture, each with an AI summary.">
                 <InsightCardsSection cards={insightCards} summaries={insightSummaries} summariesLoading={insightSummariesLoading} onOpenRoute={navigate} onOpenDrill={openDrill} />
             </Section>
 
+            {inventory && (
+                <Section title="Risky Combinations" description="One risk factor is common. These agents have several at once.">
+                    <RiskyCombinationsSection combos={riskyCombos} colors={colors} onFilter={showAssets} emptyText="No other agent has several risk factors at once." />
+                </Section>
+            )}
+
+            {inventory && (
+                <Section
+                    title="Dangerous Execution Paths"
+                    description="Agents where open or unreviewed access meets sensitive data or destructive tools: the paths most worth closing first."
+                >
+                    <RiskyCombinationsSection combos={criticalCombos} colors={colors} onFilter={showAssets} emptyText="No agent combines open or unreviewed access with sensitive data or destructive tools." />
+                </Section>
+            )}
+
             <Section title="Changes Since Last Week" description="What's new in the environment — this is what keeps posture operational, not a static snapshot.">
-                <ChangesSinceLastWeekSection changesThisWeek={pageData.changesThisWeek} />
-            </Section>
-
-            <Section
-                title="Dangerous Execution Paths"
-                description="End-to-end chains where untrusted input reaches a privileged action against a sensitive resource with a control missing in between."
-            >
-                <DangerousPathsSection dangerousPaths={pageData.dangerousPaths} />
-            </Section>
-
-            {/* <Section title="Risk by Domain" description="Where posture gaps are concentrated, and whether each domain is getting better or worse.">
-                <RiskByDomainSection riskByDomain={pageData.riskByDomain} />
-            </Section> */}
-
-            <Section title="Coverage & Governance" description="Posture is only as reliable as what Argus can see.">
-                <CoverageGovernanceSection coverageGovernance={pageData.coverageGovernance} />
+                <ChangesSinceLastWeekSection changesThisWeek={pageData.changesThisWeek} onOpenRow={openChange} />
             </Section>
         </VerticalStack>
     )

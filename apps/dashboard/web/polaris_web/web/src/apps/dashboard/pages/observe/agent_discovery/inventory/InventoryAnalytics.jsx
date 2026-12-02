@@ -6,6 +6,7 @@ import { KpiCard } from '../../../guardrails/overview/OverviewKpiRow'
 import Dot from './Dot'
 import MiniBar from './MiniBar'
 import Panel from './Panel'
+import RecentlyDiscovered from './RecentlyDiscovered'
 import { POSTURE_COLORS, QUAD_LABELS, USED_LABELS, percent, plural } from './inventoryUtils'
 
 const DAY_SECONDS = 86400
@@ -16,7 +17,6 @@ const TIME_TICKS = ['Used today', '7 days', '30 days', '90 days', 'Never']
 const QUADRANTS = { splitX: 48, heightPct: 50, labels: ['Fix first', 'Revoke access', 'Monitor', 'Retire'] }
 const NEVER_X = 96
 const MAX_DAYS = 120
-const SOURCE_CARDS = 3
 const PART_ALPHAS = ['', 'B3', '80', '59']
 const NO_LEGEND = { legend: { enabled: false }, xAxis: { labels: { enabled: false }, tickLength: 0 } }
 const WEEK_COLORS = { now: '#6D3BEF', before: '#E1E3E5' }
@@ -24,6 +24,7 @@ const STALE_COLOR = '#B98900'
 const ACTIVE_COLOR = '#6D3BEF'
 const HIGH_COLOR = POSTURE_COLORS.atRisk
 const REST_COLOR = '#C9CCCF'
+const HEALTHY_FADED = `${POSTURE_COLORS.healthy}8C`
 const BOX_TOKENS = {
     hiA: { background: 'bg-critical-subdued', borderColor: 'border-critical', action: 'Fix first →', color: 'critical' },
     hiD: { background: 'bg-caution-subdued', borderColor: 'border-caution', action: 'Revoke access →', color: 'warning' },
@@ -133,7 +134,7 @@ function SourceCard({ platform, color, onFilter }) {
         [high, 'have a risk score of 50 or more'],
     ].sort((a, b) => b[0] - a[0])
     return (
-        <Panel title={<HorizontalStack gap="2" blockAlign="center"><Dot color={color} size={10} /><Text variant="headingMd" as="h2">{name}</Text></HorizontalStack>} aside={<Text variant="headingLg" as="p">{total}</Text>}>
+        <Panel title={<HorizontalStack gap="2" blockAlign="center"><Dot color={color} size={10} /><Text variant="headingMd" as="h2">{name}</Text></HorizontalStack>} aside={<Box className="cursor-pointer" onClick={() => onFilter({ platform: name })}><Text variant="headingLg" as="p">{total}</Text></Box>}>
             <VerticalStack gap="3">
                 <MiniBar max={total} height="8px" title={name} parts={types.map((t, i) => ({ label: t.name, count: t.count, color: `${color}${PART_ALPHAS[i % PART_ALPHAS.length]}`, tooltip: `${t.name}: ${t.count}` }))} />
                 <HorizontalStack gap="3">
@@ -161,21 +162,30 @@ function SourceCard({ platform, color, onFilter }) {
     )
 }
 
-// Agents per team, the high-risk ones in red. "No owning team" leads the list.
+// Agents per team, split by posture. "No owning team" leads the list; each row and the red count open that team's agents.
 function Ownership({ teams, counts, onFilter }) {
     const most = Math.max(1, ...teams.map((t) => t.total))
+    const scope = (team) => (team.none ? 'none' : team.name)
     return (
-        <Panel title="Ownership" aside={<Text variant="bodySm" color="subdued">Agents · high risk</Text>} empty={teams.length === 0} emptyText="No teams yet.">
+        <Panel title="Ownership" aside={<Text variant="bodySm" color="subdued">Agents · at risk</Text>} empty={teams.length === 0} emptyText="No teams yet.">
             <VerticalStack gap="2">
                 {teams.map((team) => (
-                    <Box key={team.name} className="cursor-pointer" onClick={() => onFilter({ team: team.none ? 'none' : team.name })}>
+                    <Box key={team.name} className="cursor-pointer" onClick={() => onFilter({ team: scope(team) })}>
                         <HorizontalStack gap="2" blockAlign="center" wrap={false}>
                             <Box width="100%"><Text as="span" fontWeight={team.none ? 'semibold' : 'regular'} color={team.none ? 'critical' : undefined}>{team.name}</Text></Box>
                             <Box minWidth="64px">
-                                <MiniBar max={most} title={`${team.name}: ${team.total} agents, ${team.high} high risk`} parts={[{ label: 'high', count: team.high, color: HIGH_COLOR }, { label: 'other', count: team.total - team.high, color: REST_COLOR }]} />
+                                <MiniBar
+                                    max={most}
+                                    title={`${team.name}: ${team.atRisk} at risk, ${team.attention} need attention, ${team.healthy} healthy`}
+                                    parts={[
+                                        { label: 'atRisk', count: team.atRisk, color: HIGH_COLOR },
+                                        { label: 'attention', count: team.attention, color: POSTURE_COLORS.attention },
+                                        { label: 'healthy', count: team.healthy, color: HEALTHY_FADED },
+                                    ]}
+                                />
                             </Box>
                             <Box minWidth="28px"><Text as="p" alignment="end">{team.total}</Text></Box>
-                            <Box minWidth="24px"><Text as="p" alignment="end" color="critical">{team.high}</Text></Box>
+                            <Box minWidth="24px" onClick={(e) => { e.stopPropagation(); onFilter({ team: scope(team), flag: 'high' }) }}><Text as="p" alignment="end" color="critical">{team.high}</Text></Box>
                         </HorizontalStack>
                     </Box>
                 ))}
@@ -208,7 +218,7 @@ function Tools({ tools, onFilter }) {
                                 <MiniBar max={most} title={`${tool.name}: ${tool.assets} agents, ${tool.high} high risk`} parts={[{ label: 'high', count: tool.high, color: HIGH_COLOR }, { label: 'other', count: tool.assets - tool.high, color: REST_COLOR }]} />
                             </Box>
                             <Box minWidth="28px"><Text as="p" alignment="end">{tool.assets}</Text></Box>
-                            <Box minWidth="24px"><Text as="p" alignment="end" color="critical">{tool.high}</Text></Box>
+                            <Box minWidth="24px" onClick={(e) => { e.stopPropagation(); onFilter({ tool: tool.name, flag: 'high' }) }}><Text as="p" alignment="end" color="critical">{tool.high}</Text></Box>
                         </HorizontalStack>
                     </Box>
                 ))}
@@ -267,16 +277,19 @@ function AgeAndActivity({ data, onFilter }) {
     )
 }
 
+// What exists, where, who owns it, how old and how active it is. Every number opens the assets behind it.
+// Every source gets its own card in one block, so none is split from the rest.
 function InventoryAnalytics({ data, colors, onFilter, onOpen }) {
-    const biggest = [...data.platforms].sort((a, b) => b.total - a.total).slice(0, SOURCE_CARDS)
+    const sources = [...data.platforms].sort((a, b) => b.total - a.total)
     return (
         <VerticalStack gap="4">
             <Kpis counts={data.counts} onFilter={onFilter} />
             <HorizontalGrid columns={{ xs: 1, lg: ['twoThirds', 'oneThird'] }} gap="4">
                 <RiskVsLastUsed data={data} colors={colors} onFilter={onFilter} onOpen={onOpen} />
-                <VerticalStack gap="4">
-                    {biggest.map((platform) => <SourceCard key={platform.name} platform={platform} color={colors[platform.name]} onFilter={onFilter} />)}
-                </VerticalStack>
+                <RecentlyDiscovered recent={data.recent} generatedAt={data.generatedAt} colors={colors} onOpen={onOpen} onFilter={onFilter} />
+            </HorizontalGrid>
+            <HorizontalGrid columns={{ xs: 1, md: 2, lg: 3 }} gap="4">
+                {sources.map((platform) => <SourceCard key={platform.name} platform={platform} color={colors[platform.name]} onFilter={onFilter} />)}
             </HorizontalGrid>
             <HorizontalGrid columns={{ xs: 1, md: 2, lg: 3 }} gap="4">
                 <Ownership teams={data.teams} counts={data.counts} onFilter={onFilter} />
