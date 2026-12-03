@@ -1,6 +1,5 @@
 package com.akto.action.guardrail;
 
-import com.akto.utils.HarnessContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
@@ -173,11 +172,8 @@ public class ClaudeAdapter implements ProviderAdapter {
     private static int countUserTurns(List<Object> msgs) {
         int turns = 0;
         for (Object msgObj : msgs) {
-            if (!(msgObj instanceof Map)) {
-                continue;
-            }
-            Map<String, Object> msg = (Map<String, Object>) msgObj;
-            if (USER.equals(stringOrEmpty(msg.get("role"))) && !userText(msg.get("content")).isEmpty()) {
+            if (msgObj instanceof Map && USER.equals(stringOrEmpty(((Map<String, Object>) msgObj).get("role")))
+                    && isNewUserMessage(((Map<String, Object>) msgObj).get("content"))) {
                 turns++;
             }
         }
@@ -185,20 +181,25 @@ public class ClaudeAdapter implements ProviderAdapter {
     }
 
     @SuppressWarnings("unchecked")
-    private static String userText(Object content) {
+    private static boolean isNewUserMessage(Object content) {
         if (content instanceof String) {
-            return HarnessContext.strip((String) content);
+            return !((String) content).trim().isEmpty();
         }
         if (!(content instanceof List)) {
-            return "";
+            return false;
         }
-        StringBuilder sb = new StringBuilder();
+        boolean text = false;
         for (Object blockObj : (List<Object>) content) {
-            if (blockObj instanceof Map && "text".equals(stringOrEmpty(((Map<String, Object>) blockObj).get("type")))) {
-                appendLine(sb, HarnessContext.strip(stringOrEmpty(((Map<String, Object>) blockObj).get("text"))));
+            if (!(blockObj instanceof Map)) {
+                continue;
             }
+            String type = stringOrEmpty(((Map<String, Object>) blockObj).get("type"));
+            if ("tool_result".equals(type)) {
+                return false;
+            }
+            text |= "text".equals(type);
         }
-        return sb.toString();
+        return text;
     }
 
     @SuppressWarnings("unchecked")
@@ -212,7 +213,7 @@ public class ClaudeAdapter implements ProviderAdapter {
             }
             Object content = ((Map<String, Object>) msgObj).get("content");
             if (content instanceof String) {
-                appendLine(text, HarnessContext.strip((String) content));
+                appendLine(text, (String) content);
                 continue;
             }
             if (!(content instanceof List)) {
@@ -244,7 +245,7 @@ public class ClaudeAdapter implements ProviderAdapter {
                                 + " " + stringOrEmpty(block.get("text"))).trim());
                         break;
                     default:
-                        appendLine(text, HarnessContext.strip(stringOrEmpty(block.get("text"))));
+                        appendLine(text, stringOrEmpty(block.get("text")));
                         break;
                 }
             }

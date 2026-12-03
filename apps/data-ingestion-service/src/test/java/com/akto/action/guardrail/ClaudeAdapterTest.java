@@ -163,12 +163,11 @@ public class ClaudeAdapterTest {
         Map<String, Object> toolResult = block("tool_result", "tool_name", "Read");
         toolResult.put("tool_use_id", "tu_1");
         toolResult.put("content", Collections.singletonList(block("text", "text", "file body")));
-        Map<String, Object> reminder = block("text", "text", "<system-reminder>noise</system-reminder>");
 
         ParsedRequest frame = adapter.parse(frame("prompt",
                 message("user", "read a.txt"),
                 message("assistant", Arrays.asList(block("text", "text", "reading"), toolUse)),
-                message("user", Arrays.asList(toolResult, reminder))));
+                message("user", Collections.singletonList(toolResult))));
 
         assertEquals(1, frame.step.turn);
         assertEquals("read a.txt", frame.step.request.get("text"));
@@ -202,13 +201,16 @@ public class ClaudeAdapterTest {
     }
 
     @Test
-    public void reminderOnlyMessagesAreNotTurns() {
+    public void everyUserTextMessageStartsATurnAndToolResultsDoNot() {
+        Map<String, Object> toolResult = block("tool_result", "tool_name", "Read");
+        toolResult.put("content", "body");
         ParsedRequest frame = adapter.parse(frame("prompt",
                 message("user", "<system-reminder>context</system-reminder>"),
-                message("user", "real question")));
+                message("user", "real question"),
+                message("user", Arrays.asList(toolResult, block("text", "text", "note")))));
 
-        assertEquals(1, frame.userTurns);
-        assertEquals("real question", frame.input.get("text"));
+        assertEquals(2, frame.userTurns);
+        assertEquals("<system-reminder>context</system-reminder>\nreal question\nnote", frame.input.get("text"));
     }
 
     @Test
