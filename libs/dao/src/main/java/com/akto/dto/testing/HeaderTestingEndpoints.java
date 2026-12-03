@@ -25,16 +25,6 @@ import java.util.Set;
  * case-insensitive), as recorded in single_type_info. The saved type picks the direction.
  */
 public class HeaderTestingEndpoints extends TestingEndpoints {
-    // beyond this many endpoints the filter (their urls) gets slow and nears mongo's 16MB query limit
-    public static final int MAX_MATCHED_ENDPOINTS = 10_000;
-
-    /** The header is on more endpoints than MAX_MATCHED_ENDPOINTS; the message is shown to the user as is. */
-    public static class TooManyEndpointsException extends RuntimeException {
-        public TooManyEndpointsException(String message) {
-            super(message);
-        }
-    }
-
     private String headerName;
 
     // (apiCollectionId, method) -> urls of the endpoints with the header; looked up once per instance, since
@@ -113,11 +103,6 @@ public class HeaderTestingEndpoints extends TestingEndpoints {
                 if (!seen.add(apiCollectionId + " " + method + " " + url)) {
                     continue;
                 }
-                if (seen.size() > MAX_MATCHED_ENDPOINTS) {
-                    throw new TooManyEndpointsException(String.format(
-                        "%s header '%s' is on more than %,d endpoints. Use a more specific header.",
-                        getType() == Type.RESPONSE_HEADER ? "Response" : "Request", headerName.trim(), MAX_MATCHED_ENDPOINTS));
-                }
                 matched.computeIfAbsent(apiCollectionId, k -> new HashMap<>())
                     .computeIfAbsent(method, k -> new ArrayList<>())
                     .add(url);
@@ -146,16 +131,6 @@ public class HeaderTestingEndpoints extends TestingEndpoints {
             }
         }
         return Filters.or(endpointFilters);
-    }
-
-    /** Looks up every header condition in the list, so one over the cap fails here (before anything is saved). */
-    public static void checkWithinLimit(List<TestingEndpoints> conditions) {
-        if (conditions == null) return;
-        for (TestingEndpoints condition : conditions) {
-            if (condition instanceof HeaderTestingEndpoints) {
-                ((HeaderTestingEndpoints) condition).findMatchedEndpoints();
-            }
-        }
     }
 
     public String getHeaderName() {

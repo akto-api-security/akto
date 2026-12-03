@@ -31,7 +31,6 @@ import com.akto.dto.rbac.UsersCollectionsList;
 import com.akto.dto.testing.AccessTypeTestingEndpoints;
 import com.akto.dto.testing.AuthTypeTestingEndpoints;
 import com.akto.dto.testing.CustomTestingEndpoints;
-import com.akto.dto.testing.HeaderTestingEndpoints;
 import com.akto.dto.testing.SensitiveDataEndpoints;
 import com.akto.dto.testing.TestingEndpoints;
 import com.akto.dto.testing.custom_groups.UnauthenticatedEndpoint;
@@ -241,15 +240,8 @@ public class ApiCollectionUsers {
             return;
         }
 
-        try {
-            addToCollectionsForCollectionId(conditions, apiCollectionId);
-            removeFromCollectionsForCollectionId(conditions, apiCollectionId);
-        } catch (HeaderTestingEndpoints.TooManyEndpointsException e) {
-            // a saved group whose header has since spread past the cap: keep its endpoints as they are, so the
-            // periodic recompute of the other groups carries on
-            logger.warn("Skipping recompute of api group " + apiCollectionId + ": " + e.getMessage());
-            return;
-        }
+        addToCollectionsForCollectionId(conditions, apiCollectionId);
+        removeFromCollectionsForCollectionId(conditions, apiCollectionId);
         updateApiCollection(conditions, apiCollectionId);
     }
 
