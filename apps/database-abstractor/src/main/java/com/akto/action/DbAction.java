@@ -634,6 +634,9 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertRuntimeLog() {
+        if (LoggerMaker.isDbLoggingDisabled()) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
             DbLayer.insertRuntimeLog(dbLog);
@@ -644,6 +647,9 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertAnalyserLog() {
+        if (LoggerMaker.isDbLoggingDisabled()) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
             DbLayer.insertAnalyserLog(dbLog);
@@ -654,6 +660,9 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertGuardrailsServiceLog() {
+        if (LoggerMaker.isDbLoggingDisabled()) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
             DbLayer.insertGuardrailsServiceLog(dbLog);
