@@ -2479,6 +2479,9 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	if !ok {
 		return &mcp.ValidationResult{Allowed: true, ModifiedPayload: payload}, "", nil
 	}
+	if isShellToolCall(params.RequestPayload) {
+		policies = withoutPromptInjection(policies)
+	}
 
 	// [GUARDRAIL_FLOW] 2/3 — policies that APPLY to this request after server/device/approval filtering.
 	s.logger.Info("[GUARDRAIL_FLOW] policies applied to request",
@@ -3129,6 +3132,9 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 		itemPolicies = s.filterPoliciesByAccountType(itemPolicies, valCtx)
 		// Bypass "approval" policies whose server is already approved (allow, no threat).
 		itemPolicies = s.filterApprovedServers(itemPolicies, mcpServerName)
+		if isShellToolCall(data.RequestPayload) {
+			itemPolicies = withoutPromptInjection(itemPolicies)
+		}
 		s.logger.Debug("ValidateBatch - applicable policies for server",
 			zap.Int("index", i),
 			zap.String("mcpServerName", mcpServerName),

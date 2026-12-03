@@ -1,5 +1,6 @@
 package com.akto.action.guardrail;
 
+import com.akto.utils.HarnessContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
@@ -89,21 +90,28 @@ public class ClaudeAdapter implements ProviderAdapter {
      * Claude resends the whole conversation on every prompt event, and the earlier
      * turns got their verdict when they were new. Only the messages after the last
      * assistant turn (the new user message, plus any tool results it carries) still
-     * need one; the verdict prompt stays null — judge the whole transcript — when
-     * there is no assistant turn or nothing follows it. That assistant turn is the
-     * model's response to the previous prompt, which Anthropic never sends on its
-     * own, so it is carried as lastResponse to be judged once, here.
+     * need one; the whole transcript is judged when there is no assistant turn or
+     * nothing follows it. That assistant turn is the model's response to the previous
+     * prompt, which Anthropic never sends on its own, so it is carried as lastResponse
+     * to be judged once, here.
+     *
+     * Harness context in text blocks (HarnessContext) is left out of the judged text;
+     * verdictPrompt stays null when the judged text is the transcript as ingested.
      */
     private void splitAtLastResponse(ParsedRequest frame, List<Object> msgs) {
+        List<Object> judged = msgs;
         for (int i = msgs.size() - 1; i >= 0; i--) {
             if (isAssistant(msgs.get(i))) {
                 String response = flatten(msgs.subList(i, i + 1));
-                String tail = flatten(msgs.subList(i + 1, msgs.size()));
                 frame.lastResponse = response.isEmpty() ? null : response;
-                frame.verdictPrompt = tail.isEmpty() ? null : tail;
-                return;
+                if (i + 1 < msgs.size()) {
+                    judged = msgs.subList(i + 1, msgs.size());
+                }
+                break;
             }
         }
+        String verdict = flatten(judged, true);
+        frame.verdictPrompt = verdict.equals(frame.prompt) ? null : verdict;
     }
 
     private void buildStep(ParsedRequest frame, List<Object> msgs) {
@@ -334,8 +342,17 @@ public class ClaudeAdapter implements ProviderAdapter {
     }
 
     /** Flatten messages[].content[] into one scannable prompt string. */
-    @SuppressWarnings("unchecked")
     private String flatten(List<Object> msgs) {
+        return flatten(msgs, false);
+    }
+
+    /**
+     * As {@link #flatten(List)}; withoutHarness drops HarnessContext from text blocks only.
+     * Tool results keep it: their content can come from a third party, who could wrap an
+     * injection in a fake reminder.
+     */
+    @SuppressWarnings("unchecked")
+    private String flatten(List<Object> msgs, boolean withoutHarness) {
         StringBuilder sb = new StringBuilder();
         for (Object msgObj : msgs) {
             if (!(msgObj instanceof Map)) {
@@ -346,7 +363,7 @@ public class ClaudeAdapter implements ProviderAdapter {
             Object content = msg.get("content");
 
             if (content instanceof String) {
-                appendLine(sb, (String) content);
+                appendLine(sb, text((String) content, withoutHarness));
                 continue;
             }
             if (!(content instanceof List)) {
@@ -374,12 +391,16 @@ public class ClaudeAdapter implements ProviderAdapter {
                         break;
                     default:
                         // "text" and any unrecognized block type.
-                        appendLine(sb, stringOrEmpty(block.get("text")));
+                        appendLine(sb, text(stringOrEmpty(block.get("text")), withoutHarness));
                         break;
                 }
             }
         }
         return sb.toString().trim();
+    }
+
+    private static String text(String s, boolean withoutHarness) {
+        return withoutHarness ? HarnessContext.strip(s) : s;
     }
 
     private static String toolUseText(String role, Map<String, Object> block) {
