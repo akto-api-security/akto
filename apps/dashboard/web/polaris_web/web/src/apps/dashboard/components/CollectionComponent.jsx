@@ -52,12 +52,14 @@ function CollectionComponent(props) {
     const initialHostRegexText = (condition && condition?.type === 'HOST_REGEX') ? (condition?.data?.host_regex || '') : ''
     const initialTagsText = (condition && condition?.type === 'TAGS') ? (condition?.data?.query || '') : ''
     const initialApiTagsText = (condition && condition?.type === 'API_TAGS') ? (condition?.data?.query || '') : ''
+    const initialHeaderText = (condition && condition?.type === 'HEADER') ? (condition?.data?.headerName || '') : ''
     const initialAuthTypes = (condition && condition?.type === 'AUTH_TYPE') ? (condition?.data?.authTypes || []) : []
     const initialApiAccessTypes = (condition && condition?.type === 'API_ACCESS_TYPES') ? (condition?.data?.apiAccessTypes || []) : []
     const [regexText, setRegexText] = useState(initialRegexText)
     const [hostRegexText, setHostRegexText] = useState(initialHostRegexText)
     const [tagsText, setTagsText] = useState(initialTagsText)
     const [apiTagsText, setApiTagsText] = useState(initialApiTagsText)
+    const [headerText, setHeaderText] = useState(initialHeaderText)
     const [selectedAuthTypes, setSelectedAuthTypes] = useState(initialAuthTypes)
     const [selectedApiAccessTypes, setSelectedApiAccessTypes] = useState(initialApiAccessTypes)
     const dashboardCategory = PersistStore(state => state.dashboardCategory)
@@ -189,6 +191,8 @@ function CollectionComponent(props) {
                 return {}
             case "API_TAGS":
                 return {}
+            case "HEADER":
+                return {}
             case "AUTH_TYPE":
                 return {authTypes:[]}
             case "API_ACCESS_TYPES":
@@ -226,6 +230,10 @@ function CollectionComponent(props) {
                 value: 'API_TAGS'
             },
             {
+                label: 'Request header',
+                value: 'HEADER'
+            },
+            {
                 label: 'Auth Type',
                 value: 'AUTH_TYPE'
             },
@@ -259,6 +267,11 @@ function CollectionComponent(props) {
     const handleApiTagsText = (val) => {
         setApiTagsText(val)
         dispatch({ type: "overwrite", index: index, key: "data", obj: {"query":val } })
+    }
+
+    const handleHeaderText = (val) => {
+        setHeaderText(val)
+        dispatch({ type: "overwrite", index: index, key: "data", obj: {"headerName":val } })
     }
 
     const handleAuthTypesSelected = (authTypes) => {
@@ -302,6 +315,10 @@ function CollectionComponent(props) {
             case "API_TAGS":
                 return(
                     <TextField onChange={(val) => handleApiTagsText(val)} value={apiTagsText} />
+                )
+            case "HEADER":
+                return(
+                    <TextField onChange={(val) => handleHeaderText(val)} value={headerText} placeholder="Header name, e.g. x-api-key" />
                 )
             case "AUTH_TYPE":
                 return(
