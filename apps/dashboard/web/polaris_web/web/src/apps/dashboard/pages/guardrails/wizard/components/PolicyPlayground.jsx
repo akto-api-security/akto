@@ -1,177 +1,150 @@
-import { Box, HorizontalStack, Spinner, Text, VerticalStack } from '@shopify/polaris';
+import { useMemo } from 'react';
+import { Box, Spinner } from '@shopify/polaris';
 import AgenticSearchInput from '../../../agentic/components/AgenticSearchInput';
-import ViolationReplayPanel from '../../components/ViolationReplayPanel';
-import { transformPolicyForBackend } from '../../utils';
+import { getOwaspThreatsForRule } from '../../components/owaspConfig';
+import { playgroundExamplesForStep } from '../playgroundExamples';
+
+function verdictTitle(message) {
+  const rule = message?.ruleViolated || '';
+  if (!rule) return message?.reason || message?.action || 'Result';
+  return rule
+    .replace(/_/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function VerdictCard({ message }) {
+  const blocked = message.action === 'Blocked' || message.action === 'Error';
+  const threats = getOwaspThreatsForRule(message.ruleViolated || '');
+  const asi = threats[0]?.id;
+  const meta = [asi ? `OWASP ${asi}` : null].filter(Boolean).join(' · ');
+
+  return (
+    <div className={`gw-pg-verdict${blocked ? ' is-blocked' : ' is-allowed'}`}>
+      <div className="gw-pg-verdict-top">
+        <span className={`gw-pg-verdict-badge${blocked ? ' is-blocked' : ' is-allowed'}`}>
+          {message.action || (blocked ? 'Blocked' : 'Allowed')}
+        </span>
+        {meta ? <span className="gw-pg-verdict-meta">{meta}</span> : null}
+      </div>
+      <div className="gw-pg-verdict-title">{verdictTitle(message)}</div>
+      <div className="gw-pg-verdict-body">
+        {blocked
+          ? (message.message || message.reason || 'This request was blocked by the guardrail policy.')
+          : (message.aiResponse || message.reason || 'This request passed all guardrail checks.')}
+      </div>
+    </div>
+  );
+}
 
 export default function PolicyPlayground({
-  isEditMode,
-  editingPolicy,
-  name,
-  formSeedVersion,
-  getStoredStateData,
-  buildPlaygroundPolicyData,
   playgroundInput,
   setPlaygroundInput,
   playgroundLoading,
   playgroundMessages,
   playgroundScrollRef,
-  samplePayloads,
   handleSamplePayloadClick,
   handlePlaygroundTest,
-  detailsValid,
-  allStepsValid,
-  topSlot = null,
+  canTest,
+  currentStep,
+  selectedPrompt,
 }) {
+  const examples = useMemo(
+    () => playgroundExamplesForStep(currentStep),
+    [currentStep]
+  );
+  const latest = playgroundMessages.length > 0
+    ? playgroundMessages[playgroundMessages.length - 1]
+    : null;
+  const history = playgroundMessages.slice(0, -1);
+
   return (
-    <>
-      {topSlot}
-      {(!isEditMode || editingPolicy?.name) && (
-        <ViolationReplayPanel
-          policyName={isEditMode ? editingPolicy.name : name}
-          hexId={isEditMode ? editingPolicy.hexId : ''}
-          isNewPolicy={!isEditMode}
-          buildPolicy={() => transformPolicyForBackend(buildPlaygroundPolicyData())}
-          policyState={getStoredStateData()}
-          seedVersion={formSeedVersion}
-        />
-      )}
-      <Box padding="5">
-        <Text variant="headingMd" as="h3" fontWeight="semibold">Playground</Text>
-      </Box>
-      <div
-        ref={playgroundScrollRef}
-        style={{
-          flex: 1,
-          overflowY: 'auto',
-          padding: '0 20px 20px',
-          minHeight: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          ...(playgroundMessages.length === 0 ? { justifyContent: 'center', alignItems: 'center' } : {}),
-        }}
-      >
-        {playgroundMessages.length === 0 && !detailsValid ? (
-          <Text variant="bodyMd" color="subdued" alignment="center">
-            Please fill in all required fields (*) to start testing your guardrail policy.
-          </Text>
-        ) : playgroundMessages.length > 0 ? (
-          <VerticalStack gap="5">
-            {playgroundMessages.map((message, index) => (
-              <VerticalStack key={index} gap="3">
-                <HorizontalStack align="end">
-                  <Box
-                    maxWidth="70%"
-                    padding="3"
-                    paddingInline="4"
-                    borderWidth="1"
-                    borderColor="border"
-                    background="bg-surface"
-                    borderRadius="3"
-                    borderRadiusStartEnd="1"
-                  >
-                    <Text variant="bodyMd">{message.userPrompt}</Text>
-                  </Box>
-                </HorizontalStack>
-
-                {message.pending ? (
-                  <HorizontalStack align="start" gap="2" blockAlign="center">
-                    <Spinner size="small" />
-                    <Text variant="bodyMd" color="subdued">Testing against guardrail policy…</Text>
-                  </HorizontalStack>
-                ) : (
-                  <>
-                    <Box paddingBlockStart="1">
-                      <Text
-                        variant="bodyMd"
-                        color={message.action === 'Blocked' || message.action === 'Error' ? 'critical' : 'success'}
-                      >
-                        {message.action}
-                        {message.reason && ` - ${message.reason}`}
-                      </Text>
-                    </Box>
-
-                    {message.action === 'Blocked' ? (
-                      <HorizontalStack align="start">
-                        <Box maxWidth="70%" background="bg-fill-critical" borderRadius="3" borderRadiusEndStart="1">
-                          <Text variant="bodyMd">{message.message}</Text>
-                        </Box>
-                      </HorizontalStack>
-                    ) : message.aiResponse ? (
-                      <HorizontalStack align="start">
-                        <Box
-                          maxWidth="70%"
-                          padding="3"
-                          paddingInline="4"
-                          background="bg-surface"
-                          borderWidth="1"
-                          borderColor="border"
-                          borderRadius="3"
-                          borderRadiusEndStart="1"
-                        >
-                          <Text variant="bodyMd" style={{ whiteSpace: 'pre-wrap' }}>
-                            {message.aiResponse}
-                          </Text>
-                        </Box>
-                      </HorizontalStack>
-                    ) : null}
-                  </>
-                )}
-              </VerticalStack>
-            ))}
-          </VerticalStack>
+    <div className="gw-playground">
+      <div className="gw-playground-header">
+        <h2 className="gw-aside-heading">Playground</h2>
+        {canTest ? (
+          <span className="gw-playground-live">
+            <span className="gw-playground-live-dot" />
+            Live against draft
+          </span>
         ) : null}
       </div>
-      <div className="playground-input-wrapper">
-        <Box paddingBlockEnd="3">
-          <VerticalStack gap="2">
-            <Text variant="bodySm" color="subdued" fontWeight="medium">
-              Quick Test Prompts
-            </Text>
-            <VerticalStack gap="2">
-              {samplePayloads.map((sample, index) => (
-                <Box
-                  key={index}
-                  as="span"
-                  display="inlineBlock"
-                  onClick={() => {
-                    if (allStepsValid && !playgroundLoading) {
-                      handleSamplePayloadClick(sample.payload);
-                    }
-                  }}
-                  style={{
-                    cursor: !allStepsValid || playgroundLoading ? 'not-allowed' : 'pointer',
-                    opacity: !allStepsValid || playgroundLoading ? 0.5 : 1,
-                  }}
-                >
-                  <Box
-                    as="span"
-                    paddingInlineStart="3"
-                    paddingInlineEnd="3"
-                    paddingBlockStart="1"
-                    paddingBlockEnd="1"
-                    borderRadius="2"
-                    borderWidth="1"
-                    borderColor="border"
-                    background="transparent"
-                  >
-                    <Text variant="bodySm" color="subdued" as="span" fontWeight="regular">
-                      {sample.payload}
-                    </Text>
-                  </Box>
-                </Box>
-              ))}
-            </VerticalStack>
-          </VerticalStack>
-        </Box>
-        <AgenticSearchInput
-          value={playgroundInput}
-          onChange={setPlaygroundInput}
-          onSubmit={handlePlaygroundTest}
-          placeholder="Test your guardrail policy..."
-          isStreaming={playgroundLoading}
-          disabled={!allStepsValid}
-        />
+
+      <div
+        ref={playgroundScrollRef}
+        className="gw-playground-stage"
+      >
+        {!canTest ? (
+          <div className="gw-playground-empty">
+            Turn on a protection to test this draft.
+          </div>
+        ) : playgroundMessages.length === 0 ? (
+          <div className="gw-playground-empty">
+            Type a prompt or pick a quick test below.
+          </div>
+        ) : (
+          <div className="gw-playground-thread">
+            {history.map((message, index) => (
+              <div key={`h-${index}`} className="gw-playground-turn">
+                <div className="gw-pg-user-bubble">{message.userPrompt}</div>
+                {message.pending ? null : <VerdictCard message={message} />}
+              </div>
+            ))}
+            {latest ? (
+              <div className="gw-playground-turn">
+                <div className="gw-pg-user-bubble">{latest.userPrompt}</div>
+                {latest.pending ? (
+                  <div className="gw-pg-pending">
+                    <Spinner size="small" />
+                    <span>Testing against guardrail policy…</span>
+                  </div>
+                ) : (
+                  <VerdictCard message={latest} />
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
       </div>
-    </>
+
+      <div className="gw-playground-footer">
+        <div className="gw-playground-quick-label">Try a quick test</div>
+        <div className="gw-playground-quick-list">
+          {examples.map((sample) => {
+            const active = selectedPrompt === sample.payload
+              || playgroundInput === sample.payload;
+            return (
+              <button
+                key={sample.label}
+                type="button"
+                className={`gw-playground-quick${active ? ' is-active' : ''}`}
+                disabled={!canTest || playgroundLoading}
+                onClick={() => {
+                  if (!canTest || playgroundLoading) return;
+                  handleSamplePayloadClick(sample.payload);
+                }}
+                title={sample.payload}
+              >
+                {sample.payload}
+              </button>
+            );
+          })}
+        </div>
+        <Box paddingBlockStart="2">
+          <div className="gw-playground-input">
+            <AgenticSearchInput
+              value={playgroundInput}
+              onChange={setPlaygroundInput}
+              onSubmit={handlePlaygroundTest}
+              placeholder="Type a prompt to test this policy…"
+              isStreaming={playgroundLoading}
+              disabled={!canTest}
+              hideHelper
+              inputWidth="100%"
+            />
+          </div>
+        </Box>
+      </div>
+    </div>
   );
 }

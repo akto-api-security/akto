@@ -116,6 +116,92 @@ export function coveredOwaspIdsFromPolicy(policy) {
   return ids;
 }
 
+/** Checklist lines for the Policy strength card, from draft form flags. */
+export function buildDraftChecklist(draft = {}) {
+  const lines = [];
+  if (draft.enablePromptAttacks) {
+    const level = String(draft.promptAttackLevel || 'high').toLowerCase();
+    lines.push(`Prompt injection filter · ${level}`);
+  }
+  if (draft.enableContextPoisoning) {
+    lines.push('Context poisoning detection');
+  }
+  if (draft.enableDeniedTopics) {
+    const n = (draft.selectedDefaultBlockKeys?.size || 0) + (draft.deniedTopics?.length || 0);
+    lines.push(n > 0 ? `Denied topics · ${n}` : 'Denied topics');
+  }
+  if (draft.enableHarmfulCategories) {
+    const settings = draft.harmfulCategoriesSettings || {};
+    const n = Object.values(settings).filter((v) => v && String(v).toLowerCase() !== 'none').length;
+    lines.push(n > 0 ? `Harmful content · ${n} categories` : 'Harmful content');
+  }
+  if (draft.enablePiiTypes || draft.enableSecrets || draft.enableAnonymize
+      || (draft.regexPatterns || []).length > 0) {
+    const n = (draft.piiTypes || []).length;
+    lines.push(n > 0 ? `PII redaction · ${n} types` : 'Sensitive information filters');
+  }
+  if (draft.enableCodeFilter || draft.enableBanCode) {
+    lines.push('Advanced code detection');
+  }
+  if (draft.enableToolMisuse || draft.enableMaliciousTools || draft.enableToolNameDescriptionMismatch) {
+    lines.push('Tools guardrails');
+  }
+  if (draft.enableAnomalyDetection) {
+    lines.push('Anomaly detection');
+  }
+  if (draft.enableTokenLimit) {
+    lines.push('Usage-based token limit');
+  }
+  if (draft.enableGibberishDetection || draft.enableSentiment) {
+    lines.push('Language safety');
+  }
+  if (draft.enableLlmPrompt || draft.enableExternalModel) {
+    lines.push('Custom guardrails');
+  }
+  return lines;
+}
+
+const TIP_FOR_ASI = {
+  ASI01: { section: 'Content & policy', label: 'ASI01 Agent Goal Hijack' },
+  ASI02: { section: 'Tools guardrails', label: 'ASI02 Tool Misuse' },
+  ASI03: { section: 'Sensitive information', label: 'ASI03 Identity Abuse' },
+  ASI04: { section: 'Tools guardrails', label: 'ASI04 Agentic Supply Chain' },
+  ASI05: { section: 'Advanced code detection', label: 'ASI05 Unexpected Code Execution' },
+  ASI06: { section: 'Content & policy', label: 'ASI06 Context Poisoning' },
+  ASI07: { section: 'Scope', label: 'ASI07 Inter-Agent Comms' },
+  ASI08: { section: 'Anomaly detection', label: 'ASI08 Cascading Failures' },
+  ASI09: { section: 'Content & policy', label: 'ASI09 Trust Exploitation' },
+  ASI10: { section: 'Anomaly detection', label: 'ASI10 Rogue Agents' },
+};
+
+/** First uncovered OWASP tile tip, or null when fully covered / empty. */
+export function nextGapTip(draft = {}) {
+  const covered = coveredOwaspIdsFromPolicy(draft);
+  const gap = allOwaspTiles().find((t) => !covered.has(t.id));
+  if (!gap) return null;
+  const tip = TIP_FOR_ASI[gap.id];
+  if (!tip) return { section: gap.name, label: `${gap.id} ${gap.name}` };
+  return tip;
+}
+
+export function strengthFromDraft(draft = {}) {
+  const tiles = allOwaspTiles();
+  const covered = coveredOwaspIdsFromPolicy(draft);
+  const total = tiles.length || 1;
+  const score = Math.round((covered.size / total) * 100);
+  let label = 'Weak';
+  if (score >= 70) label = 'Strong';
+  else if (score >= 40) label = 'Good';
+  return {
+    score,
+    label,
+    lit: covered.size,
+    total,
+    checklist: buildDraftChecklist(draft),
+    tip: nextGapTip(draft),
+  };
+}
+
 export function computeCoverage({ existingPolicies = [], draft = {}, excludeHexId } = {}) {
   const tiles = allOwaspTiles();
   const before = new Set();

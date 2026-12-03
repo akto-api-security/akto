@@ -3,11 +3,8 @@ import { Button, Checkbox, HorizontalStack } from '@shopify/polaris';
 import { ArrowLeftMinor, ArrowRightMinor } from '@shopify/polaris-icons';
 import ToggleCard from '../components/ToggleCard';
 import SegmentedControl from '../components/SegmentedControl';
-import { STEP_CONFIG } from '../../components/owaspConfig';
+import SectionHeader from '../components/SectionHeader';
 import { GENERAL_BLOCKS, GENERAL_BLOCK_GROUPS } from '../../generalBlocks';
-
-const CONTENT_OWASP =
-  STEP_CONFIG.find((s) => s.stepNumber === 2)?.owaspThreats ?? [];
 
 const SENSITIVITY_HELP: Record<string, string> = {
   low: 'Fewer alerts; misses obfuscated attempts',
@@ -118,20 +115,12 @@ export default function ProtectionsStep({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div className="gw-step-kicker">Protections</div>
-        <h2 className="gw-step-title">Content &amp; policy guardrails</h2>
-        <p className="gw-step-desc" style={{ margin: 0 }}>
-          Stop prompts and responses that hijack goals, poison context or wander into topics this assistant should not handle.
-        </p>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {CONTENT_OWASP.map((t) => (
-            <span key={t.id} className="gw-owasp-chip">
-              OWASP {t.id} · {t.name}
-            </span>
-          ))}
-        </div>
-      </div>
+      <SectionHeader
+        kicker="Protections"
+        title="Content & policy guardrails"
+        description="Stop prompts and responses that hijack goals, poison context or wander into topics this assistant should not handle."
+        stepNumber={2}
+      />
 
       <ToggleCard
         enabled={enablePromptAttacks}

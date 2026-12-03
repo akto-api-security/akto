@@ -59,12 +59,14 @@
 
 .gw-wizard .guardrail-page-container {
   background: var(--gw-bg);
+  min-width: 0;
 }
 
 .gw-wizard .guardrail-sidebar {
-  width: 280px;
-  max-width: 290px;
-  flex: 0 0 280px;
+  flex: 0 1 260px;
+  width: auto;
+  min-width: 200px;
+  max-width: 280px;
   background: #FFFFFF;
   border-right: 1px solid var(--gw-border);
   padding: 20px 16px;
@@ -74,6 +76,8 @@
 }
 
 .gw-wizard .guardrail-content {
+  flex: 1 1 0;
+  min-width: 0;
   background: var(--gw-bg);
 }
 
@@ -88,13 +92,18 @@
 }
 
 .gw-wizard .guardrail-playground {
-  width: 380px;
-  max-width: 420px;
-  flex: 0 0 380px;
+  flex: 0 1 340px;
+  width: auto;
+  min-width: 280px;
+  max-width: 380px;
+  height: 100%;
+  min-height: 0;
   background: #FFFFFF;
   border-left: 1px solid var(--gw-border);
   padding: 24px 20px;
-  overflow-y: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   gap: 20px;
 }
 
@@ -717,6 +726,11 @@
   opacity: 0.85;
 }
 
+.gw-toggle-card.is-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
 .gw-switch {
   position: relative;
   flex: none;
@@ -1205,22 +1219,396 @@
   clip: rect(0 0 0 0);
 }
 
+/* —— Policy strength (blueprint aside) —— */
+.gw-strength-card {
+  border-radius: var(--gw-radius-lg);
+  padding: 18px;
+  background: var(--gw-dark);
+  color: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.gw-strength-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.gw-strength-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gw-dark-label);
+}
+
+.gw-strength-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--gw-dark-2);
+  color: var(--gw-accent-mid);
+}
+
+.gw-strength-score {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.gw-strength-score-num {
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.gw-strength-score-den {
+  color: var(--gw-dark-muted);
+}
+
+.gw-strength-bars {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.gw-strength-bar {
+  height: 8px;
+  border-radius: 3px;
+  background: var(--gw-dark-2);
+}
+
+.gw-strength-bar.is-lit {
+  background: var(--gw-accent-mid);
+}
+
+.gw-strength-bar.is-lit.is-mid {
+  background: var(--gw-accent-bar);
+}
+
+.gw-strength-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: #E6E2F0;
+}
+
+.gw-strength-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gw-strength-empty {
+  font-size: 13px;
+  color: var(--gw-dark-muted);
+}
+
+.gw-strength-tip {
+  font-size: 12.5px;
+  color: var(--gw-dark-tip);
+  padding-top: 10px;
+  border-top: 1px solid var(--gw-dark-2);
+}
+
+.gw-strength-tip strong {
+  color: #FFFFFF;
+}
+
+/* —— Estimated impact (section aside) —— */
+.gw-impact-card {
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-lg);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: #FFFFFF;
+  flex-shrink: 0;
+}
+
+.gw-impact-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gw-impact-tile {
+  padding: 12px;
+  border-radius: var(--gw-radius-md);
+  background: var(--gw-bg);
+}
+
+.gw-impact-tile.is-primary {
+  background: var(--gw-accent-subtle);
+}
+
+.gw-impact-tile-label {
+  font-size: 12px;
+  color: var(--gw-muted);
+}
+
+.gw-impact-tile-value {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.gw-impact-tile-meta {
+  font-size: 12px;
+  color: var(--gw-muted);
+}
+
+/* —— Playground —— */
+.gw-playground {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gw-playground-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.gw-playground-live {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--gw-success-text);
+  font-weight: 600;
+}
+
+.gw-playground-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--gw-success);
+}
+
+.gw-playground-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--gw-border);
+  border-radius: var(--gw-radius-lg);
+  background: var(--gw-bg-soft);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.gw-playground-empty {
+  margin: auto;
+  text-align: center;
+  font-size: 13px;
+  color: var(--gw-muted);
+  padding: 16px;
+}
+
+.gw-playground-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gw-playground-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gw-pg-user-bubble {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 9px 12px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--gw-bubble);
+  font-size: 13px;
+}
+
+.gw-pg-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--gw-muted);
+}
+
+.gw-pg-verdict {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #FFFFFF;
+  border: 1px solid var(--gw-border);
+}
+
+.gw-pg-verdict.is-blocked {
+  border-color: var(--gw-danger-border);
+}
+
+.gw-pg-verdict.is-allowed {
+  border-color: var(--gw-success-soft);
+}
+
+.gw-pg-verdict-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gw-pg-verdict-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.gw-pg-verdict-badge.is-blocked {
+  background: var(--gw-danger-soft);
+  color: var(--gw-danger);
+}
+
+.gw-pg-verdict-badge.is-allowed {
+  background: var(--gw-success-soft);
+  color: var(--gw-success-text);
+}
+
+.gw-pg-verdict-meta {
+  font-size: 11.5px;
+  color: var(--gw-muted);
+}
+
+.gw-pg-verdict-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gw-pg-verdict-body {
+  font-size: 12.5px;
+  color: var(--gw-text-secondary);
+  white-space: pre-wrap;
+}
+
+.gw-playground-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  flex-shrink: 0;
+}
+
+.gw-playground-quick-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gw-muted);
+}
+
+.gw-playground-quick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gw-playground-quick {
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: var(--gw-radius-md);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid var(--gw-border);
+  background: #FFFFFF;
+  color: var(--gw-text-secondary);
+  font-family: inherit;
+}
+
+.gw-playground-quick:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.gw-playground-quick.is-active {
+  border: 1.5px solid var(--gw-accent);
+  background: var(--gw-accent-subtle);
+  color: var(--gw-text);
+}
+
+.gw-playground-input {
+  width: 100%;
+  max-width: 100%;
+}
+
+/* AgenticSearchInput wraps the field in a centered flex row; stretch it so
+   inputWidth="100%" fills the playground aside instead of shrinking to content. */
+.gw-playground-input > div {
+  display: flex !important;
+  justify-content: stretch !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+.gw-playground-input > div > div {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+.gw-playground-input .agentic-search-input {
+  border: 1.5px solid var(--gw-accent-border) !important;
+  border-radius: 12px !important;
+  background: #FFFFFF !important;
+  box-shadow: none !important;
+  padding: 6px 6px 6px 14px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+.gw-playground-input .agentic-search-input .Polaris-TextField,
+.gw-playground-input .agentic-search-input .Polaris-Connected,
+.gw-playground-input .agentic-search-input .Polaris-Connected__Item,
+.gw-playground-input .agentic-search-input .Polaris-TextField__Input {
+  width: 100% !important;
+  max-width: 100% !important;
+}
 
 @media (max-width: 1400px) {
   .gw-wizard .guardrail-playground {
-    width: 340px;
-    flex-basis: 340px;
+    flex-basis: 320px;
+    max-width: 340px;
   }
 }
 
 @media (max-width: 1200px) {
   .gw-wizard .guardrail-sidebar {
-    width: 260px;
-    flex-basis: 260px;
+    flex-basis: 220px;
+    max-width: 240px;
   }
 
   .gw-wizard .guardrail-playground {
-    width: 320px;
-    flex-basis: 320px;
+    flex-basis: 300px;
+    max-width: 320px;
+    min-width: 260px;
   }
 }

@@ -15,6 +15,21 @@ export const RogueAgentsConfig = {
     }
 };
 
+/** Instruction field shown when a rogue-agent preset is enabled. */
+export function PresetInstructionField({ template, value, onChange }) {
+    return (
+        <TextField
+            label={`${template.label} instruction`}
+            labelHidden
+            value={value || ""}
+            onChange={onChange}
+            multiline={6}
+            maxHeight={140}
+            helpText="Edit this instruction to fit your environment."
+        />
+    );
+}
+
 const RogueAgentsStep = ({
     selectedTemplateIds = [],
     onToggleTemplate,
@@ -42,14 +57,10 @@ const RogueAgentsStep = ({
                     />
                     {selectedTemplateIds.includes(template.id) && (
                         <Box paddingBlockStart="8" paddingBlockEnd="3" style={{ paddingLeft: '28px' }}>
-                            <TextField
-                                label={`${template.label} instruction`}
-                                labelHidden
-                                value={presetPrompts[template.id] || ""}
+                            <PresetInstructionField
+                                template={template}
+                                value={presetPrompts[template.id]}
                                 onChange={(value) => onChangePresetPrompt?.(template.id, value)}
-                                multiline={6}
-                                maxHeight={140}
-                                helpText="Edit this instruction to fit your environment."
                             />
                         </Box>
                     )}

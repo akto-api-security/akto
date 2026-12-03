@@ -22,6 +22,22 @@ export const UsageGuardrailsConfig = {
     }
 };
 
+/** Shared token-limit field used by the checkbox step and the toggle-card section. */
+export function TokenLimitField({ tokenLimitThreshold, setTokenLimitThreshold }) {
+    return (
+        <TextField
+            label="Max tokens per prompt"
+            type="number"
+            value={String(tokenLimitThreshold)}
+            onChange={(val) => setTokenLimitThreshold(Math.min(10000000, Math.max(1, parseInt(val, 10) || 1)))}
+            min={1}
+            max={10000000}
+            helpText="Prompts exceeding this token count will be blocked (or alerted, depending on policy behaviour). Tokens are estimated as characters ÷ 4."
+            autoComplete="off"
+        />
+    );
+}
+
 const UsageGuardrailsStep = ({
     onTryPrompt,
     enableTokenLimit,
@@ -55,15 +71,9 @@ const UsageGuardrailsStep = ({
                     {enableTokenLimit && (
                         <Box paddingBlockStart="4" style={{ paddingLeft: '28px' }}>
                             <VerticalStack gap="3">
-                                <TextField
-                                    label="Max tokens per prompt"
-                                    type="number"
-                                    value={String(tokenLimitThreshold)}
-                                    onChange={(val) => setTokenLimitThreshold(Math.min(10000000, Math.max(1, parseInt(val, 10) || 1)))}
-                                    min={1}
-                                    max={10000000}
-                                    helpText="Prompts exceeding this token count will be blocked (or alerted, depending on policy behaviour). Tokens are estimated as characters ÷ 4."
-                                    autoComplete="off"
+                                <TokenLimitField
+                                    tokenLimitThreshold={tokenLimitThreshold}
+                                    setTokenLimitThreshold={setTokenLimitThreshold}
                                 />
                             </VerticalStack>
                         </Box>
@@ -75,4 +85,3 @@ const UsageGuardrailsStep = ({
 };
 
 export default UsageGuardrailsStep;
-

@@ -192,7 +192,7 @@ export default function BlueprintStep({
             autoComplete="off"
           />
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20, alignItems: 'start' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 20, alignItems: 'start' }}>
             <VerticalStack gap="2">
               <div ref={messageWrapRef}>
                 <TextField

@@ -15,12 +15,22 @@ import PolicyPlayground from './components/PolicyPlayground';
 import CoverageCard from './components/CoverageCard';
 import PreflightCard from './components/PreflightCard';
 import DraftSummaryCard from './components/DraftSummaryCard';
+import PolicyStrengthCard from './components/PolicyStrengthCard';
+import ViolationReplayPanel from '../components/ViolationReplayPanel';
 import BlueprintStep from './steps/BlueprintStep';
 import ProtectionsStep from './steps/ProtectionsStep';
 import ScopeStep from './steps/ScopeStep';
 import { buildNavGroups, getProgress } from './navGroups';
 import { GENERAL_BLOCKS, toDeniedTopic } from '../generalBlocks';
-import { computeCoverage, computePreflight, coveredOwaspIdsFromPolicy } from './coverage';
+import {
+  computeCoverage,
+  computePreflight,
+  coveredOwaspIdsFromPolicy,
+  strengthFromDraft,
+} from './coverage';
+import { transformPolicyForBackend } from '../utils';
+import { useNewSectionLayout } from './sectionLayoutRollout';
+import { hasNewSection, renderSection } from './sections/renderSection';
 
 interface CreatePolicyWizardProps {
   onClose: () => void;
@@ -28,6 +38,8 @@ interface CreatePolicyWizardProps {
   editingPolicy?: unknown;
   isEditMode?: boolean;
   isPreset?: boolean;
+  isDraft?: boolean;
+  initialDraftId?: string | null;
   initialStep?: number;
 }
 
@@ -37,6 +49,8 @@ export default function CreatePolicyWizard({
   editingPolicy = null,
   isEditMode = false,
   isPreset = false,
+  isDraft = false,
+  initialDraftId = null,
   initialStep = 1,
 }: CreatePolicyWizardProps) {
   const form = useGuardrailPolicyForm({
@@ -45,8 +59,11 @@ export default function CreatePolicyWizard({
     editingPolicy,
     isEditMode,
     isPreset,
+    isDraft,
+    initialDraftId,
     initialStep,
   });
+  const newSectionLayout = useNewSectionLayout();
 
   const [existingPolicies, setExistingPolicies] = useState<any[]>([]);
 
@@ -64,14 +81,15 @@ export default function CreatePolicyWizard({
 
   const groups = buildNavGroups(form.steps, form.currentStep);
   const progress = getProgress(form.steps);
-  const detailsValid = !!form.steps.find((s) => s.number === PolicyDetailsConfig.number)?.isValid;
-
   const draftForCoverage = useMemo(() => ({
     enablePromptAttacks: form.enablePromptAttacks,
+    promptAttackLevel: form.promptAttackLevel,
     enableContextPoisoning: form.enableContextPoisoning,
     enableDeniedTopics: form.enableDeniedTopics || form.selectedDefaultBlockKeys.size > 0,
+    selectedDefaultBlockKeys: form.selectedDefaultBlockKeys,
     deniedTopics: form.enableDeniedTopics ? form.deniedTopics : [],
     enableHarmfulCategories: form.enableHarmfulCategories,
+    harmfulCategoriesSettings: form.harmfulCategoriesSettings,
     enablePiiTypes: form.enablePiiTypes,
     piiTypes: form.piiTypes,
     enableSecrets: form.enableSecrets,
@@ -84,17 +102,23 @@ export default function CreatePolicyWizard({
     enableToolNameDescriptionMismatch: form.enableToolNameDescriptionMismatch,
     enableAnomalyDetection: form.enableAnomalyDetection,
     enableTokenLimit: form.enableTokenLimit,
+    enableGibberishDetection: form.enableGibberishDetection,
+    enableSentiment: form.enableSentiment,
+    enableLlmPrompt: form.enableLlmPrompt,
+    enableExternalModel: form.enableExternalModel,
     applyToAllServers: form.applyToAllServers,
     selectedMcpServers: form.selectedMcpServers,
     selectedAgentServers: form.selectedAgentServers,
     selectedBrowserLlms: form.selectedBrowserLlms,
   }), [
     form.enablePromptAttacks,
+    form.promptAttackLevel,
     form.enableContextPoisoning,
     form.enableDeniedTopics,
     form.selectedDefaultBlockKeys,
     form.deniedTopics,
     form.enableHarmfulCategories,
+    form.harmfulCategoriesSettings,
     form.enablePiiTypes,
     form.piiTypes,
     form.enableSecrets,
@@ -107,11 +131,31 @@ export default function CreatePolicyWizard({
     form.enableToolNameDescriptionMismatch,
     form.enableAnomalyDetection,
     form.enableTokenLimit,
+    form.enableGibberishDetection,
+    form.enableSentiment,
+    form.enableLlmPrompt,
+    form.enableExternalModel,
     form.applyToAllServers,
     form.selectedMcpServers,
     form.selectedAgentServers,
     form.selectedBrowserLlms,
   ]);
+
+  // Strength is protection-only — scope (applyToAllServers) must not inflate the score.
+  const strength = useMemo(() => strengthFromDraft({
+    ...draftForCoverage,
+    applyToAllServers: false,
+    selectedMcpServers: [],
+    selectedAgentServers: [],
+    selectedBrowserLlms: [],
+  }), [draftForCoverage]);
+  const canTestPlayground = strength.checklist.length > 0 || coveredOwaspIdsFromPolicy({
+    ...draftForCoverage,
+    applyToAllServers: false,
+    selectedMcpServers: [],
+    selectedAgentServers: [],
+    selectedBrowserLlms: [],
+  }).size > 0;
 
   const excludeHexId = isEditMode && (editingPolicy as any)?.hexId
     ? (editingPolicy as any).hexId
@@ -277,7 +321,7 @@ export default function CreatePolicyWizard({
         />
       </Box>
     );
-  } else if (form.currentStep === ContentPolicyConfig.number) {
+  } else if (form.currentStep === ContentPolicyConfig.number && newSectionLayout) {
     main = (
       <Box padding="5">
         <ProtectionsStep
@@ -318,7 +362,15 @@ export default function CreatePolicyWizard({
         />
       </Box>
     );
+  } else if (newSectionLayout && hasNewSection(form.currentStep)) {
+    main = (
+      <Box padding="5">
+        {renderSection(form.currentStep, form)}
+      </Box>
+    );
+    footer = stepFooter;
   } else {
+    // Old checkbox layout (including Content & policy for accounts outside the rollout).
     main = (
       <Box padding="5">
         <VerticalStack gap="4">
@@ -335,46 +387,87 @@ export default function CreatePolicyWizard({
     footer = stepFooter;
   }
 
-  const showReviewAside = form.currentStep === ServerSettingsConfig.number;
+  const isBlueprintStep = form.currentStep === PolicyDetailsConfig.number;
+  const isScopeStep = form.currentStep === ServerSettingsConfig.number;
+  const isSectionStep = !isBlueprintStep && !isScopeStep;
 
-  const aside = (
+  const playground = (
     <PolicyPlayground
-      isEditMode={form.isEditMode}
-      editingPolicy={form.editingPolicy}
-      name={form.name}
-      formSeedVersion={form.formSeedVersion}
-      getStoredStateData={form.getStoredStateData}
-      buildPlaygroundPolicyData={form.buildPlaygroundPolicyData}
       playgroundInput={form.playgroundInput}
       setPlaygroundInput={form.setPlaygroundInput}
       playgroundLoading={form.playgroundLoading}
       playgroundMessages={form.playgroundMessages}
       playgroundScrollRef={form.playgroundScrollRef}
-      samplePayloads={form.samplePayloads}
       handleSamplePayloadClick={form.handleSamplePayloadClick}
       handlePlaygroundTest={form.handlePlaygroundTest}
-      detailsValid={detailsValid}
-      allStepsValid={form.allStepsValid}
-      topSlot={showReviewAside ? (
-        <>
-          <CoverageCard
-            beforePct={coverage.beforePct}
-            afterPct={coverage.afterPct}
-            delta={coverage.delta}
-            tiles={coverage.tiles}
-            newlyCovered={coverage.newlyCovered}
-          />
-          <PreflightCard checks={preflight} />
-          <DraftSummaryCard rows={summaryRows} />
-        </>
-      ) : null}
+      canTest={canTestPlayground}
+      currentStep={form.currentStep}
+      selectedPrompt={form.playgroundInput}
     />
   );
+
+  let aside: ReactNode = null;
+  if (isScopeStep) {
+    aside = (
+      <>
+        <CoverageCard
+          beforePct={coverage.beforePct}
+          afterPct={coverage.afterPct}
+          delta={coverage.delta}
+          tiles={coverage.tiles}
+          newlyCovered={coverage.newlyCovered}
+        />
+        <PreflightCard checks={preflight} />
+        <DraftSummaryCard rows={summaryRows} />
+      </>
+    );
+  } else if (isBlueprintStep) {
+    aside = (
+      <>
+        <PolicyStrengthCard
+          score={strength.score}
+          label={strength.label}
+          lit={strength.lit}
+          total={strength.total}
+          checklist={strength.checklist}
+          tip={strength.tip}
+        />
+        {playground}
+      </>
+    );
+  } else if (isSectionStep) {
+    aside = (
+      <>
+        {(!form.isEditMode || form.editingPolicy?.name) ? (
+          <ViolationReplayPanel
+            variant="card"
+            policyName={form.isEditMode ? form.editingPolicy.name : form.name}
+            hexId={form.isEditMode ? form.editingPolicy.hexId : ''}
+            isNewPolicy={!form.isEditMode}
+            buildPolicy={() => transformPolicyForBackend(form.buildPlaygroundPolicyData())}
+            policyState={form.getStoredStateData()}
+            seedVersion={form.formSeedVersion}
+          />
+        ) : null}
+        {playground}
+      </>
+    );
+  }
+
+  const draftName = form.name.trim() || 'Untitled draft';
+  const autosaveLabel =
+    form.autosaveStatus === 'saving' ? 'Saving…'
+      : form.autosaveStatus === 'saved' ? 'autosaved just now'
+        : form.autosaveStatus === 'error' ? 'Couldn’t autosave'
+          : null;
+  const headerSubtitle = form.isEditMode
+    ? (form.name.trim() || 'Edit policy')
+    : ['Draft', draftName, autosaveLabel].filter(Boolean).join(' · ');
 
   return (
     <WizardShell
       title={form.isEditMode ? 'Edit Guardrail Policy' : 'Create Guardrail Policy'}
-      subtitle={form.name.trim() ? form.name : 'Draft'}
+      subtitle={headerSubtitle}
       groups={groups}
       progressLabel={progress.label}
       progressPct={progress.pct}

@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import PersistStore from '../../../../main/PersistStore';
 import homeFunctions from '../../home/module';
 import guardrailApi from '../api';
 import { useAgenticUserOptions, orgUuidFromUserId } from './targeting/useAgenticUserOptions';
 import {
     transformPolicyForBackend,
+    buildGuardrailPolicyRequestObject,
     SEVERITY,
     GUARDRAIL_BEHAVIOUR,
     normalizeBehaviourValue,
@@ -127,13 +128,31 @@ const buildRedactionRules = (enabled, rules) => {
         }));
 };
 
-export default function useGuardrailPolicyForm({ onClose, onSave, editingPolicy = null, isEditMode = false, isPreset = false, initialStep = 1 }) {
+export default function useGuardrailPolicyForm({
+    onClose,
+    onSave,
+    editingPolicy = null,
+    isEditMode = false,
+    isPreset = false,
+    isDraft = false,
+    initialDraftId = null,
+    initialStep = 1,
+}) {
     const { canCall } = usePermissions();
     // Step management
     const [currentStep, setCurrentStep] = useState(initialStep);
     const [loading, setLoading] = useState(false);
     const [leftSteps, setLeftSteps] = useState(new Set());
     const prevStepRef = useRef(currentStep);
+
+    // Draft autosave (new policies only — never while editing a live/inactive policy)
+    const [draftId, setDraftId] = useState(initialDraftId || null);
+    const [autosaveStatus, setAutosaveStatus] = useState('idle'); // idle | saving | saved | error
+    const [userTouched, setUserTouched] = useState(false);
+    const suppressAutosaveRef = useRef(true);
+    const prevFingerprintRef = useRef(null);
+    const draftIdRef = useRef(draftId);
+    draftIdRef.current = draftId;
 
     // Playground state
     const [playgroundInput, setPlaygroundInput] = useState("");
@@ -547,16 +566,26 @@ export default function useGuardrailPolicyForm({ onClose, onSave, editingPolicy 
         }
     }, [playgroundMessages]);
 
-    // Populate form when editing or loading a preset
+    // Populate form when editing, loading a preset, or reopening a draft
     useEffect(() => {
-        if ((isEditMode || isPreset) && editingPolicy) {
+        suppressAutosaveRef.current = true;
+        setUserTouched(false);
+        if ((isEditMode || isPreset || isDraft) && editingPolicy) {
             populateFormForEdit(editingPolicy);
+            if (isDraft && editingPolicy.hexId) {
+                setDraftId(editingPolicy.hexId);
+            }
         } else if (!editingPolicy) {
             resetForm();
+            setDraftId(initialDraftId || null);
         }
         // Tells the change impact analysis which state counts as "unedited".
         setFormSeedVersion(v => v + 1);
-    }, [isEditMode, isPreset, editingPolicy]);
+        const ready = setTimeout(() => {
+            suppressAutosaveRef.current = false;
+        }, 500);
+        return () => clearTimeout(ready);
+    }, [isEditMode, isPreset, isDraft, editingPolicy, initialDraftId]);
 
     const filterCollections = () => {
         setCollectionsLoading(true);
@@ -894,160 +923,180 @@ export default function useGuardrailPolicyForm({ onClose, onSave, editingPolicy 
         }
     };
 
+    const buildGuardrailData = useCallback((options = {}) => {
+        const active = options.active !== false;
+        const transformedMcpServers = expandGroupsToV2(selectedMcpServers);
+        // Agent and LLM written as separate lists so each can be matched/negated independently
+        const transformedAgentServers = expandAgentGroupsToV2(selectedAgentServers);
+        const transformedLlmServers = expandGroupsToV2(selectedBrowserLlms);
+
+        // Drop empty rows and normalize the glob patterns before persisting.
+        const cleanedBlockedHosts = (blockedHosts || [])
+            .filter(entry => entry && (entry.pattern || "").trim())
+            .map(entry => ({ pattern: entry.pattern.trim() }));
+
+        // Drop empty rows and normalize ignore phrases before persisting.
+        const cleanedIgnorePhrases = (ignorePhrases || [])
+            .filter(entry => entry && (entry.phrase || "").trim())
+            .map(entry => ({
+                phrase: entry.phrase.trim(),
+                isRegex: !!entry.isRegex,
+                caseSensitive: !!entry.caseSensitive
+            }));
+
+        const b = normalizeBehaviourValue(policyBehaviour);
+
+        const transformedDeniedTopics = deniedTopics.map(topic => ({
+            ...topic,
+            compliance: topic.compliance && Object.keys(topic.compliance).length > 0
+                ? topic.compliance
+                : undefined
+        }));
+
+        return {
+            name,
+            description,
+            blockedMessage,
+            severity,
+            applyToResponses,
+            behaviour: b,
+            contentFilters: {
+                harmfulCategories: enableHarmfulCategories ? harmfulCategoriesSettings : null,
+                promptAttacks: enablePromptAttacks ? { level: promptAttackLevel.toUpperCase() } : null,
+                code: enableCodeFilter ? { level: codeFilterLevel.toUpperCase() } : null
+            },
+            deniedTopics: enableDeniedTopics
+                ? [
+                    ...GENERAL_BLOCKS.filter(b => selectedDefaultBlockKeys.has(b.key)).map(toDeniedTopic),
+                    ...transformedDeniedTopics
+                  ]
+                : [],
+            wordFilters,
+            piiFilters: enablePiiTypes ? piiTypes : [],
+            regexPatterns: enableRegexPatterns ? regexPatterns
+                .filter(r => r && r.pattern)
+                .map(r => r.pattern) : [],
+            regexPatternsV2: enableRegexPatterns ? regexPatterns
+                .filter(r => r && r.pattern && r.behavior)
+                .map(r => ({
+                    pattern: r.pattern,
+                    behavior: r.behavior.toLowerCase()
+                })) : [],
+            llmRule: {
+                enabled: !!effectiveLlmPrompt,
+                userPrompt: effectiveLlmPrompt,
+                confidenceScore: llmConfidenceScore,
+                compliance: llmCompliance && Object.keys(llmCompliance).length > 0 ? llmCompliance : undefined
+            },
+            redactionRules: buildRedactionRules(enableLlmRedaction, redactionRules),
+            basePromptRule: {
+                enabled: enableBasePromptRule,
+                confidenceScore: basePromptConfidenceScore
+            },
+            gibberishDetection: {
+                enabled: enableGibberishDetection,
+                confidenceScore: gibberishConfidenceScore
+            },
+            anonymizeDetection: {
+                enabled: enableAnonymize,
+                confidenceScore: anonymizeConfidenceScore
+            },
+            banCodeDetection: {
+                enabled: enableBanCode,
+                confidenceScore: banCodeConfidenceScore
+            },
+            secretsDetection: {
+                enabled: enableSecrets,
+                confidenceScore: secretsConfidenceScore
+            },
+            sentimentDetection: {
+                enabled: enableSentiment,
+                confidenceScore: sentimentConfidenceScore
+            },
+            tokenLimitDetection: {
+                enabled: enableTokenLimit,
+                threshold: tokenLimitThreshold
+            },
+            anomalyDetection: {
+                enabled: enableAnomalyDetection,
+                toolCallLimit: anomalyToolCallLimit,
+                errorLimit: anomalyErrorLimit,
+            },
+            url: enableExternalModel ? (url || null) : null,
+            confidenceScore: enableExternalModel ? confidenceScore : null,
+            applyToAllServers,
+            negatedAgentServers,
+            negatedMcpServers,
+            negatedLlmServers,
+            selectedMcpServers: selectedMcpServers,
+            selectedAgentServers: [...selectedAgentServers, ...selectedBrowserLlms],
+            selectedMcpServersV2: transformedMcpServers,
+            selectedAgentServersV2: transformedAgentServers,
+            selectedLlmServersV2: transformedLlmServers,
+            blockedHosts: cleanedBlockedHosts,
+            blockedHostsAllowOnly,
+            blockPersonalAccounts,
+            blockPublicShare,
+            ignorePhrases: cleanedIgnorePhrases,
+            applyOnResponse,
+            applyOnRequest,
+            targetTags: applyToAllUsers ? {} : Object.fromEntries(
+                Object.entries(targetTags).filter(([, values]) => (values || []).length > 0)
+            ),
+            targetDeviceIds: applyToAllUsers ? [] : targetDeviceIds,
+            // Explicit "Users" picks (beta) — kept fully separate from targetDeviceIds; never
+            // resolved into applyToDeviceIds, only into userMetadata below (matched downstream
+            // by email).
+            targetUserNames: applyToAllUsers ? [] : targetUserNames,
+            // Include/Exclude toggles — filtered to the keys actually present in targetTags so
+            // a stale entry from a deleted/renamed row doesn't linger in the saved map.
+            negatedTargetTags: applyToAllUsers ? {} : Object.fromEntries(
+                Object.entries(negatedTargetTags || {}).filter(([key]) => targetTags[key]?.length > 0)
+            ),
+            negatedTargetDeviceIds: applyToAllUsers ? false : negatedTargetDeviceIds,
+            negatedTargetUserNames: applyToAllUsers ? false : negatedTargetUserNames,
+            // Identities behind the selected targets — both the devices picked via
+            // targetDeviceIds and the identities picked directly via targetUserNames — deduped
+            // by userId (falling back to userName when an identity has no userId). Resolved
+            // here since we already have the email/userId loaded, rather than making the
+            // backend guess it from raw values.
+            userMetadata: applyToAllUsers ? [] : Array.from(
+                new Map(
+                    [...targetDeviceIds, ...targetUserNames]
+                        .map(value => deviceValueToIdentity.get(value))
+                        .filter(Boolean)
+                        .map(identity => [identity.userId || identity.userName, identity])
+                ).values()
+            ),
+            enterpriseLicenseComplianceCategories,
+            skipEnterpriseAccounts,
+            active,
+            ...(isEditMode && editingPolicy ? { hexId: editingPolicy.hexId } : {}),
+            ...(!isEditMode && draftIdRef.current ? { draftHexId: draftIdRef.current } : {}),
+        };
+    }, [
+        selectedMcpServers, selectedAgentServers, selectedBrowserLlms, blockedHosts, ignorePhrases,
+        policyBehaviour, deniedTopics, name, description, blockedMessage, severity, applyToResponses,
+        enableHarmfulCategories, harmfulCategoriesSettings, enablePromptAttacks, promptAttackLevel,
+        enableCodeFilter, codeFilterLevel, enableDeniedTopics, selectedDefaultBlockKeys, wordFilters,
+        enablePiiTypes, piiTypes, enableRegexPatterns, regexPatterns, effectiveLlmPrompt,
+        llmConfidenceScore, llmCompliance, enableLlmRedaction, redactionRules, enableBasePromptRule,
+        basePromptConfidenceScore, enableGibberishDetection, gibberishConfidenceScore, enableAnonymize,
+        anonymizeConfidenceScore, enableBanCode, banCodeConfidenceScore, enableSecrets,
+        secretsConfidenceScore, enableSentiment, sentimentConfidenceScore, enableTokenLimit,
+        tokenLimitThreshold, enableAnomalyDetection, anomalyToolCallLimit, anomalyErrorLimit,
+        enableExternalModel, url, confidenceScore, applyToAllServers, negatedAgentServers,
+        negatedMcpServers, negatedLlmServers, blockedHostsAllowOnly, blockPersonalAccounts,
+        blockPublicShare, applyOnResponse, applyOnRequest, applyToAllUsers, targetTags,
+        targetDeviceIds, targetUserNames, negatedTargetTags, negatedTargetDeviceIds,
+        negatedTargetUserNames, deviceValueToIdentity, enterpriseLicenseComplianceCategories,
+        skipEnterpriseAccounts, isEditMode, editingPolicy,
+    ]);
+
     const handleSave = async (options = {}) => {
         setLoading(true);
         try {
-            const active = options.active !== false;
-            const transformedMcpServers = expandGroupsToV2(selectedMcpServers);
-            // Agent and LLM written as separate lists so each can be matched/negated independently
-            const transformedAgentServers = expandAgentGroupsToV2(selectedAgentServers);
-            const transformedLlmServers = expandGroupsToV2(selectedBrowserLlms);
-
-            // Drop empty rows and normalize the glob patterns before persisting.
-            const cleanedBlockedHosts = (blockedHosts || [])
-                .filter(entry => entry && (entry.pattern || "").trim())
-                .map(entry => ({ pattern: entry.pattern.trim() }));
-
-            // Drop empty rows and normalize ignore phrases before persisting.
-            const cleanedIgnorePhrases = (ignorePhrases || [])
-                .filter(entry => entry && (entry.phrase || "").trim())
-                .map(entry => ({
-                    phrase: entry.phrase.trim(),
-                    isRegex: !!entry.isRegex,
-                    caseSensitive: !!entry.caseSensitive
-                }));
-
-            const b = normalizeBehaviourValue(policyBehaviour);
-
-            const transformedDeniedTopics = deniedTopics.map(topic => ({
-                ...topic,
-                compliance: topic.compliance && Object.keys(topic.compliance).length > 0
-                    ? topic.compliance
-                    : undefined
-            }));
-
-            const guardrailData = {
-                name,
-                description,
-                blockedMessage,
-                severity,
-                applyToResponses,
-                behaviour: b,
-                contentFilters: {
-                    harmfulCategories: enableHarmfulCategories ? harmfulCategoriesSettings : null,
-                    promptAttacks: enablePromptAttacks ? { level: promptAttackLevel.toUpperCase() } : null,
-                    code: enableCodeFilter ? { level: codeFilterLevel.toUpperCase() } : null
-                },
-                deniedTopics: enableDeniedTopics
-                    ? [
-                        ...GENERAL_BLOCKS.filter(b => selectedDefaultBlockKeys.has(b.key)).map(toDeniedTopic),
-                        ...transformedDeniedTopics
-                      ]
-                    : [],
-                wordFilters,
-                piiFilters: enablePiiTypes ? piiTypes : [],
-                regexPatterns: enableRegexPatterns ? regexPatterns
-                    .filter(r => r && r.pattern)
-                    .map(r => r.pattern) : [],
-                regexPatternsV2: enableRegexPatterns ? regexPatterns
-                    .filter(r => r && r.pattern && r.behavior)
-                    .map(r => ({
-                        pattern: r.pattern,
-                        behavior: r.behavior.toLowerCase()
-                    })) : [],
-                llmRule: {
-                    enabled: !!effectiveLlmPrompt,
-                    userPrompt: effectiveLlmPrompt,
-                    confidenceScore: llmConfidenceScore,
-                    compliance: llmCompliance && Object.keys(llmCompliance).length > 0 ? llmCompliance : undefined
-                },
-                redactionRules: buildRedactionRules(enableLlmRedaction, redactionRules),
-                basePromptRule: {
-                    enabled: enableBasePromptRule,
-                    confidenceScore: basePromptConfidenceScore
-                },
-                gibberishDetection: {
-                    enabled: enableGibberishDetection,
-                    confidenceScore: gibberishConfidenceScore
-                },
-                anonymizeDetection: {
-                    enabled: enableAnonymize,
-                    confidenceScore: anonymizeConfidenceScore
-                },
-                banCodeDetection: {
-                    enabled: enableBanCode,
-                    confidenceScore: banCodeConfidenceScore
-                },
-                secretsDetection: {
-                    enabled: enableSecrets,
-                    confidenceScore: secretsConfidenceScore
-                },
-                sentimentDetection: {
-                    enabled: enableSentiment,
-                    confidenceScore: sentimentConfidenceScore
-                },
-                tokenLimitDetection: {
-                    enabled: enableTokenLimit,
-                    threshold: tokenLimitThreshold
-                },
-                anomalyDetection: {
-                    enabled: enableAnomalyDetection,
-                    toolCallLimit: anomalyToolCallLimit,
-                    errorLimit: anomalyErrorLimit,
-                },
-                url: enableExternalModel ? (url || null) : null,
-                confidenceScore: enableExternalModel ? confidenceScore : null,
-                applyToAllServers,
-                negatedAgentServers,
-                negatedMcpServers,
-                negatedLlmServers,
-                selectedMcpServers: selectedMcpServers,
-                selectedAgentServers: [...selectedAgentServers, ...selectedBrowserLlms],
-                selectedMcpServersV2: transformedMcpServers,
-                selectedAgentServersV2: transformedAgentServers,
-                selectedLlmServersV2: transformedLlmServers,
-                blockedHosts: cleanedBlockedHosts,
-                blockedHostsAllowOnly,
-                blockPersonalAccounts,
-                blockPublicShare,
-                ignorePhrases: cleanedIgnorePhrases,
-                applyOnResponse,
-                applyOnRequest,
-                targetTags: applyToAllUsers ? {} : Object.fromEntries(
-                    Object.entries(targetTags).filter(([, values]) => (values || []).length > 0)
-                ),
-                targetDeviceIds: applyToAllUsers ? [] : targetDeviceIds,
-                // Explicit "Users" picks (beta) — kept fully separate from targetDeviceIds; never
-                // resolved into applyToDeviceIds, only into userMetadata below (matched downstream
-                // by email).
-                targetUserNames: applyToAllUsers ? [] : targetUserNames,
-                // Include/Exclude toggles — filtered to the keys actually present in targetTags so
-                // a stale entry from a deleted/renamed row doesn't linger in the saved map.
-                negatedTargetTags: applyToAllUsers ? {} : Object.fromEntries(
-                    Object.entries(negatedTargetTags || {}).filter(([key]) => targetTags[key]?.length > 0)
-                ),
-                negatedTargetDeviceIds: applyToAllUsers ? false : negatedTargetDeviceIds,
-                negatedTargetUserNames: applyToAllUsers ? false : negatedTargetUserNames,
-                // Identities behind the selected targets — both the devices picked via
-                // targetDeviceIds and the identities picked directly via targetUserNames — deduped
-                // by userId (falling back to userName when an identity has no userId). Resolved
-                // here since we already have the email/userId loaded, rather than making the
-                // backend guess it from raw values.
-                userMetadata: applyToAllUsers ? [] : Array.from(
-                    new Map(
-                        [...targetDeviceIds, ...targetUserNames]
-                            .map(value => deviceValueToIdentity.get(value))
-                            .filter(Boolean)
-                            .map(identity => [identity.userId || identity.userName, identity])
-                    ).values()
-                ),
-                enterpriseLicenseComplianceCategories,
-                skipEnterpriseAccounts,
-                active,
-                ...(isEditMode && editingPolicy ? { hexId: editingPolicy.hexId } : {})
-            };
-
-
+            const guardrailData = buildGuardrailData(options);
             await onSave(guardrailData);
             handleClose();
         } catch (error) {
@@ -1056,6 +1105,60 @@ export default function useGuardrailPolicyForm({ onClose, onSave, editingPolicy 
             setLoading(false);
         }
     };
+
+    // Stable string of form state so we can detect real edits after hydrate.
+    const draftFingerprint = JSON.stringify({
+        ...getStoredStateData(),
+        selectedDefaultBlockKeys: [...(selectedDefaultBlockKeys || [])].sort(),
+    });
+
+    // Detect real edits after the initial populate/reset settles.
+    useEffect(() => {
+        if (isEditMode) return;
+        if (suppressAutosaveRef.current) {
+            prevFingerprintRef.current = draftFingerprint;
+            return;
+        }
+        if (prevFingerprintRef.current !== draftFingerprint) {
+            prevFingerprintRef.current = draftFingerprint;
+            setUserTouched(true);
+        }
+    }, [draftFingerprint, isEditMode]);
+
+    // Debounced draft autosave for new policies (including reopened drafts).
+    useEffect(() => {
+        // Same write gate as create — draft save uses the same SENSITIVE_DATA WRITE role check.
+        if (isEditMode || !userTouched || !canCall('api/createGuardrailPolicy')) return;
+        if (suppressAutosaveRef.current) return;
+
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            setAutosaveStatus('saving');
+            try {
+                const guardrailData = buildGuardrailData({ active: false });
+                const resp = await guardrailApi.saveGuardrailPolicyDraft({
+                    policy: buildGuardrailPolicyRequestObject({ ...guardrailData, active: false }),
+                    hexId: draftIdRef.current || null,
+                });
+                if (cancelled) return;
+                const savedId = resp?.hexId;
+                if (savedId) {
+                    setDraftId(savedId);
+                    draftIdRef.current = savedId;
+                }
+                setAutosaveStatus('saved');
+            } catch (error) {
+                if (cancelled) return;
+                console.error("Error autosaving guardrail draft:", error);
+                setAutosaveStatus('error');
+            }
+        }, 1500);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [draftFingerprint, userTouched, isEditMode, canCall, buildGuardrailData]);
 
     const handleStepClick = (stepNumber) => {
         setCurrentStep(stepNumber);
@@ -1492,55 +1595,11 @@ export default function useGuardrailPolicyForm({ onClose, onSave, editingPolicy 
         }
     ];
 
-    // Auto-configures the rule an example demonstrates so "Try now" reliably triggers it.
-    const EXAMPLE_SETUP = {
-        piiEmail: () => {
-            if (!enablePiiTypes) setEnablePiiTypes(true);
-            setPiiTypes(prev => (prev.some(p => p.type === 'email')
-                ? prev
-                : [...prev, { type: 'email', behavior: 'block', domainCount: 0, minMatchCount: 1 }]));
-        },
-        regexSSN: () => {
-            const pattern = '\\d{3}-\\d{2}-\\d{4}';
-            if (!enableRegexPatterns) setEnableRegexPatterns(true);
-            setRegexPatterns(prev => (prev.some(r => r.pattern === pattern)
-                ? prev
-                : [...prev, { pattern, behavior: 'block' }]));
-        },
-        harmfulCategoriesHate: () => {
-            if (!enableHarmfulCategories) setEnableHarmfulCategories(true);
-            if (harmfulCategoriesSettings.hate !== 'HIGH') {
-                setHarmfulCategoriesSettings({ ...harmfulCategoriesSettings, hate: 'HIGH' });
-            }
-        },
-        llmRedactNames: () => {
-            if (!enableLlmRedaction) setEnableLlmRedaction(true);
-            const instruction = "Redact customer full names and home addresses";
-            setRedactionRules(prev => {
-                if (prev.length === 0) {
-                    return [{ enabled: true, userPrompt: instruction, confidenceScore: 0.5 }];
-                }
-                if (!(prev[0].userPrompt || "").trim()) {
-                    const next = [...prev];
-                    next[0] = { ...next[0], enabled: true, userPrompt: instruction };
-                    return next;
-                }
-                return prev;
-            });
-        },
-        tokenLimitLow: () => {
-            // Length is approximated from character count; lower the threshold so the example crosses it.
-            if (!enableTokenLimit) setEnableTokenLimit(true);
-            if (tokenLimitThreshold > 50) setTokenLimitThreshold(50);
-        }
-    };
-
-    const handleSamplePayloadClick = (payload, ensure) => {
-        EXAMPLE_SETUP[ensure]?.();
+    const handleSamplePayloadClick = (payload) => {
         setPlaygroundInput(payload);
         // Focus the input field after setting the value
         setTimeout(() => {
-            const inputElement = document.querySelector('.playground-input-wrapper input, .playground-input-wrapper textarea');
+            const inputElement = document.querySelector('.gw-playground-input input, .gw-playground-input textarea, .playground-input-wrapper input, .playground-input-wrapper textarea');
             if (inputElement) {
                 inputElement.focus();
             }
@@ -1640,8 +1699,11 @@ export default function useGuardrailPolicyForm({ onClose, onSave, editingPolicy 
         // identity / mode
         isEditMode,
         isPreset,
+        isDraft,
         editingPolicy,
         canCall,
+        draftId,
+        autosaveStatus,
 
         // navigation
         currentStep,

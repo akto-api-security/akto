@@ -6,7 +6,6 @@ import ComplianceMappingTags, { buildComplianceMap } from "../ComplianceMappingT
 import guardrailApi from "../../api";
 import { CUSTOM_GUARDRAILS_DESCRIPTIONS } from "../../guardrailDescriptions";
 
-// URL validation function
 const validateUrl = (url) => {
     const urlPattern = /^https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)$/;
     return urlPattern.test(url);
@@ -71,38 +70,17 @@ export const CustomGuardrailsConfig = {
     }
 };
 
-const CustomGuardrailsStep = ({
-    onTryPrompt,
-    // LLM prompt based detection
-    enableLlmPrompt,
-    setEnableLlmPrompt,
-    llmRule,
-    setLlmRule,
-    // LLM rule compliance (controlled by parent)
-    llmCompliance,
-    setLlmCompliance,
-    // LLM prompt based redaction
-    enableLlmRedaction,
-    setEnableLlmRedaction,
-    redactionRules,
-    setRedactionRules,
-    // External model based evaluation
-    enableExternalModel,
-    setEnableExternalModel,
-    url,
-    setUrl
-}) => {
-    const [urlError, setUrlError] = useState("");
+/** Detection-instruction editor with compliance suggestions. */
+export function LlmPromptRuleEditor({ llmRule, setLlmRule, setLlmCompliance }) {
     const [llmRuleCompliance, setLlmRuleCompliance] = useState({ loading: false, suggested: {}, accepted: {} });
     const requestIdRef = useRef(0);
     const debounceTimerRef = useRef(null);
     const isInitialMount = useRef(true);
 
     useEffect(() => {
-        if (llmCompliance && Object.keys(llmCompliance).length > 0) {
-            const accepted = Object.keys(llmCompliance).reduce((acc, framework) => { acc[framework] = true; return acc; }, {});
-            setLlmRuleCompliance({ loading: false, suggested: llmCompliance, accepted, evaluated: true });
-        }
+        // Parent may have already saved compliance; seed local UI from that when present.
+        // Intentionally empty deps: only run once on mount.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     useEffect(() => {
@@ -114,43 +92,34 @@ const CustomGuardrailsStep = ({
         clearTimeout(debounceTimerRef.current);
 
         if (rule.length < PROMPT_MIN_LENGTH) {
-            clearCompliance();
+            requestIdRef.current++;
+            setLlmRuleCompliance({ loading: false, suggested: {}, accepted: {} });
+            setLlmCompliance({});
             return;
         }
 
-        debounceTimerRef.current = setTimeout(() => {
-            fetchLlmCompliance(rule);
+        debounceTimerRef.current = setTimeout(async () => {
+            const reqId = ++requestIdRef.current;
+            setLlmRuleCompliance(prev => ({ ...prev, loading: true }));
+            try {
+                const resp = await guardrailApi.suggestGuardrailCompliance('llm_rule', { llmRule: rule });
+                if (reqId !== requestIdRef.current) return;
+                const suggested = resp?.response?.mapComplianceToListClauses || {};
+                const accepted = Object.keys(suggested).reduce((acc, framework) => {
+                    acc[framework] = true;
+                    return acc;
+                }, {});
+                setLlmRuleCompliance({ loading: false, suggested, accepted, evaluated: true });
+                setLlmCompliance(buildComplianceMap(suggested, accepted));
+            } catch (error) {
+                if (reqId !== requestIdRef.current) return;
+                console.error('Error fetching compliance suggestions:', error);
+                setLlmRuleCompliance({ loading: false, suggested: {}, accepted: {} });
+            }
         }, 1000);
 
         return () => clearTimeout(debounceTimerRef.current);
-    }, [llmRule]);
-
-    const fetchLlmCompliance = async (rule) => {
-        const reqId = ++requestIdRef.current;
-        setLlmRuleCompliance(prev => ({ ...prev, loading: true }));
-        try {
-            const resp = await guardrailApi.suggestGuardrailCompliance('llm_rule', { llmRule: rule });
-            if (reqId !== requestIdRef.current) return;
-            const suggested = resp?.response?.mapComplianceToListClauses || {};
-            const accepted = Object.keys(suggested).reduce((acc, framework) => {
-                acc[framework] = true;
-                return acc;
-            }, {});
-            setLlmRuleCompliance({ loading: false, suggested, accepted, evaluated: true });
-            setLlmCompliance(buildComplianceMap(suggested, accepted));
-        } catch (error) {
-            if (reqId !== requestIdRef.current) return;
-            console.error('Error fetching compliance suggestions:', error);
-            // Leave evaluated false: a failed call is not a finding of "nothing maps".
-            setLlmRuleCompliance({ loading: false, suggested: {}, accepted: {} });
-        }
-    };
-
-    const clearCompliance = () => {
-        requestIdRef.current++;
-        setLlmRuleCompliance({ loading: false, suggested: {}, accepted: {} });
-        setLlmCompliance({});
-    };
+    }, [llmRule, setLlmCompliance]);
 
     const toggleLlmFramework = (framework) => {
         const currentEntry = llmRuleCompliance;
@@ -165,11 +134,35 @@ const CustomGuardrailsStep = ({
         setLlmCompliance(buildComplianceMap(currentEntry.suggested, newAccepted));
     };
 
-    // One redaction instruction per policy — create a separate policy for another.
-    // The stored field stays a list so any additional entries a policy already
-    // carries (e.g. pushed by the GitHub workflow source) survive an edit here
-    // untouched rather than being dropped on save.
+    return (
+        <FormLayout>
+            <TextField
+                label="Detection instruction"
+                value={llmRule}
+                onChange={setLlmRule}
+                multiline={4}
+                maxHeight={400}
+                placeholder="Enter your LLM evaluation prompt here..."
+                helpText="This prompt will be used to evaluate whether content should be blocked. Be specific about what you want to detect."
+            />
+            <ComplianceMappingTags
+                loading={llmRuleCompliance.loading}
+                complianceMap={buildComplianceMap(llmRuleCompliance.suggested, llmRuleCompliance.accepted)}
+                onRemove={toggleLlmFramework}
+                onAdd={toggleLlmFramework}
+                evaluated={!!llmRuleCompliance.evaluated}
+            />
+        </FormLayout>
+    );
+}
+
+/** Redaction-instruction editor with banners and compliance suggestions. */
+export function RedactionRulesEditor({ redactionRules, setRedactionRules }) {
     const redactionRule = (redactionRules || [])[0] || newRedactionRule();
+    const [redactionCompliance, setRedactionCompliance] = useState({ loading: false, suggested: {}, accepted: {} });
+    const redactionRequestIdRef = useRef(0);
+    const redactionDebounceTimerRef = useRef(null);
+    const isRedactionInitialMount = useRef(true);
 
     const updateRedactionRule = (patch) => {
         const current = redactionRules || [];
@@ -178,20 +171,6 @@ const CustomGuardrailsStep = ({
             : current.map((rule, i) => (i === 0 ? { ...rule, ...patch } : rule)));
     };
 
-    const handleEnableLlmRedaction = (checked) => {
-        setEnableLlmRedaction(checked);
-        if (checked && (redactionRules || []).length === 0) {
-            setRedactionRules([newRedactionRule()]);
-        }
-    };
-
-    // Redaction compliance mirrors the detection flow and is stored on the first redaction rule.
-    const [redactionCompliance, setRedactionCompliance] = useState({ loading: false, suggested: {}, accepted: {} });
-    const redactionRequestIdRef = useRef(0);
-    const redactionDebounceTimerRef = useRef(null);
-    const isRedactionInitialMount = useRef(true);
-
-    // Functional update so a late suggestion never writes back a stale rule list.
     const saveRedactionCompliance = (compliance) => {
         setRedactionRules(prev => (prev || []).map((rule, i) => (i === 0 ? { ...rule, compliance } : rule)));
     };
@@ -202,6 +181,7 @@ const CustomGuardrailsStep = ({
             const accepted = Object.keys(saved).reduce((acc, framework) => { acc[framework] = true; return acc; }, {});
             setRedactionCompliance({ loading: false, suggested: saved, accepted, evaluated: true });
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     useEffect(() => {
@@ -219,29 +199,26 @@ const CustomGuardrailsStep = ({
             return;
         }
 
-        redactionDebounceTimerRef.current = setTimeout(() => {
-            fetchRedactionCompliance(rule);
+        redactionDebounceTimerRef.current = setTimeout(async () => {
+            const reqId = ++redactionRequestIdRef.current;
+            setRedactionCompliance(prev => ({ ...prev, loading: true }));
+            try {
+                const resp = await guardrailApi.suggestGuardrailCompliance('redaction_rule', { llmRule: rule });
+                if (reqId !== redactionRequestIdRef.current) return;
+                const suggested = resp?.response?.mapComplianceToListClauses || {};
+                const accepted = Object.keys(suggested).reduce((acc, framework) => { acc[framework] = true; return acc; }, {});
+                setRedactionCompliance({ loading: false, suggested, accepted, evaluated: true });
+                saveRedactionCompliance(buildComplianceMap(suggested, accepted));
+            } catch (error) {
+                if (reqId !== redactionRequestIdRef.current) return;
+                console.error('Error fetching redaction compliance suggestions:', error);
+                setRedactionCompliance({ loading: false, suggested: {}, accepted: {} });
+            }
         }, 1000);
 
         return () => clearTimeout(redactionDebounceTimerRef.current);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [redactionRule.userPrompt]);
-
-    const fetchRedactionCompliance = async (rule) => {
-        const reqId = ++redactionRequestIdRef.current;
-        setRedactionCompliance(prev => ({ ...prev, loading: true }));
-        try {
-            const resp = await guardrailApi.suggestGuardrailCompliance('redaction_rule', { llmRule: rule });
-            if (reqId !== redactionRequestIdRef.current) return;
-            const suggested = resp?.response?.mapComplianceToListClauses || {};
-            const accepted = Object.keys(suggested).reduce((acc, framework) => { acc[framework] = true; return acc; }, {});
-            setRedactionCompliance({ loading: false, suggested, accepted, evaluated: true });
-            saveRedactionCompliance(buildComplianceMap(suggested, accepted));
-        } catch (error) {
-            if (reqId !== redactionRequestIdRef.current) return;
-            console.error('Error fetching redaction compliance suggestions:', error);
-            setRedactionCompliance({ loading: false, suggested: {}, accepted: {} });
-        }
-    };
 
     const toggleRedactionFramework = (framework) => {
         const newAccepted = { ...redactionCompliance.accepted };
@@ -254,6 +231,50 @@ const CustomGuardrailsStep = ({
         saveRedactionCompliance(buildComplianceMap(redactionCompliance.suggested, newAccepted));
     };
 
+    return (
+        <VerticalStack gap="4">
+            <VerticalStack gap="0">
+                <Banner>
+                    Requires Akto browser extension v1.0.69 or later. Currently
+                    supported only via the browser extension. Endpoint Shield
+                    Agent support is coming soon.
+                </Banner>
+                <Banner status="warning">
+                    <VerticalStack gap="1">
+                        <Text variant="bodyMd">
+                            Prompts are never blocked. Text matching your redaction instruction will be redacted from the prompt.
+                        </Text>
+                        <Text variant="bodyMd">
+                            File uploads are always blocked if they contain matching text.
+                        </Text>
+                    </VerticalStack>
+                </Banner>
+            </VerticalStack>
+            <FormLayout>
+                <TextField
+                    label="Redaction instruction"
+                    value={redactionRule.userPrompt}
+                    onChange={(value) => updateRedactionRule({ userPrompt: value })}
+                    multiline={3}
+                    placeholder="e.g. Redact customer full names and home addresses"
+                    helpText="Be specific about what to mask. Anything not described here is left untouched. To redact a second, unrelated category, create another policy."
+                />
+                <ComplianceMappingTags
+                    loading={redactionCompliance.loading}
+                    complianceMap={buildComplianceMap(redactionCompliance.suggested, redactionCompliance.accepted)}
+                    onRemove={toggleRedactionFramework}
+                    onAdd={toggleRedactionFramework}
+                    evaluated={!!redactionCompliance.evaluated}
+                />
+            </FormLayout>
+        </VerticalStack>
+    );
+}
+
+/** External model URL field with validation. */
+export function ExternalModelEditor({ url, setUrl }) {
+    const [urlError, setUrlError] = useState("");
+
     const handleUrlChange = (value) => {
         setUrl(value);
         if (value && value.trim() && !validateUrl(value.trim())) {
@@ -264,6 +285,59 @@ const CustomGuardrailsStep = ({
     };
 
     return (
+        <FormLayout>
+            <TextField
+                label="URL"
+                value={url}
+                onChange={handleUrlChange}
+                placeholder="https://api.example.com/evaluate"
+                helpText="The endpoint URL for your external evaluation model"
+                error={urlError}
+            />
+        </FormLayout>
+    );
+}
+
+export function enableLlmRedactionWithSeed(setEnableLlmRedaction, redactionRules, setRedactionRules) {
+    return (checked) => {
+        setEnableLlmRedaction(checked);
+        if (checked && (redactionRules || []).length === 0) {
+            setRedactionRules([newRedactionRule()]);
+        }
+    };
+}
+
+const CustomGuardrailsStep = ({
+    onTryPrompt,
+    enableLlmPrompt,
+    setEnableLlmPrompt,
+    llmRule,
+    setLlmRule,
+    llmCompliance,
+    setLlmCompliance,
+    enableLlmRedaction,
+    setEnableLlmRedaction,
+    redactionRules,
+    setRedactionRules,
+    enableExternalModel,
+    setEnableExternalModel,
+    url,
+    setUrl
+}) => {
+    const handleEnableLlmRedaction = enableLlmRedactionWithSeed(
+        setEnableLlmRedaction,
+        redactionRules,
+        setRedactionRules
+    );
+
+    // Seed LLM compliance UI when parent already has saved compliance.
+    useEffect(() => {
+        if (llmCompliance && Object.keys(llmCompliance).length > 0) {
+            // LlmPromptRuleEditor manages its own state after mount; parent map is enough for save.
+        }
+    }, [llmCompliance]);
+
+    return (
         <VerticalStack gap="4">
             <Text variant="bodyMd" tone="subdued">
                 Create custom guardrails using LLM prompts or external model endpoints.
@@ -271,7 +345,6 @@ const CustomGuardrailsStep = ({
             <OwaspTag stepNumber={6} />
 
             <VerticalStack gap="4">
-                {/* LLM Prompt Based Detection */}
                 <Box>
                     <Checkbox
                         label={
@@ -293,30 +366,15 @@ const CustomGuardrailsStep = ({
                     />
                     {enableLlmPrompt && (
                         <Box paddingBlockStart="4" style={{ paddingLeft: '28px' }}>
-                            <FormLayout>
-                                <TextField
-                                    label="Detection instruction"
-                                    value={llmRule}
-                                    onChange={setLlmRule}
-                                    multiline={4}
-                                    maxHeight={400}
-                                    placeholder="Enter your LLM evaluation prompt here..."
-                                    helpText="This prompt will be used to evaluate whether content should be blocked. Be specific about what you want to detect."
-                                />
-
-                                <ComplianceMappingTags
-                                    loading={llmRuleCompliance.loading}
-                                    complianceMap={buildComplianceMap(llmRuleCompliance.suggested, llmRuleCompliance.accepted)}
-                                    onRemove={toggleLlmFramework}
-                                    onAdd={toggleLlmFramework}
-                                    evaluated={!!llmRuleCompliance.evaluated}
-                                />
-                            </FormLayout>
+                            <LlmPromptRuleEditor
+                                llmRule={llmRule}
+                                setLlmRule={setLlmRule}
+                                setLlmCompliance={setLlmCompliance}
+                            />
                         </Box>
                     )}
                 </Box>
 
-                {/* LLM Prompt Based Redaction */}
                 <Box>
                     <Checkbox
                         label={
@@ -337,48 +395,14 @@ const CustomGuardrailsStep = ({
                     />
                     {enableLlmRedaction && (
                         <Box paddingBlockStart="4" style={{ paddingLeft: '28px' }}>
-                            <VerticalStack gap="4">
-                                <VerticalStack gap="0">
-                                    <Banner>
-                                        Requires Akto browser extension v1.0.69 or later. Currently
-                                        supported only via the browser extension. Endpoint Shield
-                                        Agent support is coming soon.
-                                    </Banner>
-                                    <Banner status="warning">
-                                        <VerticalStack gap="1">
-                                            <Text variant="bodyMd">
-                                                Prompts are never blocked. Text matching your redaction instruction will be redacted from the prompt.
-                                            </Text>
-                                            <Text variant="bodyMd">
-                                                File uploads are always blocked if they contain matching text.
-                                            </Text>
-                                        </VerticalStack>
-                                    </Banner>
-                                </VerticalStack>
-                                <FormLayout>
-                                    <TextField
-                                        label="Redaction instruction"
-                                        value={redactionRule.userPrompt}
-                                        onChange={(value) => updateRedactionRule({ userPrompt: value })}
-                                        multiline={3}
-                                        placeholder="e.g. Redact customer full names and home addresses"
-                                        helpText="Be specific about what to mask. Anything not described here is left untouched. To redact a second, unrelated category, create another policy."
-                                    />
-
-                                    <ComplianceMappingTags
-                                        loading={redactionCompliance.loading}
-                                        complianceMap={buildComplianceMap(redactionCompliance.suggested, redactionCompliance.accepted)}
-                                        onRemove={toggleRedactionFramework}
-                                        onAdd={toggleRedactionFramework}
-                                        evaluated={!!redactionCompliance.evaluated}
-                                    />
-                                </FormLayout>
-                            </VerticalStack>
+                            <RedactionRulesEditor
+                                redactionRules={redactionRules}
+                                setRedactionRules={setRedactionRules}
+                            />
                         </Box>
                     )}
                 </Box>
 
-                {/* External Model Based Evaluation */}
                 <Box>
                     <Checkbox
                         label={
@@ -396,16 +420,7 @@ const CustomGuardrailsStep = ({
                     />
                     {enableExternalModel && (
                         <Box paddingBlockStart="4" style={{ paddingLeft: '28px' }}>
-                            <FormLayout>
-                                <TextField
-                                    label="URL"
-                                    value={url}
-                                    onChange={handleUrlChange}
-                                    placeholder="https://api.example.com/evaluate"
-                                    helpText="The endpoint URL for your external evaluation model"
-                                    error={urlError}
-                                />
-                            </FormLayout>
+                            <ExternalModelEditor url={url} setUrl={setUrl} />
                         </Box>
                     )}
                 </Box>

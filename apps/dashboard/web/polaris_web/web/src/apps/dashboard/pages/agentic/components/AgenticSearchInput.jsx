@@ -15,6 +15,7 @@ const AgenticSearchInput = forwardRef(({
     inputWidth = '520px',
     disabled = false,
     helperText,
+    hideHelper = false,
 }, ref) => {
     const [internalValue, setInternalValue] = useState('');
     const inputRef = useRef(null);
@@ -161,11 +162,13 @@ const AgenticSearchInput = forwardRef(({
                         )}
                     </Box>
                 </Box>
-                <Box style={{ textAlign: 'center', marginTop: '8px' }}>
-                    <Text variant="bodySm" color="subdued">
-                        {helperText || <>Ask Akto can make mistakes. For help <Link url="mailto:support@akto.io">contact support</Link>.</>}
-                    </Text>
-                </Box>
+                {!hideHelper ? (
+                    <Box style={{ textAlign: 'center', marginTop: '8px' }}>
+                        <Text variant="bodySm" color="subdued">
+                            {helperText || <>Ask Akto can make mistakes. For help <Link url="mailto:support@akto.io">contact support</Link>.</>}
+                        </Text>
+                    </Box>
+                ) : null}
             </Box>
         </Box>
         </>
