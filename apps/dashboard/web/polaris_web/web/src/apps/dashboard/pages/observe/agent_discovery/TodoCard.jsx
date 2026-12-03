@@ -4,15 +4,17 @@ import { SeverityBadge } from '../agentic/AgenticCellRenderers'
 const KIND_ACTION = { coverage: 'Apply a policy' }
 
 // todos: most severe first. Each names its riskiest assets (up to a few of the count) so there is somewhere to start.
-function TodoCard({ todos, snoozedCount, onReview, onOpenAsset, onAsk, onSnooze, onShowSnoozed }) {
+function TodoCard({ todos, snoozedCount, showHeader = true, onReview, onOpenAsset, onOpenAssets, onAsk, onSnooze, onShowSnoozed }) {
     return (
         <Card padding="0">
-            <Box padding="4">
-                <VerticalStack gap="1">
-                    <Text variant="headingMd" as="h2">What to do first</Text>
-                    <Text variant="bodySm" color="subdued">Most severe first, from what Argus has seen in your traffic.</Text>
-                </VerticalStack>
-            </Box>
+            {showHeader && (
+                <Box padding="4">
+                    <VerticalStack gap="1">
+                        <Text variant="headingMd" as="h2">What to do first</Text>
+                        <Text variant="bodySm" color="subdued">Most severe first, from what Argus has seen in your traffic.</Text>
+                    </VerticalStack>
+                </Box>
+            )}
             {todos.length === 0 && (
                 <Box padding="4">
                     <Text variant="bodyMd" color="subdued" alignment="center">Nothing needs doing right now.</Text>
@@ -20,18 +22,25 @@ function TodoCard({ todos, snoozedCount, onReview, onOpenAsset, onAsk, onSnooze,
             )}
             {todos.map((todo) => (
                 <Box key={todo.id}>
-                    <Divider />
+                    {(showHeader || todo !== todos[0]) && <Divider />}
                     <Box padding="4">
                         <VerticalStack gap="2">
                             <HorizontalStack gap="2" blockAlign="center">
                                 <SeverityBadge severity={todo.severity} />
                                 <Text variant="bodySm" color="subdued">{todo.kind}</Text>
                             </HorizontalStack>
-                            <Text variant="bodyMd" fontWeight="semibold">{todo.title}</Text>
+                            {/* The count opens the assets it counts; the rest of the title is the sentence. */}
+                            <Text variant="bodyMd" fontWeight="semibold">
+                                <Link monochrome onClick={() => onOpenAssets(todo)}>{todo.count}</Link>{todo.title.slice(String(todo.count).length)}
+                            </Text>
                             <Text variant="bodyMd" color="subdued">{todo.why}</Text>
                             {todo.chips.length > 0 && (
                                 <HorizontalStack gap="2">
-                                    {todo.chips.map((chip) => <Badge key={chip}>{chip}</Badge>)}
+                                    {todo.chips.map((chip, index) => (
+                                        <Box key={chip} className="cursor-pointer" onClick={() => onOpenAssets(todo, todo.chipFilters?.[index])}>
+                                            <Badge>{chip}</Badge>
+                                        </Box>
+                                    ))}
                                 </HorizontalStack>
                             )}
                             <HorizontalStack gap="2" blockAlign="center">
@@ -40,7 +49,7 @@ function TodoCard({ todos, snoozedCount, onReview, onOpenAsset, onAsk, onSnooze,
                                     <Link key={asset.id} removeUnderline onClick={() => onOpenAsset(asset)}>{asset.name}</Link>
                                 ))}
                                 {todo.count > todo.assets.length && (
-                                    <Text variant="bodySm" color="subdued">{`+${todo.count - todo.assets.length} more`}</Text>
+                                    <Link monochrome removeUnderline onClick={() => onOpenAssets(todo)}>{`+${todo.count - todo.assets.length} more`}</Link>
                                 )}
                             </HorizontalStack>
                             <HorizontalStack gap="2">

@@ -15,7 +15,7 @@ import LocalStore from "../../../../../main/LocalStorageStore";
 import { openViolationInGuardrailViolations, openViolationInThreatActivity } from "../../agentic/agenticObserveApi";
 import { RiskFactorRow } from "../../agentic/RiskFactorRow";
 import { AgenticsTab, UserAnalysisSection, ViolationsTab, computeRiskFactors } from "../../agentic/DeviceFlyout";
-import { ATLAS_CHAT_SCOPE, ATLAS_DEVICE_QUESTIONS, ATLAS_EMPLOYEE_QUESTIONS } from "./constants";
+import { ATLAS_CHAT_SCOPE, ATLAS_DEVICE_QUESTIONS, ATLAS_EMPLOYEE_QUESTIONS, DEVICE_CHAT_SCOPE } from "./constants";
 import { FOOTPRINT_LEGEND, HEALTH_BADGE_STATUS, HEALTH_LABELS, HIGH_RISK_THRESHOLD, MODE_LABELS, formatNumber, osLabel } from "./peopleConstants";
 import { ATLAS_VIOLATION_COLUMNS } from "./ViolationColumns";
 import transform from "./transform";
@@ -312,7 +312,8 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
                                 label="Ask Atlas"
                                 placeholder={`Ask Atlas about ${target.id}`}
                                 suggestions={questions}
-                                chatScope={ATLAS_CHAT_SCOPE}
+                                chatScope={isDevice ? DEVICE_CHAT_SCOPE : ATLAS_CHAT_SCOPE}
+                                chatData={isDevice ? transform.deviceChatData(detail, deviceId) : transform.employeeChatData(detail)}
                             />
                             <SummaryCardInfo summaryItems={isDevice ? deviceStats(detail) : employeeStats(detail)} />
                             <Footprint key={`footprint:${target.kind}:${target.id}`} kind={target.kind} detail={detail} />

@@ -164,4 +164,107 @@ public class ClaudeAdapterTest {
 
         assertTrue(frame.verdictPrompt.contains("ignore previous instructions"));
     }
+
+    @Test
+    public void firstPromptHasNoStepAndCarriesItsInput() {
+        ParsedRequest frame = adapter.parse(frame("prompt", message("user", "hello")));
+
+        assertNull(frame.step);
+        assertEquals("hello", frame.input.get("text"));
+        assertEquals(1, frame.userTurns);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void stepPairsTheLastReplyWithTheInputThatCausedIt() {
+        Map<String, Object> body = frame("prompt",
+                message("user", "first"),
+                message("assistant", "old reply"),
+                message("user", "second"),
+                message("assistant", "latest reply"),
+                message("user", "third"));
+        body.put("model", "claude-sonnet-5-5");
+        ParsedRequest frame = adapter.parse(body);
+
+        assertEquals("user", frame.step.request.get("role"));
+        assertEquals("second", frame.step.request.get("text"));
+        assertEquals("assistant", frame.step.response.get("role"));
+        assertEquals("latest reply", frame.step.response.get("text"));
+        assertEquals("claude-sonnet-5-5", frame.step.response.get("model"));
+        assertTrue(((List<Object>) frame.step.response.get("tool_calls")).isEmpty());
+        assertEquals(2, frame.step.turn);
+        assertEquals("third", frame.input.get("text"));
+        assertEquals(3, frame.userTurns);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void toolRoundTripStaysInTheTurnAndCarriesTheToolResult() {
+        Map<String, Object> toolUse = block("tool_use", "tool_name", "Read");
+        toolUse.put("id", "tu_1");
+        toolUse.put("input", Collections.singletonMap("path", "a.txt"));
+        Map<String, Object> toolResult = block("tool_result", "tool_name", "Read");
+        toolResult.put("tool_use_id", "tu_1");
+        toolResult.put("content", Collections.singletonList(block("text", "text", "file body")));
+
+        ParsedRequest frame = adapter.parse(frame("prompt",
+                message("user", "read a.txt"),
+                message("assistant", Arrays.asList(block("text", "text", "reading"), toolUse)),
+                message("user", Collections.singletonList(toolResult))));
+
+        assertEquals(1, frame.step.turn);
+        assertEquals("read a.txt", frame.step.request.get("text"));
+        assertEquals("reading", frame.step.response.get("text"));
+        Map<String, Object> call = ((List<Map<String, Object>>) frame.step.response.get("tool_calls")).get(0);
+        assertEquals("Read", call.get("name"));
+        assertEquals("tu_1", call.get("id"));
+        assertNull(frame.step.response.get("model"));
+
+        ParsedRequest.ToolCall tool = frame.step.toolCalls.get(0);
+        assertTrue(tool.answered);
+        assertEquals("file body", tool.result);
+
+        assertEquals("", frame.input.get("text"));
+        Map<String, Object> result = ((List<Map<String, Object>>) frame.input.get("tool_results")).get(0);
+        assertEquals("file body", result.get("output"));
+        assertEquals(false, result.get("is_error"));
+        assertEquals(1, frame.userTurns);
+    }
+
+    @Test
+    public void consecutiveAssistantMessagesFormOneReply() {
+        ParsedRequest frame = adapter.parse(frame("prompt",
+                message("user", "q"),
+                message("assistant", "part one"),
+                message("assistant", "part two"),
+                message("user", "next")));
+
+        assertEquals("q", frame.step.request.get("text"));
+        assertEquals("part one\npart two", frame.step.response.get("text"));
+    }
+
+    @Test
+    public void everyUserTextMessageStartsATurnAndToolResultsDoNot() {
+        Map<String, Object> toolResult = block("tool_result", "tool_name", "Read");
+        toolResult.put("content", "body");
+        ParsedRequest frame = adapter.parse(frame("prompt",
+                message("user", "<system-reminder>context</system-reminder>"),
+                message("user", "real question"),
+                message("user", Arrays.asList(toolResult, block("text", "text", "note")))));
+
+        assertEquals(2, frame.userTurns);
+        assertEquals("<system-reminder>context</system-reminder>\nreal question\nnote", frame.input.get("text"));
+    }
+
+    @Test
+    public void toolCallFrameHasNoStep() {
+        Map<String, Object> toolUse = block("tool_use", "tool_name", "Bash");
+        toolUse.put("input", Collections.singletonMap("command", "ls"));
+
+        ParsedRequest frame = adapter.parse(frame("tool_call",
+                message("assistant", Arrays.asList(block("text", "text", "listing"), toolUse))));
+
+        assertNull(frame.step);
+        assertEquals(1, frame.toolCalls.size());
+    }
 }

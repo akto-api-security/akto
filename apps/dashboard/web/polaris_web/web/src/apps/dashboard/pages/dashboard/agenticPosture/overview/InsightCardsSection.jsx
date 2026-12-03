@@ -1,17 +1,19 @@
-import { Box, Button, Card, HorizontalStack, Spinner, Text, VerticalStack } from '@shopify/polaris'
+import { Box, Button, Card, HorizontalStack, Link, Spinner, Text, VerticalStack } from '@shopify/polaris'
 import { SeverityBadge } from '../../../observe/agentic/AgenticCellRenderers'
 import func from '@/util/func'
 
 // One stat within a card — a number/name plus its subdued label, optionally paired with a real
 // (never invented) severity badge — the same SeverityBadge every other severity anywhere else in
 // the app already renders (guardrail violations, PostureDrillFlyout's own table cells).
-function Stat({ label, value, severity }) {
+// onOpen is the card's drilldown, so the number opens the rows behind it.
+function Stat({ label, value, severity, onOpen }) {
     if (value === null || value === undefined || value === '') return null
+    const text = <Text variant="bodyMd" fontWeight="semibold">{value}</Text>
     return (
         <VerticalStack gap="1">
             <Text variant="bodySm" color="subdued">{label}</Text>
             <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-                <Text variant="bodyMd" fontWeight="semibold">{value}</Text>
+                {onOpen ? <Link monochrome removeUnderline onClick={onOpen}>{text}</Link> : text}
                 {severity && <SeverityBadge severity={severity} />}
             </HorizontalStack>
         </VerticalStack>
@@ -21,7 +23,7 @@ function Stat({ label, value, severity }) {
 // The account's real open-issue severity distribution (RedTeamStats#bySeverity) — every non-zero
 // severity bucket as its own badge, so the card shows HOW SEVERE the open issues are, not just how
 // many there are.
-function SeverityDistribution({ bySeverity }) {
+function SeverityDistribution({ bySeverity, onOpen }) {
     const entries = Object.entries(bySeverity || {}).filter(([, count]) => count > 0)
     if (entries.length === 0) return null
     return (
@@ -29,7 +31,7 @@ function SeverityDistribution({ bySeverity }) {
             {entries.map(([severity, count]) => (
                 <HorizontalStack key={severity} gap="1" blockAlign="center">
                     <SeverityBadge severity={severity} />
-                    <Text variant="bodySm" color="subdued">{count}</Text>
+                    {onOpen ? <Link monochrome removeUnderline onClick={onOpen}><Text as="span" variant="bodySm" color="subdued">{count}</Text></Link> : <Text variant="bodySm" color="subdued">{count}</Text>}
                 </HorizontalStack>
             ))}
         </HorizontalStack>
@@ -39,43 +41,43 @@ function SeverityDistribution({ bySeverity }) {
 // Card-shape-specific stat rows — each of the 5 fixed cards (see ArgusPostureService#buildInsightCards)
 // has its own fields, so this is an explicit lookup by id rather than a generic renderer guessing
 // at unknown shapes.
-function statsFor(card) {
+function statsFor(card, open) {
     switch (card.id) {
         case 'RED_TEAM_BREAKDOWN':
             return [
-                <Stat key="total" label="Open issues" value={card.totalOpenIssues != null ? func.prettifyShort(card.totalOpenIssues) : null} />,
+                <Stat onOpen={open} key="total" label="Open issues" value={card.totalOpenIssues != null ? func.prettifyShort(card.totalOpenIssues) : null} />,
                 card.topFinding && (
-                    <Stat key="top" label="Most common issue"
+                    <Stat onOpen={open} key="top" label="Most common issue"
                         value={`"${card.topFinding.vulnType}" on ${card.topFinding.agentName} (${func.prettifyShort(card.topFinding.count)})`}
                         severity={card.topFinding.severity} />
                 ),
             ]
         case 'ATTACK_FLOW_ANALYSIS':
             return (card.issuePreview || []).map((issue, i) => (
-                <Stat key={`issue-${i}`} label="Analyzing" value={`${issue.vulnType} on ${issue.agentName}`} severity={issue.severity} />
+                <Stat onOpen={open} key={`issue-${i}`} label="Analyzing" value={`${issue.vulnType} on ${issue.agentName}`} severity={issue.severity} />
             ))
         case 'GUARDRAIL_BREAKDOWN':
             return [
-                <Stat key="total" label="Guardrail events" value={card.totalEvents != null ? func.prettifyShort(card.totalEvents) : null} />,
-                card.byAgent?.[0] && <Stat key="agent" label="Top agent" value={`${card.byAgent[0].agentName} (${func.prettifyShort(card.byAgent[0].count)})`} />,
+                <Stat onOpen={open} key="total" label="Guardrail events" value={card.totalEvents != null ? func.prettifyShort(card.totalEvents) : null} />,
+                card.byAgent?.[0] && <Stat onOpen={open} key="agent" label="Top agent" value={`${card.byAgent[0].agentName} (${func.prettifyShort(card.byAgent[0].count)})`} />,
                 card.byPolicy?.[0] && (
-                    <Stat key="policy" label="Top policy" value={`${card.byPolicy[0].policy} (${func.prettifyShort(card.byPolicy[0].count)})`}
+                    <Stat onOpen={open} key="policy" label="Top policy" value={`${card.byPolicy[0].policy} (${func.prettifyShort(card.byPolicy[0].count)})`}
                         severity={card.byPolicy[0].severity} />
                 ),
             ]
         case 'GUARDRAIL_HOTSPOT':
             return [
-                card.hottestAgent && <Stat key="agent" label="Most active agent" value={`${card.hottestAgent.agentName} (${func.prettifyShort(card.hottestAgent.count)})`} />,
+                card.hottestAgent && <Stat onOpen={open} key="agent" label="Most active agent" value={`${card.hottestAgent.agentName} (${func.prettifyShort(card.hottestAgent.count)})`} />,
                 card.hottestPolicy && (
-                    <Stat key="policy" label="Most-triggered policy" value={`${card.hottestPolicy.policy} (${func.prettifyShort(card.hottestPolicy.count)})`}
+                    <Stat onOpen={open} key="policy" label="Most-triggered policy" value={`${card.hottestPolicy.policy} (${func.prettifyShort(card.hottestPolicy.count)})`}
                         severity={card.hottestPolicy.severity} />
                 ),
             ]
         case 'OBSERVABILITY':
             return [
-                <Stat key="tokens" label="Tokens used" value={card.totalTokens != null ? func.prettifyShort(card.totalTokens) : null} />,
-                card.hottestAgent && <Stat key="agent" label="Top agent by tokens" value={`${card.hottestAgent.agentName} (${func.prettifyShort(card.hottestAgent.tokens)})`} />,
-                card.topTopics?.length > 0 && <Stat key="topics" label="Top topics" value={card.topTopics.map((t) => t.topic).join(', ')} />,
+                <Stat onOpen={open} key="tokens" label="Tokens used" value={card.totalTokens != null ? func.prettifyShort(card.totalTokens) : null} />,
+                card.hottestAgent && <Stat onOpen={open} key="agent" label="Top agent by tokens" value={`${card.hottestAgent.agentName} (${func.prettifyShort(card.hottestAgent.tokens)})`} />,
+                card.topTopics?.length > 0 && <Stat onOpen={open} key="topics" label="Top topics" value={card.topTopics.map((t) => t.topic).join(', ')} />,
             ]
         default:
             return []
@@ -152,7 +154,8 @@ function CardBody({ card, summary, summaryLoading }) {
 }
 
 function InsightCard({ card, summary, summaryLoading, onOpenCta, onOpenDrill }) {
-    const stats = statsFor(card).filter(Boolean)
+    const open = card.drillId ? () => onOpenDrill(card.drillId) : undefined
+    const stats = statsFor(card, open).filter(Boolean)
     return (
         <Card>
             <Box padding="4">
@@ -168,7 +171,7 @@ function InsightCard({ card, summary, summaryLoading, onOpenCta, onOpenDrill }) 
                             )}
                         </HorizontalStack>
                     </HorizontalStack>
-                    {card.id === 'RED_TEAM_BREAKDOWN' && <SeverityDistribution bySeverity={card.bySeverity} />}
+                    {card.id === 'RED_TEAM_BREAKDOWN' && <SeverityDistribution bySeverity={card.bySeverity} onOpen={open} />}
                     {stats.length > 0 && <HorizontalStack gap="6" wrap>{stats}</HorizontalStack>}
                     {(summaryLoading || summary) && (
                         <Box paddingBlockStart="2" borderBlockStartWidth="1" borderColor="border">

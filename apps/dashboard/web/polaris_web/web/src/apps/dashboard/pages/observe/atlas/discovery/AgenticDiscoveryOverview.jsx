@@ -5,10 +5,10 @@ import { CustomersMajor } from "@shopify/polaris-icons";
 import PageWithMultipleCards from "@/apps/dashboard/components/layouts/PageWithMultipleCards";
 import AskBar from "@/apps/dashboard/components/shared/AskBar";
 import useElementSize from "@/apps/dashboard/components/shared/useElementSize";
-import { ASK_ATLAS_PLACEHOLDER, ASK_ATLAS_SUGGESTIONS } from "../devices_employees/constants";
+import { ASK_ATLAS_PLACEHOLDER } from "../devices_employees/constants";
 import { CATEGORY_ORDER as PEOPLE_TOOL_TYPES } from "../devices_employees/peopleConstants";
-import { ASSET_STATUS, ATLAS_DISCOVERY_CHAT_SCOPE, DEFAULT_ADOPTION_DAYS, DEVICES_PATH, LOAD_STATE, SUBTITLES } from "./constants";
-import { agentMcpMatrix, decisionsPageSize, teamMatrix } from "./transform";
+import { ASSET_STATUS, ATLAS_DISCOVERY_CHAT_SCOPE, DEFAULT_ADOPTION_DAYS, DEVICES_PATH, LOAD_STATE, OVERVIEW_ASK_SUGGESTIONS, SUBTITLES } from "./constants";
+import { agentMcpMatrix, decisionsPageSize, overviewChatData, teamMatrix } from "./transform";
 import DiscoveryHeaderActions from "./shared/DiscoveryHeaderActions";
 import { openNewLayoutPage } from "./shared/openInventory";
 import useAssetStatusUpdate from "./shared/useAssetStatusUpdate";
@@ -78,6 +78,7 @@ function AgenticDiscoveryOverview() {
     const agentMatrix = useMemo(() => (data?.agentMcpMatrix ? agentMcpMatrix(data.agentMcpMatrix) : null), [data]);
     const teamsMatrix = useMemo(() => (data?.teamCategoryMatrix ? teamMatrix(data.teamCategoryMatrix) : null), [data]);
     const teamCellHeight = teamCellHeightFor(agentMatrix, teamsMatrix);
+    const chatData = useMemo(() => overviewChatData(data), [data]);
 
     const components = [
         <AssetFlyout
@@ -89,7 +90,7 @@ function AgenticDiscoveryOverview() {
             onUpdated={refresh}
         />,
         <div key="ask" ref={askRef}>
-            <AskBar label="Ask Atlas" placeholder={ASK_ATLAS_PLACEHOLDER} suggestions={ASK_ATLAS_SUGGESTIONS} chatScope={ATLAS_DISCOVERY_CHAT_SCOPE} request={askRequest} />
+            <AskBar key={deviceScope} label="Ask Atlas" placeholder={ASK_ATLAS_PLACEHOLDER} suggestions={OVERVIEW_ASK_SUGGESTIONS} chatScope={ATLAS_DISCOVERY_CHAT_SCOPE} chatData={chatData} request={askRequest} />
         </div>,
         <StatTiles key="tiles" tiles={data?.tiles} fleet={fleet} loading={!data && !failed} />,
         <HorizontalGrid key="decisions" columns={{ xs: 1, md: ["twoThirds", "oneThird"] }} gap="4">

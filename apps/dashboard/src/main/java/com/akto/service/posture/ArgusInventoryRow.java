@@ -1,11 +1,14 @@
 package com.akto.service.posture;
 
+import com.akto.dto.traffic.CollectionTags;
 import lombok.Builder;
 import lombok.Getter;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /** One agent, MCP server or LLM host on the inventory page: plain facts, each set once in ArgusInventorySource, and the filter rules over them. */
@@ -19,6 +22,8 @@ public class ArgusInventoryRow {
     public static final List<String> LAST_USED = Arrays.asList("today", "w", "m", "q", "old", "never");
     public static final List<String> QUADRANTS = Arrays.asList("hiA", "hiD", "loA", "loD");
 
+    public static final String NO_ACCESS_TYPE = "No Access Type";
+    private static final int TAG_PART_MAX = 50;
     private static final int DAY_SECONDS = 86400;
     private static final int WEEK_DAYS = 7;
     private static final int PRIVILEGED_REASON_AT = 3;
@@ -59,16 +64,44 @@ public class ArgusInventoryRow {
     private final boolean shadow;
     // Older than 30 days, with no traffic for 30 days.
     private final boolean dormant;
+    // The collection's description, testing scope and access type: what the old Collections page showed.
+    @Builder.Default
+    private final String description = "";
+    private final boolean outOfTestingScope;
+    @Builder.Default
+    private final String accessType = "";
+    // Every tag on the collection, as key and value.
+    @Builder.Default
+    private final List<CollectionTags> tags = Collections.emptyList();
+    // Sensitive data types seen in its traffic.
+    @Builder.Default
+    private final List<String> sensitiveTypes = Collections.emptyList();
+    // Open red-team issues by severity.
+    @Builder.Default
+    private final Map<String, Integer> issues = Collections.emptyMap();
+    // Endpoints in api_info and how many were tested in the last 30 days; coverageKnown is false when that count could not be read.
+    private final int endpoints;
+    private final int testedEndpoints;
+    private final boolean coverageKnown;
+    // When one of its endpoints was last tested; 0 when never.
+    private final int lastTestedTs;
     // Created in the last 7 days.
     private final boolean newThisWeek;
+    // Only ever seen outside the gateway, never inline.
+    private final boolean observedOnly;
+    // Calls come from a personal account.
+    private final boolean personal;
+    // Endpoints or tools discovered in the last 7 days, and tools newly classified as privileged in the same days.
+    private final int newTools;
+    private final int newPrivilegedTools;
 
     public boolean isHigh() {
         return risk >= ArgusPostureUtils.SEVERITY_HIGH_AT;
     }
 
-    /** A high score with recent traffic is at risk; any other warning sign needs attention; the rest is healthy. */
+    /** A high score is at risk, the same rule as the Posture page's High-Risk Agents; any other warning sign needs attention; the rest is healthy. */
     public String posture() {
-        if (isHigh() && !dormant) return AT_RISK;
+        if (isHigh()) return AT_RISK;
         boolean warning = dormant || exposed || dangerous || shadow || malicious || policies == 0;
         return warning ? ATTENTION : HEALTHY;
     }
@@ -95,6 +128,14 @@ public class ArgusInventoryRow {
             case "comboShadow": return shadow && sensitive;
             case "comboUnreviewed": return unreviewed && privileged > 0;
             case "comboDormant": return dormant && privileged > 0;
+            // The to-do chips: a to-do's rule narrowed by one more fact.
+            case "shadowObserved": return shadow && observedOnly;
+            case "shadowPersonal": return shadow && personal;
+            case "exposedUnreviewed": return exposed && unreviewed;
+            case "noPolicyNew": return policies == 0 && newThisWeek;
+            // The Changes since last week counts, listed by the assets that gained them.
+            case "newTools": return newTools > 0;
+            case "newPrivilegedTools": return newPrivilegedTools > 0;
             default: return false;
         }
     }
@@ -132,9 +173,66 @@ public class ArgusInventoryRow {
         return unreviewed ? "Not reviewed yet" : "";
     }
 
-    /** Whether the lower-cased text is in the name, platform, type, a team or a tool name. */
+    /** Total components: every endpoint of the collection, or its tool endpoints when the endpoint count could not be read. */
+    public int components() {
+        return Math.max(endpoints, tools);
+    }
+
+    /** Its tags as the table shows them: key=value, the environment keys as env, each part cut at 50 characters. */
+    public List<String> tagLabels() {
+        List<String> labels = new java.util.ArrayList<>();
+        for (CollectionTags tag : tags) {
+            String key = cut(envKey(tag.getKeyName()));
+            labels.add(key + "=" + cut(tag.getValue()));
+        }
+        return labels;
+    }
+
+    /** One number that orders rows by their open issues: critical first, then high, medium and low. */
+    public long issueScore() {
+        return issues.getOrDefault("CRITICAL", 0) * 1_000_000_000L + issues.getOrDefault("HIGH", 0) * 1_000_000L
+                + issues.getOrDefault("MEDIUM", 0) * 1_000L + issues.getOrDefault("LOW", 0);
+    }
+
+    /** The access type, or the label the Collections page used when there is none. */
+    public String accessTypeLabel() {
+        return accessType == null || accessType.isEmpty() ? NO_ACCESS_TYPE : accessType;
+    }
+
+    /** none (0%), low (1 to 49%), high (50 to 99%), full (100%), or unknown when the count could not be read. */
+    public String coverageBand() {
+        if (!coverageKnown) return "unknown";
+        int coverage = coverage();
+        if (coverage == 0) return "none";
+        return coverage < 50 ? "low" : coverage < 100 ? "high" : "full";
+    }
+
+    /** never, week (up to 7 days ago), month (up to 30 days) or older. */
+    public String testedBand(int now) {
+        if (lastTestedTs == 0) return "never";
+        int days = (now - lastTestedTs) / DAY_SECONDS;
+        return days <= WEEK_DAYS ? "week" : days <= 30 ? "month" : "older";
+    }
+
+    private static String envKey(String key) {
+        return key == null ? "" : key.replaceFirst("^(userSetEnvType|envType)", "env");
+    }
+
+    private static String cut(String text) {
+        return text == null ? "" : text.length() > TAG_PART_MAX ? text.substring(0, TAG_PART_MAX) : text;
+    }
+
+    /** The share of its endpoints tested in the last 30 days, capped at 100. */
+    public int coverage() {
+        return endpoints == 0 ? 0 : Math.min(100, (int) Math.ceil(testedEndpoints * 100.0 / endpoints));
+    }
+
+    /** Whether the lower-cased text is in the name, platform, type, description, a tag, a team, a tool name, a sensitive type or the access type. */
     public boolean matchesText(String lowerText) {
-        String searchable = name + " " + platform + " " + type + " " + String.join(" ", teams) + " " + String.join(" ", toolNames);
+        StringBuilder tagText = new StringBuilder();
+        for (CollectionTags tag : tags) tagText.append(' ').append(tag.getKeyName()).append('=').append(tag.getValue());
+        String searchable = name + " " + platform + " " + type + " " + description + tagText + " " + String.join(" ", teams) + " " + String.join(" ", toolNames)
+                + " " + String.join(" ", sensitiveTypes) + " " + accessType;
         return searchable.toLowerCase(Locale.ROOT).contains(lowerText);
     }
 }
