@@ -6,6 +6,9 @@ import { lockedRowStyle } from "./LLMCellRenderers";
 
 const DEFAULT_COL_DEF = { sortable: true, resizable: true, filter: false };
 
+// Columns a URL query param can pre-filter (see LLMObservability's urlFilters).
+const URL_FILTER_FIELDS = ["userName", "topic", "subTopic"];
+
 function mergeUnique(a, b) {
     return [...new Set([...(a || []), ...(b || [])])];
 }
@@ -40,13 +43,20 @@ export default function SessionsView({ currDateRange, onOpenSession, initialFilt
                     col.filterAllowed ? { ...col, filterParams: { ...col.filterParams, values: merged[col.field] || [] } } : col
                 ));
 
-                // Apply AG Grid filter model so the filter icon lights up on those columns.
-                if (initialFilters && gridRef.current?.api) {
-                    const model = {};
-                    if (initialFilters.userName?.length) model.userName = { filterType: "set", values: initialFilters.userName };
-                    if (initialFilters.topic?.length)    model.topic    = { filterType: "set", values: initialFilters.topic };
-                    if (initialFilters.subTopic?.length) model.subTopic = { filterType: "set", values: initialFilters.subTopic };
-                    if (Object.keys(model).length > 0) gridRef.current.api.setFilterModel(model);
+                // Apply the URL filters to the grid so the filter icon lights up on those columns.
+                // Merge into the current model (the one AgGridTable restored from PersistStore)
+                // rather than replacing it, so persisted filters on other columns, and persisted
+                // values on these columns, survive.
+                const api = gridRef.current?.api;
+                if (initialFilters && api) {
+                    const model = { ...api.getFilterModel() };
+                    URL_FILTER_FIELDS.forEach(field => {
+                        const urlValues = initialFilters[field];
+                        if (!urlValues?.length) return;
+                        const existing = model[field]?.filterType === "set" ? model[field].values : [];
+                        model[field] = { filterType: "set", values: mergeUnique(existing, urlValues) };
+                    });
+                    api.setFilterModel(model);
                 }
             })
             .catch(() => setColumnDefs(SESSION_COLUMN_DEFS));

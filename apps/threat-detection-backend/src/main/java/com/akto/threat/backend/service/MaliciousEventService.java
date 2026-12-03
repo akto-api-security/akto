@@ -1,5 +1,6 @@
 package com.akto.threat.backend.service;
 
+import com.akto.util.AgenticEventType;
 import com.akto.dao.AgenticSessionContextDao;
 import com.akto.dto.HttpResponseParams;
 import com.akto.dto.agentic_sessions.SessionDocument;
@@ -12,6 +13,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.proto.generated.threat_detection.message.malicious_event.event_type.v1.EventType;
 import com.akto.proto.generated.threat_detection.message.malicious_event.v1.MaliciousEventMessage;
 import com.akto.proto.generated.threat_detection.message.malicious_event.v1.OwaspCategory;
+import com.akto.proto.generated.threat_detection.message.sample_request.v1.Metadata;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchAlertFiltersRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchAlertFiltersResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListGuardrailViolationPayloadsRequest;
@@ -48,6 +50,7 @@ import org.bson.Document;
 import org.bson.conversions.Bson;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -61,14 +64,18 @@ public class MaliciousEventService {
   private final MaliciousEventDao maliciousEventDao;
   private static final LoggerMaker logger = new LoggerMaker(MaliciousEventService.class);
 
-  private static final HashMap<String, Boolean> shouldNotCreateIndexes = new HashMap<>();
+  // Read and written by concurrent (unordered) dashboard requests.
+  private static final Map<String, Boolean> shouldNotCreateIndexes = new ConcurrentHashMap<>();
   private static final List<String> IGNORED_POLICIES_FOR_ACCOUNT = Arrays.asList("SQLInjection", "SSRF");
 
   private static final boolean USE_ACTOR_INFO_TABLE = Boolean.parseBoolean(
       System.getenv().getOrDefault("USE_ACTOR_INFO_TABLE", "false")
   );
 
-  private static final DashboardFilterCache<FetchAlertFiltersResponse> alertFiltersCache = new DashboardFilterCache<>();
+  // one entry per filter list, so a slow list does not hold back the others; 15 minutes, set apart from the shared default
+  private static final DashboardFilterCache<Set<String>> alertFilterListCache = new DashboardFilterCache<Set<String>>().withTtl(15 * 60_000L);
+  // the same 30s the request waits for a list, so mongo stops a scan when nobody is waiting for it any more
+  private static final long FILTER_DISTINCT_MAX_TIME_SECONDS = 30;
   private static final DashboardFilterCache<Long> countCache = new DashboardFilterCache<>();
 
   public MaliciousEventService(
@@ -200,6 +207,7 @@ public class MaliciousEventService {
         .setSeverity(severity)
         .setType(evt.getType())
         .setMetadata(evt.getMetadata().toString())
+        .setOverviewBehaviour(evt.getMetadata().getBehaviour())
         .setSuccessfulExploit(evt.getSuccessfulExploit())
         .setStatus(MaliciousEventDto.Status.valueOf(status.toUpperCase()))
         .setLabel(label)
@@ -209,6 +217,14 @@ public class MaliciousEventService {
     // Set contextSource if available
     if (contextSource != null && !contextSource.isEmpty()) {
         builder.setContextSource(contextSource);
+    }
+
+    String evalType = ThreatUtils.evalType(contextSource, evt.getLatestApiEndpoint());
+    if (evalType != null) {
+        builder.setEvalType(evalType);
+    }
+    if (MaliciousEventDto.EVAL_TYPE_CONFIG.equals(evalType) || MaliciousEventDto.EVAL_TYPE_APP_VULN.equals(evalType)) {
+        builder.setDedupeKey(ThreatUtils.configDedupeKey(evt.getHost(), actor, evt.getCategory(), evt.getLatestApiEndpoint()));
     }
 
     if (ThreatUtils.groupsActivities(accountId)) {
@@ -238,6 +254,37 @@ public class MaliciousEventService {
         KafkaUtils.generateMsg(
             maliciousEventModel, MongoDBCollection.ThreatDetection.MALICIOUS_EVENTS, accountId),
         KafkaTopic.ThreatDetection.INTERNAL_DB_MESSAGES);
+  }
+
+  // A negated regex can't be answered from index keys, so counting it fetches every doc in the range.
+  // Count the range once, then subtract the small excluded partitions, matched positively.
+  long countWithEvaluationModes(String accountId, Document scope, List<Document> evaluationModeConditions, long maxTimeMs) {
+    List<Document> included = new ArrayList<>();
+    List<Document> excluded = new ArrayList<>();
+    for (Document condition : evaluationModeConditions) {
+      Object endpoint = condition.get("latestApiEndpoint");
+      Object negated = endpoint instanceof Document ? ((Document) endpoint).get("$not") : null;
+      if (negated != null) {
+        excluded.add(new Document("latestApiEndpoint", negated));
+      } else {
+        included.add(condition);
+      }
+    }
+    Document rangeScope = new Document(scope);
+    included.forEach(condition -> andDocument(rangeScope, condition));
+    Document hint = ThreatUtils.coverIndexHint(accountId, rangeScope);
+    if (hint == null) {
+      hint = ThreatUtils.hostAttributionHint(accountId, rangeScope);
+    }
+    long total = hint == null
+        ? maliciousEventDao.countDocuments(accountId, rangeScope, maxTimeMs)
+        : maliciousEventDao.countDocuments(accountId, rangeScope, maxTimeMs, hint);
+    if (excluded.isEmpty()) {
+      return total;
+    }
+    Document excludedScope = new Document(rangeScope);
+    andDocument(excludedScope, new Document("$or", excluded));
+    return total - maliciousEventDao.countDocuments(accountId, excludedScope, maxTimeMs);
   }
 
   public int updateRemediation(String accountId, String refId, String remediation) {
@@ -419,6 +466,7 @@ public class MaliciousEventService {
     try {
       maliciousEventDao.getCollection(accountId)
           .distinct(fieldName, filter, tClass)
+          .maxTime(FILTER_DISTINCT_MAX_TIME_SECONDS, TimeUnit.SECONDS)
           .forEach(value -> {
             if (value != null && isNotEmpty(value)) {
               result.add(value);
@@ -441,6 +489,7 @@ public class MaliciousEventService {
     Set<T> result = new HashSet<>();
     try {
       collection.distinct(fieldName, filter, tClass)
+          .maxTime(FILTER_DISTINCT_MAX_TIME_SECONDS, TimeUnit.SECONDS)
           .forEach(value -> {
             if (value != null && isNotEmpty(value) && result.size() < limit) {
               result.add(value);
@@ -463,11 +512,11 @@ public class MaliciousEventService {
         + "|" + DashboardFilterCache.bucketDay(startTs)
         + "|" + DashboardFilterCache.bucketDay(endTs);
 
-    return alertFiltersCache.get(cacheKey, () -> computeAlertFilters(accountId, request, contextSource));
+    return computeAlertFilters(accountId, request, contextSource, cacheKey);
   }
 
   private FetchAlertFiltersResponse computeAlertFilters(
-      String accountId, FetchAlertFiltersRequest request, String contextSource) {
+      String accountId, FetchAlertFiltersRequest request, String contextSource, String cacheKey) {
 
     Document contextFilter = ThreatUtils.buildSimpleContextFilterNew(contextSource, accountId);
     Bson eventsFilter = Filters.and(
@@ -487,7 +536,15 @@ public class MaliciousEventService {
     tasks.put("hosts",         () -> fetchDistinctFieldValues(accountId, "host",              eventsFilter, String.class));
     tasks.put("urls",          () -> fetchDistinctFieldValues(maliciousEventDao.getCollection(accountId), "latestApiEndpoint", eventsFilter, String.class, 1000));
 
+    // each list is read through its own cache entry
+    tasks.replaceAll((name, scan) -> () -> alertFilterListCache.get(cacheKey + "|" + name, scan));
+
     Map<String, Set<String>> results = ParallelQueryExecutor.submitAndCollect(tasks, 30_000);
+
+    // no list has values (mongo down or no data): do not keep the empty lists, so the next request asks again
+    if (results.values().stream().allMatch(Set::isEmpty)) {
+      tasks.keySet().forEach(name -> alertFilterListCache.remove(cacheKey + "|" + name));
+    }
 
     Set<String> empty = Collections.emptySet();
     return FetchAlertFiltersResponse.newBuilder()
@@ -505,8 +562,13 @@ public class MaliciousEventService {
 
   public ListMaliciousRequestsResponse listMaliciousRequests(
       String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter) {
+    return listMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, null);
+  }
+
+  public ListMaliciousRequestsResponse listMaliciousRequests(
+      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter, String refId) {
     try {
-      return fetchMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter);
+      return fetchMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, refId);
     } catch (MongoExecutionTimeoutException e) {
       logger.error("list_malicious_requests exceeded " + ThreatUtils.REGEX_MAX_TIME_MS + "ms, returning an empty result: " + e.getMessage(), e);
       return ListMaliciousRequestsResponse.newBuilder().build();
@@ -514,7 +576,7 @@ public class MaliciousEventService {
   }
 
   private ListMaliciousRequestsResponse fetchMaliciousRequests(
-      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter) {
+      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter, String refId) {
 
     if(!shouldNotCreateIndexes.getOrDefault(accountId, false)) {
       createIndexIfAbsent(accountId);
@@ -525,138 +587,19 @@ public class MaliciousEventService {
     Map<String, Integer> sort = request.getSortMap();
     ListMaliciousRequestsRequest.Filter filter = request.getFilter();
     boolean minimalFields = request.hasMinimalFields() && request.getMinimalFields();
-    List<String> excludedFields = new ArrayList<>();
+    List<String> excludedFields = new ArrayList<>(Arrays.asList("latestApiOrig", "payload"));
     if (minimalFields) {
-      excludedFields.addAll(Arrays.asList("metadata","latestApiOrig","payload","remediation", "evidenceLine", "humanResponse", "owaspCategories"));
+      excludedFields.addAll(Arrays.asList("remediation", "evidenceLine", "humanResponse", "owaspCategories"));
     }
 
-    Document query = new Document();
-    if (!filter.getActorsList().isEmpty()) {
-      query.append("actor", new Document("$in", filter.getActorsList()));
-    }
-
-    if (!filter.getUrlsList().isEmpty()) {
-      query.append("latestApiEndpoint", new Document("$in", filter.getUrlsList()));
-    }
-
-    if (!filter.getApiCollectionIdList().isEmpty()) {
-      query.append("latestApiCollectionId", new Document("$in", filter.getApiCollectionIdList()));
-    }
-
-    if (!filter.getMethodList().isEmpty()) {
-      // Convert string methods to uppercase to match enum names stored in MongoDB
-      List<String> methodStrings = filter.getMethodList().stream()
-          .map(m -> m != null ? m.toUpperCase() : null)
-          .filter(m -> m != null)
-          .collect(Collectors.toList());
-      if (!methodStrings.isEmpty()) {
-        query.append("latestApiMethod", new Document("$in", methodStrings));
-      }
-    }
-
-    if (!filter.getIpsList().isEmpty()) {
-      query.append("latestApiIp", new Document("$in", filter.getIpsList()));
-    }
-
-    if (!filter.getTypesList().isEmpty()) {
-      query.append("type", new Document("$in", filter.getTypesList()));
-    }
-
-    if (!filter.getSubCategoryList().isEmpty()) {
-      query.append("subCategory", new Document("$in", filter.getSubCategoryList()));
-    }
-
-    // Host attribution: exact match (hosts) OR loose device+service match (looseHostKeys, for
-    // 2-vs-3-segment hostname format mismatches) OR claude-config scanner events (no collection of
-    // their own, attributed by device id instead) — see the Filter.search_text/loose_host_keys/
-    // claude_device_ids/match_claude_config proto doc comments for the client-side derivation this
-    // mirrors (ViolationsTab.jsx's hostSet/looseHostSet/claudeDeviceIds).
-    Document hostMatch = ThreatUtils.hostAttributionMatch(filter.getHostsList(), filter.getLooseHostKeysList(),
-        filter.getClaudeDeviceIdsList(), filter.hasMatchClaudeConfig() && filter.getMatchClaudeConfig());
-    List<Document> extraAndClauses = new ArrayList<>();
-    if (hostMatch != null) {
-      extraAndClauses.add(hostMatch);
-    }
-    if (filter.hasSearchText() && !filter.getSearchText().isEmpty()) {
-      Pattern searchPattern = Pattern.compile(Pattern.quote(filter.getSearchText()), Pattern.CASE_INSENSITIVE);
-      extraAndClauses.add(new Document("$or", Arrays.asList(
-          new Document("filterId", searchPattern),
-          new Document("host", searchPattern),
-          new Document("actor", searchPattern)
-      )));
-    }
-    if (!extraAndClauses.isEmpty()) {
-      List<Document> allClauses = new ArrayList<>();
-      allClauses.add(new Document(query));
-      allClauses.addAll(extraAndClauses);
-      query.clear();
-      query.append("$and", allClauses);
-    }
-
-    boolean hasPayloadRegex = filter.hasLatestApiOrigRegex() && !filter.getLatestApiOrigRegex().isEmpty();
-    if (hasPayloadRegex) {
-      query.append("latestApiOrig", new Document("$regex", ThreatUtils.anchorLookaheadRegex(filter.getLatestApiOrigRegex())));
-    }
-
-
-    if (!filter.getLatestAttackList().isEmpty()) {
-      query.append("filterId", new Document("$in", filter.getLatestAttackList()));
-    }
-
-    if (!filter.getSeverityList().isEmpty()) {
-      query.append("severity", new Document("$in", filter.getSeverityList()));
-    }
-
-    if (filter.hasStatusFilter()) {
-      applyStatusFilter(query, filter.getStatusFilter());
-    }
-
-    if (filter.hasDetectedAtTimeRange()) {
-      TimeRangeFilter timeRange = filter.getDetectedAtTimeRange();
-      long start = timeRange.hasStart() ? timeRange.getStart() : 0;
-      long end = timeRange.hasEnd() ? timeRange.getEnd() : Long.MAX_VALUE;
-
-      query.append("detectedAt", new Document("$gte", start).append("$lte", end));
-    }
-
-    if (filter.hasSuccessfulExploit()) {
-      boolean val = filter.getSuccessfulExploit();
-      if (val) {
-        query.append("successfulExploit", true);
-      } else {
-        List<Document> andConditions = new ArrayList<>();
-        andConditions.add(new Document(query));
-        andConditions.add(new Document("$or", Arrays.asList(
-            new Document("successfulExploit", false),
-            new Document("successfulExploit", new Document("$exists", false))
-        )));
-        query.clear();
-        query.append("$and", andConditions);
-      }
-    }
-
-    applyRiskScoreFilter(query, filter);
-    andDocument(query, agenticTypeCondition(filter.getAgenticTypesList()));
-    andDocument(query, behaviourCondition(filter.getBehavioursList()));
-    andDocument(query, caseOwnerCondition(filter.getCaseOwnersList()));
-    andDocument(query, caseNotesCondition(filter.hasHasCaseNotes() ? filter.getHasCaseNotes() : null));
-
-    // if (filter.hasLabel()) {
-    //   String labelString = filter.getLabel();
-    //   MaliciousEventDto.Label labelEnum = convertStringLabelToModelLabel(labelString);
-    //   applyLabelFilter(query, labelEnum);
-    // }
-
-    // Apply simple context filter (only for ENDPOINT and AGENTIC)
-    Document contextFilter = ThreatUtils.buildSimpleContextFilter(contextSource, accountId);
-    if (!contextFilter.isEmpty()) {
-      andDocument(query, contextFilter);
-    }
+    Document query = buildListFilterQuery(accountId, filter, contextSource);
+    if (refId != null && !refId.isEmpty()) andDocument(query, new Document("refId", refId));
     applyHumanResponseFilter(query, humanResponseFilter);
 
     // Skills Evaluations / Misconfigured Settings partitions (see ThreatUtils.evaluationModeConditions).
     // Done server-side so the total count and pagination stay correct.
     List<Document> evaluationModeConditions = ThreatUtils.evaluationModeConditions(contextSource, skillEvalMode, configEvalMode);
+    Document countScope = new Document(query);
     if (!evaluationModeConditions.isEmpty()) {
       List<Document> andConditions = new ArrayList<>();
       andConditions.add(new Document(query));
@@ -685,7 +628,8 @@ public class MaliciousEventService {
     // "agentic component + rule violated" — keeping only the latest occurrence. A different actor
     // (username) on the same host/setting still gets its own row.
     boolean dedupeLatestPerHostActorEndpoint = "only".equalsIgnoreCase(configEvalMode)
-        && "ENDPOINT".equalsIgnoreCase(contextSource);
+        && "ENDPOINT".equalsIgnoreCase(contextSource)
+        && !ThreatUtils.USE_EVAL_TYPE_READS;
 
     // Repeated Bedrock activities (same caller and prompt within the gap) are listed as one row.
     boolean groupActivities = ThreatUtils.groupsActivities(accountId) && "AGENTIC".equalsIgnoreCase(contextSource)
@@ -695,6 +639,7 @@ public class MaliciousEventService {
         .append("actor", "$actor")
         .append("latestApiEndpoint", "$latestApiEndpoint");
 
+    boolean hasPayloadRegex = filter.hasLatestApiOrigRegex() && !filter.getLatestApiOrigRegex().isEmpty();
     boolean regexQuery = hasPayloadRegex
         || filter.hasSearchText() && !filter.getSearchText().isEmpty()
         || !filter.getBehavioursList().isEmpty()
@@ -709,12 +654,9 @@ public class MaliciousEventService {
     ActivityRows activityRows = groupActivities
         ? listActivityRows(accountId, query, sort, sortBySeverity, sortByRiskScore, riskScoreDir, excludedFields, skip, limit, regexMaxTimeMs)
         : null;
-    // $unset rejects an empty field list, so only add it when minimalFields populated excludedFields.
     List<Document> matchStages = new ArrayList<>();
     matchStages.add(new Document("$match", query));
-    if (!excludedFields.isEmpty()) {
-      matchStages.add(new Document("$unset", excludedFields));
-    }
+    matchStages.add(new Document("$unset", excludedFields));
     if (dedupeLatestPerHostActorEndpoint) {
       MongoCursor<Document> countCursor = maliciousEventDao.aggregateRaw(accountId, Arrays.asList(
           new Document("$match", query),
@@ -743,18 +685,12 @@ public class MaliciousEventService {
       total = activityRows.total;
       cursor = activityRows.cursor;
     } else if (sortBySeverity) {
-      total = maliciousEventDao.countDocuments(accountId, query, regexMaxTimeMs);
-      // Use aggregation pipeline for custom severity sorting
-      List<Document> pipeline = new ArrayList<>(matchStages);
-      pipeline.addAll(Arrays.asList(
-              new Document("$addFields", severityRankAddFields()),
-              new Document("$sort", new Document("severityRank", sort.getOrDefault("severity", 1))),
-              new Document("$skip", skip),
-              new Document("$limit", limit)
-          ));
-      cursor = maliciousEventDao.getCollection(accountId).aggregate(pipeline).maxTime(regexMaxTimeMs, TimeUnit.MILLISECONDS).cursor();
+      total = countWithEvaluationModes(accountId, countScope, evaluationModeConditions, regexMaxTimeMs);
+      cursor = maliciousEventDao.getCollection(accountId)
+          .aggregate(severitySortedPage(accountId, query, excludedFields, sort.getOrDefault("severity", 1), skip, limit, regexMaxTimeMs))
+          .maxTime(regexMaxTimeMs, TimeUnit.MILLISECONDS).cursor();
     } else if (sortByRiskScore) {
-      total = maliciousEventDao.countDocuments(accountId, query, regexMaxTimeMs);
+      total = countWithEvaluationModes(accountId, countScope, evaluationModeConditions, regexMaxTimeMs);
       List<Document> pipeline = new ArrayList<>(matchStages);
       pipeline.addAll(Arrays.asList(
               new Document("$addFields", riskScoreSortAddFields()),
@@ -764,9 +700,10 @@ public class MaliciousEventService {
           ));
       cursor = maliciousEventDao.getCollection(accountId).aggregate(pipeline).maxTime(regexMaxTimeMs, TimeUnit.MILLISECONDS).cursor();
     } else {
-      total = maliciousEventDao.countDocuments(accountId, query, regexMaxTimeMs);
+      total = countWithEvaluationModes(accountId, countScope, evaluationModeConditions, regexMaxTimeMs);
       cursor = maliciousEventDao.getCollection(accountId)
           .find(query)
+          .hint(ThreatUtils.detectedAtOrderedHint(accountId, query))
           .maxTime(regexMaxTimeMs, TimeUnit.MILLISECONDS)
           .projection(Projections.exclude(excludedFields))
           .sort(new Document("detectedAt", sort.getOrDefault("detectedAt", -1)))
@@ -795,7 +732,9 @@ public class MaliciousEventService {
 
       List<ListMaliciousRequestsResponse.MaliciousEvent> maliciousEvents = new ArrayList<>();
       for (MaliciousEventDto evt : pageEvents) {
-        String metadata = minimalFields ? "" : ThreatUtils.fetchMetadataString(evt.getMetadata() != null ? evt.getMetadata() : "");
+        Metadata parsedMetadata = ThreatUtils.parseMetadata(evt.getMetadata());
+        String metadata = minimalFields ? "" : ThreatUtils.metadataJson(parsedMetadata);
+        String behaviour = parsedMetadata != null ? parsedMetadata.getBehaviour() : "";
         String resolvedSessionId = (!minimalFields && evt.getSessionId() != null && validSessionIds.contains(evt.getSessionId()))
             ? evt.getSessionId() : "";
 
@@ -824,7 +763,10 @@ public class MaliciousEventService {
                 .setHost(evt.getHost() != null ? evt.getHost() : "")
                 .setJiraTicketUrl(evt.getJiraTicketUrl() != null ? evt.getJiraTicketUrl() : "")
                 .setSeverity(evt.getSeverity() != null ? evt.getSeverity() : "HIGH")
-                .setSessionId(resolvedSessionId);
+                .setSessionId(resolvedSessionId)
+                .setCaseOwner(evt.getCaseOwner() != null ? evt.getCaseOwner() : "")
+                .setBehaviour(behaviour)
+                .setFirstTriagedAt(evt.getFirstTriagedAt() != null ? evt.getFirstTriagedAt() : 0L);
         if (evt.getGroupKey() != null && evt.getGroupCount() != null) {
           builder.setGroupCount(evt.getGroupCount())
               .setGroupFirstDetectedAt(evt.getGroupFirstDetectedAt() != null ? evt.getGroupFirstDetectedAt() : evt.getDetectedAt());
@@ -839,7 +781,6 @@ public class MaliciousEventService {
           builder.setRemediation(evt.getRemediation() != null ? evt.getRemediation() : "")
               .setEvidenceLine(evt.getEvidenceLine() != null ? evt.getEvidenceLine() : "")
               .setHumanResponse(evt.getHumanResponse() != null ? evt.getHumanResponse() : "")
-              .setCaseOwner(evt.getCaseOwner() != null ? evt.getCaseOwner() : "")
               .setCaseNotes(evt.getCaseNotes() != null ? evt.getCaseNotes() : "")
               .addAllCaseTimeline(ThreatUtils.caseActivities(evt))
               .addAllOwaspCategories(evt.getOwaspCategories() != null
@@ -1042,23 +983,19 @@ public class MaliciousEventService {
         // _id breaks ties so pages stay stable when several rows share a detectedAt.
         sortStages.add(new Document("$sort", new Document("detectedAt", dir).append("_id", dir)));
       }
-      List<String> dropped = new ArrayList<>(excludedFields);
-      if (!dropped.contains("latestApiOrig")) {
-        dropped.add("latestApiOrig");
-      }
       Document pageWindow = new Document("$limit", skip + limit);
 
       List<Document> unkeyedPage = new ArrayList<>();
       unkeyedPage.add(new Document("$match", unkeyed));
       unkeyedPage.addAll(sortStages);
       unkeyedPage.add(pageWindow);
-      unkeyedPage.add(new Document("$unset", dropped));
+      unkeyedPage.add(new Document("$unset", excludedFields));
 
       // Keyed rows are the outer pipeline so the index hint applies to them.
       List<Document> pipeline = new ArrayList<>(rowStages);
       pipeline.addAll(sortStages);
       pipeline.add(pageWindow);
-      pipeline.add(new Document("$unset", dropped));
+      pipeline.add(new Document("$unset", excludedFields));
       pipeline.add(new Document("$unionWith", new Document("coll", events.getNamespace().getCollectionName())
           .append("pipeline", unkeyedPage)));
       pipeline.addAll(sortStages);
@@ -1073,6 +1010,65 @@ public class MaliciousEventService {
   }
 
   // severityRank: CRITICAL=1 .. LOW=4, anything else 5, for the custom severity sort.
+  private static final List<String> SEVERITY_ORDER = Arrays.asList("CRITICAL", "HIGH", "MEDIUM", "LOW");
+
+  private List<Document> severitySortedPage(String accountId, Document query, List<String> excludedFields, int direction, int skip, int limit, long maxTimeMs) {
+    Map<String, Long> counts = new HashMap<>();
+    List<Document> countPipeline = Arrays.asList(new Document("$match", query),
+        new Document("$group", new Document("_id", "$severity").append("count", new Document("$sum", 1))));
+    try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, countPipeline), ThreatUtils.coverIndexHint(accountId, query))
+        .maxTime(maxTimeMs, TimeUnit.MILLISECONDS).cursor()) {
+      while (cursor.hasNext()) {
+        Document doc = cursor.next();
+        String severity = doc.getString("_id");
+        String bucket = SEVERITY_ORDER.contains(severity) ? severity : "";
+        counts.merge(bucket, ((Number) doc.get("count")).longValue(), Long::sum);
+      }
+    }
+
+    List<String> buckets = new ArrayList<>(SEVERITY_ORDER);
+    buckets.add("");
+    if (direction < 0) {
+      Collections.reverse(buckets);
+    }
+
+    List<List<Document>> pages = new ArrayList<>();
+    long toSkip = skip;
+    long toTake = limit;
+    for (String bucket : buckets) {
+      long count = counts.getOrDefault(bucket, 0L);
+      if (toTake <= 0) {
+        break;
+      }
+      if (toSkip >= count) {
+        toSkip -= count;
+        continue;
+      }
+      long take = Math.min(toTake, count - toSkip);
+      Document severity = bucket.isEmpty()
+          ? new Document("severity", new Document("$nin", SEVERITY_ORDER))
+          : new Document("severity", bucket);
+      List<Document> page = new ArrayList<>(Arrays.asList(
+          new Document("$match", new Document("$and", Arrays.asList(query, severity))),
+          new Document("$sort", new Document("detectedAt", -1)),
+          new Document("$skip", toSkip),
+          new Document("$limit", take)));
+      page.add(new Document("$unset", excludedFields));
+      pages.add(page);
+      toSkip = 0;
+      toTake -= take;
+    }
+
+    if (pages.isEmpty()) {
+      return Collections.singletonList(new Document("$match", new Document("_id", new Document("$in", Collections.emptyList()))));
+    }
+    List<Document> pipeline = new ArrayList<>(pages.get(0));
+    for (List<Document> page : pages.subList(1, pages.size())) {
+      pipeline.add(new Document("$unionWith", new Document("coll", MongoDBCollection.ThreatDetection.MALICIOUS_EVENTS).append("pipeline", page)));
+    }
+    return pipeline;
+  }
+
   private static Document severityRankAddFields() {
     return new Document("severityRank", new Document("$switch", new Document()
         .append("branches", Arrays.asList(
@@ -1101,11 +1097,7 @@ public class MaliciousEventService {
     return new Document("riskScoreNum", letExpr);
   }
 
-  // Order is precedence, mirroring deriveAgenticType in the dashboard's violationsData.js.
-  private static final String[][] AGENTIC_TYPE_RULES = {
-      {"Tool", "tool"}, {"Skill", "skill"}, {"Resource", "resource"}, {"Prompt", "prompt"},
-      {"Config", "config|setting"}, {"Tool", "mcp|server"}, {"Prompt", "message|completion|chat"}
-  };
+  // The rules and their order (the first match wins) are AgenticEventType.RULES, shared with the count by type.
   private Document agenticTypeCondition(List<String> types) {
     if (types == null || types.isEmpty()) {
       return null;
@@ -1113,19 +1105,19 @@ public class MaliciousEventService {
     Set<String> wanted = new HashSet<>(types);
     List<Document> anyOf = new ArrayList<>();
     StringBuilder earlier = new StringBuilder();
-    for (String[] rule : AGENTIC_TYPE_RULES) {
-      if (wanted.contains(rule[0])) {
+    for (AgenticEventType.Rule rule : AgenticEventType.RULES) {
+      if (wanted.contains(rule.type)) {
         List<Document> allOf = new ArrayList<>();
-        allOf.add(new Document("latestApiEndpoint", Pattern.compile(rule[1], Pattern.CASE_INSENSITIVE)));
+        allOf.add(new Document("latestApiEndpoint", Pattern.compile(rule.regex(), Pattern.CASE_INSENSITIVE)));
         if (earlier.length() > 0) {
           allOf.add(new Document("latestApiEndpoint",
               new Document("$not", Pattern.compile(earlier.toString(), Pattern.CASE_INSENSITIVE))));
         }
         anyOf.add(new Document("$and", allOf));
       }
-      earlier.append(earlier.length() > 0 ? "|" : "").append("(?:").append(rule[1]).append(")");
+      earlier.append(earlier.length() > 0 ? "|" : "").append("(?:").append(rule.regex()).append(")");
     }
-    if (wanted.contains("Prompt")) {
+    if (wanted.contains(AgenticEventType.PROMPT)) {
       anyOf.add(new Document("latestApiEndpoint",
           new Document("$not", Pattern.compile(earlier.toString(), Pattern.CASE_INSENSITIVE))));
     }
@@ -1313,6 +1305,7 @@ public class MaliciousEventService {
       }
       if (jiraTicketUrl != null && !jiraTicketUrl.isEmpty()) {
         updateOps.add(Updates.set("jiraTicketUrl", jiraTicketUrl));
+        updateOps.add(Updates.min(MaliciousEventDto.FIRST_TRIAGED_AT, com.akto.dao.context.Context.now()));
       }
       if (humanResponse != null && !humanResponse.isEmpty()) {
         MaliciousEventDto.HumanResponse parsed = MaliciousEventDto.HumanResponse.valueOf(humanResponse.toUpperCase());
@@ -1381,18 +1374,23 @@ public class MaliciousEventService {
     String by = updatedBy == null ? "" : updatedBy.trim();   // who the entries are recorded under
     Document set = new Document();
     List<Object> changes = new ArrayList<>();
+    List<Object> triaged = new ArrayList<>();
 
     if (status != null && !status.isEmpty()) {
       String newStatus = MaliciousEventDto.Status.valueOf(status.toUpperCase()).toString();
       set.append("status", literal(newStatus));
       Document changed = new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$status", ThreatDetectionConstants.ACTIVE)), literal(newStatus)));
       changes.add(timelineEntryIf(changed, now, by, MaliciousEventDto.CaseActivity.ACTIVITY_TYPE_STATUS, newStatus, "", ""));
+      triaged.add(changed);
     }
     if (caseOwner != null) {
       String newOwner = caseOwner.trim();
       set.append(MaliciousEventDto.CASE_OWNER, literal(newOwner));
       Document changed = new Document("$ne", Arrays.asList(new Document("$ifNull", Arrays.asList("$" + MaliciousEventDto.CASE_OWNER, "")), literal(newOwner)));
       changes.add(timelineEntryIf(changed, now, by, MaliciousEventDto.CaseActivity.ACTIVITY_TYPE_OWNER, "", newOwner, ""));
+      if (!newOwner.isEmpty()) {
+        triaged.add(changed);
+      }
     }
     if (caseNotes != null) {
       String newNotes = caseNotes.length() > CASE_NOTES_MAX_LENGTH ? caseNotes.substring(0, CASE_NOTES_MAX_LENGTH) : caseNotes;
@@ -1402,6 +1400,7 @@ public class MaliciousEventService {
     }
     if (jiraTicketUrl != null && !jiraTicketUrl.isEmpty()) {
       set.append("jiraTicketUrl", literal(jiraTicketUrl));
+      triaged.add(literal(true));
     }
     if (humanResponse != null && !humanResponse.isEmpty()) {
       set.append(MaliciousEventDto.HUMAN_RESPONSE, literal(MaliciousEventDto.HumanResponse.valueOf(humanResponse.toUpperCase()).name()));
@@ -1416,8 +1415,16 @@ public class MaliciousEventService {
         new Document("$slice", Arrays.asList(
             new Document("$concatArrays", Arrays.asList(new Document("$ifNull", Arrays.asList("$" + MaliciousEventDto.CASE_TIMELINE, Collections.emptyList())), newEntries)),
             -CASE_TIMELINE_MAX_ENTRIES))));
+    Document readOldValues = new Document(MaliciousEventDto.CASE_TIMELINE, timeline);
+    if (!triaged.isEmpty()) {
+      String firstTriagedAt = "$" + MaliciousEventDto.FIRST_TRIAGED_AT;
+      readOldValues.append(MaliciousEventDto.FIRST_TRIAGED_AT, new Document("$cond", Arrays.asList(
+          new Document("$or", triaged),
+          new Document("$ifNull", Arrays.asList(firstTriagedAt, now)),
+          firstTriagedAt)));
+    }
     List<Document> pipeline = Arrays.asList(
-        new Document("$set", new Document(MaliciousEventDto.CASE_TIMELINE, timeline)),
+        new Document("$set", readOldValues),
         new Document("$set", set));
 
     logger.info(String.format("Updating events %s to status: %s caseOwner: %s caseNotes: %s by: %s",
@@ -1465,7 +1472,7 @@ public class MaliciousEventService {
       return "by IDs: " + eventIds;
     } else if (filterMap != null && !filterMap.isEmpty()) {
       Document query = buildQueryFromFilter(filterMap, null, accountId);
-      return "by filter: " + query.toJson();
+      return query == null ? "" : "by filter: " + query.toJson();
     }
     return "";
   }
@@ -1513,7 +1520,135 @@ public class MaliciousEventService {
     query.append("$and", clauses);
   }
 
-  private Document buildQueryFromFilter(Map<String, Object> filter, String contextSource, String accountId) {
+  // Mongo query for a list filter in the given context. Shared by the violations list and the
+  // guardrail overview aggregations, so both count exactly the same events for the same filter.
+  public Document buildListFilterQuery(String accountId, ListMaliciousRequestsRequest.Filter filter, String contextSource) {
+    Document query = new Document();
+    if (!filter.getActorsList().isEmpty()) {
+      query.append("actor", new Document("$in", filter.getActorsList()));
+    }
+
+    if (!filter.getUrlsList().isEmpty()) {
+      query.append("latestApiEndpoint", new Document("$in", filter.getUrlsList()));
+    }
+
+    if (!filter.getApiCollectionIdList().isEmpty()) {
+      query.append("latestApiCollectionId", new Document("$in", filter.getApiCollectionIdList()));
+    }
+
+    if (!filter.getMethodList().isEmpty()) {
+      // Convert string methods to uppercase to match enum names stored in MongoDB
+      List<String> methodStrings = filter.getMethodList().stream()
+          .map(m -> m != null ? m.toUpperCase() : null)
+          .filter(m -> m != null)
+          .collect(Collectors.toList());
+      if (!methodStrings.isEmpty()) {
+        query.append("latestApiMethod", new Document("$in", methodStrings));
+      }
+    }
+
+    if (!filter.getIpsList().isEmpty()) {
+      query.append("latestApiIp", new Document("$in", filter.getIpsList()));
+    }
+
+    if (!filter.getTypesList().isEmpty()) {
+      query.append("type", new Document("$in", filter.getTypesList()));
+    }
+
+    if (!filter.getSubCategoryList().isEmpty()) {
+      query.append("subCategory", new Document("$in", filter.getSubCategoryList()));
+    }
+
+    // Host attribution: exact match (hosts) OR loose device+service match (looseHostKeys, for
+    // 2-vs-3-segment hostname format mismatches) OR claude-config scanner events (no collection of
+    // their own, attributed by device id instead) — see the Filter.search_text/loose_host_keys/
+    // claude_device_ids/match_claude_config proto doc comments for the client-side derivation this
+    // mirrors (ViolationsTab.jsx's hostSet/looseHostSet/claudeDeviceIds).
+    Document hostMatch = ThreatUtils.hostAttributionMatch(filter.getHostsList(), filter.getLooseHostKeysList(),
+        filter.getClaudeDeviceIdsList(), filter.hasMatchClaudeConfig() && filter.getMatchClaudeConfig());
+    List<Document> extraAndClauses = new ArrayList<>();
+    if (hostMatch != null) {
+      extraAndClauses.add(hostMatch);
+    }
+    if (filter.hasSearchText() && !filter.getSearchText().isEmpty()) {
+      Pattern searchPattern = Pattern.compile(Pattern.quote(filter.getSearchText()), Pattern.CASE_INSENSITIVE);
+      extraAndClauses.add(new Document("$or", Arrays.asList(
+          new Document("filterId", searchPattern),
+          new Document("host", searchPattern),
+          new Document("actor", searchPattern)
+      )));
+    }
+    if (!extraAndClauses.isEmpty()) {
+      List<Document> allClauses = new ArrayList<>();
+      allClauses.add(new Document(query));
+      allClauses.addAll(extraAndClauses);
+      query.clear();
+      query.append("$and", allClauses);
+    }
+
+    if (filter.hasLatestApiOrigRegex() && !filter.getLatestApiOrigRegex().isEmpty()) {
+      query.append("latestApiOrig", new Document("$regex", ThreatUtils.anchorLookaheadRegex(filter.getLatestApiOrigRegex())));
+    }
+
+
+    if (!filter.getLatestAttackList().isEmpty()) {
+      query.append("filterId", new Document("$in", filter.getLatestAttackList()));
+    }
+
+    if (!filter.getSeverityList().isEmpty()) {
+      query.append("severity", new Document("$in", filter.getSeverityList()));
+    }
+
+    if (filter.hasStatusFilter()) {
+      applyStatusFilter(query, filter.getStatusFilter());
+    }
+
+    if (filter.hasDetectedAtTimeRange()) {
+      TimeRangeFilter timeRange = filter.getDetectedAtTimeRange();
+      long start = timeRange.hasStart() ? timeRange.getStart() : 0;
+      long end = timeRange.hasEnd() ? timeRange.getEnd() : Long.MAX_VALUE;
+
+      query.append("detectedAt", new Document("$gte", start).append("$lte", end));
+    }
+
+    if (filter.hasSuccessfulExploit()) {
+      boolean val = filter.getSuccessfulExploit();
+      if (val) {
+        query.append("successfulExploit", true);
+      } else {
+        List<Document> andConditions = new ArrayList<>();
+        andConditions.add(new Document(query));
+        andConditions.add(new Document("$or", Arrays.asList(
+            new Document("successfulExploit", false),
+            new Document("successfulExploit", new Document("$exists", false))
+        )));
+        query.clear();
+        query.append("$and", andConditions);
+      }
+    }
+
+    applyRiskScoreFilter(query, filter);
+    andDocument(query, agenticTypeCondition(filter.getAgenticTypesList()));
+    andDocument(query, behaviourCondition(filter.getBehavioursList()));
+    andDocument(query, caseOwnerCondition(filter.getCaseOwnersList()));
+    andDocument(query, caseNotesCondition(filter.hasHasCaseNotes() ? filter.getHasCaseNotes() : null));
+
+    // if (filter.hasLabel()) {
+    //   String labelString = filter.getLabel();
+    //   MaliciousEventDto.Label labelEnum = convertStringLabelToModelLabel(labelString);
+    //   applyLabelFilter(query, labelEnum);
+    // }
+
+    // Apply simple context filter (only for ENDPOINT and AGENTIC)
+    Document contextFilter = ThreatUtils.buildSimpleContextFilter(contextSource, accountId);
+    if (!contextFilter.isEmpty()) {
+      andDocument(query, contextFilter);
+    }
+
+    return query;
+  }
+
+  Document buildQueryFromFilter(Map<String, Object> filter, String contextSource, String accountId) {
     Document query = new Document();
 
     // Handle ips/actors filter
@@ -1594,6 +1729,16 @@ public class MaliciousEventService {
     // A bulk action on a filtered view must reach exactly the rows the view shows.
     andDocument(query, caseOwnerCondition((List<String>) filter.get("caseOwners")));
     andDocument(query, caseNotesCondition((Boolean) filter.get("hasCaseNotes")));
+
+    List<String> hosts = (List<String>) filter.get("hosts");
+    if (hosts != null && !hosts.isEmpty()) {
+      query.append("host", new Document("$in", hosts));
+    }
+
+    // No recognised filter: refuse, else the bulk update/delete would hit every event of the context
+    if (query.isEmpty()) {
+      return null;
+    }
 
     // Apply simple context filter (only for ENDPOINT and AGENTIC)
     Document contextFilter = ThreatUtils.buildSimpleContextFilter(contextSource, accountId);

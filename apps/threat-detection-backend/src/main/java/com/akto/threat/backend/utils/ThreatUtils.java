@@ -5,6 +5,7 @@ import com.akto.dto.threat_detection_backend.MaliciousEventDto;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.HostScope;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListMaliciousRequestsResponse;
 import com.akto.proto.generated.threat_detection.message.sample_request.v1.Metadata;
+import com.akto.threat.backend.constants.MongoDBCollection;
 import com.akto.threat.backend.dao.MaliciousEventDao;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.fasterxml.jackson.core.JsonParser;
@@ -12,6 +13,7 @@ import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.TextFormat;
+import com.mongodb.client.AggregateIterable;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.model.IndexOptions;
@@ -21,8 +23,10 @@ import org.bson.conversions.Bson;
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 public class ThreatUtils {
 
@@ -43,34 +47,77 @@ public class ThreatUtils {
 
   public static Document hostAttributionMatch(List<String> hosts, List<String> looseHostKeys,
                                               List<String> claudeDeviceIds, boolean matchClaudeConfig) {
+    // Every branch is a plain condition on `host`, never $expr: a host condition can be answered from
+    // an index's keys (host bounds, no document fetch), while a $expr over $split/$concat cannot, which
+    // made one device's list/count read every ENDPOINT event document (~20-35s on 115k events).
     List<Document> hostOrConditions = new ArrayList<>();
     if (!hosts.isEmpty()) {
       hostOrConditions.add(new Document("host", new Document("$in", hosts)));
     }
-    if (!looseHostKeys.isEmpty()) {
-      Document looseKeyExpr = new Document("$concat", Arrays.asList(
-          new Document("$arrayElemAt", Arrays.asList(new Document("$split", Arrays.asList("$host", ".")), 0)),
-          " ",
-          new Document("$arrayElemAt", Arrays.asList(new Document("$split", Arrays.asList("$host", ".")), -1))
-      ));
-      hostOrConditions.add(new Document("$expr",
-          new Document("$in", Arrays.asList(looseKeyExpr, looseHostKeys))));
-    }
-    Document claudeConfigHostMatch = new Document("host",
-        Pattern.compile("^[^.]+\\.(claude-settings|claude)$", Pattern.CASE_INSENSITIVE));
+    hostOrConditions.addAll(looseHostKeyConditions(looseHostKeys));
     if (matchClaudeConfig) {
-      hostOrConditions.add(claudeConfigHostMatch);
-    } else if (!claudeDeviceIds.isEmpty()) {
-      Document deviceIdExpr = new Document("$arrayElemAt", Arrays.asList(new Document("$split", Arrays.asList("$host", ".")), 0));
-      hostOrConditions.add(new Document("$and", Arrays.asList(
-          claudeConfigHostMatch,
-          new Document("$expr", new Document("$in", Arrays.asList(deviceIdExpr, claudeDeviceIds)))
-      )));
+      hostOrConditions.add(new Document("host",
+          Pattern.compile("^[^.]+\\.(claude-settings|claude)$", Pattern.CASE_INSENSITIVE)));
+    } else {
+      hostOrConditions.addAll(claudeConfigDeviceConditions(claudeDeviceIds));
     }
     if (hostOrConditions.isEmpty()) {
       return null;
     }
     return hostOrConditions.size() == 1 ? hostOrConditions.get(0) : new Document("$or", hostOrConditions);
+  }
+
+  private static final String REGEX_METACHARACTERS = "\\.[]{}()*+?^$|";
+
+  static String regexEscape(String literal) {
+    StringBuilder out = new StringBuilder(literal.length() + 4);
+    for (char c : literal.toCharArray()) {
+      if (REGEX_METACHARACTERS.indexOf(c) >= 0) {
+        out.append('\\');
+      }
+      out.append(c);
+    }
+    return out.toString();
+  }
+
+  /**
+   * A loose key is "<first segment> <last segment>" of a host. One anchored regex per device matches
+   * every host whose first segment is that device and whose last segment is one of its services
+   * ("dev.svc" or "dev.<anything>.svc"), which is exactly what the key comparison matched. The literal
+   * prefix "dev." lets Mongo bound an index scan on host.
+   */
+  static List<Document> looseHostKeyConditions(List<String> looseHostKeys) {
+    Map<String, Set<String>> servicesByDevice = new LinkedHashMap<>();
+    for (String key : looseHostKeys) {
+      int space = key == null ? -1 : key.indexOf(' ');
+      if (space <= 0 || space == key.length() - 1) {
+        continue; // not "<device> <service>", so it never matched any host
+      }
+      servicesByDevice.computeIfAbsent(key.substring(0, space), d -> new LinkedHashSet<>()).add(key.substring(space + 1));
+    }
+    List<Document> conditions = new ArrayList<>();
+    for (Map.Entry<String, Set<String>> entry : servicesByDevice.entrySet()) {
+      String services = entry.getValue().stream().map(ThreatUtils::regexEscape).collect(Collectors.joining("|"));
+      conditions.add(new Document("host",
+          Pattern.compile("^" + regexEscape(entry.getKey()) + "\\.(?:.*\\.)?(?:" + services + ")$")));
+    }
+    return conditions;
+  }
+
+  /**
+   * Claude config scanner events ("<device>.claude" / "<device>.claude-settings", the service part in any
+   * case) of the given devices. The device part stays case-sensitive, as before.
+   */
+  static List<Document> claudeConfigDeviceConditions(List<String> claudeDeviceIds) {
+    List<Document> conditions = new ArrayList<>();
+    for (String deviceId : new LinkedHashSet<>(claudeDeviceIds)) {
+      if (deviceId == null || deviceId.isEmpty()) {
+        continue;
+      }
+      conditions.add(new Document("host",
+          Pattern.compile("^" + regexEscape(deviceId) + "\\.(?i:claude-settings|claude)$")));
+    }
+    return conditions;
   }
 
   /** Match limiting an aggregation to the request's HostScope (some agents only); matches nothing when its lists are all empty. */
@@ -172,10 +219,178 @@ public class ThreatUtils {
         if (!"ENDPOINT".equalsIgnoreCase(contextSource)) {
             return new Document();
         }
+        if (USE_EVAL_TYPE_READS) {
+            return new Document(MaliciousEventDto.EVAL_TYPE, new Document("$ne", MaliciousEventDto.EVAL_TYPE_SKILL));
+        }
         return new Document("latestApiEndpoint", new Document("$not", SKILLS_ENDPOINT_PATTERN));
     }
 
     public static final Pattern CONFIG_ENDPOINT_PATTERN = Pattern.compile("/config/");
+    public static final Pattern VULN_APPS_ENDPOINT_PATTERN = Pattern.compile("^/vulnerable-apps/");
+    // value of the config eval mode header that narrows a list to the Vulnerable Apps partition
+    public static final String VULN_APPS_MODE = "vulnApps";
+    public static final boolean USE_EVAL_TYPE_READS = Boolean.parseBoolean(
+        System.getenv().getOrDefault("USE_EVAL_TYPE_READS", "true"));
+    public static final String EVAL_TYPE_INDEX = "idx_context_evalType_detectedAt";
+    public static final String CONFIG_DEDUPE_KEY_INDEX = "idx_dedupeKey_unique";
+
+    public static String evalType(String contextSource, String latestApiEndpoint) {
+        if (!"ENDPOINT".equalsIgnoreCase(contextSource) || latestApiEndpoint == null) {
+            return null;
+        }
+        if (SKILLS_ENDPOINT_PATTERN.matcher(latestApiEndpoint).find()) {
+            return MaliciousEventDto.EVAL_TYPE_SKILL;
+        }
+        if (CONFIG_ENDPOINT_PATTERN.matcher(latestApiEndpoint).find()) {
+            return MaliciousEventDto.EVAL_TYPE_CONFIG;
+        }
+        if (VULN_APPS_ENDPOINT_PATTERN.matcher(latestApiEndpoint).find()) {
+            return MaliciousEventDto.EVAL_TYPE_APP_VULN;
+        }
+        return null;
+    }
+
+    public static final String EVAL_TYPE_COVER_INDEX = "idx_ctx_status_detectedAt_evalType_cover";
+    private static final List<String> EVAL_TYPE_COVER_FIELDS = Arrays.asList(
+        "contextSource", "status", "detectedAt", MaliciousEventDto.EVAL_TYPE, "severity", "host", "category", "subCategory",
+        "actor", "successfulExploit", "latestApiEndpoint", "latestApiMethod", "filterId");
+    private static final Set<String> EVAL_TYPE_COVER_ACCOUNTS = ConcurrentHashMap.newKeySet();
+    private static final Set<String> EVAL_TYPE_INDEX_ACCOUNTS = ConcurrentHashMap.newKeySet();
+
+    public static final String LATEST_API_IP_INDEX = "idx_ctx_latestApiIp_status_detectedAt_evalType";
+    private static final Document LATEST_API_IP_INDEX_KEYS = new Document("contextSource", 1).append("latestApiIp", 1)
+        .append("status", 1).append("detectedAt", -1).append(MaliciousEventDto.EVAL_TYPE, 1);
+    public static final String CASE_TIMELINE_INDEX = "idx_caseTimeline_activityType_context_detectedAt";
+    private static final Document CASE_TIMELINE_INDEX_KEYS = new Document("caseTimeline.activityType", 1)
+        .append("contextSource", 1).append("detectedAt", -1);
+
+    public static Document caseTimelineIndexHint(String accountId) {
+        return EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) ? CASE_TIMELINE_INDEX_KEYS : null;
+    }
+
+    public static Document coverIndexHint(String accountId, Document match) {
+        if (EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) && "ENDPOINT".equals(fieldValue(match, "contextSource"))
+            && fieldValue(match, "refId") instanceof String) {
+            return new Document("refId", 1);
+        }
+        if (EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) && fieldValue(match, "latestApiIp") != null && fieldValue(match, "contextSource") != null) {
+            return LATEST_API_IP_INDEX_KEYS;
+        }
+        if (!USE_EVAL_TYPE_READS || !"ENDPOINT".equals(fieldValue(match, "contextSource"))) {
+            return null;
+        }
+        if (fieldValue(match, MaliciousEventDto.EVAL_TYPE) instanceof String) {
+            return evalTypeIndexHint(accountId);
+        }
+        if (!EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) || !filtersOnlyCoverFields(match)) {
+            return null;
+        }
+        Document keys = new Document();
+        EVAL_TYPE_COVER_FIELDS.forEach(field -> keys.append(field, "detectedAt".equals(field) ? -1 : 1));
+        return keys;
+    }
+
+    // The existing idx_context_detectedAt_host index, in the key order it was created with.
+    private static final Document HOST_ATTRIBUTION_INDEX_KEYS = new Document("contextSource", 1).append("detectedAt", -1).append("host", 1);
+
+    // True when the match holds an $or whose every branch is a condition on host alone (what
+    // hostAttributionMatch builds), which that index can evaluate from its keys.
+    static boolean hasHostAttributionOr(Document match) {
+        Object or = match.get("$or");
+        if (or instanceof List && !((List<?>) or).isEmpty()
+            && ((List<?>) or).stream().allMatch(branch -> branch instanceof Document
+                && ((Document) branch).size() == 1 && ((Document) branch).containsKey("host"))) {
+            return true;
+        }
+        Object and = match.get("$and");
+        if (and instanceof List) {
+            for (Object clause : (List<?>) and) {
+                if (clause instanceof Document && hasHostAttributionOr((Document) clause)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Hint for an ENDPOINT query scoped to specific hosts through hostAttributionMatch. Without it the
+     * planner trials every candidate index on each cold query (2-3s for one device) and picks a plan that
+     * fetches the device's documents; with it a page and its count read index keys only (measured on 115k
+     * events: find 21s -> ~35ms, count 36s -> ~80ms for one device; count 30s -> ~3.5s for 600 hosts).
+     * Gated like the other hints on the account's indexes having been ensured; uses an existing index.
+     */
+    public static Document hostAttributionHint(String accountId, Document match) {
+        if (EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) && "ENDPOINT".equals(fieldValue(match, "contextSource"))
+            && (hasHostAttributionOr(match) || fieldValue(match, "host") instanceof Pattern)) {
+            return HOST_ATTRIBUTION_INDEX_KEYS;
+        }
+        return null;
+    }
+
+    public static Document detectedAtOrderedHint(String accountId, Document match) {
+        if (fieldValue(match, "refId") instanceof String) {
+            return coverIndexHint(accountId, match);
+        }
+        if (fieldValue(match, "latestApiIp") == null && !(fieldValue(match, MaliciousEventDto.EVAL_TYPE) instanceof String)
+            && !(fieldValue(match, "status") instanceof String)) {
+            Object hosts = fieldValue(match, "host");
+            if (EVAL_TYPE_COVER_ACCOUNTS.contains(accountId) && "ENDPOINT".equals(fieldValue(match, "contextSource"))
+                && hosts instanceof Document && ((Document) hosts).get("$in") instanceof List
+                && filtersOnlyCoverFields(match)) {
+                return new Document("contextSource", 1).append("detectedAt", -1).append("host", 1);
+            }
+            return hostAttributionHint(accountId, match);
+        }
+        return coverIndexHint(accountId, match);
+    }
+
+    public static Document evalTypeIndexHint(String accountId) {
+        if (!USE_EVAL_TYPE_READS || !EVAL_TYPE_INDEX_ACCOUNTS.contains(accountId)) {
+            return null;
+        }
+        return new Document("contextSource", 1).append(MaliciousEventDto.EVAL_TYPE, 1).append("detectedAt", -1);
+    }
+
+    public static <T> AggregateIterable<T> withHint(AggregateIterable<T> iterable, Document hint) {
+        return hint == null ? iterable : iterable.hint(hint);
+    }
+
+    static Object fieldValue(Document match, String field) {
+        if (match.containsKey(field)) {
+            return match.get(field);
+        }
+        Object and = match.get("$and");
+        if (and instanceof List) {
+            for (Object clause : (List<?>) and) {
+                Object value = clause instanceof Document ? fieldValue((Document) clause, field) : null;
+                if (value != null) {
+                    return value;
+                }
+            }
+        }
+        return null;
+    }
+
+    static boolean filtersOnlyCoverFields(Document match) {
+        for (Map.Entry<String, Object> condition : match.entrySet()) {
+            if ("$and".equals(condition.getKey())) {
+                for (Object clause : (List<?>) condition.getValue()) {
+                    if (!(clause instanceof Document) || !filtersOnlyCoverFields((Document) clause)) {
+                        return false;
+                    }
+                }
+            } else if (!EVAL_TYPE_COVER_FIELDS.contains(condition.getKey())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static String configDedupeKey(String host, String actor, String category, String latestApiEndpoint) {
+        return String.join("|", Objects.toString(host, ""), Objects.toString(actor, ""),
+            Objects.toString(category, ""), Objects.toString(latestApiEndpoint, ""));
+    }
 
     // Skills Evaluations / Misconfigured Settings partitions — Atlas (ENDPOINT) only. An event
     // belongs to Skills Evaluations iff latestApiEndpoint starts with "/skills/"; it belongs to
@@ -190,6 +405,9 @@ public class ThreatUtils {
         if (!"ENDPOINT".equalsIgnoreCase(contextSource)) {
             return conditions;
         }
+        if (USE_EVAL_TYPE_READS) {
+            return evalTypeConditions(skillEvalMode, configEvalMode);
+        }
         if ("only".equalsIgnoreCase(skillEvalMode)) {
             conditions.add(new Document("latestApiEndpoint", SKILLS_ENDPOINT_PATTERN));
         } else if ("exclude".equalsIgnoreCase(skillEvalMode)) {
@@ -199,6 +417,32 @@ public class ThreatUtils {
             conditions.add(new Document("latestApiEndpoint", CONFIG_ENDPOINT_PATTERN));
         } else if ("exclude".equalsIgnoreCase(configEvalMode)) {
             conditions.add(new Document("latestApiEndpoint", new Document("$not", CONFIG_ENDPOINT_PATTERN)));
+            conditions.add(new Document("latestApiEndpoint", new Document("$not", VULN_APPS_ENDPOINT_PATTERN)));
+        } else if (VULN_APPS_MODE.equalsIgnoreCase(configEvalMode)) {
+            conditions.add(new Document("latestApiEndpoint", VULN_APPS_ENDPOINT_PATTERN));
+        }
+        return conditions;
+    }
+
+    static List<Document> evalTypeConditions(String skillEvalMode, String configEvalMode) {
+        List<Document> conditions = new ArrayList<>();
+        List<String> excluded = new ArrayList<>();
+        if ("only".equalsIgnoreCase(skillEvalMode)) {
+            conditions.add(new Document(MaliciousEventDto.EVAL_TYPE, MaliciousEventDto.EVAL_TYPE_SKILL));
+        } else if ("exclude".equalsIgnoreCase(skillEvalMode)) {
+            excluded.add(MaliciousEventDto.EVAL_TYPE_SKILL);
+        }
+        if ("only".equalsIgnoreCase(configEvalMode)) {
+            conditions.add(new Document(MaliciousEventDto.EVAL_TYPE, MaliciousEventDto.EVAL_TYPE_CONFIG));
+        } else if ("exclude".equalsIgnoreCase(configEvalMode)) {
+            // Active shows neither misconfigured settings nor vulnerable apps
+            excluded.add(MaliciousEventDto.EVAL_TYPE_CONFIG);
+            excluded.add(MaliciousEventDto.EVAL_TYPE_APP_VULN);
+        } else if (VULN_APPS_MODE.equalsIgnoreCase(configEvalMode)) {
+            conditions.add(new Document(MaliciousEventDto.EVAL_TYPE, MaliciousEventDto.EVAL_TYPE_APP_VULN));
+        }
+        if (!excluded.isEmpty()) {
+            conditions.add(new Document(MaliciousEventDto.EVAL_TYPE, new Document("$nin", excluded)));
         }
         return conditions;
     }
@@ -215,22 +459,37 @@ public class ThreatUtils {
             new Document("uniqueId", "$_id")));
     }
 
-    public static List<Document> configScanDedupeStages(String contextSource) {
-        if (!"ENDPOINT".equalsIgnoreCase(contextSource)) {
+    private static final List<String> CONFIG_SCAN_DEDUPE_FIELDS = Arrays.asList(
+        "host", "category", "subCategory", "status", "severity", "detectedAt", "successfulExploit");
+
+    // Collapses repeated config-scan findings to the latest one per {host, actor, category, setting}; every other
+    // event stays its own row. Only the (few) /config/ events are sorted and grouped: the rest are projected to the
+    // same shape and the deduped config events are unioned back in, so no group is built per event.
+    // precedingStages are the caller's stages so far, replayed for the config branch.
+    public static List<Document> configScanDedupeStages(List<Document> precedingStages, String contextSource) {
+        if (USE_EVAL_TYPE_READS || !"ENDPOINT".equalsIgnoreCase(contextSource)) {
             return Collections.emptyList();
         }
 
+        Document passThrough = new Document("_id", new Document("uniqueId", "$_id"));
+        Document latestPerSetting = new Document("_id", new Document("host", "$host").append("actor", "$actor")
+            .append("category", "$category").append("latestApiEndpoint", "$latestApiEndpoint"));
+        for (String field : CONFIG_SCAN_DEDUPE_FIELDS) {
+            // $first gives null for a missing field, so the pass-through does too
+            passThrough.append(field, new Document("$ifNull", Arrays.asList("$" + field, null)));
+            latestPerSetting.append(field, new Document("$first", "$" + field));
+        }
+
+        List<Document> configBranch = new ArrayList<>(precedingStages);
+        configBranch.add(new Document("$match", new Document("latestApiEndpoint", CONFIG_ENDPOINT_PATTERN)));
+        configBranch.add(new Document("$sort", new Document("detectedAt", -1)));
+        configBranch.add(new Document("$group", latestPerSetting));
+
         return Arrays.asList(
-            new Document("$sort", new Document("detectedAt", -1)),
-            new Document("$group",
-                new Document("_id", configScanDedupeKey())
-                    .append("host", new Document("$first", "$host"))
-                    .append("category", new Document("$first", "$category"))
-                    .append("subCategory", new Document("$first", "$subCategory"))
-                    .append("status", new Document("$first", "$status"))
-                    .append("severity", new Document("$first", "$severity"))
-                    .append("detectedAt", new Document("$first", "$detectedAt"))
-                    .append("successfulExploit", new Document("$first", "$successfulExploit"))));
+            new Document("$match", new Document("latestApiEndpoint", new Document("$not", CONFIG_ENDPOINT_PATTERN))),
+            new Document("$project", passThrough),
+            new Document("$unionWith", new Document("coll", MongoDBCollection.ThreatDetection.MALICIOUS_EVENTS)
+                .append("pipeline", configBranch)));
     }
 
     public static List<Document> configScanLatestDocStages(String contextSource) {
@@ -275,19 +534,28 @@ public class ThreatUtils {
     }
 
     public static String fetchMetadataString(String metadataStr) {
+        return metadataJson(parseMetadata(metadataStr));
+    }
+
+    public static Metadata parseMetadata(String metadataStr) {
         if (metadataStr == null || metadataStr.isEmpty()) {
-            return "";
+            return null;
         }
 
         Metadata.Builder metadataBuilder = Metadata.newBuilder();
         try {
             TextFormat.getParser().merge(metadataStr, metadataBuilder);
         } catch (Exception e) {
+            return null;
+        }
+        return metadataBuilder.build();
+    }
+
+    public static String metadataJson(Metadata metadataProto) {
+        if (metadataProto == null) {
             return "";
         }
-        Metadata metadataProto = metadataBuilder.build();
-        metadataStr = ProtoMessageUtils.toString(metadataProto).orElse("");
-        return metadataStr;
+        return ProtoMessageUtils.toString(metadataProto).orElse("");
     }
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
@@ -546,23 +814,52 @@ public class ThreatUtils {
         requiredIndexes.put("idx_detectedAt_latestApiEndpoint", Indexes.compoundIndex(Indexes.descending("detectedAt"), Indexes.ascending("latestApiEndpoint")));
         requiredIndexes.put("idx_context_detectedAt_severity", Indexes.compoundIndex(Indexes.ascending("contextSource"), Indexes.descending("detectedAt"), Indexes.ascending("severity")));
         requiredIndexes.put("idx_context_detectedAt_status", Indexes.compoundIndex(Indexes.ascending("contextSource"), Indexes.descending("detectedAt"), Indexes.ascending("status")));
+        requiredIndexes.put(LATEST_API_IP_INDEX, LATEST_API_IP_INDEX_KEYS);
+        requiredIndexes.put(CASE_TIMELINE_INDEX, CASE_TIMELINE_INDEX_KEYS);
         requiredIndexes.put("idx_detected_context_actor_country", Indexes.compoundIndex(Indexes.descending("detectedAt"), Indexes.ascending("contextSource"), Indexes.ascending("filterId"), Indexes.ascending("actor"), Indexes.ascending("country")));
         requiredIndexes.put("idx_refId", Indexes.ascending("refId"));
         requiredIndexes.put("idx_context_detectedAt_host", Indexes.compoundIndex(Indexes.ascending("contextSource"), Indexes.descending("detectedAt"), Indexes.ascending("host")));
         requiredIndexes.put("idx_context_detectedAt_latestApiEndpoint", Indexes.compoundIndex(Indexes.ascending("contextSource"), Indexes.descending("detectedAt"), Indexes.ascending("latestApiEndpoint")));
         requiredIndexes.put("idx_context_detectedAt_category_subCategory", Indexes.compoundIndex(Indexes.ascending("contextSource"), Indexes.descending("detectedAt"), Indexes.ascending("category"), Indexes.ascending("subCategory")));
+        // Lets the Active tab count and its skills/config exclusion count be answered from index keys alone.
+        requiredIndexes.put("idx_ctx_status_detected_endpoint", Indexes.compoundIndex(Indexes.ascending("contextSource"), Indexes.ascending("status"), Indexes.descending("detectedAt"), Indexes.ascending("latestApiEndpoint")));
+        requiredIndexes.put(EVAL_TYPE_COVER_INDEX, Indexes.compoundIndex(
+            Indexes.ascending("contextSource", "status"), Indexes.descending("detectedAt"),
+            Indexes.ascending(EVAL_TYPE_COVER_FIELDS.subList(3, EVAL_TYPE_COVER_FIELDS.size()))));
 
         for (Map.Entry<String, Bson> entry : requiredIndexes.entrySet()) {
             if (!existingIndexes.contains(entry.getKey())) {
                 collection.createIndex(entry.getValue(), new IndexOptions().name(entry.getKey()));
             }
         }
+        EVAL_TYPE_COVER_ACCOUNTS.add(accountId);
 
         // Only accounts that group activities have keyed events; partial so it stays small.
         if (groupsActivities(accountId) && !existingIndexes.contains(ACTIVITY_GROUP_INDEX)) {
             collection.createIndex(ACTIVITY_GROUP_INDEX_KEYS, new IndexOptions().name(ACTIVITY_GROUP_INDEX)
                 .partialFilterExpression(new Document("groupKey", new Document("$type", "string"))));
         }
+
+        if (!existingIndexes.contains(EVAL_TYPE_INDEX)) {
+            collection.createIndex(Indexes.compoundIndex(Indexes.ascending("contextSource"), Indexes.ascending(MaliciousEventDto.EVAL_TYPE), Indexes.descending("detectedAt")),
+                new IndexOptions().name(EVAL_TYPE_INDEX)
+                    .partialFilterExpression(new Document(MaliciousEventDto.EVAL_TYPE, new Document("$exists", true))));
+        }
+        EVAL_TYPE_INDEX_ACCOUNTS.add(accountId);
+
+        if (!existingIndexes.contains(CONFIG_DEDUPE_KEY_INDEX)) {
+            createDedupeKeyIndex(collection);
+        }
+    }
+
+    public static Document utcDayStart() {
+        return new Document("$subtract", Arrays.asList("$detectedAt", new Document("$mod", Arrays.asList("$detectedAt", 86400))));
+    }
+
+    public static void createDedupeKeyIndex(MongoCollection<?> collection) {
+        collection.createIndex(Indexes.ascending(MaliciousEventDto.DEDUPE_KEY),
+            new IndexOptions().name(CONFIG_DEDUPE_KEY_INDEX).unique(true)
+                .partialFilterExpression(new Document(MaliciousEventDto.DEDUPE_KEY, new Document("$type", "string"))));
     }
 
 }

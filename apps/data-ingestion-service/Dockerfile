@@ -1,6 +1,7 @@
 # Java 21 + Jetty 12 EE8 (javax.servlet) + virtual threads for blocking http-proxy/guardrails.
 # WAR is still compiled as Java 8 bytecode by the root Maven build; only the runtime changes here.
-FROM jetty:12.1.10-jdk21-eclipse-temurin
+# 12.1.15+: older patch tags are no longer rebuilt and ship unpatched libbrotli1 (CVE-2026-111497).
+FROM jetty:12.1.15-jdk21-eclipse-temurin
 USER root
 # Retry apt-get update: arm64 cross-builds can hit transient Ubuntu mirror sync errors.
 RUN set -eux; \
@@ -31,6 +32,8 @@ COPY docker/jetty-start.d/ /var/lib/jetty/start.d/
 COPY docker/set-jvm-opts.sh /docker-entrypoint.d/00-set-jvm-opts.sh
 RUN chmod +x /docker-entrypoint.d/00-set-jvm-opts.sh \
     && chown -R jetty:jetty /var/lib/jetty/webapps /var/lib/jetty/start.d
+
+ENV JDK_JAVA_OPTIONS="-XX:-UseBASE64Intrinsics"
 
 USER jetty
 EXPOSE 8080

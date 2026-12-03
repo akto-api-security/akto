@@ -25,8 +25,10 @@ import com.akto.dao.CustomRoleDao;
 import com.akto.dao.PendingInviteCodesDao;
 import com.akto.dao.RBACDao;
 import com.akto.dao.SSOConfigsDao;
+import com.akto.dao.ConfigsDao;
 import com.akto.dao.UsersDao;
 import com.akto.dao.context.Context;
+import com.akto.dto.Config;
 import com.akto.dto.Config.ConfigType;
 import com.akto.dto.CustomRole;
 import com.akto.dto.PendingInviteCode;
@@ -461,6 +463,14 @@ public class TestAccessChanges extends MongoBasedTest {
         assertEquals("ERROR", mapped.deleteCustomRole());
         assertTrue(firstError(mapped).contains("group mapping uses this role"));
         SSOConfigsDao.instance.getMCollection().drop();
+
+        Config.OneLoginOidcConfig oneLoginOidc = new Config.OneLoginOidcConfig(ACCOUNT_ID);
+        oneLoginOidc.setGroupRoleMapping(Collections.singletonMap("g-invited", "INVITED_ROLE"));
+        ConfigsDao.instance.insertOne(oneLoginOidc);
+        RoleAction oneLoginMapped = roleAction(ADMIN, "INVITED_ROLE");
+        assertEquals("ERROR", oneLoginMapped.deleteCustomRole());
+        assertEquals("The OneLogin group mapping uses this role. Remove it from the SSO settings first.", firstError(oneLoginMapped));
+        ConfigsDao.instance.deleteAll(Filters.eq("_id", Config.OneLoginOidcConfig.getConfigId(ACCOUNT_ID)));
 
         // a user of another account with a role of the same name does not count
         RBACDao.instance.insertOne(new RBAC(50, null, 999, Collections.singletonMap("API", "INVITED_ROLE")));

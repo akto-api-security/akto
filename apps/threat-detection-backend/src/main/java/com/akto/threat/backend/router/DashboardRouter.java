@@ -26,20 +26,30 @@ import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.De
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchThreatsForActorRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchTopNDataRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchHostSeverityCountsRequest;
+import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.GuardrailOverviewRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchSkillSeverityCountsRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchDashboardTopDataRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ToggleArchivalEnabledRequest;
+import com.akto.threat.backend.dao.MaliciousEventDao;
+import com.akto.threat.backend.service.GuardrailOverviewService;
 import com.akto.threat.backend.service.MaliciousEventService;
 import com.akto.threat.backend.service.ThreatActorService;
 import com.akto.threat.backend.service.ThreatApiService;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
+import com.google.protobuf.Message;
+import org.bson.Document;
+import org.bson.json.JsonMode;
+import org.bson.json.JsonWriterSettings;
 import io.vertx.core.Vertx;
+import io.vertx.core.json.JsonObject;
+import com.akto.threat.backend.tasks.QRadarForwarder;
 import io.vertx.ext.web.RequestBody;
 import io.vertx.ext.web.Router;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.ArrayList;
+import java.util.Optional;
 import org.apache.commons.lang3.StringUtils;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -51,6 +61,7 @@ public class DashboardRouter implements ARouter {
     private final MaliciousEventService dsService;
     private final ThreatActorService threatActorService;
     private final ThreatApiService threatApiService;
+    private final GuardrailOverviewService guardrailOverviewService;
 
     public DashboardRouter(
         MaliciousEventService dsService,
@@ -60,6 +71,20 @@ public class DashboardRouter implements ARouter {
         this.dsService = dsService;
         this.threatActorService = threatActorService;
         this.threatApiService = threatApiService;
+        this.guardrailOverviewService = new GuardrailOverviewService(MaliciousEventDao.instance, dsService);
+    }
+
+    /** http(s):// for an HTTP Receiver; tcp://host:port or tls://host:port for a TCP or TLS Syslog log source. */
+    private static boolean isQRadarUrl(String url) {
+        return url != null && (url.matches("(?i)^https?://\\S+$") || url.matches("(?i)^(tcp|tls)://[^\\s:/]+:\\d+/?$"));
+    }
+
+    private static Long longHeader(io.vertx.ext.web.RoutingContext ctx, String name) {
+        try {
+            return Long.parseLong(Optional.ofNullable(ctx.request().getHeader(name)).orElse("0"));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private String getContextSourceHeader(io.vertx.ext.web.RoutingContext ctx) {
@@ -114,6 +139,39 @@ public class DashboardRouter implements ARouter {
         return filterMap;
     }
 
+    // One Guardrail overview panel: parses the shared request and answers with whatever the panel returns.
+    @FunctionalInterface
+    private interface OverviewPanel {
+        Message fetch(String accountId, GuardrailOverviewRequest request, String contextSource, Document hostScopeMatch);
+    }
+
+    private void overviewRoute(Router router, String path, OverviewPanel panel) {
+        router
+            .post(path)
+            .blockingHandler(ctx -> {
+                GuardrailOverviewRequest req = ProtoMessageUtils.<
+                GuardrailOverviewRequest
+                >toProtoMessage(
+                    GuardrailOverviewRequest.class,
+                    ctx.body().asString()
+                ).orElse(null);
+
+                if (req == null) {
+                    ctx.response().setStatusCode(400).end("Invalid request");
+                    return;
+                }
+
+                ProtoMessageUtils.toString(
+                    panel.fetch(
+                        ctx.get("accountId"),
+                        req,
+                        getContextSourceHeader(ctx),
+                        req.hasHostScope() ? ThreatUtils.hostScopeMatch(req.getHostScope()) : null
+                    )
+                ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
+            }, false);
+    }
+
     @Override
     public Router setup(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -147,7 +205,7 @@ public class DashboardRouter implements ARouter {
                         contextSource
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
-            });
+            }, false);
 
         router
             .post("/backfill_activity_group_keys")
@@ -181,9 +239,9 @@ public class DashboardRouter implements ARouter {
                 }
 
                 ProtoMessageUtils.toString(
-                    dsService.listMaliciousRequests(ctx.get("accountId"), req, contextSource, skillEvalMode, configEvalMode, humanResponseFilter)
+                    dsService.listMaliciousRequests(ctx.get("accountId"), req, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, ctx.request().getHeader("x-event-ref-id"))
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
-            });
+            }, false);
 
         router
             .post("/list_guardrail_violation_payloads")
@@ -242,7 +300,7 @@ public class DashboardRouter implements ARouter {
                         contextSource
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
-            });
+            }, false);
 
         router
             .post("/list_threat_apis")
@@ -292,7 +350,7 @@ public class DashboardRouter implements ARouter {
                         contextSource
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
-            });
+            }, false);
 
         router
             .get("/get_threat_configuration")
@@ -359,7 +417,7 @@ public class DashboardRouter implements ARouter {
                         ThreatActorFilterRequest.newBuilder().build()
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
-            });
+            }, false);
 
         router
         .post("/get_subcategory_wise_count")
@@ -386,7 +444,37 @@ public class DashboardRouter implements ARouter {
                         contextSource
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
-            });
+            }, false);
+
+        // Counts by event type (Tool, Skill, Resource, Prompt, Config); same request as /get_subcategory_wise_count.
+        router
+        .post("/get_type_wise_count")
+            .blockingHandler(ctx -> {
+                String contextSource = getContextSourceHeader(ctx);
+
+                RequestBody reqBody = ctx.body();
+                ThreatCategoryWiseCountRequest req = ProtoMessageUtils.<
+                    ThreatCategoryWiseCountRequest
+                >toProtoMessage(
+                    ThreatCategoryWiseCountRequest.class,
+                    reqBody.asString()
+                ).orElse(null);
+
+                if (req == null) {
+                    ctx.response().setStatusCode(400).end("Invalid request");
+                    return;
+                }
+
+                ProtoMessageUtils.toString(
+                    threatApiService.getTypeWiseCount(
+                        ctx.get("accountId"),
+                        req,
+                        contextSource,
+                        ctx.request().getHeader("x-skill-eval-mode"),
+                        ctx.request().getHeader("x-config-eval-mode")
+                    )
+                ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
+            }, false);
 
             router
             .post("/get_severity_wise_count")
@@ -415,7 +503,7 @@ public class DashboardRouter implements ARouter {
                         ctx.request().getHeader("x-config-eval-mode")
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
-            });
+            }, false);
 
         router
             .post("/fetchAggregateMaliciousRequests")
@@ -441,6 +529,37 @@ public class DashboardRouter implements ARouter {
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             });
         
+        router
+            .post("/fetchQRadarIntegration")
+            .blockingHandler(ctx -> ctx.response().setStatusCode(200)
+                .end(QRadarForwarder.fetchConfig(ctx.get("accountId")).toJson()));
+
+        router
+            .post("/saveQRadarIntegration")
+            .blockingHandler(ctx -> {
+                JsonObject req = ctx.body().asJsonObject();
+                String url = req == null ? null : req.getString("url");
+                if (!isQRadarUrl(url)) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s)://, tcp://host:port or tls://host:port URL is required").encode());
+                    return;
+                }
+                QRadarForwarder.saveConfig(ctx.get("accountId"), url, req.getString("authToken"), req.getBoolean("enabled", false));
+                ctx.response().setStatusCode(200).end("{}");
+            });
+
+        router
+            .post("/testQRadarIntegration")
+            .blockingHandler(ctx -> {
+                JsonObject req = ctx.body().asJsonObject();
+                String url = req == null ? null : req.getString("url");
+                if (!isQRadarUrl(url)) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", "A valid http(s)://, tcp://host:port or tls://host:port URL is required").encode());
+                    return;
+                }
+                String error = QRadarForwarder.sendTestEvent(ctx.get("accountId"), url, req.getString("authToken"));
+                ctx.response().setStatusCode(200).end(new JsonObject().put("error", error).encode());
+            });
+
         router
             .post("/addSplunkIntegration")
             .blockingHandler(ctx -> {
@@ -541,7 +660,7 @@ public class DashboardRouter implements ARouter {
                         req.hasHostScope() ? ThreatUtils.hostScopeMatch(req.getHostScope()) : null
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
-            });
+            }, false);
         
         router
             .post("/get_threat_activity_timeline")
@@ -571,7 +690,7 @@ public class DashboardRouter implements ARouter {
                         req.hasHostScope() ? ThreatUtils.hostScopeMatch(req.getHostScope()) : null
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
-            });
+            }, false);
 
         router
             .post("/update_malicious_event_status")
@@ -714,7 +833,8 @@ public class DashboardRouter implements ARouter {
                         req.getStatus(),
                         ctx.request().getHeader("x-skill-eval-mode"),
                         ctx.request().getHeader("x-config-eval-mode"),
-                        req.hasHostScope() ? ThreatUtils.hostScopeMatch(req.getHostScope()) : null
+                        req.hasHostScope() ? ThreatUtils.hostScopeMatch(req.getHostScope()) : null,
+                        Boolean.parseBoolean(ctx.request().getHeader("x-top-hosts-only"))
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             });
@@ -777,6 +897,44 @@ public class DashboardRouter implements ARouter {
                     )
                 ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
             });
+
+        router.post("/get_atlas_overview_event_groups").blockingHandler(ctx -> {
+            ListMaliciousRequestsRequest request = ProtoMessageUtils.<ListMaliciousRequestsRequest>toProtoMessage(
+                ListMaliciousRequestsRequest.class, ctx.body().asString()).orElse(null);
+            if (request == null) {
+                ctx.response().setStatusCode(400).end("Invalid request");
+                return;
+            }
+            Long periodStart = longHeader(ctx, "x-overview-period-start");
+            Long staleBefore = longHeader(ctx, "x-overview-stale-before");
+            if (periodStart == null || staleBefore == null) {
+                ctx.response().setStatusCode(400).end("Invalid overview bucket headers");
+                return;
+            }
+            Document result = guardrailOverviewService.fetchAtlasEventGroups(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx), !"false".equals(ctx.request().getHeader("x-overview-details")), !"false".equals(ctx.request().getHeader("x-overview-behaviour")), periodStart, staleBefore);
+            ctx.response().putHeader("Content-Type", "application/json").end(result.toJson(JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build()));
+        }, false);
+
+        router.post("/get_atlas_overview_summary").blockingHandler(ctx -> {
+            ListMaliciousRequestsRequest request = ProtoMessageUtils.<ListMaliciousRequestsRequest>toProtoMessage(
+                ListMaliciousRequestsRequest.class, ctx.body().asString()).orElse(null);
+            Long periodStart = longHeader(ctx, "x-overview-period-start");
+            Long staleBefore = longHeader(ctx, "x-overview-stale-before");
+            if (request == null || periodStart == null || staleBefore == null) {
+                ctx.response().setStatusCode(400).end("Invalid request");
+                return;
+            }
+            Document result = guardrailOverviewService.fetchAtlasOverviewSummary(ctx.get("accountId"), request.getFilter(), getContextSourceHeader(ctx),
+                "true".equals(ctx.request().getHeader("x-overview-behaviour")), periodStart, staleBefore);
+            ctx.response().putHeader("Content-Type", "application/json").end(result.toJson(JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build()));
+        }, false);
+
+        overviewRoute(router, "/get_guardrail_action_counts", guardrailOverviewService::fetchActionCounts);
+        overviewRoute(router, "/get_guardrail_policy_counts", guardrailOverviewService::fetchPolicyCounts);
+        overviewRoute(router, "/get_guardrail_host_policy_counts", guardrailOverviewService::fetchHostPolicyCounts);
+        overviewRoute(router, "/get_guardrail_triage_time", guardrailOverviewService::fetchTriageTime);
+        overviewRoute(router, "/get_guardrail_needs_attention",
+            (accountId, req, contextSource, hostScope) -> guardrailOverviewService.fetchNeedsAttention(accountId, req, contextSource));
 
         router
             .post("/fetch_threats_for_actor")

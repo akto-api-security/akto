@@ -4,6 +4,7 @@ import { Banner, Box, Text, VerticalStack } from '@shopify/polaris'
 import PageWithMultipleCards from '../../../components/layouts/PageWithMultipleCards'
 import SpinnerCentered from '../../../components/progress/SpinnerCentered'
 import postureDataSource from './postureDataSource'
+import { ALL_ASSETS_URL, INVENTORY_PATH } from '../../observe/agent_discovery/inventory/inventoryUtils'
 import AgentHeaderCard from './agentDetail/AgentHeaderCard'
 import ToolsSection from './agentDetail/ToolsSection'
 import RedTeamSection from './agentDetail/RedTeamSection'
@@ -12,6 +13,9 @@ import ProtectionSection from './agentDetail/ProtectionSection'
 import ScoreBreakdownSection from './agentDetail/ScoreBreakdownSection'
 import RemediationSection from './agentDetail/RemediationSection'
 import GuardrailActivitySection from './agentDetail/GuardrailActivitySection'
+import AgentDiscoverGraph from '../../observe/api_collections/AgentDiscoverGraph'
+import AgentDiscoverGraphWithDummyData from '../../observe/api_collections/AgentDiscoveryGraphWithDummyData'
+import { dummyCollections } from '../../observe/api_collections/AgentDiscoveryDummyData'
 
 // StepNav, OwnerSection, IdentitySection and DangerousPathCallout are intentionally not rendered.
 // The sections have no data source in the Argus context; the step nav is hidden for now. All are
@@ -82,12 +86,17 @@ function AgentDetail() {
 
             <Box id="agent">
                 <AgentHeaderCard
+                    collectionId={collectionId}
                     header={detail.header}
                     redTeam={detail.redTeam}
                     guardrailActivity={detail.guardrailActivity}
                     tools={detail.tools}
                 />
             </Box>
+
+            {dummyCollections.has(collectionId)
+                ? <AgentDiscoverGraphWithDummyData apiCollectionId={collectionId} />
+                : <AgentDiscoverGraph apiCollectionId={collectionId} maxHeight={500} />}
 
             <Section id="scoreBreakdown" title="Score breakdown">
                 <VerticalStack gap="4">
@@ -117,7 +126,7 @@ function AgentDetail() {
     return (
         <PageWithMultipleCards
             title={<Text variant="headingLg">{detail.header?.name}</Text>}
-            backUrl={location.state?.backUrl || '/dashboard/agentic-posture'}
+            backUrl={location.state?.backUrl || (location.pathname.startsWith(`${INVENTORY_PATH}/`) ? ALL_ASSETS_URL : '/dashboard/agentic-posture')}
             components={[<Box key="body">{pageBody}</Box>]}
         />
     )

@@ -6,7 +6,12 @@ import com.akto.action.threat_detection.HostSeverityCount;
 import com.akto.action.threat_detection.SkillSeverityCount;
 import com.akto.action.threat_detection.ThreatCategoryCount;
 
+import com.akto.service.guardrails.AtlasOverviewSummary;
+import com.akto.dao.context.Context;
+import com.akto.utils.ArgusCollectionScope;
+import com.akto.utils.threat_detection.ThreatDetectionBackendClient;
 import java.util.HashMap;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
@@ -22,8 +27,21 @@ import java.util.Map;
  */
 public class InsightsThreatBackendAccess extends AbstractThreatDetectionAction {
 
-    List<HostSeverityCount> hostSeverityCounts(int startTs, int endTs) {
-        return fetchHostSeverityCounts(startTs, endTs);
+    public AtlasOverviewSummary overviewSummary(int startTs, int endTs, int periodStart, long staleBefore, boolean includeBehaviour) {
+        Map<String, Object> filters = new HashMap<>();
+        if (isLimitedToOwnAgents() && !ArgusCollectionScope.scopeActivityFilters(getSUser(), filters)) return AtlasOverviewSummary.EMPTY;
+        try {
+            String context = Context.contextSource.get() == null ? "" : Context.contextSource.get().name();
+            return AtlasOverviewSummary.fromResponse(ThreatDetectionBackendClient.atlasOverviewSummary(Context.accountId.get(), startTs, endTs, context, filters,
+                    includeBehaviour, periodStart, staleBefore));
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to aggregate Atlas overview events", e);
+        }
+    }
+
+    // Throws on a threat-backend failure (not an empty list), so InsightDataLoader marks the bundle's violations unavailable.
+    public List<HostSeverityCount> hostSeverityCounts(int startTs, int endTs) throws IOException {
+        return fetchHostSeverityCountsOrThrow(startTs, endTs);
     }
 
     List<ThreatCategoryCount> subcategoryWiseCounts(int startTs, int endTs) {
@@ -48,6 +66,11 @@ public class InsightsThreatBackendAccess extends AbstractThreatDetectionAction {
      */
     List<DashboardMaliciousEvent> violationEvents(int startTs, int endTs, int limit, Map<String, Object> filters, String skillEvalMode) {
         return fetchAllMaliciousEvents(startTs, endTs, limit, filters, skillEvalMode);
+    }
+
+    List<DashboardMaliciousEvent> violationEvents(int startTs, int endTs, int limit, Map<String, Object> filters, String skillEvalMode,
+            boolean minimalFields) {
+        return fetchAllMaliciousEvents(startTs, endTs, limit, filters, skillEvalMode, minimalFields);
     }
 
     /** Same as violationEvents, minimalFields=true — for a caller (ArgusPostureService's card

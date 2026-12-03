@@ -51,7 +51,7 @@ import TitleWithInfo from "@/apps/dashboard/components/shared/TitleWithInfo";
 import P95LatencyGraph from "@/apps/dashboard/components/charts/P95LatencyGraph";
 import threatDetectionApi from "@/apps/dashboard/pages/threat_detection/api";
 import { ActivityGroupBadges, ActivityGroupingToggle, expandToGroupEvents as expandRowsToEvents } from "@/apps/dashboard/pages/threat_detection/utils/activityGroups";
-import { fetchEndpointViolationCounts } from "@/apps/dashboard/pages/threat_detection/utils/threatDashboardUtils";
+import { dateRangeFromSearchParams, fetchEndpointViolationCounts } from "@/apps/dashboard/pages/threat_detection/utils/threatDashboardUtils";
 import { getDashboardCategory, mapLabel } from "@/apps/main/labelHelper";
 import ViolationFlyout from "./ViolationFlyout";
 import { HumanApprovalActions, HumanApprovalTabLabel, HumanResponseBadge, humanApprovalTabAccessibilityLabel, isHumanApprovalPending } from "./ViolationFlyoutSections";
@@ -64,6 +64,8 @@ import useInsightsEntryPoint from "@/apps/dashboard/pages/observe/agentic/insigh
 import { INSIGHT_GROUP } from "@/apps/dashboard/pages/observe/agentic/insights/insightsHelpers";
 import { usePermissions } from "@/util/permissions";
 import AllowedAction from "@/apps/dashboard/components/shared/AllowedAction";
+import ViolationStatusBadge from "@/apps/dashboard/components/shared/ViolationStatusBadge";
+import GuardrailActionBadge, { guardrailActionLabel } from "@/apps/dashboard/components/shared/GuardrailActionBadge";
 import ReviewCaseModal from "@/apps/dashboard/pages/guardrails/components/ReviewCaseModal";
 import useCaseOwners from "@/apps/dashboard/pages/threat_detection/utils/useCaseOwners";
 import { UNASSIGNED_OWNER, CASE_NOTES_FILTER_CHOICES, applyCaseUpdate, caseFilterRequestParams, ownerLabel, ownerOptionLabel, truncateText } from "@/apps/dashboard/pages/threat_detection/utils/caseManagement";
@@ -111,7 +113,7 @@ function getAssetServiceName(raw) {
     return raw;
 }
 
-function formatAssetDisplayName(raw) {
+export function formatAssetDisplayName(raw) {
     if (!raw) return null;
     return formatDisplayName(getAssetServiceName(raw));
 }
@@ -175,12 +177,11 @@ function ComplianceCellRenderer({ data }) {
 function ActionCellRenderer({ value, data }) {
     const isBackfill = isBackfillRefId(data?.refId);
     if (!value && !isBackfill) return null;
-    const status = value === "Blocked" ? "critical" : "warning";
     return (
         // One tag only: Backfill replaces the action badge.
         isBackfill
             ? <Badge size="small" status="info">Backfill</Badge>
-            : <Badge size="small" status={status}>{value}</Badge>
+            : <GuardrailActionBadge action={value} />
     );
 }
 
@@ -224,19 +225,8 @@ function ApproveCellRenderer({ data, onApprove }) {
 
 const HUMAN_RESPONSE = { PENDING: "PENDING", APPROVED: "APPROVED", BLOCKED: "BLOCKED" };
 
-const STATUS_LABEL = { ACTIVE: "Open", FIXED: "Fixed", IGNORED: "Ignored", UNDER_REVIEW: "In Review", HUMAN_APPROVAL: "Human Approval" };
-const STATUS_DOT_COLOR = { ACTIVE: "#9642FC", FIXED: "#5BC0DE", IGNORED: "#F5C451", UNDER_REVIEW: "#637381", HUMAN_APPROVAL: "#5BC0DE" };
 function StatusCellRenderer({ value }) {
-    if (!value) return null;
-    const key = String(value).toUpperCase();
-    const label = STATUS_LABEL[key] || value;
-    const color = STATUS_DOT_COLOR[key];
-    return (
-        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-            {color && <span className="agentic-dot" style={{ "--dot-color": color }} />}
-            <span style={{ fontSize: "12px" }}>{label}</span>
-        </span>
-    );
+    return <ViolationStatusBadge status={value} />;
 }
 
 // ─── Column definitions ─────────────────────────────────────────────────────────
@@ -286,6 +276,9 @@ function DetectedCellRenderer({ value, data }) {
 // Skill and Config events already have their own tabs, so they are not offered here.
 const TYPE_FILTER_ACCOUNT_ID = 1791484402;
 const typeFilterEnabled = () => isEndpointSecurityCategory() && Number(window.ACTIVE_ACCOUNT) === TYPE_FILTER_ACCOUNT_ID;
+
+// Content access is audited only for Argus and Atlas, not API Security.
+const revealRequired = () => isEndpointSecurityCategory() || isAgenticSecurityCategory();
 
 const AGENTIC_TYPE_FILTER_VALUES = ["Prompt", "Tool", "Resource"];
 const ACTION_FILTER_LABELS = { block: "Blocked", alert: "Alert", flag: "Flagged" };
@@ -510,8 +503,10 @@ const TYPE_COLORS = {
     Prompt: "#5BC0DE",
     Skill: "#C4CDD5",
     Config: "#F5C451",
+    Vulnerability: "#E8826E",
     Tool: "#A4E8C4",
     "Tool Call": "#A4E8C4",
+    Resource: "#B4A7D6",
     LLM: "#F4A09C",
     Other: "#E4E5E7",
 };
@@ -567,6 +562,7 @@ function deriveSkillOrToolName(url) {
 
 function deriveAgenticType(url, method) {
     const lower = (url || "").toLowerCase();
+    if (lower.startsWith("/vulnerable-apps/"))                         return "Vulnerability";
     if (lower.includes("tool"))                                        return "Tool";
     if (lower.includes("skill"))                                       return "Skill";
     if (lower.includes("resource"))                                    return "Resource";
@@ -576,21 +572,6 @@ function deriveAgenticType(url, method) {
     if (lower.includes("message") || lower.includes("completion") || lower.includes("chat")) return "Prompt";
     const m = method ? String(method).toUpperCase() : null;
     return METHOD_TO_TYPE[m] || "Prompt";
-}
-
-// Classify by POLICY/category name. Used only for the "Violations by Type" pie, which is built
-// from a server-side aggregate (category/subCategory names, no URL) - deriveAgenticType can't be
-// used there. The per-row Type column uses deriveAgenticType instead (see typeLabel below), so
-// the pie and the table can disagree on a given row's bucket; that's an accepted tradeoff since
-// the aggregate endpoint doesn't return per-event request URLs to classify by shape.
-function classifyPolicyType(name) {
-    const lower = (name || "").toLowerCase();
-    if (lower.includes("prompt") || lower.includes("injection"))       return "Prompt";
-    if (lower.includes("skill") || lower.includes("malicious_skill"))  return "Skill";
-    if (lower.includes("config") || lower.includes("setting"))         return "Config";
-    if (lower.includes("tool") || lower.includes("mcp"))               return "Tool";
-    if (lower.includes("llm"))                                         return "LLM";
-    return "Other";
 }
 
 // Transform a single backend event into a table row.
@@ -604,24 +585,21 @@ function evaluationModesForTab(tab) {
     if (!isEndpointSecurityCategory()) return { skillEvaluationMode: undefined, configEvaluationMode: undefined };
     return {
         skillEvaluationMode: tab === "skills_evaluations" ? "only" : (tab === "active" ? "exclude" : undefined),
-        configEvaluationMode: tab === "misconfigured_settings" ? "only" : (tab === "active" ? "exclude" : undefined),
+        configEvaluationMode: tab === "misconfigured_settings" ? "only" : tab === "vulnerable_apps" ? "vulnApps" : (tab === "active" ? "exclude" : undefined),
     };
 }
 
 function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceMap) {
     const meta = parseMetadata(event.metadata);
     // typeLabel (request-shape, from the actual URL/method) drives the Type column and the
-    // flyout's Values tab extraction - not classifyPolicyType(policyName), which is user-editable
+    // flyout's Values tab extraction - not the policy name, which is user-editable
     // text and would misclassify (or dump into "Other") the moment someone renames a policy.
     const typeLabel = deriveAgenticType(event.url, event.method);
     const policyName = meta.rule_violated || meta.npolicy_name || event.filterId || "-";
 
     const { req: reqPayload, resp: respPayload, raw: rawPayload } = parseAktoPayload(event.payload);
     const rawBehaviour = respPayload?.error?.data?.behaviour || meta.behaviour || meta.nbehaviour || null;
-    const action = rawBehaviour === "block" ? "Blocked"
-        : (rawBehaviour === "warn" || rawBehaviour === "flag") ? "Flagged"
-        : rawBehaviour ? func.toSentenceCase(rawBehaviour)
-        : "Flagged";
+    const action = guardrailActionLabel(rawBehaviour);
 
     const rawHost = event.host || event.actor || null;
     const resolvedUser = getUsernameForCollection({ displayName: rawHost }, usernameMap || {});
@@ -703,11 +681,73 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
 
 // ─── Dashboard summary section ───────────────────────────────────────────────────
 
-function ViolationsDashboard({ summaryData, usernameMap, loading: summaryLoading, onSeverityClick, activeSeverityFilter, onPolicyClick, activePolicyFilter, onClearPolicySelection, onHostClick, activeHostFilter, onClearHostSelection, onAssetClick, activeAssetFilter, onClearAssetSelection, onTypeClick, activeTypeFilter, selectedCard, onOpenCardClick, onOtherCardClick, onOtherBreakdownClick, activeStatusValue, currentTab, latencyData, startTimestamp, endTimestamp }) {
-    if (summaryLoading) return <SpinnerCentered />;
-    if (!summaryData) return null;
+function useSummaryRequest(fetchData, refresh) {
+    const [state, setState] = useState({ data: null, loading: true, error: false });
+    useEffect(() => {
+        let cancelled = false;
+        setState({ data: null, loading: true, error: false });
+        Promise.resolve().then(fetchData).then(
+            data => { if (!cancelled) setState({ data, loading: false, error: false }); },
+            () => { if (!cancelled) setState({ data: null, loading: false, error: true }); },
+        );
+        return () => { cancelled = true; };
+    }, [fetchData, refresh]);
+    return state;
+}
 
-    const { severityDistribution, categoryTotal, statusCounts, topPolicies, topHosts, byType, skillsEvaluationsCount, misconfiguredSettingsCount, humanApprovalCount } = summaryData;
+function useViolationsSummary({ startTimestamp, endTimestamp, status, skillEvaluationMode, configEvaluationMode, endpoint, agentic, refresh }) {
+    const fetchSeverity = useCallback(() => threatDetectionApi.fetchCountBySeverity(
+        startTimestamp, endTimestamp, "ACTIVE", endpoint ? "exclude" : undefined, endpoint ? "exclude" : undefined,
+    ), [startTimestamp, endTimestamp, endpoint]);
+    const fetchCategory = useCallback(() => threatDetectionApi.fetchThreatCategoryCount(
+        startTimestamp, endTimestamp, status,
+    ), [startTimestamp, endTimestamp, status]);
+    // The pie counts events by the same type the table's Type column shows (derived from each event's endpoint). Atlas applies the
+    // same skill/config exclusions as the severity card, so a slice never counts rows the Active table hides.
+    const fetchTypes = useCallback(() => threatDetectionApi.fetchThreatTypeCount(
+        startTimestamp, endTimestamp, status, endpoint ? "exclude" : undefined, endpoint ? "exclude" : undefined,
+    ), [startTimestamp, endTimestamp, status, endpoint]);
+    const fetchHosts = useCallback(() => threatDetectionApi.fetchThreatTopNData(
+        startTimestamp, endTimestamp, [], 5, status, skillEvaluationMode, configEvaluationMode, true,
+    ), [startTimestamp, endTimestamp, status, skillEvaluationMode, configEvaluationMode]);
+    const fetchCounts = useCallback(async () => {
+        if (endpoint) {
+            const counts = await fetchEndpointViolationCounts(startTimestamp, endTimestamp);
+            if ([counts.active, counts.underReview, counts.ignored, counts.skillsEvaluations, counts.misconfiguredSettings].some(count => count == null)) {
+                throw new Error("Could not load violation counts");
+            }
+            return counts;
+        }
+        const [daily, humanApproval] = await Promise.all([
+            threatDetectionApi.getDailyThreatActorsCount(startTimestamp, endTimestamp, []),
+            agentic
+                ? threatDetectionApi.fetchSuspectSampleData(0, [], [], [], [], {}, startTimestamp, endTimestamp, [], 1, "HUMAN_APPROVAL", undefined, undefined, undefined, undefined, undefined, false, [], undefined, undefined, undefined, undefined, "PENDING")
+                : Promise.resolve(null),
+        ]);
+        return {
+            active: daily?.totalActiveStatus || 0,
+            underReview: daily?.totalUnderReviewStatus || 0,
+            ignored: daily?.totalIgnoredStatus || 0,
+            humanApproval: humanApproval?.total || 0,
+        };
+    }, [startTimestamp, endTimestamp, endpoint, agentic]);
+
+    const severity = useSummaryRequest(fetchSeverity, refresh);
+    const category = useSummaryRequest(fetchCategory, refresh);
+    const types = useSummaryRequest(fetchTypes, refresh);
+    const hosts = useSummaryRequest(fetchHosts, refresh);
+    const counts = useSummaryRequest(fetchCounts, refresh);
+    return { severity, category, types, hosts, counts };
+}
+
+function SummaryPanel({ loading, error, children }) {
+    if (loading) return <Card><SpinnerCentered /></Card>;
+    if (error) return <Card><Text color="critical">Could not load this summary. Refresh the page to retry.</Text></Card>;
+    return children;
+}
+
+function ViolationsDashboard({ summaryData, usernameMap, summary, onSeverityClick, activeSeverityFilter, onPolicyClick, activePolicyFilter, onClearPolicySelection, onHostClick, activeHostFilter, onClearHostSelection, onAssetClick, activeAssetFilter, onClearAssetSelection, onTypeClick, activeTypeFilter, selectedCard, onOpenCardClick, onOtherCardClick, onOtherBreakdownClick, activeStatusValue, currentTab, latencyData, startTimestamp, endTimestamp }) {
+    const { severityDistribution, categoryTotal, statusCounts, topPolicies, topHosts, byType, skillsEvaluationsCount, misconfiguredSettingsCount, vulnerableAppsCount, humanApprovalCount } = summaryData;
 
     const totalBreakdown = ["CRITICAL", "HIGH", "MEDIUM", "LOW"].map(k => ({
         label: k.charAt(0) + k.slice(1).toLowerCase(),
@@ -730,6 +770,8 @@ function ViolationsDashboard({ summaryData, usernameMap, loading: summaryLoading
         ...(isEndpointSecurityCategory() ? [
             { label: "Skills Evaluations",     count: skillsEvaluationsCount || 0,     color: TYPE_COLORS.Skill,  key: "SKILLS_EVALUATIONS" },
             { label: "Misconfigured Settings", count: misconfiguredSettingsCount || 0, color: TYPE_COLORS.Config, key: "MISCONFIGURED_SETTINGS" },
+            // only listed once the account has events, so accounts without the scan never see a dead 0
+            ...((vulnerableAppsCount || 0) > 0 ? [{ label: "Vulnerable Apps", count: vulnerableAppsCount, color: TYPE_COLORS.Vulnerability, key: "VULNERABLE_APPS" }] : []),
         ] : []),
         ...(isAgenticSecurityCategory() ? [
             { label: "Human Approval", count: humanApprovalCount || 0, color: TYPE_COLORS.Prompt, key: "HUMAN_APPROVAL" },
@@ -794,50 +836,54 @@ function ViolationsDashboard({ summaryData, usernameMap, loading: summaryLoading
     const isAktoUser = window.USER_NAME?.includes('@akto.io') && !func.isDemoAccount();
 
     const openCard = (
-        <Box
-            className="violations-card-wrap"
-            style={selectedCard === "open" ? { outline: "1px solid var(--p-color-border-critical)" } : undefined}
-            onClick={onOpenCardClick}
-        >
-            <AgenticStatsCard
-                title="Open Violations"
-                titleTooltip="Active violations that need attention, broken down by severity. Click a severity to filter the table below."
-                total={statusCounts.ACTIVE || 0}
-                delta={0}
-                deltaColor="subdued"
-                breakdown={totalBreakdown}
-                onFilterClick={onSeverityClick}
-                activeFilter={activeSeverityFilter}
-                bodyGap="4"
-            />
-        </Box>
+        <SummaryPanel loading={summary.severity.loading || summary.counts.loading} error={summary.severity.error || summary.counts.error}>
+            <Box
+                className="violations-card-wrap"
+                style={selectedCard === "open" ? { outline: "1px solid var(--p-color-border-critical)" } : undefined}
+                onClick={onOpenCardClick}
+            >
+                <AgenticStatsCard
+                    title="Open Violations"
+                    titleTooltip="Active violations that need attention, broken down by severity. Click a severity to filter the table below."
+                    total={statusCounts.ACTIVE || 0}
+                    delta={0}
+                    deltaColor="subdued"
+                    breakdown={totalBreakdown}
+                    onFilterClick={onSeverityClick}
+                    activeFilter={activeSeverityFilter}
+                    bodyGap="4"
+                />
+            </Box>
+        </SummaryPanel>
     );
 
     const isOtherCardFamily = selectedCard === "other" || selectedCard === "other-view";
     const otherCard = (
-        <Box
-            className="violations-card-wrap"
-            style={isOtherCardFamily ? { outline: "1px solid var(--p-color-border-critical)" } : undefined}
-            onClick={onOtherCardClick}
-        >
-            <AgenticStatsCard
-                title="Other Violations"
-                titleTooltip="Violations that are under review or ignored. Click a status to filter the table."
-                // Sum the same breakdown segments rendered below, so the headline number can never
-                // drift from the bar (it previously hardcoded Under Review + Ignored only, missing
-                // Skills Evaluations / Misconfigured Settings on Atlas).
-                total={otherBreakdown.reduce((sum, seg) => sum + (seg.count || 0), 0)}
-                delta={0}
-                deltaColor="subdued"
-                breakdown={otherBreakdown}
-                onFilterClick={onOtherBreakdownClick}
-                // currentTab (not activeStatusValue) drives the highlight — activeStatusValue is
-                // hardcoded to "ACTIVE" for Skills Evaluations/Misconfigured Settings/Needs Approval
-                // (required for the backend fetch), so it'd never match those breakdown keys.
-                activeFilter={isOtherCardFamily ? new Set([currentTab.toUpperCase()]) : undefined}
-                bodyGap="4"
-            />
-        </Box>
+        <SummaryPanel loading={summary.counts.loading} error={summary.counts.error}>
+            <Box
+                className="violations-card-wrap"
+                style={isOtherCardFamily ? { outline: "1px solid var(--p-color-border-critical)" } : undefined}
+                onClick={onOtherCardClick}
+            >
+                <AgenticStatsCard
+                    title="Other Violations"
+                    titleTooltip="Violations that are under review or ignored. Click a status to filter the table."
+                    // Sum the same breakdown segments rendered below, so the headline number can never
+                    // drift from the bar (it previously hardcoded Under Review + Ignored only, missing
+                    // Skills Evaluations / Misconfigured Settings on Atlas).
+                    total={otherBreakdown.reduce((sum, seg) => sum + (seg.count || 0), 0)}
+                    delta={0}
+                    deltaColor="subdued"
+                    breakdown={otherBreakdown}
+                    onFilterClick={onOtherBreakdownClick}
+                    // currentTab (not activeStatusValue) drives the highlight — activeStatusValue is
+                    // hardcoded to "ACTIVE" for Skills Evaluations/Misconfigured Settings/Needs Approval
+                    // (required for the backend fetch), so it'd never match those breakdown keys.
+                    activeFilter={isOtherCardFamily ? new Set([currentTab.toUpperCase()]) : undefined}
+                    bodyGap="4"
+                />
+            </Box>
+        </SummaryPanel>
     );
 
     return (
@@ -866,67 +912,73 @@ function ViolationsDashboard({ summaryData, usernameMap, loading: summaryLoading
             )}
 
             <HorizontalGrid columns={3} gap="4">
-                <AgenticTopListCard
-                    title={isEndpointSecurityCategory() ? "Violations by Top Users" : "Violations by Top Agentic Assets"}
-                    titleTooltip={isEndpointSecurityCategory()
-                        ? "Top 5 users by number of violations. Click a user to filter the table below."
-                        : "Top 5 agentic assets by number of violations. Click an asset to filter the table below."}
-                    columns={[{ label: isEndpointSecurityCategory() ? "User" : "Agentic Asset" }, { label: "Violations" }]}
-                    rows={isEndpointSecurityCategory() ? hostRows : assetRows}
-                    renderIcon={isEndpointSecurityCategory()
-                        ? (row) => <OsIcon os={row.os} size={20} />
-                        : (row) => <AssetIcon type={null} assetTagValue={row.assetTagValue} size={20} />}
-                    activeRows={isEndpointSecurityCategory() ? activeHostFilter : activeAssetNames}
-                    onClearSelection={isEndpointSecurityCategory() ? onClearHostSelection : onClearAssetSelection}
-                />
-                <AgenticTopListCard
-                    title="Top Policies Triggered"
-                    titleTooltip="Top 5 guardrail policies by number of active violations. Click a policy to filter the table below."
-                    columns={[{ label: "Policy" }, { label: "Count" }]}
-                    rows={policyRows}
-                    renderIcon={() => null}
-                    activeRows={activePolicyFilter}
-                    onClearSelection={onClearPolicySelection}
-                />
-                <Card padding="0">
-                    <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="3">
-                        <HorizontalStack gap="1" blockAlign="center">
-                            <Text variant="headingSm">Violations by Type</Text>
-                            <InfoTooltipIcon content="Active violations grouped by type. Click a segment or label to filter the table below." />
-                        </HorizontalStack>
-                    </Box>
-                    <Box paddingInlineStart="4" paddingInlineEnd="4" paddingBlockEnd="4">
-                        <VerticalStack gap="2">
-                            <HorizontalStack align="center">
-                                <DonutChart
-                                    data={byType}
-                                    title={categoryTotal}
-                                    subtitle="Violations"
-                                    size={180}
-                                    pieInnerSize="55%"
-                                    onSegmentClick={onTypeClick}
-                                />
+                <SummaryPanel loading={summary.hosts.loading} error={summary.hosts.error}>
+                    <AgenticTopListCard
+                        title={isEndpointSecurityCategory() ? "Violations by Top Users" : "Violations by Top Agentic Assets"}
+                        titleTooltip={isEndpointSecurityCategory()
+                            ? "Top 5 users by number of violations. Click a user to filter the table below."
+                            : "Top 5 agentic assets by number of violations. Click an asset to filter the table below."}
+                        columns={[{ label: isEndpointSecurityCategory() ? "User" : "Agentic Asset" }, { label: "Violations" }]}
+                        rows={isEndpointSecurityCategory() ? hostRows : assetRows}
+                        renderIcon={isEndpointSecurityCategory()
+                            ? (row) => <OsIcon os={row.os} size={20} />
+                            : (row) => <AssetIcon type={null} assetTagValue={row.assetTagValue} size={20} />}
+                        activeRows={isEndpointSecurityCategory() ? activeHostFilter : activeAssetNames}
+                        onClearSelection={isEndpointSecurityCategory() ? onClearHostSelection : onClearAssetSelection}
+                    />
+                </SummaryPanel>
+                <SummaryPanel loading={summary.category.loading} error={summary.category.error}>
+                    <AgenticTopListCard
+                        title="Top Policies Triggered"
+                        titleTooltip="Top 5 guardrail policies by number of active violations. Click a policy to filter the table below."
+                        columns={[{ label: "Policy" }, { label: "Count" }]}
+                        rows={policyRows}
+                        renderIcon={() => null}
+                        activeRows={activePolicyFilter}
+                        onClearSelection={onClearPolicySelection}
+                    />
+                </SummaryPanel>
+                <SummaryPanel loading={summary.types.loading} error={summary.types.error}>
+                    <Card padding="0">
+                        <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="3">
+                            <HorizontalStack gap="1" blockAlign="center">
+                                <Text variant="headingSm">Violations by Type</Text>
+                                <InfoTooltipIcon content="Active violations grouped by type. Click a segment or label to filter the table below." />
                             </HorizontalStack>
-                            {Object.keys(byType).length > 0 && (
-                                <HorizontalStack gap="2" wrap align="center">
-                                    {Object.entries(byType).map(([label, seg]) => (
-                                        <Box
-                                            key={label}
-                                            className="agentic-chip"
-                                            style={activeTypeFilter === label ? { borderColor: "var(--p-color-border)", background: "var(--p-color-bg-subdued)" } : undefined}
-                                            onClick={() => onTypeClick?.(label)}
-                                        >
-                                            <HorizontalStack gap="1" blockAlign="center">
-                                                <Box className="agentic-dot" style={{ "--dot-color": seg.color }} />
-                                                <Text variant="bodySm" color={activeTypeFilter === label ? undefined : "subdued"} fontWeight={activeTypeFilter === label ? "semibold" : undefined}>{label} ({seg.text})</Text>
-                                            </HorizontalStack>
-                                        </Box>
-                                    ))}
+                        </Box>
+                        <Box paddingInlineStart="4" paddingInlineEnd="4" paddingBlockEnd="4">
+                            <VerticalStack gap="2">
+                                <HorizontalStack align="center">
+                                    <DonutChart
+                                        data={byType}
+                                        title={categoryTotal}
+                                        subtitle="Violations"
+                                        size={180}
+                                        pieInnerSize="55%"
+                                        onSegmentClick={onTypeClick}
+                                    />
                                 </HorizontalStack>
-                            )}
-                        </VerticalStack>
-                    </Box>
-                </Card>
+                                {Object.keys(byType).length > 0 && (
+                                    <HorizontalStack gap="2" wrap align="center">
+                                        {Object.entries(byType).map(([label, seg]) => (
+                                            <Box
+                                                key={label}
+                                                className="agentic-chip"
+                                                style={activeTypeFilter === label ? { borderColor: "var(--p-color-border)", background: "var(--p-color-bg-subdued)" } : undefined}
+                                                onClick={() => onTypeClick?.(label)}
+                                            >
+                                                <HorizontalStack gap="1" blockAlign="center">
+                                                    <Box className="agentic-dot" style={{ "--dot-color": seg.color }} />
+                                                    <Text variant="bodySm" color={activeTypeFilter === label ? undefined : "subdued"} fontWeight={activeTypeFilter === label ? "semibold" : undefined}>{label} ({seg.text})</Text>
+                                                </HorizontalStack>
+                                            </Box>
+                                        ))}
+                                    </HorizontalStack>
+                                )}
+                            </VerticalStack>
+                        </Box>
+                    </Card>
+                </SummaryPanel>
             </HorizontalGrid>
         </VerticalStack>
     );
@@ -962,13 +1014,11 @@ function Violations() {
     const [rows, setRows] = useState([]);
     const [payloadSearch, setPayloadSearch] = useState("");
     const [advancedFilters, setAdvancedFilters] = useState([]);
-    const [summaryData, setSummaryData] = useState(null);
-    const [summaryLoading, setSummaryLoading] = useState(true);
+    const [summaryRefresh, setSummaryRefresh] = useState(0);
     const [selectedViolation, setSelectedViolation] = useState(null);
-    // Deep link from openViolationInGuardrailViolations (?refId=...) — auto-opens that exact
-    // row's flyout as soon as it shows up in a fetched page, instead of only landing on the
-    // filtered list. Cleared once matched so it doesn't re-trigger on a later, unrelated fetch.
-    const pendingDeepLinkRefId = useRef(new URLSearchParams(location.search).get("refId") || null);
+    const [pendingReveal, setPendingReveal] = useState(null);
+    const [revealing, setRevealing] = useState(false);
+    const openedDeepLinkRef = useRef(null);
     const [bulkSelectedCount, setBulkSelectedCount] = useState(0);
     const [bulkPendingCount, setBulkPendingCount] = useState(0);
     const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -978,11 +1028,9 @@ function Violations() {
     const [latencyData, setLatencyData] = useState(null);
     const [activeSeverityFilter, setActiveSeverityFilter] = useState(new Set());
     const [activePolicyFilter, setActivePolicyFilter] = useState(new Set());
+    // The pie's selected type is sent straight to the server as the agenticTypes filter (the same filter and type the Type column
+    // uses), not through the policyName set-filter.
     const [activeTypeFilter, setActiveTypeFilter] = useState(null);
-    // Type (pie) filter is driven straight into the server fetch instead of the policyName
-    // set-filter: the pie's subcategory names come from a different endpoint than the set
-    // filter's known values, so setColumnFilterModel would silently drop them.
-    const [activeTypeSubCategories, setActiveTypeSubCategories] = useState([]);
 
     // Single source of truth for the tab bar, mirroring the old UI's SusDataTable tab ids exactly:
     // 'active' | 'under_review' | 'ignored' | 'needs_approval' | 'skills_evaluations' |
@@ -991,6 +1039,7 @@ function Violations() {
     const isSkillsEvaluationsTab = currentTab === "skills_evaluations";
     const isNeedsApprovalTab = currentTab === "needs_approval";
     const isMisconfiguredTab = currentTab === "misconfigured_settings";
+    const isVulnerableAppsTab = currentTab === "vulnerable_apps";
     const isHumanApprovalTab = currentTab === "human_approval";
     // Under Review is where cases live: it has the Owner and Notes columns and their filters.
     const isUnderReviewTab = currentTab === "under_review";
@@ -998,10 +1047,10 @@ function Violations() {
     // Needs Approval / Skills Evaluations / Misconfigured Settings are views over ACTIVE events
     // narrowed by other means. Human Approval is its own status (HUMAN_APPROVAL) so Active's
     // existing status index already excludes those rows — same isolation as Training Data.
-    const activeStatusValue = (isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab) ? "ACTIVE" : currentTab.toUpperCase();
+    const activeStatusValue = (isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isVulnerableAppsTab) ? "ACTIVE" : currentTab.toUpperCase();
     // Drives the summary cards' outline - neither "open" nor "other" card highlights on these
     // orthogonal views, since they're not a status.
-    const selectedCard = currentTab === "active" ? "open" : ((isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isHumanApprovalTab) ? "other-view" : "other");
+    const selectedCard = currentTab === "active" ? "open" : ((isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isVulnerableAppsTab || isHumanApprovalTab) ? "other-view" : "other");
     const gridRef = useRef(null);
 
     const expandToGroupEvents = useCallback((ids) => {
@@ -1061,9 +1110,11 @@ function Violations() {
     }, []);
 
     // values.ranges has no 30-day preset (it jumps 7 days -> 2 months), so pass the range inline.
+    // A link can carry its own range (?since=&until=, epoch seconds).
     const [currDateRange, dispatchCurrDateRange] = useReducer(
         produce((draft, action) => func.dateRangeReducer(draft, action)),
-        func.getLast30DaysRange(),
+        location.search,
+        (search) => dateRangeFromSearchParams(new URLSearchParams(search)) || func.getAllTimeRangeForAccounts() || func.getLast30DaysRange(),
     );
 
     const getTimeEpoch = useCallback((key) => {
@@ -1072,6 +1123,70 @@ function Violations() {
 
     const startTimestamp = getTimeEpoch("since");
     const endTimestamp = getTimeEpoch("until");
+
+    const currentSummaryModes = evaluationModesForTab(currentTab);
+    const summary = useViolationsSummary({
+        startTimestamp,
+        endTimestamp,
+        status: activeStatusValue,
+        ...currentSummaryModes,
+        endpoint: isEndpointSecurityCategory(),
+        agentic: isAgenticSecurityCategory(),
+        refresh: summaryRefresh,
+    });
+    const summaryData = useMemo(() => {
+        const severityResp = summary.severity.data;
+        const categoryResp = summary.category.data;
+        const topNResp = summary.hosts.data;
+        const partitionCounts = summary.counts.data;
+        const skillsEvaluationsCount = partitionCounts?.skillsEvaluations || 0;
+        const misconfiguredSettingsCount = partitionCounts?.misconfiguredSettings || 0;
+        const vulnerableAppsCount = partitionCounts?.vulnerableApps || 0;
+        const humanApprovalCount = partitionCounts?.humanApproval;
+        const severityDistribution = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+        let totalCount = 0;
+        (severityResp?.categoryCounts || []).forEach(item => {
+            const sev = String(item.subCategory || item.severity || '').toUpperCase();
+            if (severityDistribution[sev] !== undefined) {
+                severityDistribution[sev] = item.count || 0;
+                totalCount += item.count || 0;
+            }
+        });
+
+        const statusCounts = {
+            ACTIVE: partitionCounts?.active,
+            IGNORED: partitionCounts?.ignored,
+            UNDER_REVIEW: partitionCounts?.underReview,
+            FIXED: 0,
+        };
+
+        const subcategoryMap = {};
+        (categoryResp?.categoryCounts || []).forEach(item => {
+            const sub = item.category || item.subCategory || "Unknown";
+            subcategoryMap[sub] = (subcategoryMap[sub] || 0) + (item.count || 0);
+        });
+        const topPolicies = Object.entries(subcategoryMap)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 5)
+            .map(([name, count]) => ({ name, count }));
+
+        // Already typed by the server (the same type as each row's Type column), most first.
+        const byType = {};
+        (summary.types.data?.categoryCounts || []).forEach(item => {
+            const type = item.category || "Prompt";
+            if (!byType[type]) byType[type] = { text: 0, color: TYPE_COLORS[type] || "#999", filterKey: type };
+            byType[type].text += item.count || 0;
+        });
+        const categoryTotal = Object.values(byType).reduce((sum, v) => sum + v.text, 0);
+
+        const topHosts = (topNResp?.topHosts || []).map(h => ({
+            name: h.host || "-",
+            count: h.attacks || 0,
+            host: h.host || "",
+        }));
+
+        return { severityDistribution, totalCount, categoryTotal, statusCounts, topPolicies, topHosts, byType, skillsEvaluationsCount, misconfiguredSettingsCount, vulnerableAppsCount, humanApprovalCount };
+    }, [summary.severity.data, summary.category.data, summary.types.data, summary.hosts.data, summary.counts.data]);
 
     // ─── Load username map once ──────────────────────────────────────────────
     useEffect(() => {
@@ -1169,32 +1284,40 @@ function Violations() {
             });
             applyGridFilter("user", userNames);
         }
+        // ?severity=CRITICAL,HIGH is seeded the same way as user above.
+        const severities = (params.get("severity") || "").split(",").map(s => s.trim()).filter(Boolean);
+        if (severities.length > 0) {
+            setActiveSeverityFilter(new Set(severities));
+            const key = gridFilterKey.current;
+            const { filtersMap, setFiltersMap } = PersistStore.getState();
+            setFiltersMap({
+                ...filtersMap,
+                [key]: { ...(filtersMap[key] || {}), filters: { ...(filtersMap[key]?.filters || {}), severity: severities } },
+            });
+            applyGridFilter("severity", severities);
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [location.search]);
 
     const handleTypeClick = useCallback((typeName) => {
-        const mapping = summaryData?.typeToSubCategories || {};
-        const subCategories = mapping[typeName] || [];
-        if (activeTypeFilter === typeName) {
-            setActiveTypeFilter(null);
-            setActiveTypeSubCategories([]);
-        } else {
-            setActiveTypeFilter(typeName);
-            setActiveTypeSubCategories(subCategories);
-        }
-    }, [summaryData, activeTypeFilter]);
+        setActiveTypeFilter(current => (current === typeName ? null : typeName));
+    }, []);
 
     // Re-fetch the server-side rows whenever the pie's type filter changes (skip the initial mount).
     const typeFilterFirstRun = useRef(true);
     useEffect(() => {
         if (typeFilterFirstRun.current) { typeFilterFirstRun.current = false; return; }
         gridRef.current?.api?.refreshServerSide({ purge: true });
-    }, [activeTypeSubCategories]);
+    }, [activeTypeFilter]);
 
     // ─── Card selection (Open vs Other) ─────────────────────────────────────
     const [tableKey, setTableKey] = useState(0);
     const [groupActivities, setGroupActivities] = useState(true);
     const triggerTableRefresh = useCallback(() => setTableKey(k => k + 1), []);
+    const triggerDataRefresh = useCallback(() => {
+        setSummaryRefresh(value => value + 1);
+        triggerTableRefresh();
+    }, [triggerTableRefresh]);
 
     const handleAssetClick = useCallback((hosts) => {
         const list = Array.isArray(hosts) ? hosts : [hosts];
@@ -1212,6 +1335,15 @@ function Violations() {
         triggerTableRefresh();
     }, [triggerTableRefresh]);
 
+    // Deep link from the Guardrail overview (?host=a,b): the agent hosts go into the filter the Agents card drives.
+    useEffect(() => {
+        const hosts = (new URLSearchParams(location.search).get("host") || "").split(",").map(s => s.trim()).filter(Boolean);
+        if (hosts.length === 0) return;
+        setActiveAssetFilter(new Set(hosts));
+        triggerTableRefresh();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [location.search]);
+
     const handleOpenCardClick = useCallback(() => {
         if (currentTab === "active") return;
         setCurrentTab("active");
@@ -1228,6 +1360,7 @@ function Violations() {
         const target = key === "IGNORED" ? "ignored"
             : key === "SKILLS_EVALUATIONS" ? "skills_evaluations"
             : key === "MISCONFIGURED_SETTINGS" ? "misconfigured_settings"
+            : key === "VULNERABLE_APPS" ? "vulnerable_apps"
             : key === "HUMAN_APPROVAL" ? "human_approval"
             : "under_review";
         setCurrentTab(prev => prev === target ? "under_review" : target);
@@ -1274,11 +1407,14 @@ function Violations() {
     // copy-pasted here from SusDataTable.jsx/ThreatCompliancePage.jsx; centralised so there's
     // one fetch, and skipped entirely if a prior page already populated the SessionStore map.
     useEffect(() => {
+        let cancelled = false;
         loadGuardrailComplianceMap().then((capabilityMap) => {
+            if (cancelled) return;
             guardrailComplianceMapRef.current = capabilityMap;
-            triggerTableRefresh();
+            gridRef.current?.api?.refreshServerSide({ purge: false });
         });
-    }, [triggerTableRefresh]);
+        return () => { cancelled = true; };
+    }, []);
 
     const submitInlineApprove = useCallback(async () => {
         const policyName = approveRow?.filterId;
@@ -1304,13 +1440,13 @@ function Violations() {
             func.setToast(true, false, `Approved ${serverId} ${scope}`);
             setApproveRow(null);
             await refreshApprovedByPolicy();
-            triggerTableRefresh();
+            triggerDataRefresh();
         } catch {
             // Error toast already surfaced by the request interceptor; keep the modal open.
         } finally {
             setApproveLoading(false);
         }
-    }, [approveRow, approveMode, approveDays, refreshApprovedByPolicy, triggerTableRefresh]);
+    }, [approveRow, approveMode, approveDays, refreshApprovedByPolicy, triggerDataRefresh]);
 
     const handleHumanApproval = useCallback(async (row, response) => {
         if (!row?.id) return;
@@ -1323,14 +1459,14 @@ function Violations() {
                 const verb = response === HUMAN_RESPONSE.APPROVED ? "approved" : "blocked";
                 func.setToast(true, false, `Event ${verb}`);
                 setSelectedViolation(prev => prev?.id === row.id ? { ...prev, humanResponse: response } : prev);
-                triggerTableRefresh();
+                triggerDataRefresh();
             } else {
                 func.setToast(true, true, "Failed to update human approval");
             }
         } catch {
             func.setToast(true, true, "Failed to update human approval");
         }
-    }, [expandToGroupEvents, triggerTableRefresh]);
+    }, [expandToGroupEvents, triggerDataRefresh]);
 
     // The flyout saved a status and/or case change ({ status?, caseOwner?, caseNotes? }): show it in the open
     // flyout at once — with the timeline entries the server adds for it — and refresh the table.
@@ -1344,8 +1480,8 @@ function Violations() {
             );
             return { ...prev, _status: next.status, caseOwner: next.caseOwner, caseNotes: next.caseNotes, caseTimeline: next.caseTimeline };
         });
-        triggerTableRefresh();
-    }, [triggerTableRefresh]);
+        triggerDataRefresh();
+    }, [triggerDataRefresh]);
 
     // Same label the Agentic Asset column renders, so each filter option maps to the hosts behind it.
     const assetHostsByLabel = useMemo(() => {
@@ -1363,112 +1499,9 @@ function Violations() {
     }), [filterValues, assetHostsByLabel]);
 
     const colDefs = useMemo(
-        () => buildColDefs(extendedFilterValues, isNeedsApprovalTab && func.canManageGuardrailPolicies(), openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab || isMisconfiguredTab, isUnderReviewTab ? caseOwners : null),
-        [extendedFilterValues, isNeedsApprovalTab, openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab, isMisconfiguredTab, isUnderReviewTab, caseOwners],
+        () => buildColDefs(extendedFilterValues, isNeedsApprovalTab && func.canManageGuardrailPolicies(), openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab || isMisconfiguredTab || isVulnerableAppsTab, isUnderReviewTab ? caseOwners : null),
+        [extendedFilterValues, isNeedsApprovalTab, openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isUnderReviewTab, caseOwners],
     );
-
-    // ─── Fetch summary stats from existing backend APIs ─────────────────────
-    // Replaces the old client-side computeSummary() that required all data loaded.
-    // Uses the same APIs as ThreatDashboardPage: fetchCountBySeverity, fetchThreatCategoryCount, getDailyThreatActorsCount.
-    // Context-source header is auto-added by the request interceptor — no special handling needed.
-    useEffect(() => {
-        async function loadSummary() {
-            setSummaryLoading(true);
-            try {
-                // Atlas (ENDPOINT): Active / Under Review / Ignored / Skills Evaluations / Misconfigured
-                // Settings come from fetchEndpointViolationCounts — the same row counts the tabs show, and
-                // the same numbers the Guardrails Dashboard totals use. getDailyThreatActorsCount's status
-                // totals (dailyResp) don't exclude /config/ events, so they're only the fallback for other
-                // categories or a failed request.
-                const wantsPartitionCounts = isEndpointSecurityCategory();
-                const wantsHumanApprovalCount = isAgenticSecurityCategory();
-                // The Open Violations card is the Active tab, so its severity chips exclude the same
-                // partitions; Top Users follows whichever tab is open, like the table its clicks filter.
-                const activeTabModes = evaluationModesForTab("active");
-                const currentTabModes = evaluationModesForTab(currentTab);
-                const results = await Promise.allSettled([
-                    threatDetectionApi.fetchCountBySeverity(startTimestamp, endTimestamp, "ACTIVE", activeTabModes.skillEvaluationMode, activeTabModes.configEvaluationMode),
-                    threatDetectionApi.fetchThreatCategoryCount(startTimestamp, endTimestamp, activeStatusValue),
-                    threatDetectionApi.getDailyThreatActorsCount(startTimestamp, endTimestamp, []),
-                    threatDetectionApi.fetchThreatTopNData(startTimestamp, endTimestamp, [], 5, activeStatusValue, currentTabModes.skillEvaluationMode, currentTabModes.configEvaluationMode),
-                    wantsPartitionCounts
-                        ? fetchEndpointViolationCounts(startTimestamp, endTimestamp)
-                        : Promise.resolve(null),
-                    wantsHumanApprovalCount
-                        ? threatDetectionApi.fetchSuspectSampleData(0, [], [], [], [], {}, startTimestamp, endTimestamp, [], 1, "HUMAN_APPROVAL", undefined, undefined, undefined, undefined, undefined, false, [], undefined, undefined, undefined, undefined, HUMAN_RESPONSE.PENDING)
-                        : Promise.resolve(null),
-                ]);
-
-                const severityResp = results[0].status === 'fulfilled' ? results[0].value : {};
-                const categoryResp = results[1].status === 'fulfilled' ? results[1].value : {};
-                const dailyResp    = results[2].status === 'fulfilled' ? results[2].value : {};
-                const topNResp     = results[3].status === 'fulfilled' ? results[3].value : {};
-                const partitionCounts = results[4].status === 'fulfilled' ? results[4].value : null;
-                const humanApprovalCountResp = results[5].status === 'fulfilled' ? results[5].value : null;
-                const skillsEvaluationsCount = partitionCounts?.skillsEvaluations || 0;
-                const misconfiguredSettingsCount = partitionCounts?.misconfiguredSettings || 0;
-                const humanApprovalCount = humanApprovalCountResp?.total || 0;
-
-                // Severity counts
-                const severityDistribution = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
-                let totalCount = 0;
-                (severityResp?.categoryCounts || []).forEach(item => {
-                    const sev = String(item.subCategory || item.severity || '').toUpperCase();
-                    if (severityDistribution[sev] !== undefined) {
-                        severityDistribution[sev] = item.count || 0;
-                        totalCount += item.count || 0;
-                    }
-                });
-
-                const statusCounts = {
-                    ACTIVE: partitionCounts?.active ?? (dailyResp?.totalActiveStatus || 0),
-                    IGNORED: partitionCounts?.ignored ?? (dailyResp?.totalIgnoredStatus || 0),
-                    UNDER_REVIEW: partitionCounts?.underReview ?? (dailyResp?.totalUnderReviewStatus || 0),
-                    FIXED: 0,
-                };
-
-                // Top policies from category counts. category over subCategory - subCategory can
-                // be a raw config-path string (e.g. "mcp_servers.computer-use.command" for a
-                // config-risk finding), not a name meant to stand alone as a policy label.
-                const subcategoryMap = {};
-                (categoryResp?.categoryCounts || []).forEach(item => {
-                    const sub = item.category || item.subCategory || "Unknown";
-                    subcategoryMap[sub] = (subcategoryMap[sub] || 0) + (item.count || 0);
-                });
-                const topPolicies = Object.entries(subcategoryMap)
-                    .sort((a, b) => b[1] - a[1])
-                    .slice(0, 5)
-                    .map(([name, count]) => ({ name, count }));
-
-                // By type — derive from category data, also build reverse map for filtering
-                const byType = {};
-                const typeToSubCategories = {};
-                Object.entries(subcategoryMap).forEach(([name, count]) => {
-                    const type = classifyPolicyType(name);
-
-                    if (!byType[type]) byType[type] = { text: 0, color: TYPE_COLORS[type] || "#999", filterKey: type };
-                    byType[type].text += count;
-                    if (!typeToSubCategories[type]) typeToSubCategories[type] = [];
-                    typeToSubCategories[type].push(name);
-                });
-                const categoryTotal = Object.values(byType).reduce((sum, v) => sum + v.text, 0);
-
-                // Top hosts from topN response
-                const topHosts = (topNResp?.topHosts || []).map(h => ({
-                    name: h.host || "-",
-                    count: h.attacks || 0,
-                    host: h.host || "",
-                }));
-
-                setSummaryData({ severityDistribution, totalCount, categoryTotal, statusCounts, topPolicies, topHosts, byType, typeToSubCategories, skillsEvaluationsCount, misconfiguredSettingsCount, humanApprovalCount });
-            } catch {
-                setSummaryData(null);
-            } finally {
-                setSummaryLoading(false);
-            }
-        }
-        loadSummary();
-    }, [startTimestamp, endTimestamp, activeStatusValue, currentTab, tableKey]);
 
     // ─── Fetch latency data ──────────────────────────────────────────────────
     useEffect(() => {
@@ -1525,9 +1558,8 @@ function Violations() {
             // An empty host list means "no host filter" to the backend, so an empty intersection needs a value that matches nothing.
             if (hostFilter.length === 0) hostFilter = ["__no_match__"];
         }
-        // Union the column filter, the "Top Policies" card selection, and the pie's type filter
-        // (all map to the backend latestAttack).
-        const policyFilter = [...new Set([...(filters?.policyName || []), ...activePolicyFilter, ...activeTypeSubCategories])];
+        // Union the column filter and the "Top Policies" card selection (both map to the backend latestAttack).
+        const policyFilter = [...new Set([...(filters?.policyName || []), ...activePolicyFilter])];
         const statusFilter = activeStatusValue;
         const { skillEvaluationMode, configEvaluationMode } = evaluationModesForTab(currentTab);
         // Needs Approval is a CLIENT-side view over ACTIVE events (no server-side "behaviour"
@@ -1569,7 +1601,8 @@ function Violations() {
             undefined,
             !groupActivities,
             {
-                agenticTypes: typeFilterEnabled() && !isSkillsEvaluationsTab && !isMisconfiguredTab ? filters?.type : undefined,
+                // The pie's selection wins over the Type column's own filter; both are the same agenticTypes filter on the server.
+                agenticTypes: activeTypeFilter ? [activeTypeFilter] : (typeFilterEnabled() && !isSkillsEvaluationsTab && !isMisconfiguredTab && !isVulnerableAppsTab ? filters?.type : undefined),
                 behaviours: atlasFilters ? filters?.action : undefined,
                 ...caseFilterRequestParams(currentTab, filters),
             },
@@ -1592,22 +1625,38 @@ function Violations() {
             }
             return { value: transformed, total, rawEvents };
         });
-    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeSubCategories, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities]);
+    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeFilter, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities]);
 
     const onServerFetch = useCallback((args) => {
         lastServerFetchArgsRef.current = args;
         return fetchViolations(args).then(({ value, total }) => {
             setRows(value);
-            if (pendingDeepLinkRefId.current) {
-                const deepLinkMatch = value.find(r => r.refId === pendingDeepLinkRefId.current);
-                if (deepLinkMatch) {
-                    setSelectedViolation(deepLinkMatch);
-                    pendingDeepLinkRefId.current = null;
-                }
-            }
             return { value, total };
         });
     }, [fetchViolations]);
+
+    useEffect(() => {
+        const params = new URLSearchParams(location.search);
+        const refId = params.get("refId");
+        if (!refId || openedDeepLinkRef.current === refId) return;
+        let cancelled = false;
+        const policies = (params.get("policy") || "").split(",").map(value => value.trim()).filter(Boolean);
+        threatDetectionApi.fetchViolationByRefId(refId, policies).then(response => {
+            if (cancelled) return;
+            const event = response?.maliciousEvents?.find(row => row.refId === refId);
+            if (!event) {
+                func.setToast(true, true, "The linked violation was not found or is not accessible.");
+                return;
+            }
+            const row = transformEvent(event, PersistStore.getState().collectionsMap, usernameMapRef.current, guardrailComplianceMapRef.current);
+            openedDeepLinkRef.current = refId;
+            if (revealRequired()) setPendingReveal(row);
+            else setSelectedViolation(row);
+        }).catch(() => {
+            if (!cancelled) func.setToast(true, true, "Could not load the linked violation.");
+        });
+        return () => { cancelled = true; };
+    }, [location.search]);
 
     // Export the currently filtered view (same filters/tab/search/sort as the visible grid last
     // fetched with) instead of dumping every event — mirrors GuardrailDetection/ThreatDetectionPage.
@@ -1669,14 +1718,14 @@ function Violations() {
             if (response?.updateSuccess) {
                 func.setToast(true, false, `${ids.length} event${ids.length === 1 ? "" : "s"} ${pastTenseLabel} successfully`);
                 clearBulkSelection();
-                triggerTableRefresh();
+                triggerDataRefresh();
             } else {
                 func.setToast(true, true, "Failed to update selected events");
             }
         } catch {
             func.setToast(true, true, "Failed to update selected events");
         }
-    }, [getSelectedIds, expandToGroupEvents, clearBulkSelection, triggerTableRefresh]);
+    }, [getSelectedIds, expandToGroupEvents, clearBulkSelection, triggerDataRefresh]);
 
     const handleBulkDelete = useCallback(async () => {
         const ids = expandToGroupEvents(getSelectedIds());
@@ -1687,14 +1736,14 @@ function Violations() {
             if (response?.deleteSuccess) {
                 func.setToast(true, false, `${ids.length} event${ids.length === 1 ? "" : "s"} deleted successfully`);
                 clearBulkSelection();
-                triggerTableRefresh();
+                triggerDataRefresh();
             } else {
                 func.setToast(true, true, "Failed to delete selected events");
             }
         } catch {
             func.setToast(true, true, "Failed to delete selected events");
         }
-    }, [getSelectedIds, expandToGroupEvents, clearBulkSelection, triggerTableRefresh]);
+    }, [getSelectedIds, expandToGroupEvents, clearBulkSelection, triggerDataRefresh]);
 
     const handleBulkHumanApproval = useCallback(async (response) => {
         const ids = expandToGroupEvents(getSelectedPendingIds());
@@ -1708,14 +1757,14 @@ function Violations() {
                 const verb = response === HUMAN_RESPONSE.APPROVED ? "approved" : "blocked";
                 func.setToast(true, false, `${ids.length} event${ids.length === 1 ? "" : "s"} ${verb}`);
                 clearBulkSelection();
-                triggerTableRefresh();
+                triggerDataRefresh();
             } else {
                 func.setToast(true, true, "Failed to update selected events");
             }
         } catch {
             func.setToast(true, true, "Failed to update selected events");
         }
-    }, [getSelectedPendingIds, expandToGroupEvents, clearBulkSelection, triggerTableRefresh]);
+    }, [getSelectedPendingIds, expandToGroupEvents, clearBulkSelection, triggerDataRefresh]);
 
     const bulkActions = useMemo(() => {
         // AgGridTable disables (with the reason) actions whose `requires` the role can't call
@@ -1736,7 +1785,25 @@ function Violations() {
     }, [isHumanApprovalTab, bulkPendingCount, handleBulkStatusUpdate, handleBulkHumanApproval]);
 
     const handleRowClick = (e) => {
-        if (e?.data) setSelectedViolation(e.data);
+        if (!e?.data) return;
+        if (revealRequired()) setPendingReveal(e.data);
+        else setSelectedViolation(e.data);
+    };
+
+    // Opens the content only after the view is audited.
+    const confirmReveal = async () => {
+        const row = pendingReveal;
+        if (!row || revealing) return;
+        setRevealing(true);
+        try {
+            await threatDetectionApi.auditContentView(row.refId, row.id);
+            setSelectedViolation(row);
+            setPendingReveal(null);
+        } catch (e) {
+            func.setToast(true, true, "Could not record this access in audit data. Please try again.");
+        } finally {
+            setRevealing(false);
+        }
     };
 
     const handleAddSearchFilter = useCallback((text, side, line) => {
@@ -1770,11 +1837,6 @@ function Violations() {
     // Security, matching where skillEvaluationMode/configEvaluationMode actually take effect
     // server-side.
     const tabItems = useMemo(() => {
-        // Live counts (Active/Under Review/Ignored) come straight from the same
-        // getDailyThreatActorsCount response summaryData already holds - matching the tab-count
-        // badges GithubServerTable renders for the old UI's equivalent tabs. Skills Evaluations
-        // and Misconfigured Settings don't get a number (client-side/server-partition views with
-        // no cheap total to show upfront, same as old UI's "Beta" labels).
         const statusCounts = summaryData?.statusCounts || {};
         const withCount = (label, key) => {
             const count = statusCounts[key];
@@ -1791,6 +1853,9 @@ function Violations() {
             // there's no way to attach a real Badge here. Folding "(Beta)" into the label is the
             // only thing that reliably renders.
             items.push({ id: "needs_approval", content: "Needs Approval (Beta)" });
+            if ((summaryData?.vulnerableAppsCount || 0) > 0 || currentTab === "vulnerable_apps") {
+                items.push({ id: "vulnerable_apps", content: "Vulnerable Apps (Beta)" });
+            }
             items.push({ id: "skills_evaluations", content: "Skills Evaluations (Beta)" });
             items.push({ id: "misconfigured_settings", content: "Misconfigured Settings (Beta)" });
         }
@@ -1803,7 +1868,7 @@ function Violations() {
             });
         }
         return items;
-    }, [summaryData]);
+    }, [summaryData, currentTab]);
     const selectedTabIndex = Math.max(0, tabItems.findIndex(t => t.id === currentTab));
 
     const tableComponent = (
@@ -1893,7 +1958,7 @@ function Violations() {
             key="dashboard"
             summaryData={summaryData}
             usernameMap={usernameMap}
-            loading={summaryLoading}
+            summary={summary}
             onSeverityClick={handleSeverityClick}
             activeSeverityFilter={activeSeverityFilter}
             onPolicyClick={handlePolicyClick}
@@ -1928,6 +1993,21 @@ function Violations() {
             onStatusUpdate={handleCaseUpdate}
             onHumanApproval={(response) => selectedViolation && handleHumanApproval(selectedViolation, response)}
         />,
+        <Modal
+            key="reveal-content"
+            open={!!pendingReveal}
+            onClose={() => { if (!revealing) setPendingReveal(null); }}
+            title="Show Guardrail Activity?"
+            primaryAction={{ content: "Show content", onAction: confirmReveal, loading: revealing }}
+            secondaryActions={[{ content: "Cancel", onAction: () => setPendingReveal(null), disabled: revealing }]}
+        >
+            <Modal.Section>
+                <Text variant="bodyMd">
+                    Guardrail Activity can contain sensitive data. Your email, IP address and the time of
+                    this access will be recorded in audit data.
+                </Text>
+            </Modal.Section>
+        </Modal>,
         <ReviewCaseModal
             key="review-case"
             open={reviewModalOpen}
@@ -2014,7 +2094,7 @@ function Violations() {
             isFirstPage
             secondaryActions={
                 <HorizontalStack gap="2" blockAlign="center">
-                    <NewLayoutTooltip checked={newLayout} onChange={handleLayoutToggle} />
+                    <NewLayoutTooltip invert checked={newLayout} onChange={handleLayoutToggle} />
                     <InsightsEntryButton granted={insights.granted} onClick={insights.handleOpen} label="Guardrail Insights" />
                     <Popover
                         active={moreActionsOpen}

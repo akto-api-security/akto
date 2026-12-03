@@ -1,6 +1,7 @@
 package com.akto.threat.backend.utils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -16,6 +17,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,80 @@ public class ThreatUtilsHostScopeTest {
         Document all = ThreatUtils.hostAttributionMatch(Collections.singletonList("agent.example.com"), Collections.singletonList("agent com"),
                 Collections.singletonList("laptop1"), false);
         assertEquals(3, ((List<?>) all.get("$or")).size());
+    }
+
+    // The former $expr compared "<first segment> <last segment>" of the host to the key.
+    private static boolean matchedByOldLooseKey(String host, String key) {
+        String[] parts = host.split("\\.");
+        return (parts[0] + " " + parts[parts.length - 1]).equals(key);
+    }
+
+    private static boolean matchedByNewLooseKey(String host, String key) {
+        for (Document condition : ThreatUtils.looseHostKeyConditions(Collections.singletonList(key))) {
+            if (((Pattern) condition.get("host")).matcher(host).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Test
+    public void testLooseKeyRegexMatchesExactlyWhatTheKeyComparisonMatched() {
+        List<String> hosts = Arrays.asList("dev.codex", "dev.ai-agent.codex", "dev.a.b.codex", "dev.codex.x", "dev2.ai-agent.codex",
+                "xdev.ai-agent.codex", "dev.ai-agent.codex2", "dev.Codex", "dev-1.ai-agent.claude-cli", "a.b.c.d", "dev");
+        List<String> keys = Arrays.asList("dev codex", "dev2 codex", "dev-1 claude-cli", "a d", "dev x", "dev.x codex");
+        for (String host : hosts) {
+            for (String key : keys) {
+                assertEquals(matchedByOldLooseKey(host, key), matchedByNewLooseKey(host, key), host + " vs '" + key + "'");
+            }
+        }
+    }
+
+    @Test
+    public void testLooseKeysAreGroupedPerDeviceAndMalformedKeysAreIgnored() {
+        List<Document> conditions = ThreatUtils.looseHostKeyConditions(Arrays.asList("d1 a", "d1 b", "d2 a", "nospace", " lead", "trail "));
+        assertEquals(2, conditions.size());
+        assertEquals(0, ThreatUtils.looseHostKeyConditions(Collections.emptyList()).size());
+    }
+
+    @Test
+    public void testDeviceWithRegexCharactersIsMatchedLiterally() {
+        Pattern p = (Pattern) ThreatUtils.looseHostKeyConditions(Collections.singletonList("a.b+c codex")).get(0).get("host");
+        assertTrue(p.matcher("a.b+c.ai-agent.codex").find());
+        assertFalse(p.matcher("aXb+c.ai-agent.codex").find());
+        assertFalse(p.matcher("a.bbc.ai-agent.codex").find());
+    }
+
+    @Test
+    public void testClaudeConfigDeviceMatchesServicePartInAnyCaseButNotOtherDevices() {
+        Pattern p = (Pattern) ThreatUtils.claudeConfigDeviceConditions(Collections.singletonList("laptop1")).get(0).get("host");
+        assertTrue(p.matcher("laptop1.claude").find());
+        assertTrue(p.matcher("laptop1.Claude").find());
+        assertTrue(p.matcher("laptop1.claude-settings").find());
+        assertFalse(p.matcher("laptop2.claude").find());
+        assertFalse(p.matcher("laptop1.x.claude").find());
+        assertFalse(p.matcher("laptop1.codex").find());
+        assertEquals(0, ThreatUtils.claudeConfigDeviceConditions(Arrays.asList("", null)).size());
+    }
+
+    @Test
+    public void testHostAttributionNeverUsesExpr() {
+        Document match = ThreatUtils.hostAttributionMatch(Collections.singletonList("h.a.b"), Collections.singletonList("h b"),
+                Collections.singletonList("laptop1"), false);
+        assertFalse(match.toJson().contains("$expr"));
+        assertTrue(ThreatUtils.hasHostAttributionOr(match));
+        assertTrue(ThreatUtils.hasHostAttributionOr(new Document("$and", Arrays.asList(new Document("detectedAt", 1), match))));
+        // a search-text $or (not host-only) is not a host attribution
+        assertFalse(ThreatUtils.hasHostAttributionOr(new Document("$or", Arrays.asList(new Document("filterId", "x"), new Document("host", "y")))));
+    }
+
+    @Test
+    public void testHostHintIsNotUsedUntilTheAccountsIndexesAreEnsured() {
+        Document match = new Document("$and", Arrays.asList(
+                new Document("$and", Arrays.asList(new Document(), ThreatUtils.hostAttributionMatch(
+                        Collections.singletonList("h.a.b"), Collections.singletonList("h b"), Collections.emptyList(), false))),
+                new Document("contextSource", "ENDPOINT")));
+        assertNull(ThreatUtils.hostAttributionHint("account-never-indexed", match));
     }
 
     @Test

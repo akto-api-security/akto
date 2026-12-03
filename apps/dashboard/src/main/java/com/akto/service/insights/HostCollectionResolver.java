@@ -100,6 +100,11 @@ public class HostCollectionResolver {
     // collectionId -> {key -> count} over the events that resolve to a collection; events with a null key are skipped.
     public Map<Integer, Map<String, Integer>> countByCollection(List<DashboardMaliciousEvent> events,
                                                                Function<DashboardMaliciousEvent, String> keyOf) {
+        return countByCollection(events, keyOf, e -> 1);
+    }
+
+    public Map<Integer, Map<String, Integer>> countByCollection(List<DashboardMaliciousEvent> events,
+            Function<DashboardMaliciousEvent, String> keyOf, Function<DashboardMaliciousEvent, Integer> occurrences) {
         Map<Integer, Map<String, Integer>> out = new HashMap<>();
         if (events == null) return out;
         for (DashboardMaliciousEvent e : events) {
@@ -108,7 +113,7 @@ public class HostCollectionResolver {
             if (key == null) continue;
             List<Integer> ids = resolveEvent(e.getHost(), e.getActor());
             if (ids.isEmpty()) continue;
-            out.computeIfAbsent(ids.get(0), k -> new HashMap<>()).merge(key, 1, Integer::sum);
+            out.computeIfAbsent(ids.get(0), k -> new HashMap<>()).merge(key, occurrences.apply(e), Math::addExact);
         }
         return out;
     }

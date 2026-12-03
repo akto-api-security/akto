@@ -218,6 +218,33 @@ const api = {
         })
     },
 
+    // Same window as the changes call, so the backend loads its shared data once for both.
+    fetchArgusDiscoveryOverview: async (startTimestamp, endTimestamp, environment) => {
+        return await request({
+            url: '/api/fetchArgusDiscoveryOverview',
+            method: 'post',
+            data: { startTimestamp, endTimestamp, environment }
+        })
+    },
+
+    // Agent inventory roll-up behind the Discovery Overview and the Posture page; environment is blank for all.
+    fetchArgusInventory: async (environment) => {
+        return await request({
+            url: '/api/fetchArgusInventory',
+            method: 'post',
+            data: { environment }
+        })
+    },
+
+    // One page of the inventory table: { skip, limit, sortKey, sortOrder, queryValue, platforms, flag, team, tool, environment, ... }.
+    fetchArgusInventoryAgents: async (params) => {
+        return await request({
+            url: '/api/fetchArgusInventoryAgents',
+            method: 'post',
+            data: params
+        })
+    },
+
     // The 5 Argus posture insight cards — fast, Java-only data, no LLM call.
     fetchArgusPostureInsights: async (startTimestamp, endTimestamp) => {
         return await request({

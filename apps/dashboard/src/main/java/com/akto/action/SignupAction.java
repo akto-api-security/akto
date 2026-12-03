@@ -20,6 +20,7 @@ import com.akto.dao.context.Context;
 import com.akto.dto.Account;
 import com.akto.dto.Config;
 import com.akto.dto.Config.ConfigType;
+import com.akto.dto.Config.OneLoginOidcConfig;
 import com.akto.dto.CustomRole;
 import com.akto.dto.PendingInviteCode;
 import com.akto.dto.RBAC;
@@ -39,6 +40,7 @@ import com.akto.notifications.slack.SlackAlerts;
 import com.akto.notifications.slack.SlackSender;
 import com.akto.usage.UsageMetricCalculator;
 import com.akto.util.DashboardMode;
+import com.akto.util.LoginRedirectUtils;
 import com.akto.util.Util;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.util.http_request.CustomHttpRequest;
@@ -49,6 +51,7 @@ import com.akto.utils.OktaLogin;
 import com.akto.utils.billing.OrganizationUtils;
 import com.akto.utils.crons.OrganizationCache;
 import com.akto.utils.sso.CustomSamlSettings;
+import com.akto.utils.sso.OneLoginOidc;
 import com.akto.util.Pair;
 import com.akto.utils.SsoRoleMapping;
 import com.akto.utils.Utils;
@@ -79,6 +82,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.interfaces.RSAPublicKey;
 import java.util.*;
+import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import org.apache.commons.lang3.StringUtils;
@@ -92,7 +96,6 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     private static final LoggerMaker logger = new LoggerMaker(SignupAction.class, LogDb.DASHBOARD);
     public static final String CHECK_INBOX_URI = "/check-inbox";
     public static final String BUSINESS_EMAIL_URI = "/business-email";
-    public static final String TEST_EDITOR_URL = "/tools/test-editor";
     public static final String SSO_URL = "/sso-login";
     public static final String ACCESS_DENIED_ERROR = "access_denied";
     public static final String VERIFY_EMAIL_ERROR = "VERIFY_EMAIL";
@@ -278,6 +281,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         }
         String decodedState = new String(java.util.Base64.getDecoder().decode(state));
         parsedState = BasicDBObject.parse(decodedState);
+        returnPath = LoginRedirectUtils.safeReturnPath(parsedState.getString(LoginRedirectUtils.RETURN_PATH_STATE_KEY));
 
         if(parsedState.containsKey("signupInvitationCode")){
             // User clicked on signup link
@@ -883,6 +887,11 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         }
 
         if(samlConfig == null) {
+            OneLoginOidcConfig oneLoginOidcConfig = !StringUtils.isEmpty(userEmail) ? OneLoginOidcConfig.findByEmail(userEmail)
+                    : DashboardMode.isOnPremDeployment() ? OneLoginOidcConfig.findByAccountId(1000000) : null;
+            if (oneLoginOidcConfig != null) {
+                return startOneLoginOidcLogin(oneLoginOidcConfig);
+            }
             code = "Error, cannot login via SSO, trying to login with okta sso";
             logger.error(code);
             logger.infoAndAddToDb("[sendRequestToSamlIdP] No SAML config found, falling back to Okta SSO for email: " + emailId);
@@ -917,6 +926,95 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             return ERROR.toUpperCase();
         }
         return SUCCESS.toUpperCase();
+    }
+
+    private String startOneLoginOidcLogin(OneLoginOidcConfig config) throws IOException {
+        // the nonce in state must come back with the same browser's cookie, so a callback can't be forged (CSRF)
+        String nonce = UUID.randomUUID().toString();
+        BasicDBObject stateObj = new BasicDBObject("accountId", String.valueOf(config.getAccountId())).append("nonce", nonce);
+        if (!StringUtils.isEmpty(this.signupInvitationCode) && !StringUtils.isEmpty(this.signupEmailId)) {
+            stateObj.append("signupInvitationCode", this.signupInvitationCode).append("signupEmailId", this.signupEmailId);
+        }
+        try {
+            String encodedState = Base64.getEncoder().encodeToString(stateObj.toJson().getBytes(StandardCharsets.UTF_8));
+            String authorizationUrl = OneLoginOidc.authorizationUrl(config, encodedState);
+            servletResponse.addCookie(OneLoginOidc.stateCookie(nonce, OneLoginOidc.STATE_COOKIE_MAX_AGE_SECONDS));
+            servletResponse.sendRedirect(authorizationUrl);
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            logger.errorAndAddToDb("Error while starting OneLogin OIDC login for account " + config.getAccountId() + ": " + e.getMessage(), LogDb.DASHBOARD);
+            servletResponse.sendRedirect("/login");
+            return ERROR.toUpperCase();
+        }
+    }
+
+    public String registerViaOneLoginOidc() throws IOException {
+        String expectedNonce = readCookie(OneLoginOidc.STATE_COOKIE);
+        servletResponse.addCookie(OneLoginOidc.stateCookie("", 0));
+        try {
+            if (!StringUtils.isEmpty(servletRequest.getParameter(ERROR_STR))) {
+                logger.errorAndAddToDb("OneLogin returned an error on OIDC callback: " + servletRequest.getParameter(ERROR_STR)
+                        + ", description: " + servletRequest.getParameter(ERROR_DESCRIPTION), LogDb.DASHBOARD);
+                servletResponse.sendRedirect("/login");
+                return ERROR.toUpperCase();
+            }
+            BasicDBObject parsedState = BasicDBObject.parse(new String(Base64.getDecoder().decode(this.state), StandardCharsets.UTF_8));
+            if (expectedNonce == null || !expectedNonce.equals(parsedState.getString("nonce"))) {
+                logger.errorAndAddToDb("OneLogin OIDC state does not match this browser's login request", LogDb.DASHBOARD);
+                servletResponse.sendRedirect("/login");
+                return ERROR.toUpperCase();
+            }
+            int ssoAccountId = Integer.parseInt(parsedState.getString("accountId"));
+            OneLoginOidcConfig config = OneLoginOidcConfig.findByAccountId(ssoAccountId);
+            if (config == null) {
+                logger.errorAndAddToDb("No OneLogin OIDC config for account " + ssoAccountId, LogDb.DASHBOARD);
+                servletResponse.sendRedirect("/login");
+                return ERROR.toUpperCase();
+            }
+            setAccountId(ssoAccountId);
+            if (parsedState.containsKey("signupInvitationCode") && parsedState.containsKey("signupEmailId")) {
+                setSignupInvitationCode(parsedState.getString("signupInvitationCode"));
+                setSignupEmailId(parsedState.getString("signupEmailId"));
+            }
+
+            Map<String, Object> userInfo = OneLoginOidc.fetchUserInfo(config, this.code);
+            String email = (String) userInfo.get("email");
+            if (StringUtils.isEmpty(email)) {
+                logger.errorAndAddToDb("OneLogin OIDC userinfo has no email for account " + ssoAccountId, LogDb.DASHBOARD);
+                servletResponse.sendRedirect("/login");
+                return ERROR.toUpperCase();
+            }
+            String userDomain = email.substring(email.indexOf('@') + 1);
+            if (!StringUtils.isEmpty(config.getOrganizationDomain()) && !config.getOrganizationDomain().equalsIgnoreCase(userDomain)) {
+                logger.errorAndAddToDb("Domain mismatch: OneLogin user " + email + " attempted to access account " + ssoAccountId, LogDb.DASHBOARD);
+                servletResponse.sendRedirect("/login?error=unauthorized");
+                return ERROR.toUpperCase();
+            }
+            String username = userInfo.get("preferred_username") != null ? userInfo.get("preferred_username").toString() : email;
+
+            // OneLogin leaves out the groups claim when the user has no roles or Groups isn't mapped, so the list is only known when present
+            List<String> groups = OneLoginOidc.groups(userInfo);
+            loginWithSsoGroups(ConfigType.ONELOGIN_OIDC, OneLoginOidc.CALLBACK_ACTION, email, username, ssoAccountId,
+                    config.getGroupRoleMapping(), groups == null ? new ArrayList<>() : groups, groups != null, config.isRemoveAccessWithoutGroup());
+        } catch (Exception e) {
+            logger.errorAndAddToDb("Error while signing in via OneLogin OIDC: " + e.getMessage(), LogDb.DASHBOARD);
+            servletResponse.sendRedirect("/login");
+            return ERROR.toUpperCase();
+        }
+        return SUCCESS.toUpperCase();
+    }
+
+    private String readCookie(String name) {
+        Cookie[] cookies = servletRequest.getCookies();
+        if (cookies == null) {
+            return null;
+        }
+        for (Cookie cookie : cookies) {
+            if (name.equals(cookie.getName())) {
+                return cookie.getValue();
+            }
+        }
+        return null;
     }
 
     public String oktaAuthUrlCreator(String emailId) throws IOException {
@@ -1091,11 +1189,19 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     }
 
     public String registerViaAzure() throws Exception{
+        return registerViaSaml(ConfigType.AZURE, "signup-azure-saml");
+    }
+
+    public String registerViaOneLogin() throws Exception{
+        return registerViaSaml(ConfigType.ONELOGIN, "signup-onelogin-saml");
+    }
+
+    private String registerViaSaml(ConfigType configType, String source) throws Exception{
         Auth auth;
         try {
             SAMLConfig samlConfig = null;
             String relayState = servletRequest.getParameter("RelayState");
-            logger.info("RelayState received in registerViaAzure: " + relayState);
+            logger.info("RelayState received in " + source + ": " + relayState);
             if (relayState == null || relayState.isEmpty()) {
                 logger.errorAndAddToDb("RelayState not found");
                 return ERROR.toUpperCase();
@@ -1131,6 +1237,13 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                 return ERROR.toUpperCase();
             }
 
+            // the Azure endpoint also serves JumpCloud and older generic SAML setups, so only other endpoints check the type
+            if (configType != ConfigType.AZURE && samlConfig.getConfigType() != configType) {
+                logger.errorAndAddToDb("SAML config for RelayState " + relayState + " is not of type " + configType);
+                servletResponse.sendRedirect("/login");
+                return ERROR.toUpperCase();
+            }
+
             try {
                 resolvedAccountId = Integer.valueOf(samlConfig.getId());
             } catch (Exception e) {
@@ -1140,13 +1253,13 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             }
 
             setAccountId(resolvedAccountId);
-            CustomSamlSettings.getInstance(ConfigType.AZURE, this.accountId).setSamlConfig(samlConfig);
+            CustomSamlSettings.getInstance(configType, this.accountId).setSamlConfig(samlConfig);
             Saml2Settings settings = CustomSamlSettings.buildSamlSettingsMap(samlConfig);
-            HttpServletRequest wrappedRequest = SsoUtils.getWrappedRequest(servletRequest,ConfigType.AZURE, this.accountId);
-            logger.debug("Before sending request to Azure Idp");
+            HttpServletRequest wrappedRequest = SsoUtils.getWrappedRequest(servletRequest, configType, this.accountId);
+            logger.debug("Before sending request to " + configType + " Idp");
             auth = new Auth(settings, wrappedRequest, servletResponse);
             auth.processResponse();
-            logger.debug("After processing response from Azure Idp");
+            logger.debug("After processing response from " + configType + " Idp");
             if (!auth.isAuthenticated()) {
                 logger.errorAndAddToDb("Error reason: " + auth.getLastErrorReason(), LogDb.DASHBOARD);
                 servletResponse.sendRedirect("/login");
@@ -1158,7 +1271,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             boolean samlGroupsComplete = false;
             List<String> errors = auth.getErrors();
             if (!errors.isEmpty()) {
-                logger.errorAndAddToDb("Error in authenticating azure user \n" + auth.getLastErrorReason(), LogDb.DASHBOARD);
+                logger.errorAndAddToDb("Error in authenticating " + configType + " user \n" + auth.getLastErrorReason(), LogDb.DASHBOARD);
                 return ERROR.toUpperCase();
             } else {
                 Map<String, List<String>> attributes = auth.getAttributes();
@@ -1182,39 +1295,47 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                 useremail = nameId;
                 username = nameId;
             }
-            shouldLogin = "true";
-            logger.debug("Successful signing with Azure Idp for: "+ useremail);
-            PendingInviteCode invite = takeMatchingInvite(useremail);
-            if (invite != null) {
-                setAccountId(invite.getAccountId());
-                useremail = invite.getInviteeEmailId();
-            }
-            SignupInfo.SamlSsoSignupInfo signUpInfo = new SignupInfo.SamlSsoSignupInfo(username, useremail, Config.ConfigType.AZURE);
-
-            // Role from the SSO group -> role mapping. Only for the account this SSO config belongs to.
-            Map<String, String> groupScopeRoleMapping = null;
-            if (this.accountId == resolvedAccountId) {
-                groupScopeRoleMapping = SsoRoleMapping.rolesForLogin(useremail, resolvedAccountId, samlConfig.getGroupRoleMapping(),
-                        samlGroups, samlConfig.isRemoveAccessWithoutGroup(), samlGroupsComplete);
-            }
-            logger.infoAndAddToDb("[Azure SSO] email=" + useremail + ", groups=" + samlGroups + ", groupScopeRoleMapping=" + groupScopeRoleMapping);
-
-            if (groupScopeRoleMapping != null) {
-                boolean rolesChanged = SsoRoleMapping.auditRoleChange(useremail, this.accountId, groupScopeRoleMapping, "signup-azure-saml", servletRequest);
-                this.scopeRoleMapping = groupScopeRoleMapping;
-                createUserAndRedirect(useremail, username, signUpInfo, this.accountId, Config.ConfigType.AZURE.toString(), null, groupScopeRoleMapping);
-                if (rolesChanged) SsoRoleMapping.clearUserCache(useremail, this.accountId);
-            } else if (invite != null) {
-                createUserAndRedirect(useremail, username, signUpInfo, this.accountId, Config.ConfigType.AZURE.toString(), inviteRoleOrMember(invite), this.scopeRoleMapping);
-            } else {
-                createUserAndRedirectWithDefaultRole(useremail, username, signUpInfo, this.accountId, Config.ConfigType.AZURE.toString(), null);
-            }
+            logger.debug("Successful signing with " + configType + " Idp for: "+ useremail);
+            loginWithSsoGroups(configType, source, useremail, username, resolvedAccountId, samlConfig.getGroupRoleMapping(),
+                    samlGroups, samlGroupsComplete, samlConfig.isRemoveAccessWithoutGroup());
         } catch (Exception e1) {
-            logger.errorAndAddToDb("Error while signing in via azure sso \n" + e1.getMessage(), LogDb.DASHBOARD);
+            logger.errorAndAddToDb("Error while signing in via " + configType + " sso \n" + e1.getMessage(), LogDb.DASHBOARD);
             servletResponse.sendRedirect("/login");
         }
 
         return SUCCESS.toUpperCase();
+    }
+
+    // Signs in a user the IdP has authenticated, with roles from the SSO group -> role mapping of the account the SSO belongs to
+    private void loginWithSsoGroups(ConfigType configType, String source, String useremail, String username, int ssoAccountId,
+                                    Map<String, String> groupRoleMapping, List<String> groups, boolean groupsComplete,
+                                    boolean removeAccessWithoutGroup) throws IOException {
+        shouldLogin = "true";
+        PendingInviteCode invite = takeMatchingInvite(useremail);
+        if (invite != null) {
+            setAccountId(invite.getAccountId());
+            useremail = invite.getInviteeEmailId();
+        }
+        SignupInfo.SamlSsoSignupInfo signUpInfo = new SignupInfo.SamlSsoSignupInfo(username, useremail, configType);
+
+        // Role from the SSO group -> role mapping. Only for the account this SSO config belongs to.
+        Map<String, String> groupScopeRoleMapping = null;
+        if (this.accountId == ssoAccountId) {
+            groupScopeRoleMapping = SsoRoleMapping.rolesForLogin(useremail, ssoAccountId, groupRoleMapping,
+                    groups, removeAccessWithoutGroup, groupsComplete);
+        }
+        logger.infoAndAddToDb("[" + configType + " SSO] email=" + useremail + ", groups=" + groups + ", groupScopeRoleMapping=" + groupScopeRoleMapping);
+
+        if (groupScopeRoleMapping != null) {
+            boolean rolesChanged = SsoRoleMapping.auditRoleChange(useremail, this.accountId, groupScopeRoleMapping, source, servletRequest);
+            this.scopeRoleMapping = groupScopeRoleMapping;
+            createUserAndRedirect(useremail, username, signUpInfo, this.accountId, configType.toString(), null, groupScopeRoleMapping);
+            if (rolesChanged) SsoRoleMapping.clearUserCache(useremail, this.accountId);
+        } else if (invite != null) {
+            createUserAndRedirect(useremail, username, signUpInfo, this.accountId, configType.toString(), inviteRoleOrMember(invite), this.scopeRoleMapping);
+        } else {
+            createUserAndRedirectWithDefaultRole(useremail, username, signUpInfo, this.accountId, configType.toString(), null);
+        }
     }
 
     public String registerViaGoogleSamlSso() throws IOException{
@@ -1305,6 +1426,8 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     String companyName, teamName;
     List<String> allEmails;
     String shouldLogin="false";
+    // Page the user was heading to before login (from the Auth0 state)
+    private String returnPath;
 
 //    public String addSignupInfo() throws IOException {
 //        String email = ((BasicDBObject) servletRequest.getAttribute("signupInfo")).getString("email");
@@ -1426,8 +1549,8 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             // Onboarding flow disabled - land new users on the dashboard directly.
             // logger.infoAndAddToDb("[createUserAndRedirect] Redirecting to /dashboard/onboarding");
             // servletResponse.sendRedirect("/dashboard/onboarding");
-            logger.infoAndAddToDb("[createUserAndRedirect] Redirecting to /dashboard/observe/inventory");
-            servletResponse.sendRedirect("/dashboard/observe/inventory");
+            logger.infoAndAddToDb("[createUserAndRedirect] Redirecting to post-login landing page");
+            servletResponse.sendRedirect(LoginRedirectUtils.landingPath(returnPath));
         } else {
             logger.infoAndAddToDb("[createUserAndRedirect] Path: " + (user == null ? "NEW USER" : "EXISTING USER") + " with shouldLogin=true or existing user");
             logger.info("[createUserAndRedirect] invitationToAccount: " + invitationToAccount);
@@ -1576,12 +1699,12 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                     servletRequest.getSession().setAttribute("accountId", accountId);
                     logger.info("[createUserAndRedirect] Set session accountId to: " + accountId);
                 }
-                logger.info("[createUserAndRedirect] Logging in existing user and redirecting to /dashboard/observe/inventory");
+                logger.info("[createUserAndRedirect] Logging in existing user and redirecting to post-login landing page");
                 LoginAction.loginUser(user, servletResponse, true, servletRequest, signupInfo);
                 // If this left the user with no account (e.g. invite didn't match), UserDetailsFilter
                 // catches it on this redirect's request and sends them to /login?error=no_account.
-                servletResponse.sendRedirect("/dashboard/observe/inventory");
-                logger.infoAndAddToDb("[createUserAndRedirect] EXISTING USER LOGIN COMPLETED - redirected to inventory");
+                servletResponse.sendRedirect(LoginRedirectUtils.landingPath(returnPath));
+                logger.infoAndAddToDb("[createUserAndRedirect] EXISTING USER LOGIN COMPLETED - redirected to landing page");
                 return;
             }
 
@@ -1635,8 +1758,8 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             // Onboarding flow disabled - land new users on the dashboard directly.
             // logger.infoAndAddToDb("[createUserAndRedirect] Redirecting new user to /dashboard/onboarding");
             // servletResponse.sendRedirect("/dashboard/onboarding");
-            logger.infoAndAddToDb("[createUserAndRedirect] Redirecting new user to /dashboard/observe/inventory");
-            servletResponse.sendRedirect("/dashboard/observe/inventory");
+            logger.infoAndAddToDb("[createUserAndRedirect] Redirecting new user to post-login landing page");
+            servletResponse.sendRedirect(LoginRedirectUtils.landingPath(returnPath));
 
             String dashboardMode = DashboardMode.getActualDashboardMode().toString();
             String distinct_id = userEmail + "_" + dashboardMode;

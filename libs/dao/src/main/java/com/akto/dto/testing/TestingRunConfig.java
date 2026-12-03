@@ -6,6 +6,7 @@ import com.akto.dto.CollectionConditions.TestConfigsAdvancedSettings;
 import lombok.Getter;
 import lombok.Setter;
 import org.bson.codecs.pojo.annotations.BsonId;
+import org.bson.codecs.pojo.annotations.BsonIgnore;
 import org.bson.types.ObjectId;
 
 import java.util.List;
@@ -31,11 +32,24 @@ public class TestingRunConfig {
     private List<String> testSuiteIds;
     public static final String TEST_SUITE_IDS = "testSuiteIds";
 
+    // null = use default-test-{type} script, "" = explicitly no script, otherwise a TestScript id.
+    // Interpret only through ScriptSelection.
+    public static final String PRE_REQUEST_SCRIPT_ID = "preRequestScriptId";
+    private String preRequestScriptId;
+    public static final String POST_REQUEST_SCRIPT_ID = "postRequestScriptId";
+    private String postRequestScriptId;
+
     public static final String AUTO_TICKETING_DETAILS = "autoTicketingDetails";
 
     @Getter
     @Setter
     private AutoTicketingDetails autoTicketingDetails;
+
+    /** In-memory only: current test run result summary, for smart testing's live view (not persisted). */
+    @BsonIgnore
+    @Getter
+    @Setter
+    private ObjectId testRunResultSummaryId;
 
     public TestingRunConfig() {}
 
@@ -124,6 +138,14 @@ public class TestingRunConfig {
             this.testRoleId = that.testRoleId;
         }
 
+        if (this.preRequestScriptId == null) {
+            this.preRequestScriptId = that.preRequestScriptId;
+        }
+
+        if (this.postRequestScriptId == null) {
+            this.postRequestScriptId = that.postRequestScriptId;
+        }
+
         this.cleanUp = that.cleanUp;
     }
 
@@ -149,6 +171,22 @@ public class TestingRunConfig {
 
     public void setCleanUp(boolean cleanUp) {
         this.cleanUp = cleanUp;
+    }
+
+    public String getPreRequestScriptId() {
+        return preRequestScriptId;
+    }
+
+    public void setPreRequestScriptId(String preRequestScriptId) {
+        this.preRequestScriptId = preRequestScriptId;
+    }
+
+    public String getPostRequestScriptId() {
+        return postRequestScriptId;
+    }
+
+    public void setPostRequestScriptId(String postRequestScriptId) {
+        this.postRequestScriptId = postRequestScriptId;
     }
 
     public List<String> getTestSuiteIds() {

@@ -1,5 +1,6 @@
 package com.akto.action.guardrail;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -9,8 +10,29 @@ import java.util.Map;
  * action never depends on a vendor-specific format.
  */
 public class ParsedRequest {
+
+    public static class ToolCall {
+        public String id;
+        public String name;
+        public Object input;
+        public Map<String, Object> info;
+        public String text;
+    }
+
     /** The transcript flattened into a single scannable string. */
     public String prompt;
+    /**
+     * The part of the transcript that still needs a verdict, when narrower than
+     * {@link #prompt} (e.g. only the turn after the last assistant message).
+     * Null means judge the whole prompt. The full prompt is still ingested.
+     */
+    public String verdictPrompt;
+    /**
+     * The model's last response in the transcript (the latest assistant turn),
+     * when present. It already reached the user, so it is judged against
+     * response policies and recorded, never used to deny the request.
+     */
+    public String lastResponse;
     /** Vendor's per-request id (Claude's request_id == webhook-id). */
     public String requestId;
     /** Vendor's conversation id, when present. */
@@ -38,6 +60,5 @@ public class ParsedRequest {
     public boolean allowShortCircuit;
     /** Hook event: "prompt" or "tool_call". */
     public String eventType;
-    /** tool_info of each tool_use in a tool_call frame, in model order. */
-    public java.util.List<Map<String, Object>> toolInfos;
+    public List<ToolCall> toolCalls;
 }

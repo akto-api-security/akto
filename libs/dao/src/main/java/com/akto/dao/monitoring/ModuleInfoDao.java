@@ -5,6 +5,8 @@ import com.akto.dao.AccountsContextDao;
 import com.akto.dao.MCollection;
 import com.akto.dto.monitoring.ModuleInfo;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.IndexOptions;
+import com.mongodb.client.model.Indexes;
 import com.mongodb.client.model.Projections;
 
 import java.util.HashMap;
@@ -36,6 +38,10 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
         // moduleType + lastHeartbeatReceived — used in heartbeat threshold queries
         MCollection.createIndexIfAbsent(getDBName(), getCollName(),
             new String[]{ ModuleInfo.MODULE_TYPE, ModuleInfo.LAST_HEARTBEAT_RECEIVED }, false);
+
+        // the admin token list finds the modules of a token by tokenId; sparse since most rows have none
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(), Indexes.ascending(ModuleInfo.TOKEN_ID),
+            new IndexOptions().name("tokenId_1").sparse(true));
     }
 
     // Computed fresh on every call from module_info (updated every heartbeat) rather than
@@ -54,8 +60,11 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
         Map<String, Set<String>> result = new HashMap<>();
         for (ModuleInfo m : modules) {
             Map<String, Object> ad = m.getAdditionalData();
-            if (ad == null || ad.get("username") == null) continue;
-            String username = String.valueOf(ad.get("username")).trim();
+            if (ad == null) continue;
+            // Fall back to email for identities that report no username (e.g. browser extension, Claude Desktop).
+            Object rawUsername = ad.get("username") != null ? ad.get("username") : ad.get("email");
+            if (rawUsername == null) continue;
+            String username = String.valueOf(rawUsername).trim();
             String deviceId = m.getName() == null ? "" : m.getName().trim();
             if (username.isEmpty() || deviceId.isEmpty()) continue;
             result.computeIfAbsent(username, k -> new HashSet<>()).add(deviceId);
@@ -95,33 +104,54 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
                 ModuleInfo.ADDITIONAL_DATA + ".email",
                 ModuleInfo.ADDITIONAL_DATA + ".deviceId",
                 ModuleInfo.ADDITIONAL_DATA + ".endpointId",
+                ModuleInfo.ADDITIONAL_DATA + ".provider",
                 ModuleInfo.ADDITIONAL_DATA + ".mcpServers")));
     }
 
     // Pure transform split from the query above; key shapes must match the JS builder exactly.
     public static Map<String, String> buildUsernameLookupMap(List<ModuleInfo> modules) {
         Map<String, String> result = new HashMap<>();
+        Map<String, String> complianceUsernameByLabel = new HashMap<>();
+        Set<String> ambiguousLabels = new HashSet<>();
         for (ModuleInfo m : modules) {
             Map<String, Object> ad = m.getAdditionalData();
             String username = resolveModuleUsername(ad);
             if (username == null) continue;
 
             registerDeviceKey(result, username, m.getName());
+            collectComplianceLabel(complianceUsernameByLabel, ambiguousLabels, m, username);
             if (ad == null) continue;
             registerDeviceKey(result, username, ad.get("deviceId"));
             registerDeviceKey(result, username, ad.get("endpointId"));
+            registerMcpCollectionNames(result, ad.get("mcpServers"), username);
+        }
+        // A Claude Compliance module is named after a person ("Ronnie Swafford") while its collections carry the host label as
+        // device id ("ronnie-swafford"), so that label resolves too. A label two different people share is left out (its hosts
+        // stay unattributed, not guessed), and a key an actual device already owns is never overridden.
+        complianceUsernameByLabel.forEach((label, username) -> {
+            if (!ambiguousLabels.contains(label)) result.putIfAbsent("__deviceId__" + label, username);
+        });
+        return result;
+    }
 
-            Object mcpServers = ad.get("mcpServers");
-            if (!(mcpServers instanceof Map)) continue;
-            for (Object serverObj : ((Map<?, ?>) mcpServers).values()) {
-                if (!(serverObj instanceof Map)) continue;
-                Object collectionName = ((Map<?, ?>) serverObj).get("collectionName");
-                if (collectionName instanceof String && !((String) collectionName).isEmpty()) {
-                    result.put(((String) collectionName).toLowerCase(Locale.ROOT), username);
-                }
+    private static void registerMcpCollectionNames(Map<String, String> target, Object mcpServers, String username) {
+        if (!(mcpServers instanceof Map)) return;
+        for (Object serverObj : ((Map<?, ?>) mcpServers).values()) {
+            if (!(serverObj instanceof Map)) continue;
+            Object collectionName = ((Map<?, ?>) serverObj).get("collectionName");
+            if (collectionName instanceof String && !((String) collectionName).isEmpty()) {
+                target.put(((String) collectionName).toLowerCase(Locale.ROOT), username);
             }
         }
-        return result;
+    }
+
+    // Records a compliance module's host label in the same pass over the modules; a label already taken by a different person is flagged.
+    private static void collectComplianceLabel(Map<String, String> usernameByLabel, Set<String> ambiguous, ModuleInfo m, String username) {
+        if (!ModuleInfo.isClaudeCompliance(m.getAdditionalData())) return;
+        String label = ModuleInfo.hostLabel(m.getName());
+        if (label.isEmpty()) return;
+        String other = usernameByLabel.putIfAbsent(label, username);
+        if (other != null && !other.equalsIgnoreCase(username)) ambiguous.add(label);
     }
 
     // Matches the JS resolveModuleUsername's candidate order and "-" rejection.
@@ -162,13 +192,13 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
         for (ModuleInfo m : modules) {
             String name = m.getName();
             if (name == null || name.isEmpty()) continue;
-            Map<String, Object> ad = m.getAdditionalData();
+            Map<String, Object> additionalData = m.getAdditionalData();
             Map<String, String> meta = new HashMap<>();
             // JS uses `||` here, which keeps a literal "-" — deliberately NOT resolveModuleUsername's "-" rejection.
-            String username = firstNonEmpty(ad, "username", "userName", "user", "email");
-            meta.put("username", username != null ? username : "-");
-            meta.put("os", firstNonEmpty(ad, "os"));
-            meta.put("browserName", firstNonEmpty(ad, "browserName"));
+            String ownerUsername = ModuleInfo.ownerUsernameOf(additionalData);
+            meta.put("username", ownerUsername != null ? ownerUsername : "-");
+            meta.put("os", firstNonEmpty(additionalData, "os"));
+            meta.put("browserName", firstNonEmpty(additionalData, "browserName"));
             result.put(name, meta);
         }
         return result;

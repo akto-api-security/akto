@@ -1,5 +1,6 @@
 package com.akto.utils.sso;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -11,14 +12,19 @@ import org.bson.conversions.Bson;
 
 import com.akto.dao.ConfigsDao;
 import com.akto.dao.SSOConfigsDao;
+import com.akto.dao.UsersDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.Config.ConfigType;
 import com.akto.dto.Config.OktaConfig;
+import com.akto.dto.Config.OneLoginOidcConfig;
+import com.akto.dto.User;
 import com.akto.dto.sso.SAMLConfig;
 import com.akto.util.Constants;
 import com.akto.util.DashboardMode;
 import com.akto.utils.CustomHttpsWrapper;
+import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Updates;
 
 public class SsoUtils {
     
@@ -37,17 +43,21 @@ public class SsoUtils {
     public static boolean isAnySsoActive(){
         int accountId = Context.accountId.get();
         String oktaIdString = OktaConfig.getOktaId(accountId);
+        String oneLoginOidcIdString = OneLoginOidcConfig.getConfigId(accountId);
         if(DashboardMode.isMetered() && !DashboardMode.isOnPremDeployment()){
             if(!isAnySsoActive(accountId)){
-                return ConfigsDao.instance.count(Filters.and(
-                    Filters.eq(Constants.ID, oktaIdString),
-                    Filters.eq(OktaConfig.ACCOUNT_ID, accountId)
+                return ConfigsDao.instance.count(Filters.or(
+                    Filters.and(
+                        Filters.eq(Constants.ID, oktaIdString),
+                        Filters.eq(OktaConfig.ACCOUNT_ID, accountId)
+                    ),
+                    Filters.eq(Constants.ID, oneLoginOidcIdString)
                 )) > 0;
             }else{
                 return true;
             }
         }else{
-            List<String> ssoList = Arrays.asList(oktaIdString, "GITHUB-ankush", "AZURE-ankush");
+            List<String> ssoList = Arrays.asList(oktaIdString, oneLoginOidcIdString, "GITHUB-ankush", "AZURE-ankush");
             Bson filter = Filters.in("_id", ssoList);
             accountId = Context.accountId.get() != null ? Context.accountId.get() : 1_000_000;
             return ConfigsDao.instance.count(filter) > 0 || isAnySsoActive(accountId);
@@ -80,5 +90,14 @@ public class SsoUtils {
             )
         );
         return config;
+    }
+
+    // After an SSO integration is removed: log the account's users out and forget their sign-up through it
+    public static void logoutUsersOfRemovedSso(int accountId, ConfigType configType) {
+        for (Object obj : UsersDao.instance.getAllUsersInfoForTheAccount(accountId)) {
+            BasicDBObject detailsObj = (BasicDBObject) obj;
+            UsersDao.instance.updateOne("login", detailsObj.getString(User.LOGIN), Updates.set("refreshTokens", new ArrayList<>()));
+            UsersDao.instance.updateOne("login", detailsObj.getString(User.LOGIN), Updates.unset("signupInfoMap." + configType.name()));
+        }
     }
 }

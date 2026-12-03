@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import cascade_backpressure
+from settings import is_on
 
 logger = logging.getLogger(__name__)
 
@@ -45,10 +46,18 @@ def configure_process_logging() -> None:
         stream=sys.stdout,
         force=True,
     )
+    quiet_http_client_logs()
+
+
+def quiet_http_client_logs() -> None:
+    """httpx logs every request's full URL at INFO, and a Tripwire blob upload URL carries a write SAS token.
+    Keep httpx (and httpcore) at WARNING in every runtime's logging setup."""
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def enabled() -> bool:
-    return os.environ.get("AGW_SCAN_DIAGNOSTICS", "").strip().lower() in ("1", "true", "yes", "on")
+    return is_on(os.environ.get("AGW_SCAN_DIAGNOSTICS"))
 
 
 def log_startup_banner() -> None:

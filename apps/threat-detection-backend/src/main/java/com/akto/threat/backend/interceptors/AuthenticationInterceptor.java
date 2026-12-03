@@ -1,48 +1,37 @@
 package com.akto.threat.backend.interceptors;
 
-import com.akto.dao.ConfigsDao;
-import com.akto.dto.Config;
+import com.akto.threat.backend.utils.JwtPublicKeyProvider;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.Jwts;
 import io.vertx.core.Handler;
 import io.vertx.ext.web.RoutingContext;
-import java.io.IOException;
-import java.security.KeyFactory;
-import java.security.NoSuchAlgorithmException;
-import java.security.PublicKey;
-import java.security.spec.InvalidKeySpecException;
-import java.security.spec.X509EncodedKeySpec;
-import java.util.Base64;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public class AuthenticationInterceptor implements Handler<RoutingContext> {
 
-  private static PublicKey getPublicKey()
-      throws NoSuchAlgorithmException, InvalidKeySpecException, IOException {
-    Config.HybridSaasConfig config;
-    try {
-      config =
-          (Config.HybridSaasConfig)
-              ConfigsDao.instance.findOne("_id", Config.ConfigType.HYBRID_SAAS.name());
-    } catch (Exception e) {
-      System.out.println(e);
-      throw e;
-    }
-    String rsaPublicKey = config.getPublicKey();
+  // Service tokens (matched by suffix) whose requests are forwarded to a fixed account.
+  private static final Map<String, Integer> SERVICE_TOKEN_SUFFIX_TO_ACCOUNT_ID;
 
-    rsaPublicKey = rsaPublicKey.replace("-----BEGIN PUBLIC KEY-----", "");
-    rsaPublicKey = rsaPublicKey.replace("-----END PUBLIC KEY-----", "");
-    rsaPublicKey = rsaPublicKey.replace("\n", "");
-    byte[] decoded = Base64.getDecoder().decode(rsaPublicKey);
-    X509EncodedKeySpec keySpec = new X509EncodedKeySpec(decoded);
-    KeyFactory kf = KeyFactory.getInstance("RSA");
+  static {
+    Map<String, Integer> m = new LinkedHashMap<>();
+    m.put("sqJVMK_iIk2qFaNjE0jmMsyo_x4Ubfw", 1758787662);
+    m.put("_GrF0CD443iJTxgqVOQ6IOcmNrwNcg", 1794942795);
+    SERVICE_TOKEN_SUFFIX_TO_ACCOUNT_ID = Collections.unmodifiableMap(m);
+  }
 
-    try {
-      return kf.generatePublic(keySpec);
-    } catch (Exception e) {
-      System.out.println(e);
-      throw e;
+  static Integer resolveServiceTokenAccountId(String token) {
+    if (token == null) {
+      return null;
     }
+    for (Map.Entry<String, Integer> entry : SERVICE_TOKEN_SUFFIX_TO_ACCOUNT_ID.entrySet()) {
+      if (token.endsWith(entry.getKey())) {
+        return entry.getValue();
+      }
+    }
+    return null;
   }
 
   @Override
@@ -56,10 +45,16 @@ public class AuthenticationInterceptor implements Handler<RoutingContext> {
     token = token.substring(7);
 
     try {
-      PublicKey publicKey = getPublicKey();
       Jws<Claims> claims =
-          Jwts.parserBuilder().setSigningKey(publicKey).build().parseClaimsJws(token);
+          Jwts.parserBuilder()
+              .setSigningKey(JwtPublicKeyProvider.get())
+              .build()
+              .parseClaimsJws(token);
       int accountId = (int) claims.getBody().get("accountId");
+      Integer serviceTokenAccountId = resolveServiceTokenAccountId(token);
+      if (serviceTokenAccountId != null) {
+        accountId = serviceTokenAccountId;
+      }
       context.put("accountId", accountId + "");
       context.next();
     } catch (Exception e) {

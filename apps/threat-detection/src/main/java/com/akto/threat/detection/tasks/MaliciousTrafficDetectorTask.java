@@ -209,7 +209,7 @@ public class MaliciousTrafficDetectorTask extends AbstractKafkaConsumerTask<byte
       return true;
     }
 
-    if (responseParam.getPath().contains("/api/threat_detection") || responseParam.getPath().contains("/api/dashboard") || responseParam.getPath().contains("/api/ingestData")) {
+    if (responseParam.getPath().contains("/api/threat_detection/") || responseParam.getPath().contains("/api/dashboard/") || responseParam.getPath().contains("/api/ingestData")) {
       return true;
     }
 
@@ -280,7 +280,12 @@ public class MaliciousTrafficDetectorTask extends AbstractKafkaConsumerTask<byte
       }
     }
 
-    if (apiDistributionEnabled && apiCollectionId != 0) {
+    // The IpApiRateLimited policy is skipped in the filter loop below, so its ignore is applied here, before counting
+    FilterConfig ipApiRateLimitPolicy = filters != null ? filters.get(ipApiRateLimitFilter.getId()) : null;
+    boolean rateLimitIgnored = ipApiRateLimitPolicy != null && rawApi != null
+        && threatDetector.shouldIgnoreApi(ipApiRateLimitPolicy, rawApi, apiInfoKey, actor);
+
+    if (apiDistributionEnabled && apiCollectionId != 0 && !rateLimitIgnored) {
       String apiCollectionIdStr = Integer.toString(apiCollectionId);
 
       String distributionKey = Utils.buildApiDistributionKey(apiCollectionIdStr, urlForAggregation, method.toString());
@@ -324,6 +329,7 @@ public class MaliciousTrafficDetectorTask extends AbstractKafkaConsumerTask<byte
     if (filters != null && !filters.isEmpty()) {
       for (FilterConfig apiFilter : filters.values()) {
       boolean hasPassedFilter = false;
+      String sequenceReason = null;
       boolean successFilterPassed = false;
       boolean failureFilterPassed = false;
        // Create a fresh vulnerable list for each filter
@@ -356,10 +362,8 @@ public class MaliciousTrafficDetectorTask extends AbstractKafkaConsumerTask<byte
         hasPassedFilter = vulnerable != null && !vulnerable.isEmpty();
 
       } else if (apiFilter.getId().equals(ThreatDetector.SEQUENCE_ANOMALY_FILTER_ID)) {
-        if (apiCollectionId != 0) {
-          String currentApiKey = new ApiInfo.ApiInfoKey(apiCollectionId, urlForAggregation, method).toString();
-          hasPassedFilter = sequenceCache.checkSequenceAnomaly(actor, currentApiKey);
-        }
+        sequenceReason = sequenceCache.evaluate(responseParam, apiCollectionId, url, method, accountConfig, urlForAggregation);
+        hasPassedFilter = sequenceReason != null;
       } else {
         boolean hasSuccessFailureFilters = (apiFilter.getSuccessFilter() != null || apiFilter.getFailureFilter() != null);
 
@@ -434,6 +438,8 @@ public class MaliciousTrafficDetectorTask extends AbstractKafkaConsumerTask<byte
           reason = threatDetector.getWeakAuthenticationReason(responseParam);
         } else if (filterId.equals(ThreatDetector.VPN_DETECTION_FILTER_ID)) {
           reason = threatDetector.getVpnReason(responseParam);
+        } else if (filterId.equals(ThreatDetector.SEQUENCE_ANOMALY_FILTER_ID)) {
+          reason = sequenceReason;
         }
 
         // Later we will also add aggregation support

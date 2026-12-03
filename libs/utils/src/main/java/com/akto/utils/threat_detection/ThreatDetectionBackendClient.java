@@ -13,8 +13,12 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 import java.util.Calendar;
+import java.io.IOException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Thin client for threat-detection-backend's dashboard-facing HTTP API. Shared by every caller
@@ -28,6 +32,7 @@ public final class ThreatDetectionBackendClient {
 
     private static final ObjectMapper objectMapper = new ObjectMapper();
     private static final OkHttpClient httpClient = CoreHTTPClient.client.newBuilder().build();
+    private static final OkHttpClient listMaliciousRequestsClient = httpClient.newBuilder().readTimeout(120, TimeUnit.SECONDS).build();
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 
     private static final String RECORD_MALICIOUS_EVENT_PATH = "/api/threat_detection/record_malicious_event";
@@ -35,6 +40,30 @@ public final class ThreatDetectionBackendClient {
     private static final String LIST_GUARDRAIL_VIOLATION_PAYLOADS_PATH = "/api/dashboard/list_guardrail_violation_payloads";
 
     private ThreatDetectionBackendClient() {
+    }
+
+    public static Map<String, Object> atlasOverviewSummary(int accountId, int startTs, int endTs,
+            String contextSource, Map<String, Object> filters, boolean includeBehaviour, long periodStart, long staleBefore) throws Exception {
+        Map<String, Object> filter = new HashMap<>(filters);
+        Map<String, Integer> range = new HashMap<>();
+        if (startTs > 0) range.put("start", startTs);
+        if (endTs > 0) range.put("end", endTs);
+        filter.put("detected_at_time_range", range);
+        Map<String, Object> body = new HashMap<>();
+        body.put("filter", filter);
+        Request request = new Request.Builder().url(backendUrl() + "/api/dashboard/get_atlas_overview_summary")
+            .post(RequestBody.create(objectMapper.writeValueAsString(body), JSON))
+            .addHeader("Authorization", "Bearer " + apiToken(accountId))
+            .addHeader("x-context-source", contextSource == null ? "" : contextSource)
+            .addHeader("x-overview-behaviour", Boolean.toString(includeBehaviour))
+            .addHeader("x-overview-period-start", Long.toString(periodStart))
+            .addHeader("x-overview-stale-before", Long.toString(staleBefore)).build();
+        try (Response response = listMaliciousRequestsClient.newCall(request).execute()) {
+            if (!response.isSuccessful() || response.body() == null) throw new IOException("Overview aggregation failed: " + response.code());
+            Map<String, Object> result = objectMapper.readValue(response.body().string(), new TypeReference<Map<String, Object>>() {});
+            if (!(result.get("groups") instanceof List)) throw new IOException("Overview aggregation returned no groups");
+            return result;
+        }
     }
 
     /** Base URL of threat-detection-backend, without a trailing slash. */
@@ -171,7 +200,7 @@ public final class ThreatDetectionBackendClient {
             requestBuilder.addHeader("x-skill-eval-mode", skillEvalMode);
         }
 
-        try (Response resp = httpClient.newCall(requestBuilder.build()).execute()) {
+        try (Response resp = listMaliciousRequestsClient.newCall(requestBuilder.build()).execute()) {
             String responseBody = resp.body() != null ? resp.body().string() : "";
             return ProtoMessageUtils.<ListMaliciousRequestsResponse>toProtoMessage(
                 ListMaliciousRequestsResponse.class, responseBody

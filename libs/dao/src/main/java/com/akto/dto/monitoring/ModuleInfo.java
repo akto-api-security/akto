@@ -2,6 +2,7 @@ package com.akto.dto.monitoring;
 
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -36,10 +37,53 @@ public class ModuleInfo {
     private boolean deleteTopicAndReboot;
     public static final String DELETE_TOPIC_AND_REBOOT = "deleteTopicAndReboot";
 
+    // id of the auth token the module heartbeats with, stamped by cyborg from the verified token
+    public static final String TOKEN_ID = "tokenId";
+    @Getter @Setter
+    private String tokenId;
+
     public static final String MINI_RUNTIME_NAME = "miniRuntimeName";
 
     @Getter @Setter
     private String miniRuntimeName;
+
+    // additionalData fields that name a device's owner, in priority order.
+    private static final String[] OWNER_USERNAME_FIELDS = {"username", "userName", "user", "email"};
+
+    // additionalData.provider of a module that is a Claude Compliance user, not an installed agent.
+    public static final String CLAUDE_COMPLIANCE_PROVIDER = "claude";
+
+    public static boolean isClaudeCompliance(Map<String, Object> additionalData) {
+        return additionalData != null && CLAUDE_COMPLIANCE_PROVIDER.equals(additionalData.get("provider"));
+    }
+
+    private static final Pattern NON_HOST_LABEL = Pattern.compile("[^a-z0-9-]+");
+    private static final Pattern REPEATED_HYPHENS = Pattern.compile("-{2,}");
+    private static final Pattern EDGE_HYPHENS = Pattern.compile("^-+|-+$");
+    private static final int MAX_HOST_LABEL = 63;
+
+    /**
+     * A device name as a host label, like akto-gateway's shield.SanitizeName: "Jane van der Doe" -> "jane-van-der-doe".
+     * Claude Compliance modules are named after a person, while their collections and events carry this label as the device id.
+     */
+    public static String hostLabel(String name) {
+        if (name == null) return "";
+        // One character at a time, like Go's strings.ToLower ("İ" -> "i", not "i" + a combining dot).
+        String lower = name.codePoints().map(Character::toLowerCase).collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
+        String label = NON_HOST_LABEL.matcher(lower).replaceAll("-");
+        label = EDGE_HYPHENS.matcher(REPEATED_HYPHENS.matcher(label).replaceAll("-")).replaceAll("");
+        return label.length() > MAX_HOST_LABEL ? EDGE_HYPHENS.matcher(label.substring(0, MAX_HOST_LABEL)).replaceAll("") : label;
+    }
+
+    /** The device owner's username from additionalData: the first non-empty owner field (may be "-"). Atlas Overview and Devices & employees both read owners this way. */
+    public static String ownerUsernameOf(Map<String, Object> additionalData) {
+        if (additionalData == null) return null;
+        for (String field : OWNER_USERNAME_FIELDS) {
+            Object value = additionalData.get(field);
+            if (value instanceof String && !((String) value).isEmpty()) return (String) value;
+        }
+        return null;
+    }
 
     public ModuleType getModuleType() {
         return moduleType;

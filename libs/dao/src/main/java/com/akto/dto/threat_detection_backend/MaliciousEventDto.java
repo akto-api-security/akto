@@ -26,6 +26,7 @@ public class MaliciousEventDto {
   private String refId;
   private String severity;
   private String metadata;
+  private String overviewBehaviour;
   private Boolean successfulExploit;
   private Status status;
   private Label label;
@@ -43,8 +44,19 @@ public class MaliciousEventDto {
   private String caseOwner;
   private String caseNotes;
   private List<CaseActivity> caseTimeline;
+  public static final String FIRST_TRIAGED_AT = "firstTriagedAt";
+  private Long firstTriagedAt;
   // Bedrock caller ARN + prompt hash: events with the same key close together in time are one activity.
   private String groupKey;
+  public static final String EVAL_TYPE = "evalType";
+  public static final String EVAL_TYPE_CONFIG = "CONFIG";
+  public static final String EVAL_TYPE_SKILL = "SKILL";
+  public static final String EVAL_TYPE_APP_VULN = "APP_VULN";
+  public static final String DEDUPE_KEY = "dedupeKey";
+  public static final String FIRST_DETECTED_AT = "firstDetectedAt";
+  private String evalType;
+  private String dedupeKey;
+  private Long firstDetectedAt;
   // Set only by the grouped activity list (never stored): how many events are behind this row, the first
   // one's time, their ids, and the policies they tripped.
   private Integer groupCount;
@@ -71,7 +83,8 @@ public class MaliciousEventDto {
     UNDER_REVIEW,
     IGNORED,
     TRAINING,
-    HUMAN_APPROVAL
+    HUMAN_APPROVAL,
+    FIXED
   }
 
   public enum Label {
@@ -177,6 +190,7 @@ public class MaliciousEventDto {
     this.label = builder.label;
     this.host = builder.host;
     this.metadata = builder.metadata;
+    this.overviewBehaviour = builder.overviewBehaviour;
     this.jiraTicketUrl = builder.jiraTicketUrl;
     this.contextSource = builder.contextSource;
     this.sessionId = builder.sessionId;
@@ -185,6 +199,8 @@ public class MaliciousEventDto {
     this.humanResponse = builder.humanResponse;
     this.evidenceLine = builder.evidenceLine;
     this.groupKey = builder.groupKey;
+    this.evalType = builder.evalType;
+    this.dedupeKey = builder.dedupeKey;
   }
 
   public static class Builder {
@@ -205,6 +221,7 @@ public class MaliciousEventDto {
     private String type;
     private String severity;
     private String metadata;
+    private String overviewBehaviour;
     private Status status;
     private Boolean successfulExploit;
     private Label label;
@@ -217,6 +234,8 @@ public class MaliciousEventDto {
     private String humanResponse;
     private String evidenceLine;
     private String groupKey;
+    private String evalType;
+    private String dedupeKey;
 
     public Builder setFilterId(String filterId) {
       this.filterId = filterId;
@@ -298,6 +317,11 @@ public class MaliciousEventDto {
       return this;
     }
 
+    public Builder setOverviewBehaviour(String overviewBehaviour) {
+      this.overviewBehaviour = overviewBehaviour;
+      return this;
+    }
+
     public Builder setMetadata(String metadata) { 
       this.metadata = metadata;
       return this;
@@ -348,6 +372,16 @@ public class MaliciousEventDto {
       return this;
     }
 
+    public Builder setEvalType(String evalType) {
+      this.evalType = evalType;
+      return this;
+    }
+
+    public Builder setDedupeKey(String dedupeKey) {
+      this.dedupeKey = dedupeKey;
+      return this;
+    }
+
     public Builder setEvidenceLine(String evidenceLine) {
       this.evidenceLine = evidenceLine;
       return this;
@@ -366,6 +400,14 @@ public class MaliciousEventDto {
     public MaliciousEventDto build() {
       return new MaliciousEventDto(this);
     }
+  }
+
+  public String getOverviewBehaviour() {
+    return overviewBehaviour;
+  }
+
+  public void setOverviewBehaviour(String overviewBehaviour) {
+    this.overviewBehaviour = overviewBehaviour;
   }
 
   public String getMetadata() {
@@ -612,12 +654,44 @@ public class MaliciousEventDto {
     this.caseTimeline = caseTimeline;
   }
 
+  public Long getFirstTriagedAt() {
+    return firstTriagedAt;
+  }
+
+  public void setFirstTriagedAt(Long firstTriagedAt) {
+    this.firstTriagedAt = firstTriagedAt;
+  }
+
   public List<OwaspCategory> getOwaspCategories() {
     return owaspCategories;
   }
 
   public void setOwaspCategories(List<OwaspCategory> owaspCategories) {
     this.owaspCategories = owaspCategories;
+  }
+
+  public String getEvalType() {
+    return evalType;
+  }
+
+  public void setEvalType(String evalType) {
+    this.evalType = evalType;
+  }
+
+  public String getDedupeKey() {
+    return dedupeKey;
+  }
+
+  public void setDedupeKey(String dedupeKey) {
+    this.dedupeKey = dedupeKey;
+  }
+
+  public Long getFirstDetectedAt() {
+    return firstDetectedAt;
+  }
+
+  public void setFirstDetectedAt(Long firstDetectedAt) {
+    this.firstDetectedAt = firstDetectedAt;
   }
 
   public String getGroupKey() {

@@ -10,7 +10,7 @@ import { TypeBadge, SeverityBadge, RiskPill } from "./AgenticCellRenderers";
 import AssetTopologyGraph from "./AssetTopologyGraph";
 import { RiskFactorRow } from "./RiskFactorRow";
 import DetailGrid from "./DetailGrid";
-import agenticObserveApi, { buildAgenticObserveChatMetadata, fetchAgenticViolationsPage, openViolationInThreatActivity, deviceServiceKey } from "./agenticObserveApi";
+import agenticObserveApi, { buildAgenticObserveChatMetadata, fetchAgenticViolationsPageShared, openViolationInThreatActivity, deviceServiceKey } from "./agenticObserveApi";
 import { buildAgentBuiltinToolsFromStis } from "./agenticPageBuilders";
 import { TOOL_EDGE_COLOR, useMcpTools, withToolRows } from "./topologyTools";
 import api from "../api";
@@ -21,7 +21,7 @@ import "../../../components/layouts/style.css";
 
 // ─── Risk factor computation ───────────────────────────────────────────────────
 
-function computeRiskFactors(device, agents) {
+export function computeRiskFactors(device, agents) {
     const factors = [];
     const sevLabels = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
 
@@ -157,6 +157,9 @@ const VIOLATIONS_COL_DEFS = [
 
 const GRID_DEFAULT_COL = { sortable: true, resizable: true, filter: false };
 
+// The violations grid's page size; the header-count prefetch asks for the same first page so the two share one request.
+const FIRST_PAGE_SIZE = 20;
+
 // ─── Topology graph ───────────────────────────────────────────────────────────
 
 // Build col3 items (MCPs, Skills, Plugins) linked to a given AI Agent — from the batch detail
@@ -218,7 +221,7 @@ function TopologyGraph({ device, agents, agentDetails = new Map(), agentTools = 
         // Anything the device talks to directly, not behind a recognized AI Agent — its own
         // sibling branch off the device, same as an agent's, instead of being dropped just because
         // this device also happens to have agents.
-        const directChildren = agents.filter(a => ["MCP Server", "LLM", "Skill", "Plugin"].includes(a.type));
+        const directChildren = agents.filter(a => ["MCP Server", "LLM", "Skill", "Plugin"].includes(a.type) && !a.skillOwners?.length);
 
         const COL1_X = 40, COL2_X = 250, COL3_X = 470, COL4_X = 690;
         const centerIn = (top, blockH) => top + (blockH - TOPO_NODE_H) / 2;
@@ -292,7 +295,7 @@ function TopologyGraph({ device, agents, agentDetails = new Map(), agentTools = 
 
 // ─── User analysis section ─────────────────────────────────────────────────────
 
-function UserAnalysisSection({ username, startTimestamp, endTimestamp }) {
+export function UserAnalysisSection({ username, startTimestamp, endTimestamp }) {
     const [analysis, setAnalysis] = useState(null);
     const [loading, setLoading] = useState(true);
 
@@ -451,11 +454,10 @@ function OverviewTab({ device, agents, collections, onTabChange, startTimestamp,
         aiCount:  aiAgents.length,
         mcpCount: agents.filter(a => a.type === "MCP Server").length,
         llmCount: agents.filter(a => a.type === "LLM").length + inlineLlmCount,
-        // device.violations is an exact-hostName join and can undercount vs. the Violations
-        // tab's own query (loose host/Claude-config attribution). Once that tab has actually
-        // loaded (violationsTotal, lifted from DeviceFlyout), prefer its real total.
-        totalV: violationsTotal ?? ((device.violations?.critical || 0) + (device.violations?.high || 0) + (device.violations?.medium || 0) + (device.violations?.low || 0)),
-    }), [agents, aiAgents.length, device.violations, inlineLlmCount, violationsTotal]);
+        // null until DeviceFlyout has the verified total (device.violations is an exact-hostName
+        // join that undercounts, and can't tell "none" from "not loaded"); shown as "-" meanwhile.
+        totalV: violationsTotal,
+    }), [agents, aiAgents.length, inlineLlmCount, violationsTotal]);
 
     const osLabel = useMemo(() => {
         if (device.os === "mac") return "macOS";
@@ -476,7 +478,7 @@ function OverviewTab({ device, agents, collections, onTabChange, startTimestamp,
         if (inlineToolCount > 0) {
             rows.push({ label: inlineToolCount === 1 ? "Tool" : "Tools", value: inlineToolCount });
         }
-        rows.push({ label: totalV === 1 ? "Violation" : "Violations", value: totalV });
+        rows.push({ label: totalV === 1 ? "Violation" : "Violations", value: totalV ?? "-" });
         return rows;
     }, [aiCount, mcpCount, llmCount, inlineToolCount, totalV]);
 
@@ -563,9 +565,14 @@ const AGENTS_COL_DEFS = buildAgentsColDefs();
 // Server-side paginated — reuses the same fetchDeviceEndpointsSummary(parentDeviceId) endpoint
 // the main Endpoints grid's own tree-expand rows already call (AgenticObserveAction.java's
 // buildDeviceChildren, now paginated/sorted/searched there too, so both call sites benefit).
-function AgenticsTab({ deviceId }) {
+// startTimestamp/endTimestamp is the window of the violation counts on each row. It must be the window the
+// flyout's header, the table row it was opened from and its Violations tab use, or the counts inside and
+// outside never match; the caller passes it, and omitting it means all time (0, 0).
+export function AgenticsTab({ deviceId, startTimestamp = 0, endTimestamp = 0 }) {
     const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
         const mongoOrder = sortOrder ? -sortOrder : -1; // AG-Grid asc/desc convention is inverted vs Mongo
+        // attributeViolations: the server computes each row's violation counts itself for the window (cached
+        // ~60s) — nothing account-wide is downloaded or uploaded when a device is opened.
         return api.fetchDeviceEndpointsSummary({
             parentDeviceId: deviceId,
             skip,
@@ -573,11 +580,14 @@ function AgenticsTab({ deviceId }) {
             sortKey,
             sortOrder: mongoOrder,
             queryValue: searchString || undefined,
+            attributeViolations: true,
+            startTimestamp,
+            endTimestamp,
         }).then((res) => ({
             value: res.rows || [],
             total: res.total || 0,
         }));
-    }, [deviceId]);
+    }, [deviceId, startTimestamp, endTimestamp]);
 
     const handleRowClick = useCallback((e) => {
         if (!e.data) return;
@@ -589,7 +599,7 @@ function AgenticsTab({ deviceId }) {
 
     return (
         <AgGridTable
-            key={deviceId}
+            key={`${deviceId}|${startTimestamp}|${endTimestamp}`}
             columnDefs={AGENTS_COL_DEFS}
             defaultColDef={GRID_DEFAULT_COL}
             onServerFetch={onServerFetch}
@@ -613,31 +623,54 @@ function AgenticsTab({ deviceId }) {
 // claudeDeviceIds always includes this device's own id (not just hosts already seen ending in
 // ".claude") so an orphan claude-config-scanner event still attributes correctly even if no real
 // Claude collection has been seen for this device yet — matches the original client-side filter.
-function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTimestamp, onTotalChange }) {
+// The host-attribution part of the query, shared by the tab's grid and the flyout's header count so
+// both always ask the same question. null when nothing can be attributed (no hosts, no device).
+function buildDeviceViolationsArgs({ hostNames = [], deviceId, exactHosts }) {
+    if (Array.isArray(exactHosts) ? !exactHosts.length : (!hostNames.length && !deviceId)) return null;
+
+    const claudeDeviceIds = new Set(
+        hostNames
+            .filter(h => { const parts = h.split("."); return parts[parts.length - 1]?.toLowerCase() === "claude"; })
+            .map(h => h.split(".")[0])
+            .filter(Boolean)
+    );
+    if (deviceId) claudeDeviceIds.add(deviceId);
+    const looseHostKeys = hostNames.map(h => deviceServiceKey(h)).filter(Boolean);
+
+    return {
+        hosts: exactHosts || hostNames,
+        looseHostKeys: exactHosts ? [] : looseHostKeys,
+        claudeDeviceIds: exactHosts ? [] : Array.from(claudeDeviceIds),
+    };
+}
+
+// The real, fully-attributed total for the flyout's "Violations (N)" label. It fetches the grid's own first page
+// (same query as the Violations tab, via the shared request) rather than a separate one-row query, so opening
+// the tab afterwards reuses this response instead of calling the threat backend again. Resolves 0 only when
+// nothing can be attributed; rejects on failure so the caller shows "unknown".
+async function fetchDeviceViolationsTotal({ hostNames, deviceId, startTimestamp, endTimestamp }) {
+    const args = buildDeviceViolationsArgs({ hostNames, deviceId });
+    if (!args) return 0;
+    const res = await fetchAgenticViolationsPageShared({ startTimestamp, endTimestamp, ...args, skip: 0, limit: FIRST_PAGE_SIZE, sort: { detectedAt: -1 } });
+    return res.total ?? 0;
+}
+
+export function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTimestamp, onTotalChange, onViolationClick, columnDefs = VIOLATIONS_COL_DEFS, skillEvaluationMode, exactHosts }) {
     const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
-        if (!hostNames.length && !deviceId) {
+        const args = buildDeviceViolationsArgs({ hostNames, deviceId, exactHosts });
+        if (!args) {
+            onTotalChange?.(0);
             return Promise.resolve({ value: [], total: 0 });
         }
-
-        const claudeDeviceIds = new Set(
-            hostNames
-                .filter(h => { const parts = h.split("."); return parts[parts.length - 1]?.toLowerCase() === "claude"; })
-                .map(h => h.split(".")[0])
-                .filter(Boolean)
-        );
-        if (deviceId) claudeDeviceIds.add(deviceId);
-        const looseHostKeys = hostNames.map(h => deviceServiceKey(h)).filter(Boolean);
 
         const mongoOrder = sortOrder ? -sortOrder : -1;
         const sortBySeverity = sortKey === "severity";
 
-        return fetchAgenticViolationsPage({
-            startTimestamp, endTimestamp,
-            hosts: hostNames,
-            looseHostKeys,
-            claudeDeviceIds: Array.from(claudeDeviceIds),
+        return fetchAgenticViolationsPageShared({
+            startTimestamp, endTimestamp, skillEvaluationMode,
+            ...args,
             skip,
-            limit: limit || 20,
+            limit: limit || FIRST_PAGE_SIZE,
             sort: sortBySeverity ? { severity: mongoOrder } : { detectedAt: mongoOrder },
             sortBySeverity,
             searchText: searchString || undefined,
@@ -651,17 +684,17 @@ function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTimestamp,
                 total: res.total,
             };
         });
-    }, [hostNames, deviceId, startTimestamp, endTimestamp, onTotalChange]);
+    }, [hostNames, deviceId, startTimestamp, endTimestamp, onTotalChange, skillEvaluationMode, exactHosts]);
 
     const handleViolationClick = useCallback((e) => {
         if (!e.data) return;
-        openViolationInThreatActivity(e.data);
-    }, []);
+        (onViolationClick || openViolationInThreatActivity)(e.data);
+    }, [onViolationClick]);
 
     return (
         <AgGridTable
             key={deviceId}
-            columnDefs={VIOLATIONS_COL_DEFS}
+            columnDefs={columnDefs}
             defaultColDef={GRID_DEFAULT_COL}
             onServerFetch={onServerFetch}
             serverSideRowModel
@@ -670,7 +703,7 @@ function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTimestamp,
             getRowStyle={() => ({ cursor: "pointer" })}
             noOuterBorder
             searchPlaceholder="Search violations..."
-            paginationPageSize={20}
+            paginationPageSize={FIRST_PAGE_SIZE}
             paginationPageSizeSelector={[20, 50, 100]}
             sideBar={{ toolPanels: ["columns", "filters"], defaultToolPanel: null }}
             domLayout="normal" />
@@ -682,11 +715,25 @@ function ViolationsTab({ hostNames = [], deviceId, startTimestamp, endTimestamp,
 export default function DeviceFlyout({ device, agents, show, onClose, onAgentClick, deviceHostNames = [], collections = [], startTimestamp, endTimestamp }) {
     const [selectedTab, setSelectedTab] = useState(0);
     const deviceId = device?.path?.[0] || device?.deviceId;
-    // See OverviewTab/ViolationsTab below - device.violations undercounts vs. the tab's own
-    // query, so once the Violations tab has actually loaded, its real total wins everywhere
-    // in this flyout. Reset per device so a stale total never carries over to the next one.
+    // The real violations total (the Violations tab's own query), null until known. device.violations
+    // is an exact-hostName join that undercounts and reads 0 for both "none" and "not loaded", so it is
+    // never shown — labels stay bare/"-" until this is verified. Reset per device so a stale total
+    // never carries over to the next one.
     const [violationsTotal, setViolationsTotal] = useState(null);
-    useEffect(() => { setViolationsTotal(null); }, [deviceId]);
+    const hostNamesKey = deviceHostNames.join("|");
+    useEffect(() => {
+        setViolationsTotal(null);
+        if (!deviceId) return;
+        let cancelled = false;
+        fetchDeviceViolationsTotal({ hostNames: deviceHostNames, deviceId, startTimestamp, endTimestamp })
+            .then((total) => { if (!cancelled) setViolationsTotal(total); })
+            .catch((e) => {
+                // eslint-disable-next-line no-console
+                console.error("fetchDeviceViolationsTotal failed:", e);
+            });
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deviceId, hostNamesKey, startTimestamp, endTimestamp]);
 
     // Minimal identity only — the MCP agent resolves this device's collections and fetches
     // its endpoints/components/violations on demand via akto_agentic_asset_details (deviceId).
@@ -697,12 +744,10 @@ export default function DeviceFlyout({ device, agents, show, onClose, onAgentCli
 
     const tabs = useMemo(() => {
         if (!device) return [];
-        const assetTotalV = (device.violations?.critical || 0) + (device.violations?.high || 0) + (device.violations?.medium || 0) + (device.violations?.low || 0);
-        const totalV = violationsTotal ?? assetTotalV;
         return [
             { id: "overview",   content: "Overview" },
             { id: "assets",     content: `Agentic Assets (${(agents || []).length})` },
-            { id: "violations", content: `Violations (${totalV})` },
+            { id: "violations", content: violationsTotal == null ? "Violations" : `Violations (${violationsTotal})` },
         ];
     }, [device, agents, violationsTotal]);
 
@@ -715,7 +760,7 @@ export default function DeviceFlyout({ device, agents, show, onClose, onAgentCli
             header={
                 <>
                     <FlyoutBreadcrumb
-                        items={[{ label: device.username && device.username !== "-" ? device.username : device.endpoint, badge: device.riskScore }]}
+                        items={[{ label: device.username && device.username !== "-" ? device.username : device.endpoint, badge: device.riskScore, badgeFactors: device.riskScoreFactors }]}
                         onClose={onClose}
                     />
                     <Box paddingInlineStart="1" paddingInlineEnd="1">
@@ -735,7 +780,7 @@ export default function DeviceFlyout({ device, agents, show, onClose, onAgentCli
         >
             <Box padding="2" style={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column" }}>
                 {selectedTab === 0 && <OverviewTab device={device} agents={agents || []} collections={collections} onTabChange={setSelectedTab} startTimestamp={startTimestamp} endTimestamp={endTimestamp} violationsTotal={violationsTotal} />}
-                {selectedTab === 1 && <AgenticsTab deviceId={deviceId} />}
+                {selectedTab === 1 && <AgenticsTab deviceId={deviceId} startTimestamp={startTimestamp} endTimestamp={endTimestamp} />}
                 {selectedTab === 2 && <ViolationsTab hostNames={deviceHostNames} deviceId={deviceId} startTimestamp={startTimestamp} endTimestamp={endTimestamp} onTotalChange={setViolationsTotal} />}
             </Box>
         </AgenticFlyoutShell>

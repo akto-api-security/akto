@@ -19,7 +19,7 @@ import com.mongodb.client.model.Filters;
 public abstract class Config {
 
     public static final String CONFIG_SALT = "-ankush";
-    private static final Set<ConfigType> ssoConfigTypes = new HashSet(Arrays.asList( ConfigType.OKTA, ConfigType.AZURE, ConfigType.GOOGLE_SAML));
+    private static final Set<ConfigType> ssoConfigTypes = new HashSet(Arrays.asList( ConfigType.OKTA, ConfigType.AZURE, ConfigType.GOOGLE_SAML, ConfigType.ONELOGIN, ConfigType.ONELOGIN_OIDC));
 
     public ConfigType getConfigType() {
         return configType;
@@ -41,7 +41,7 @@ public abstract class Config {
 
     public enum ConfigType {
         SLACK, GOOGLE, WEBPUSH, PASSWORD, SALESFORCE, SENDGRID, AUTH0, GITHUB, STIGG, MIXPANEL, SLACK_ALERT, OKTA, AZURE, HYBRID_SAAS, SLACK_ALERT_USAGE, GOOGLE_SAML, AWS_WAF, SPLUNK_SIEM, AKTO_DASHBOARD_HOST_URL, CLOUDFLARE_WAF, RSA_KP, MCP_REGISTRY,
-        SLACK_ALERT_INTERNAL, ABUSEIPDB, DATA_DOG, BLOCK_ACCESS_WEBHOOK, DATADOG_FORWARDER;
+        SLACK_ALERT_INTERNAL, ABUSEIPDB, DATA_DOG, BLOCK_ACCESS_WEBHOOK, DATADOG_FORWARDER, ONELOGIN, ONELOGIN_OIDC;
     }
 
     public ConfigType configType;
@@ -581,6 +581,7 @@ public abstract class Config {
         private String activeAccountsLabel;
         private String aiAssetsLabel;
         private String mcpAssetsLabel;
+        private String endpointAssetsLabel;
 
         public static final String CONFIG_ID = ConfigType.STIGG.name() + CONFIG_SALT;
 
@@ -675,6 +676,14 @@ public abstract class Config {
 
         public void setMcpAssetsLabel(String mcpAssetsLabel) {
             this.mcpAssetsLabel = mcpAssetsLabel;
+        }
+
+        public String getEndpointAssetsLabel() {
+            return endpointAssetsLabel;
+        }
+
+        public void setEndpointAssetsLabel(String endpointAssetsLabel) {
+            this.endpointAssetsLabel = endpointAssetsLabel;
         }
     }
     @BsonDiscriminator
@@ -1337,5 +1346,56 @@ public abstract class Config {
             this.slack_app_name = slack_app_name;
         }
 
+    }
+
+    @Getter
+    @Setter
+    @BsonDiscriminator
+    public static class OneLoginOidcConfig extends Config {
+
+        public static final String CONFIG_ID = ConfigType.ONELOGIN_OIDC.name() + CONFIG_SALT;
+        public static final String ORGANIZATION_DOMAIN = "organizationDomain";
+
+        private int accountId;
+        private String clientId;
+        private String clientSecret;
+        // e.g. https://acme.onelogin.com/oidc/2, endpoints come from its discovery document
+        private String issuerUrl;
+        private String redirectUri;
+        private String organizationDomain;
+        // Same field names as SAMLConfig, so both are saved with the same group -> role mapping update
+        // OneLogin group (as sent in the groups claim) -> Akto role name (standard or custom)
+        private Map<String, String> groupRoleMapping;
+        // Opt-in: users in none of the mapped groups get no access at login, instead of keeping their current role
+        private boolean removeAccessWithoutGroup;
+
+        public OneLoginOidcConfig() {
+            this.configType = ConfigType.ONELOGIN_OIDC;
+        }
+
+        public OneLoginOidcConfig(int accountId) {
+            this();
+            this.accountId = accountId;
+            this.id = getConfigId(accountId);
+        }
+
+        public static String getConfigId(int accountId) {
+            return CONFIG_ID + "_" + accountId;
+        }
+
+        public static OneLoginOidcConfig findByAccountId(int accountId) {
+            return (OneLoginOidcConfig) ConfigsDao.instance.findOne(Filters.eq("_id", getConfigId(accountId)));
+        }
+
+        public static OneLoginOidcConfig findByEmail(String userEmail) {
+            if (userEmail == null || !userEmail.contains("@")) {
+                return null;
+            }
+            String domain = userEmail.substring(userEmail.indexOf('@') + 1).toLowerCase();
+            return (OneLoginOidcConfig) ConfigsDao.instance.findOne(Filters.and(
+                    Filters.eq("configType", ConfigType.ONELOGIN_OIDC.name()),
+                    Filters.eq(ORGANIZATION_DOMAIN, domain)
+            ));
+        }
     }
 }

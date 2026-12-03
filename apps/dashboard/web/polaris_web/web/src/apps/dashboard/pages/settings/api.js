@@ -119,6 +119,15 @@ const settingRequests = {
             }
         })
     },
+    fetchAllowedLogGroups() {
+        return request({
+            url: '/api/fetchAllowedLogGroups',
+            method: 'post',
+            data: {},
+            // non-admins get a 403 here; the nav just hides the Logs tab, so no error toast
+            suppress403Toast: true
+        })
+    },
     fetchLogsFromDb(startTime, endTime, logDb, logKeys) {
         const sendKeys = Array.isArray(logKeys) && logKeys.length > 0 && logKeys.length < ALL_STORED_LOG_KEYS.length
         return request({
@@ -458,6 +467,38 @@ const settingRequests = {
         })
     },
 
+    fetchOneLoginOidcSso() {
+        return request({
+            url: '/api/fetchOneLoginOidcSso',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    addOneLoginOidcSso(issuerUrl, clientId, clientSecret, redirectUri) {
+        return request({
+            url: '/api/addOneLoginOidcSso',
+            method: 'post',
+            data: {issuerUrl, clientId, clientSecret, redirectUri}
+        })
+    },
+
+    deleteOneLoginOidcSso() {
+        return request({
+            url: '/api/deleteOneLoginOidcSso',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    saveOneLoginOidcGroupRoleMapping(groupRoleMapping, removeAccessWithoutGroup) {
+        return request({
+            url: '/api/saveOneLoginOidcGroupRoleMapping',
+            method: 'post',
+            data: {groupRoleMapping, removeAccessWithoutGroup}
+        })
+    },
+
     addGithubAppSecretKey(githubAppSecretKey, githubAppId) {
         return request({
             url: '/api/addGithubAppSecretKey',
@@ -748,6 +789,27 @@ const settingRequests = {
             data: {}
         })
     },
+    fetchQRadarIntegration() {
+        return request({
+            url: '/api/fetchQRadarIntegration',
+            method: 'post',
+            data: {}
+        })
+    },
+    saveQRadarIntegration(url, authToken, enabled) {
+        return request({
+            url: '/api/saveQRadarIntegration',
+            method: 'post',
+            data: { url, authToken, enabled }
+        })
+    },
+    testQRadarIntegration(url, authToken) {
+        return request({
+            url: '/api/testQRadarIntegration',
+            method: 'post',
+            data: { url, authToken }
+        })
+    },
     testDatadogIntegration(apiKey, datadogSite) {
         return request({
             url: '/api/testDatadogIntegration',
@@ -869,6 +931,102 @@ const settingRequests = {
             data: {}
         })
     },
+
+    fetchLinearIntegration() {
+        return request({
+            url: '/api/fetchLinearIntegration',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    fetchLinearTeams(apiToken) {
+        return request({
+            url: '/api/fetchLinearTeams',
+            method: 'post',
+            data: { apiToken }
+        })
+    },
+
+    createLinearTeam(apiToken, teamName, teamKey) {
+        return request({
+            url: '/api/createLinearTeam',
+            method: 'post',
+            data: { apiToken, teamName, teamKey }
+        })
+    },
+
+    addLinearIntegration(apiToken) {
+        return request({
+            url: '/api/addLinearIntegration',
+            method: 'post',
+            data: { apiToken }
+        })
+    },
+
+    saveLinearTeams(teamMappings) {
+        return request({
+            url: '/api/saveLinearTeams',
+            method: 'post',
+            data: { teamMappings }
+        })
+    },
+
+    saveLinearBiDirectionalSync(biDirectionalSyncEnabled) {
+        return request({
+            url: '/api/saveLinearBiDirectionalSync',
+            method: 'post',
+            data: { biDirectionalSyncEnabled }
+        })
+    },
+
+    removeLinearIntegration() {
+        return request({
+            url: '/api/removeLinearIntegration',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    fetchPortIOIntegration() {
+        return request({
+            url: '/api/fetchPortIOIntegration',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    addPortIOIntegration(clientId, clientSecret, workflowId) {
+        return request({
+            url: '/api/addPortIOIntegration',
+            method: 'post',
+            data: { clientId, clientSecret, workflowId }
+        })
+    },
+
+    savePortIOSeverityMapping(severityToPriority) {
+        return request({
+            url: '/api/savePortIOSeverityMapping',
+            method: 'post',
+            data: { severityToPriority }
+        })
+    },
+
+    savePortIOBiDirectionalSync(biDirectionalSyncEnabled, updateWorkflowId) {
+        return request({
+            url: '/api/savePortIOBiDirectionalSync',
+            method: 'post',
+            data: { biDirectionalSyncEnabled, updateWorkflowId }
+        })
+    },
+
+    removePortIOIntegration() {
+        return request({
+            url: '/api/removePortIOIntegration',
+            method: 'post',
+            data: {}
+        })
+    },
     removeInvitation(email) {
         return request({
             url: '/api/removeInvitation',
@@ -903,6 +1061,48 @@ const settingRequests = {
             url: '/api/fetchEndpointShieldAgents',
             method: 'post',
             data: { skip, limit, sortKey, sortOrder, hostnames, usernames, deviceIds, oses, browserNames, agentVersions, statuses, providers, queryValue, startTimestamp, endTimestamp }
+        })
+    },
+    async fetchEndpointShieldStats({ deviceScope = "all", startTimestamp = 0, endTimestamp = 0 } = {}) {
+        return await request({
+            url: '/api/fetchEndpointShieldStats',
+            method: 'post',
+            data: { deviceScope, startTimestamp, endTimestamp }
+        })
+    },
+    async fetchAtlasOverview({ deviceScope = "all", startTimestamp = 0, endTimestamp = 0 } = {}) {
+        return await request({
+            url: '/api/fetchAtlasOverview',
+            method: 'post',
+            data: { deviceScope, startTimestamp, endTimestamp }
+        })
+    },
+    async fetchAtlasTrend({ deviceScope = "all", startTimestamp = 0, endTimestamp = 0 } = {}) {
+        return await request({
+            url: '/api/fetchAtlasTrend',
+            method: 'post',
+            data: { deviceScope, startTimestamp, endTimestamp }
+        })
+    },
+    async fetchAtlasEmployees(params = {}) {
+        return await request({
+            url: '/api/fetchAtlasEmployees',
+            method: 'post',
+            data: params
+        })
+    },
+    async fetchAtlasPersonDetail({ deviceScope = "all", atlasKind, atlasId }) {
+        return await request({
+            url: '/api/fetchAtlasPersonDetail',
+            method: 'post',
+            data: { deviceScope, atlasKind, atlasId }
+        })
+    },
+    async fetchAtlasDevices(params = {}) {
+        return await request({
+            url: '/api/fetchAtlasDevices',
+            method: 'post',
+            data: params
         })
     },
     async fetchEndpointShieldFilterOptions() {
@@ -1193,6 +1393,27 @@ const settingRequests = {
             data: {moduleIds, deleteTopicAndReboot}
         })
     },
+    fetchAuthTokens() {
+        return request({
+            url: '/api/fetchAuthTokens',
+            method: 'post',
+            data: {}
+        })
+    },
+    revokeAuthToken(tokenId, reason) {
+        return request({
+            url: '/api/revokeAuthToken',
+            method: 'post',
+            data: {tokenId, reason}
+        })
+    },
+    revokeAllAuthTokens(reason) {
+        return request({
+            url: '/api/revokeAllAuthTokens',
+            method: 'post',
+            data: {reason}
+        })
+    },
     updateModuleEnvAndReboot(moduleId, moduleName, envData) {
         return request({
             url: '/api/updateModuleEnvAndReboot',
@@ -1238,11 +1459,11 @@ const settingRequests = {
             data: {}
         })
     },
-    addImpervaIntegration(apiId, apiKey) {
+    addImpervaIntegration(apiId, apiKey, hostFilter, pathFilter) {
         return request({
             url: '/api/addImpervaIntegration',
             method: 'post',
-            data: {apiId, apiKey}
+            data: {apiId, apiKey, hostFilter, pathFilter}
         })
     },
     triggerImpervaImport() {
@@ -1271,6 +1492,13 @@ const settingRequests = {
             url: '/api/addWizIntegration',
             method: 'post',
             data: {tenantDataCenter, clientId, clientSecret}
+        })
+    },
+    updateWizStatusSync(statusSyncEnabled) {
+        return request({
+            url: '/api/updateWizStatusSync',
+            method: 'post',
+            data: {statusSyncEnabled}
         })
     },
     removeWizIntegration() {
@@ -1443,6 +1671,27 @@ const settingRequests = {
             url: '/api/cancelEndpointRemoteCommand',
             method: 'post',
             data: { commandId }
+        })
+    },
+    updateMcpKnownClientsOnly(mcpKnownClientsOnly) {
+        return request({
+            url: '/api/updateMcpKnownClientsOnly',
+            method: 'post',
+            data: { mcpKnownClientsOnly }
+        })
+    },
+    addMcpAllowedRedirectUri(mcpRedirectUri) {
+        return request({
+            url: '/api/addMcpAllowedRedirectUri',
+            method: 'post',
+            data: { mcpRedirectUri }
+        })
+    },
+    deleteMcpAllowedRedirectUri(mcpRedirectUri) {
+        return request({
+            url: '/api/deleteMcpAllowedRedirectUri',
+            method: 'post',
+            data: { mcpRedirectUri }
         })
     }
 }
