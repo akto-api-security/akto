@@ -22,6 +22,7 @@ import com.akto.billing.UsageMetricUtils;
 import com.akto.dao.context.Context;
 import com.akto.dto.billing.FeatureAccess;
 import com.akto.dto.usage.MetricTypes;
+import com.akto.dto.testing.HeaderTestingEndpoints;
 import com.akto.dto.testing.TestingEndpoints;
 import com.akto.dto.traffic.CollectionTags;
 import com.akto.dto.traffic.Key;
@@ -953,6 +954,8 @@ public class ApiCollectionsAction extends UserAction {
 
         try {
             List<TestingEndpoints> conditions = generateConditions(this.conditions);
+            // a header condition over the cap fails here, before the group is saved
+            HeaderTestingEndpoints.checkWithinLimit(conditions);
 
             ApiCollection apiCollection = new ApiCollection(Context.now(), collectionName, conditions);
             ApiCollectionsDao.instance.insertOne(apiCollection);
@@ -966,6 +969,9 @@ public class ApiCollectionsAction extends UserAction {
             this.apiCollections.add(apiCollection);
 
             return SUCCESS.toUpperCase();
+        } catch (HeaderTestingEndpoints.TooManyEndpointsException e) {
+            addActionError(e.getMessage());
+            return ERROR.toUpperCase();
         } catch (MongoCommandException e) {
             return handleMongoException(e);
         } catch (Exception e) {
@@ -982,9 +988,14 @@ public class ApiCollectionsAction extends UserAction {
         }
         try {
             List<TestingEndpoints> conditions = generateConditions(this.conditions);
+            // a header condition over the cap fails here, before the saved conditions change
+            HeaderTestingEndpoints.checkWithinLimit(conditions);
             ApiCollectionsDao.instance.updateOneNoUpsert(filter, Updates.set(ApiCollection.CONDITIONS_STRING, conditions));
             ApiCollectionUsers.computeCollectionsForCollectionId(conditions, collection.getId());
             return SUCCESS.toUpperCase();
+        } catch (HeaderTestingEndpoints.TooManyEndpointsException e) {
+            addActionError(e.getMessage());
+            return ERROR.toUpperCase();
         } catch (MongoCommandException e) {
             return handleMongoException(e);
         } catch (Exception e) {
@@ -1070,6 +1081,9 @@ public class ApiCollectionsAction extends UserAction {
             response.put("apiCount", totalCount);
             
             return SUCCESS.toUpperCase();
+        } catch (HeaderTestingEndpoints.TooManyEndpointsException e) {
+            addActionError(e.getMessage());
+            return ERROR.toUpperCase();
         } catch (MongoCommandException e) {
             return handleMongoException(e);
         } catch (Exception e) {
@@ -1084,6 +1098,9 @@ public class ApiCollectionsAction extends UserAction {
             apiCount = ApiCollectionUsers.getApisCountFromConditions(conditions, new ArrayList<>(deactivatedCollections));
 
             return SUCCESS.toUpperCase();
+        } catch (HeaderTestingEndpoints.TooManyEndpointsException e) {
+            addActionError(e.getMessage());
+            return ERROR.toUpperCase();
         } catch (MongoCommandException e) {
             return handleMongoException(e);
         } catch (Exception e) {

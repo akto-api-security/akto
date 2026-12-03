@@ -52,7 +52,8 @@ function CollectionComponent(props) {
     const initialHostRegexText = (condition && condition?.type === 'HOST_REGEX') ? (condition?.data?.host_regex || '') : ''
     const initialTagsText = (condition && condition?.type === 'TAGS') ? (condition?.data?.query || '') : ''
     const initialApiTagsText = (condition && condition?.type === 'API_TAGS') ? (condition?.data?.query || '') : ''
-    const initialHeaderText = (condition && condition?.type === 'HEADER') ? (condition?.data?.headerName || '') : ''
+    const isHeaderType = (type) => type === 'REQUEST_HEADER' || type === 'RESPONSE_HEADER'
+    const initialHeaderText = (condition && isHeaderType(condition?.type)) ? (condition?.data?.headerName || '') : ''
     const initialAuthTypes = (condition && condition?.type === 'AUTH_TYPE') ? (condition?.data?.authTypes || []) : []
     const initialApiAccessTypes = (condition && condition?.type === 'API_ACCESS_TYPES') ? (condition?.data?.apiAccessTypes || []) : []
     const [regexText, setRegexText] = useState(initialRegexText)
@@ -191,8 +192,10 @@ function CollectionComponent(props) {
                 return {}
             case "API_TAGS":
                 return {}
-            case "HEADER":
-                return {}
+            // switching between request and response header keeps the typed name
+            case "REQUEST_HEADER":
+            case "RESPONSE_HEADER":
+                return {headerName: headerText}
             case "AUTH_TYPE":
                 return {authTypes:[]}
             case "API_ACCESS_TYPES":
@@ -231,7 +234,11 @@ function CollectionComponent(props) {
             },
             {
                 label: 'Request header',
-                value: 'HEADER'
+                value: 'REQUEST_HEADER'
+            },
+            {
+                label: 'Response header',
+                value: 'RESPONSE_HEADER'
             },
             {
                 label: 'Auth Type',
@@ -316,7 +323,8 @@ function CollectionComponent(props) {
                 return(
                     <TextField onChange={(val) => handleApiTagsText(val)} value={apiTagsText} />
                 )
-            case "HEADER":
+            case "REQUEST_HEADER":
+            case "RESPONSE_HEADER":
                 return(
                     <TextField onChange={(val) => handleHeaderText(val)} value={headerText} placeholder="Header name, e.g. x-api-key" />
                 )
