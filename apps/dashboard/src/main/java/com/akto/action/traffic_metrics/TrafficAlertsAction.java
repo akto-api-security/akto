@@ -13,8 +13,9 @@ import com.akto.util.enums.GlobalEnums.Severity;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
 import com.opensymphony.xwork2.Action;
+import com.opensymphony.xwork2.ActionSupport;
 
-public class TrafficAlertsAction {
+public class TrafficAlertsAction extends ActionSupport {
     
     private List<TrafficAlerts> trafficAlerts ;
     private static int REFRESH_LIMIT = 60 * 60 * 12; // show last refreshed data
