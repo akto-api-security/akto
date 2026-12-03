@@ -2824,7 +2824,7 @@ public class InitializerListener implements ServletContextListener {
                     setUpApiGroupsSync();
                     // Disabled temporarily: Azure OpenAI input-token cost.
                     // logger.warn("Setting up user analysis cron scheduler");
-                    // userAnalysisCron.setUpUserAnalysisCronScheduler();
+                    userAnalysisCron.setUpUserAnalysisCronScheduler();
                     // logger.warn("User analysis cron scheduler setup complete");
                     backFillStatusCodeTypeForAccounts();
                     syncCronInfo.setUpUpdateCronScheduler();
