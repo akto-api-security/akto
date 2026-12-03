@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.ConfigsDao;
@@ -76,6 +77,8 @@ public class WizIntegrationUtils {
     private static final int TESTING_RUN_RESULT_BATCH_SIZE = 500;
     private static final int LARGE_TEXT_BATCH_SIZE = 50;
     private static final int API_COLLECTION_BATCH_SIZE = 1000;
+    private static final Pattern ABSOLUTE_URL = Pattern.compile("^https?://", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HOST_WITH_PORT_80 = Pattern.compile(":80$");
     // MCollection.findAll without paging silently returns at most this many documents
     private static final int WIZ_SYNC_MAX_ISSUES = 1_000_000;
 
@@ -365,6 +368,22 @@ public class WizIntegrationUtils {
         return assetDetails;
     }
 
+    /**
+     * Absolute url of an issue. An absolute url is returned as is; a relative one is resolved against the host name of its api collection.
+     * The scheme of a host without one is assumed (https by default, http for an explicit :80), as the real scheme is not known here.
+     * The scheme is matched as "http(s)://" (not as a prefix of the text), so paths like "httpstatus/200" and hosts like "httpbin.org" are handled correctly.
+     */
+    static String resolveIssueUrl(String url, String hostName) throws Exception {
+        if (ABSOLUTE_URL.matcher(url).find()) return url;
+        if (hostName == null || hostName.trim().isEmpty()) throw new IllegalStateException("Host name not found");
+        String host = hostName.trim();
+        // the collection host carries no scheme, so it is assumed: https, except an explicit :80 which is taken as http
+        if (!ABSOLUTE_URL.matcher(host).find()) {
+            host = (HOST_WITH_PORT_80.matcher(host).find() ? "http://" : "https://") + host;
+        }
+        return OriginalHttpRequest.makeUrlAbsolute(url, host, null);
+    }
+
     public static BasicDBObject buildAssetAttackSurfaceFinding(TestingIssuesId testingIssuesId, TestingRunIssues testingRunIssues, TestingRunResult testingRunResult, YamlTemplate yamlTemplate, Remediation remediation, String resolvedUrl) throws Exception{
         BasicDBObject assetAttackSurfaceFinding = new BasicDBObject();
         if (testingIssuesId != null && testingRunIssues != null && yamlTemplate != null) {
@@ -581,15 +600,7 @@ public class WizIntegrationUtils {
         for (TestingIssuesId testingIssuesId : testingIssuesIdList) {
             try {
                 ApiInfoKey apiInfoKey = testingIssuesId.getApiInfoKey();
-                String url = apiInfoKey.getUrl();
-
-                if (!url.startsWith("http")) {
-                    String hostName = apiCollectionIdToHostNameMap.get(apiInfoKey.getApiCollectionId());
-                    if (hostName == null || hostName.trim().isEmpty()) {
-                        throw new IllegalStateException("Host name not found for API collection ID: " + apiInfoKey.getApiCollectionId());
-                    }
-                    url = OriginalHttpRequest.makeUrlAbsolute(url, hostName.trim(), "https");
-                }
+                String url = resolveIssueUrl(apiInfoKey.getUrl(), apiCollectionIdToHostNameMap.get(apiInfoKey.getApiCollectionId()));
 
                 new URL(url); // validate here, so only usable urls get into the map
                 resolvedUrlMap.put(testingIssuesId, url);
