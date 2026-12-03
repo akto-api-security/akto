@@ -69,6 +69,10 @@ type Finding struct {
 	// Metadata is extractor-specific extra context (profile name, MCP server
 	// name, header name, registry URL, ...). Persisted on the NhiIdentity.
 	Metadata map[string]any
+
+	// MCPServerName and MCPServerURL identify the MCP server the credential is for, if any.
+	MCPServerName string
+	MCPServerURL  string
 }
 
 // LoginFunc reads the signed-in user's email from an agent's login file. The email becomes the
@@ -827,12 +831,14 @@ func claudeCredentialFinding(c claudecli.Credential) (Finding, bool) {
 		meta["accessTokenExpiresAt"] = int(c.AccessTokenExpiresAt)
 	}
 	return Finding{
-		IdentityName: c.Name,
-		IdentityType: "OAuth Token",
-		RiskLevel:    "HIGH",
-		Secret:       c.Secret,
-		ExpiryDate:   int(c.RefreshTokenExpiresAt),
-		Metadata:     meta,
+		IdentityName:  c.Name,
+		IdentityType:  "OAuth Token",
+		RiskLevel:     "HIGH",
+		Secret:        c.Secret,
+		ExpiryDate:    int(c.RefreshTokenExpiresAt),
+		Metadata:      meta,
+		MCPServerName: c.ServerName,
+		MCPServerURL:  c.ServerURL,
 	}, true
 }
 

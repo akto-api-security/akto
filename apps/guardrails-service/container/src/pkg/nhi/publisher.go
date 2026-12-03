@@ -3,6 +3,9 @@ package nhi
 import (
 	"strings"
 
+	"github.com/akto-api-security/akto-endpoint-shield/db_abstractor"
+	"github.com/akto-api-security/akto-endpoint-shield/mcp"
+	"github.com/akto-api-security/akto-endpoint-shield/utils"
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi/extract"
 	"go.uber.org/zap"
@@ -73,6 +76,7 @@ func (p *Publisher) Publish(pctx PublishContext, findings []extract.Finding) {
 			DeviceLabel:   pctx.DeviceLabel,
 			Metadata:      f.Metadata,
 		}
+		identity.AgentCollectionID, identity.MCPServerCollectionID = collectionLinks(pctx, f)
 		batch = append(batch, identity)
 
 		if len(batch) >= maxBatchSize {
@@ -94,6 +98,24 @@ func (p *Publisher) flush(pctx PublishContext, batch []any) {
 			zap.Int("batchSize", len(batch)),
 			zap.Error(err))
 	}
+}
+
+// collectionLinks returns the discovery collections (agent, MCP server) of a credential, named by the
+// shield's own discovery code so they match the collections the shield created.
+func collectionLinks(pctx PublishContext, f extract.Finding) (agent, server *int32) {
+	if pctx.ClientType == "" || pctx.DeviceLabel == "" {
+		return nil, nil
+	}
+	if name := mcp.ClientTypeToSkillAgent(mcp.MCPClientType(pctx.ClientType)); name != "" {
+		id := db_abstractor.CollectionID(utils.AgentCollectionHost(pctx.DeviceLabel, name))
+		agent = &id
+	}
+	if f.MCPServerName != "" || f.MCPServerURL != "" {
+		host := utils.McpServerCollectionHost(pctx.DeviceLabel, utils.NormalizeClientType(pctx.ClientType), f.MCPServerName, f.MCPServerURL)
+		id := db_abstractor.CollectionID(host)
+		server = &id
+	}
+	return agent, server
 }
 
 func coalesce(a, b string) string {

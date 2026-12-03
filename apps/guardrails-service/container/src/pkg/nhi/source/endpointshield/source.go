@@ -256,6 +256,7 @@ func (s *Source) processMatches(r dbabstractor.FileInspectionResult, target Targ
 			AgentName:     target.AgentName,
 			AgentType:     target.AgentType,
 			ContextSource: contextSource,
+			ClientType:    target.ClientType,
 		}, findings)
 	}
 }
@@ -317,6 +318,8 @@ type Target struct {
 	Extractor  extract.ExtractorFunc
 	// Login is set on the target that holds the agent's login (e.g. ~/.claude.json for Claude Code).
 	Login extract.LoginFunc
+	// ClientType is the shield's client type for agent rules (the rule's agent value).
+	ClientType string
 }
 
 // DefaultTargets is the curated set of credential locations the guardrails

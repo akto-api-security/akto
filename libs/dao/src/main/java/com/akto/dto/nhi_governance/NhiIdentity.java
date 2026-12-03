@@ -38,6 +38,8 @@ public class NhiIdentity {
     public static final String SOURCE_TYPE = "sourceType";
     public static final String DEVICE_ID = "deviceId";
     public static final String DEVICE_LABEL = "deviceLabel";
+    public static final String MCP_SERVER_COLLECTION_ID = "mcpServerCollectionId";
+    public static final String AGENT_COLLECTION_ID = "agentCollectionId";
     public static final String HASH = "hash";
     public static final String PREFIX = "prefix";
     public static final String SUFFIX = "suffix";
@@ -67,6 +69,10 @@ public class NhiIdentity {
     private String sourceType;
     private String deviceId;
     private String deviceLabel;
+    private int firstSeenAt;
+    private int lastSeenAt;
+    private Integer mcpServerCollectionId; // discovery collection of the MCP server the credential is for
+    private Integer agentCollectionId;     // discovery collection of the agent holding the credential
     private String hash;
     private String prefix;
     private String suffix;

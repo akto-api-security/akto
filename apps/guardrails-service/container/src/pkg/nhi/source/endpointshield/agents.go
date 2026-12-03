@@ -10,12 +10,12 @@ import (
 // agentRoleTargets maps an agent rule's (agent, role), which the shield copies onto its results, to
 // the parser. Agent rules are the per-agent paths from tests-library (Settings > File Inspection);
 // the shield reads them, so they are not registered here. A role without an entry is not parsed yet.
-// Agent names are matched ignoring case.
+// Agent keys are the shield's client types (as in discovery), matched ignoring case.
 var agentRoleTargets = map[string]map[string]Target{
-	"Claude Code": {
-		"agent_login":     {SourceType: "claude_login", AgentType: "CODE_EDITOR", Login: extract.ClaudeCodeLogin},
-		"mcp_credentials": {SourceType: "claude_credentials", AgentType: "CODE_EDITOR", Extractor: extract.ClaudeCredentials},
-		"mcp_config":      {SourceType: "mcp_config", AgentType: "CODE_EDITOR", Extractor: extract.ClaudeCodeConfig},
+	"claude-cli-user": {
+		"agent_login":     {SourceType: "claude_login", Login: extract.ClaudeCodeLogin},
+		"mcp_credentials": {SourceType: "claude_credentials", Extractor: extract.ClaudeCredentials},
+		"mcp_config":      {SourceType: "mcp_config", Extractor: extract.ClaudeCodeConfig},
 	},
 	"Codex": {
 		"agent_login": {SourceType: "codex_auth", AgentType: "AI_AGENT", Extractor: extract.OpenAIAuth},
@@ -38,7 +38,8 @@ func agentTarget(r dbabstractor.FileInspectionResult) (Target, bool) {
 		if !ok {
 			return Target{}, false
 		}
-		t.AgentName = agent
+		t.AgentName = r.Agent
+		t.ClientType = r.Agent
 		return t, true
 	}
 	return Target{}, false

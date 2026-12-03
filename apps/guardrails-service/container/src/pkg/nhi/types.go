@@ -22,6 +22,7 @@ type PublishContext struct {
 	AgentName     string
 	AgentType     string
 	ContextSource string
+	ClientType    string // the shield's client type of the agent (e.g. claude-cli-user); links identities to discovery collections
 }
 
 // Owner is the human identity responsible for a credential.
@@ -51,6 +52,9 @@ type NhiIdentity struct {
 	DeviceID      string         `json:"deviceId,omitempty"`
 	DeviceLabel   string         `json:"deviceLabel,omitempty"`
 	Metadata      map[string]any `json:"metadata,omitempty"`
+
+	MCPServerCollectionID *int32 `json:"mcpServerCollectionId,omitempty"`
+	AgentCollectionID     *int32 `json:"agentCollectionId,omitempty"`
 }
 
 // Redact converts a raw secret to the only three values ever persisted:
