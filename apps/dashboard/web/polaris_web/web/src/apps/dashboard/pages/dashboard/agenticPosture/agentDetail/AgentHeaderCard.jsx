@@ -55,9 +55,7 @@ function AgentHeaderCard({ collectionId, header, redTeam, guardrailActivity, too
                                     {tagsSlotRef && <div ref={tagsSlotRef} />}
                                 </HorizontalStack>
                                 {descriptionSlotRef ? (
-                                    <Box maxWidth="540px">
-                                        <div ref={descriptionSlotRef} />
-                                    </Box>
+                                    <div ref={descriptionSlotRef} />
                                 ) : header.description && (
                                     <Box maxWidth="540px">
                                         <TooltipText
@@ -97,7 +95,7 @@ function AgentHeaderCard({ collectionId, header, redTeam, guardrailActivity, too
                     { key: 'privilegedTools', label: 'Privileged tools', value: privilegedToolCount },
                 ]} />
 
-                <DetailGrid columns={4} valueMaxWidth="100%" items={[
+                <DetailGrid columns={4} valueMaxWidth="100%" wrapValues items={[
                     { label: 'Host', value: header.host },
                     { label: 'Top issue', value: header.topIssue },
                     { label: 'Guardrail coverage', value: header.guardrailCoverage, isWarning: header.guardrailCoverage === 'Not covered' },

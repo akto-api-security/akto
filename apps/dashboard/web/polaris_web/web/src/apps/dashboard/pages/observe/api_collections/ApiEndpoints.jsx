@@ -2228,7 +2228,7 @@ function ApiEndpoints(props) {
              Setting maxWidth to 100% to override the tooltipSpan class max-width of 63 vw and instead use the max-width of the parent HorizontalStack.
             */
             <Box maxWidth="100%" onClick={canCall('api/saveCollectionDescription') ? () => setIsEditingDescription(true) : undefined}>
-                <TooltipText tooltip={description} text={description} textProps={{ variant: 'bodyMd', fontWeight: "medium"}} />
+                <TooltipText tooltip={description} text={description} textProps={{ variant: 'bodyMd', fontWeight: "medium"}} maxLines={embedded ? 2 : undefined} />
             </Box>
         )
     )
