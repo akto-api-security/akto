@@ -423,8 +423,8 @@ public class ElasticSearchClient extends SearchClient {
         row.put(KEY_HAS_ACTIVE_GUARDRAIL, hasGuardrail);
         row.put(KEY_GUARDRAIL_POLICIES, new ArrayList<>(guardrailPolicies));
         row.put(AgentQueryRecord.F_QUERY_PAYLOAD,      first.get(AgentQueryRecord.F_QUERY_PAYLOAD));
-        row.put(AgentQueryRecord.F_RESPONSE_PAYLOAD,   first.get(AgentQueryRecord.F_RESPONSE_PAYLOAD));
-        row.put(AgentQueryRecord.F_SERVICE_ID,         first.get(AgentQueryRecord.F_SERVICE_ID));
+        row.put(AgentQueryRecord.F_RESPONSE_PAYLOAD,   firstResponseWithModel(groupDocs, first));
+        row.put(AgentQueryRecord.F_SERVICE_ID,        first.get(AgentQueryRecord.F_SERVICE_ID));
         row.put(AgentQueryRecord.F_USER_NAME,          first.get(AgentQueryRecord.F_USER_NAME));
         row.put(AgentQueryRecord.F_DEVICE_ID,          first.get(AgentQueryRecord.F_DEVICE_ID));
         row.put(AgentQueryRecord.F_SESSION_IDENTIFIER, first.get(AgentQueryRecord.F_SESSION_IDENTIFIER));
@@ -435,6 +435,14 @@ public class ElasticSearchClient extends SearchClient {
             row.put(KEY_TOPIC_HIERARCHY, hierarchyOut);
         }
         return row;
+    }
+
+    private static Object firstResponseWithModel(List<Map<String, Object>> groupDocs, Map<String, Object> fallback) {
+        for (Map<String, Object> d : groupDocs) {
+            Object response = d.get(AgentQueryRecord.F_RESPONSE_PAYLOAD);
+            if (response instanceof String && !extractModel((String) response).isEmpty()) return response;
+        }
+        return fallback.get(AgentQueryRecord.F_RESPONSE_PAYLOAD);
     }
 
     private static String strVal(Object v) {
