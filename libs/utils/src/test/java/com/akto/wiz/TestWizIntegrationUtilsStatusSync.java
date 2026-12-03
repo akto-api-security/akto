@@ -142,6 +142,19 @@ public class TestWizIntegrationUtilsStatusSync {
         assertEquals(TestRunIssueStatus.FIXED, result.statusChanges.get(issueId("JWT_NONE_ALGO")));
     }
 
+    // A Wiz finding that is OPEN never reopens an Akto issue that was fixed.
+    @Test
+    public void testWizOpenDoesNotReopenFixedIssue() throws Exception {
+        List<TestingRunIssues> issues = Collections.singletonList(issue("BOLA", TestRunIssueStatus.FIXED));
+        Map<String, String> wizStatuses = new HashMap<>();
+        wizStatuses.put(wizId("BOLA"), "OPEN");
+
+        StatusChangeResult result = WizIntegrationUtils.computeStatusChanges(issues, wizStatuses);
+
+        assertEquals(0, result.failedIssues);
+        assertTrue(result.statusChanges.isEmpty());
+    }
+
     // With a mix of changed, unchanged and missing issues, only the changed ones are returned.
     @Test
     public void testMixedIssuesOnlyChangedOnesAreReturned() throws Exception {
