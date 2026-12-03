@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -17,6 +18,8 @@ public class ClaudeAdapter implements ProviderAdapter {
     private static final ObjectMapper objectMapper = new ObjectMapper();
     private static final String PROMPT = "prompt";
     private static final String TOOL_CALL = "tool_call";
+    private static final String USER = "user";
+    private static final String ASSISTANT = "assistant";
     private static final int DENY_REASON_MAX = 500;
     private static final int REFERENCE_ID_MAX = 50;
 
@@ -77,6 +80,7 @@ public class ClaudeAdapter implements ProviderAdapter {
         frame.prompt = flatten(msgs);
         if (!toolCall) {
             splitAtLastResponse(frame, msgs);
+            buildStep(frame, msgs);
         }
         return frame;
     }
@@ -90,11 +94,9 @@ public class ClaudeAdapter implements ProviderAdapter {
      * model's response to the previous prompt, which Anthropic never sends on its
      * own, so it is carried as lastResponse to be judged once, here.
      */
-    @SuppressWarnings("unchecked")
     private void splitAtLastResponse(ParsedRequest frame, List<Object> msgs) {
         for (int i = msgs.size() - 1; i >= 0; i--) {
-            Object m = msgs.get(i);
-            if (m instanceof Map && "assistant".equals(stringOrEmpty(((Map<String, Object>) m).get("role")))) {
+            if (isAssistant(msgs.get(i))) {
                 String response = flatten(msgs.subList(i, i + 1));
                 String tail = flatten(msgs.subList(i + 1, msgs.size()));
                 frame.lastResponse = response.isEmpty() ? null : response;
@@ -102,6 +104,186 @@ public class ClaudeAdapter implements ProviderAdapter {
                 return;
             }
         }
+    }
+
+    private void buildStep(ParsedRequest frame, List<Object> msgs) {
+        frame.userTurns = countUserTurns(msgs);
+        int end = msgs.size() - 1;
+        while (end >= 0 && !isAssistant(msgs.get(end))) {
+            end--;
+        }
+        List<Object> after = msgs.subList(end + 1, msgs.size());
+        frame.input = side(USER, after, null);
+        if (end < 0) {
+            return;
+        }
+        int start = end;
+        while (start > 0 && isAssistant(msgs.get(start - 1))) {
+            start--;
+        }
+        int inputStart = start;
+        while (inputStart > 0 && !isAssistant(msgs.get(inputStart - 1))) {
+            inputStart--;
+        }
+        List<Object> reply = msgs.subList(start, end + 1);
+        ParsedRequest.Step step = new ParsedRequest.Step();
+        step.turn = countUserTurns(msgs.subList(0, start));
+        step.request = side(USER, msgs.subList(inputStart, start), null);
+        step.response = side(ASSISTANT, reply, frame.model);
+        step.toolCalls = collectToolCalls(reply);
+        Map<String, Map<String, Object>> results = toolResults(after);
+        for (ParsedRequest.ToolCall call : step.toolCalls) {
+            Map<String, Object> result = call.id == null ? null : results.get(call.id);
+            if (result != null) {
+                call.answered = true;
+                call.result = resultText(result.get("content"));
+                call.resultError = Boolean.TRUE.equals(result.get("is_error"));
+            }
+        }
+        frame.step = step;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean isAssistant(Object msg) {
+        return msg instanceof Map && ASSISTANT.equals(stringOrEmpty(((Map<String, Object>) msg).get("role")));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Map<String, Object>> toolResults(List<Object> msgs) {
+        Map<String, Map<String, Object>> out = new HashMap<>();
+        for (Object msgObj : msgs) {
+            if (!(msgObj instanceof Map) || !(((Map<String, Object>) msgObj).get("content") instanceof List)) {
+                continue;
+            }
+            for (Object blockObj : (List<Object>) ((Map<String, Object>) msgObj).get("content")) {
+                if (blockObj instanceof Map && "tool_result".equals(stringOrEmpty(((Map<String, Object>) blockObj).get("type")))) {
+                    Map<String, Object> block = (Map<String, Object>) blockObj;
+                    String id = stringOrNull(block.get("tool_use_id"));
+                    if (id != null) {
+                        out.put(id, block);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int countUserTurns(List<Object> msgs) {
+        int turns = 0;
+        for (Object msgObj : msgs) {
+            if (msgObj instanceof Map && USER.equals(stringOrEmpty(((Map<String, Object>) msgObj).get("role")))
+                    && isNewUserMessage(((Map<String, Object>) msgObj).get("content"))) {
+                turns++;
+            }
+        }
+        return turns;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean isNewUserMessage(Object content) {
+        if (content instanceof String) {
+            return !((String) content).trim().isEmpty();
+        }
+        if (!(content instanceof List)) {
+            return false;
+        }
+        boolean text = false;
+        for (Object blockObj : (List<Object>) content) {
+            if (!(blockObj instanceof Map)) {
+                continue;
+            }
+            String type = stringOrEmpty(((Map<String, Object>) blockObj).get("type"));
+            if ("tool_result".equals(type)) {
+                return false;
+            }
+            text |= "text".equals(type);
+        }
+        return text;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> side(String role, List<Object> msgs, String model) {
+        StringBuilder text = new StringBuilder();
+        List<Map<String, Object>> calls = new ArrayList<>();
+        List<Map<String, Object>> results = new ArrayList<>();
+        for (Object msgObj : msgs) {
+            if (!(msgObj instanceof Map)) {
+                continue;
+            }
+            Object content = ((Map<String, Object>) msgObj).get("content");
+            if (content instanceof String) {
+                appendLine(text, (String) content);
+                continue;
+            }
+            if (!(content instanceof List)) {
+                continue;
+            }
+            for (Object blockObj : (List<Object>) content) {
+                if (!(blockObj instanceof Map)) {
+                    continue;
+                }
+                Map<String, Object> block = (Map<String, Object>) blockObj;
+                switch (stringOrEmpty(block.get("type"))) {
+                    case "tool_use":
+                        Map<String, Object> call = new LinkedHashMap<>();
+                        call.put("id", block.get("id"));
+                        call.put("name", stringOrEmpty(block.get("tool_name")));
+                        call.put("input", block.get("input"));
+                        calls.add(call);
+                        break;
+                    case "tool_result":
+                        Map<String, Object> result = new LinkedHashMap<>();
+                        result.put("name", stringOrEmpty(block.get("tool_name")));
+                        result.put("tool_use_id", block.get("tool_use_id"));
+                        result.put("is_error", Boolean.TRUE.equals(block.get("is_error")));
+                        result.put("output", resultText(block.get("content")));
+                        results.add(result);
+                        break;
+                    case "attachment":
+                        appendLine(text, ("attachment " + stringOrEmpty(block.get("file_name"))
+                                + " " + stringOrEmpty(block.get("text"))).trim());
+                        break;
+                    default:
+                        appendLine(text, stringOrEmpty(block.get("text")));
+                        break;
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("role", role);
+        out.put("text", text.toString());
+        if (ASSISTANT.equals(role)) {
+            out.put("tool_calls", calls);
+            if (model != null && !model.trim().isEmpty()) {
+                out.put("model", model);
+            }
+        } else {
+            out.put("tool_results", results);
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String resultText(Object content) {
+        if (content == null) {
+            return "";
+        }
+        if (content instanceof String) {
+            return (String) content;
+        }
+        if (content instanceof List) {
+            StringBuilder sb = new StringBuilder();
+            for (Object blockObj : (List<Object>) content) {
+                if (blockObj instanceof Map && ((Map<String, Object>) blockObj).get("text") != null) {
+                    appendLine(sb, ((Map<String, Object>) blockObj).get("text").toString());
+                } else if (blockObj instanceof String) {
+                    appendLine(sb, (String) blockObj);
+                }
+            }
+            return sb.toString();
+        }
+        return toJson(content);
     }
 
     @SuppressWarnings("unchecked")
