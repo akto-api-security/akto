@@ -14,7 +14,7 @@ function redTeamScanSummary(redTeam, hasMaliciousActivity) {
     if (!redTeam) return { text: '-', isWarning: false }
     if (!redTeam.scanned) {
         return {
-            text: hasMaliciousActivity ? 'Not run for this agent, and it has malicious activity' : 'Not run for this agent',
+            text: hasMaliciousActivity ? 'Never run, though the agent has malicious activity' : 'Never run',
             isWarning: hasMaliciousActivity,
         }
     }
@@ -22,7 +22,7 @@ function redTeamScanSummary(redTeam, hasMaliciousActivity) {
     return { text: `Last run ${when} · ${redTeam.openFindings || 0} open findings`, isWarning: false }
 }
 
-function AgentHeaderCard({ collectionId, header, redTeam, guardrailActivity, tools }) {
+function AgentHeaderCard({ collectionId, header, redTeam, guardrailActivity, tools, actionsSlotRef, tagsSlotRef, descriptionSlotRef }) {
     const navigate = useNavigate()
     if (!header) return null
 
@@ -35,7 +35,7 @@ function AgentHeaderCard({ collectionId, header, redTeam, guardrailActivity, too
     const maliciousEvents = guardrailActivity && guardrailActivity.available !== false ? (guardrailActivity.total || 0) : null
     const privilegedToolCount = (tools || []).filter((t) => t.privileged).length
     const scanSummary = redTeamScanSummary(redTeam, (maliciousEvents || 0) > 0)
-    const headerCtas = (header.ctas || []).filter((cta) => cta.id !== 'run_red_team')
+    const headerCtas = (header.ctas || []).filter((cta) => cta.id !== 'run_red_team' && cta.id !== 'open_collection')
 
     return (
         <Card padding="6">
@@ -52,8 +52,13 @@ function AgentHeaderCard({ collectionId, header, redTeam, guardrailActivity, too
                                     <Text variant="headingLg" as="h1" breakWord>{breakAtDots(header.name || '')}</Text>
                                     {header.severity && <SeverityBadge severity={header.severity} />}
                                     {header.environment && <Badge>{header.environment.toLowerCase()}</Badge>}
+                                    {tagsSlotRef && <div ref={tagsSlotRef} />}
                                 </HorizontalStack>
-                                {header.description && (
+                                {descriptionSlotRef ? (
+                                    <Box maxWidth="540px">
+                                        <div ref={descriptionSlotRef} />
+                                    </Box>
+                                ) : header.description && (
                                     <Box maxWidth="540px">
                                         <TooltipText
                                             text={header.description}
@@ -73,13 +78,14 @@ function AgentHeaderCard({ collectionId, header, redTeam, guardrailActivity, too
                             </Text>
                             <Text variant="bodySm" color="subdued">risk score</Text>
                         </VerticalStack>
-                        {headerCtas.length > 0 && (
+                        {(headerCtas.length > 0 || actionsSlotRef) && (
                             <HorizontalStack gap="2" wrap>
                                 {headerCtas.map((cta) => (
                                     <Button key={cta.id} primary={cta.primary} onClick={() => navigate(ctaHref(cta))}>
                                         {cta.label}
                                     </Button>
                                 ))}
+                                {actionsSlotRef && <div ref={actionsSlotRef} />}
                             </HorizontalStack>
                         )}
                     </VerticalStack>
@@ -91,7 +97,7 @@ function AgentHeaderCard({ collectionId, header, redTeam, guardrailActivity, too
                     { key: 'privilegedTools', label: 'Privileged tools', value: privilegedToolCount },
                 ]} />
 
-                <DetailGrid columns={4} items={[
+                <DetailGrid columns={4} valueMaxWidth="100%" items={[
                     { label: 'Host', value: header.host },
                     { label: 'Top issue', value: header.topIssue },
                     { label: 'Guardrail coverage', value: header.guardrailCoverage, isWarning: header.guardrailCoverage === 'Not covered' },
