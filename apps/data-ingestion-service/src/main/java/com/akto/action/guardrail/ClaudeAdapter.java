@@ -19,6 +19,8 @@ public class ClaudeAdapter implements ProviderAdapter {
     private static final ObjectMapper objectMapper = new ObjectMapper();
     private static final String PROMPT = "prompt";
     private static final String TOOL_CALL = "tool_call";
+    private static final String USER = "user";
+    private static final String ASSISTANT = "assistant";
     private static final int DENY_REASON_MAX = 500;
     private static final int REFERENCE_ID_MAX = 50;
 
@@ -75,11 +77,11 @@ public class ClaudeAdapter implements ProviderAdapter {
             msgs = msgs.subList(msgs.size() - 1, msgs.size());
             List<ParsedRequest.ToolCall> calls = collectToolCalls(msgs);
             frame.toolCalls = calls.isEmpty() ? null : calls;
-            frame.newMessages = normalize(msgs);
         }
         frame.prompt = flatten(msgs);
         if (!toolCall) {
             splitAtLastResponse(frame, msgs);
+            buildStep(frame, msgs);
         }
         return frame;
     }
@@ -96,14 +98,10 @@ public class ClaudeAdapter implements ProviderAdapter {
      * Harness context in text blocks (HarnessContext) is left out of the judged text;
      * verdictPrompt stays null when the judged text is the transcript as ingested.
      */
-    @SuppressWarnings("unchecked")
     private void splitAtLastResponse(ParsedRequest frame, List<Object> msgs) {
         List<Object> judged = msgs;
-        int lastAssistant = -1;
         for (int i = msgs.size() - 1; i >= 0; i--) {
-            Object m = msgs.get(i);
-            if (m instanceof Map && "assistant".equals(stringOrEmpty(((Map<String, Object>) m).get("role")))) {
-                lastAssistant = i;
+            if (isAssistant(msgs.get(i))) {
                 String response = flatten(msgs.subList(i, i + 1));
                 frame.lastResponse = response.isEmpty() ? null : response;
                 if (i + 1 < msgs.size()) {
@@ -114,8 +112,68 @@ public class ClaudeAdapter implements ProviderAdapter {
         }
         String verdict = flatten(judged, true);
         frame.verdictPrompt = verdict.equals(frame.prompt) ? null : verdict;
-        frame.newMessages = normalize(msgs.subList(Math.max(lastAssistant, 0), msgs.size()));
+    }
+
+    private void buildStep(ParsedRequest frame, List<Object> msgs) {
         frame.userTurns = countUserTurns(msgs);
+        int end = msgs.size() - 1;
+        while (end >= 0 && !isAssistant(msgs.get(end))) {
+            end--;
+        }
+        List<Object> after = msgs.subList(end + 1, msgs.size());
+        frame.input = side(USER, after, null);
+        if (end < 0) {
+            return;
+        }
+        int start = end;
+        while (start > 0 && isAssistant(msgs.get(start - 1))) {
+            start--;
+        }
+        int inputStart = start;
+        while (inputStart > 0 && !isAssistant(msgs.get(inputStart - 1))) {
+            inputStart--;
+        }
+        List<Object> reply = msgs.subList(start, end + 1);
+        ParsedRequest.Step step = new ParsedRequest.Step();
+        step.turn = countUserTurns(msgs.subList(0, start));
+        step.request = side(USER, msgs.subList(inputStart, start), null);
+        step.response = side(ASSISTANT, reply, frame.model);
+        step.toolCalls = collectToolCalls(reply);
+        Map<String, Map<String, Object>> results = toolResults(after);
+        for (ParsedRequest.ToolCall call : step.toolCalls) {
+            Map<String, Object> result = call.id == null ? null : results.get(call.id);
+            if (result != null) {
+                call.answered = true;
+                call.result = resultText(result.get("content"));
+                call.resultError = Boolean.TRUE.equals(result.get("is_error"));
+            }
+        }
+        frame.step = step;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean isAssistant(Object msg) {
+        return msg instanceof Map && ASSISTANT.equals(stringOrEmpty(((Map<String, Object>) msg).get("role")));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Map<String, Object>> toolResults(List<Object> msgs) {
+        Map<String, Map<String, Object>> out = new HashMap<>();
+        for (Object msgObj : msgs) {
+            if (!(msgObj instanceof Map) || !(((Map<String, Object>) msgObj).get("content") instanceof List)) {
+                continue;
+            }
+            for (Object blockObj : (List<Object>) ((Map<String, Object>) msgObj).get("content")) {
+                if (blockObj instanceof Map && "tool_result".equals(stringOrEmpty(((Map<String, Object>) blockObj).get("type")))) {
+                    Map<String, Object> block = (Map<String, Object>) blockObj;
+                    String id = stringOrNull(block.get("tool_use_id"));
+                    if (id != null) {
+                        out.put(id, block);
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     @SuppressWarnings("unchecked")
@@ -126,7 +184,7 @@ public class ClaudeAdapter implements ProviderAdapter {
                 continue;
             }
             Map<String, Object> msg = (Map<String, Object>) msgObj;
-            if ("user".equals(stringOrEmpty(msg.get("role"))) && !userText(msg.get("content")).isEmpty()) {
+            if (USER.equals(stringOrEmpty(msg.get("role"))) && !userText(msg.get("content")).isEmpty()) {
                 turns++;
             }
         }
@@ -151,66 +209,87 @@ public class ClaudeAdapter implements ProviderAdapter {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<Map<String, Object>> normalize(List<Object> msgs) {
-        List<Map<String, Object>> out = new ArrayList<>();
+    private static Map<String, Object> side(String role, List<Object> msgs, String model) {
+        StringBuilder text = new StringBuilder();
+        List<Map<String, Object>> calls = new ArrayList<>();
+        List<Map<String, Object>> results = new ArrayList<>();
         for (Object msgObj : msgs) {
             if (!(msgObj instanceof Map)) {
                 continue;
             }
-            Map<String, Object> msg = (Map<String, Object>) msgObj;
-            StringBuilder text = new StringBuilder();
-            List<Map<String, Object>> calls = new ArrayList<>();
-            List<Map<String, Object>> results = new ArrayList<>();
-            Object content = msg.get("content");
+            Object content = ((Map<String, Object>) msgObj).get("content");
             if (content instanceof String) {
                 appendLine(text, HarnessContext.strip((String) content));
-            } else if (content instanceof List) {
-                for (Object blockObj : (List<Object>) content) {
-                    if (!(blockObj instanceof Map)) {
-                        continue;
-                    }
-                    Map<String, Object> block = (Map<String, Object>) blockObj;
-                    switch (stringOrEmpty(block.get("type"))) {
-                        case "tool_use":
-                            Map<String, Object> call = new LinkedHashMap<>();
-                            call.put("id", block.get("id"));
-                            call.put("name", stringOrEmpty(block.get("tool_name")));
-                            call.put("input", block.get("input"));
-                            calls.add(call);
-                            break;
-                        case "tool_result":
-                            Map<String, Object> result = new LinkedHashMap<>();
-                            result.put("tool_use_id", block.get("tool_use_id"));
-                            result.put("name", stringOrEmpty(block.get("tool_name")));
-                            result.put("output", block.get("content"));
-                            result.put("is_error", Boolean.TRUE.equals(block.get("is_error")));
-                            results.add(result);
-                            break;
-                        case "attachment":
-                            appendLine(text, ("attachment " + stringOrEmpty(block.get("file_name"))
-                                    + " " + stringOrEmpty(block.get("text"))).trim());
-                            break;
-                        default:
-                            appendLine(text, HarnessContext.strip(stringOrEmpty(block.get("text"))));
-                            break;
-                    }
-                }
-            }
-            if (text.length() == 0 && calls.isEmpty() && results.isEmpty()) {
                 continue;
             }
-            Map<String, Object> normalized = new LinkedHashMap<>();
-            normalized.put("role", stringOrEmpty(msg.get("role")));
-            normalized.put("content", text.toString());
-            if (!calls.isEmpty()) {
-                normalized.put("tool_calls", calls);
+            if (!(content instanceof List)) {
+                continue;
             }
-            if (!results.isEmpty()) {
-                normalized.put("tool_results", results);
+            for (Object blockObj : (List<Object>) content) {
+                if (!(blockObj instanceof Map)) {
+                    continue;
+                }
+                Map<String, Object> block = (Map<String, Object>) blockObj;
+                switch (stringOrEmpty(block.get("type"))) {
+                    case "tool_use":
+                        Map<String, Object> call = new LinkedHashMap<>();
+                        call.put("id", block.get("id"));
+                        call.put("name", stringOrEmpty(block.get("tool_name")));
+                        call.put("input", block.get("input"));
+                        calls.add(call);
+                        break;
+                    case "tool_result":
+                        Map<String, Object> result = new LinkedHashMap<>();
+                        result.put("name", stringOrEmpty(block.get("tool_name")));
+                        result.put("tool_use_id", block.get("tool_use_id"));
+                        result.put("is_error", Boolean.TRUE.equals(block.get("is_error")));
+                        result.put("output", resultText(block.get("content")));
+                        results.add(result);
+                        break;
+                    case "attachment":
+                        appendLine(text, ("attachment " + stringOrEmpty(block.get("file_name"))
+                                + " " + stringOrEmpty(block.get("text"))).trim());
+                        break;
+                    default:
+                        appendLine(text, HarnessContext.strip(stringOrEmpty(block.get("text"))));
+                        break;
+                }
             }
-            out.add(normalized);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("role", role);
+        out.put("text", text.toString());
+        if (ASSISTANT.equals(role)) {
+            out.put("tool_calls", calls);
+            if (model != null && !model.trim().isEmpty()) {
+                out.put("model", model);
+            }
+        } else {
+            out.put("tool_results", results);
         }
         return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String resultText(Object content) {
+        if (content == null) {
+            return "";
+        }
+        if (content instanceof String) {
+            return (String) content;
+        }
+        if (content instanceof List) {
+            StringBuilder sb = new StringBuilder();
+            for (Object blockObj : (List<Object>) content) {
+                if (blockObj instanceof Map && ((Map<String, Object>) blockObj).get("text") != null) {
+                    appendLine(sb, ((Map<String, Object>) blockObj).get("text").toString());
+                } else if (blockObj instanceof String) {
+                    appendLine(sb, (String) blockObj);
+                }
+            }
+            return sb.toString();
+        }
+        return toJson(content);
     }
 
     @SuppressWarnings("unchecked")

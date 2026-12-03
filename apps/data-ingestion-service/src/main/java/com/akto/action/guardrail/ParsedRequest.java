@@ -17,6 +17,16 @@ public class ParsedRequest {
         public Object input;
         public Map<String, Object> info;
         public String text;
+        public boolean answered;
+        public String result;
+        public boolean resultError;
+    }
+
+    public static class Step {
+        public int turn;
+        public Map<String, Object> request;
+        public Map<String, Object> response;
+        public List<ToolCall> toolCalls;
     }
 
     /** The transcript flattened into a single scannable string. */
@@ -61,6 +71,7 @@ public class ParsedRequest {
     /** Hook event: "prompt" or "tool_call". */
     public String eventType;
     public List<ToolCall> toolCalls;
-    public List<Map<String, Object>> newMessages;
+    public Step step;
+    public Map<String, Object> input;
     public int userTurns;
 }
