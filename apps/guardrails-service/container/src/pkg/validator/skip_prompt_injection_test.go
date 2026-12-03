@@ -14,14 +14,15 @@ func TestIsShellToolCall(t *testing.T) {
 		// Claude inference hooks (tool_call frames).
 		`{"tool_name":"Bash","tool_use_id":"toolu_1","body":"assistant tool_use Bash {}"}`: true,
 		`{"tool_name":"bash_tool","body":"assistant tool_use bash_tool {}"}`:               true,
-		`{"tool_name":"PowerShell","body":"assistant tool_use PowerShell {}"}`:             false,
+		`{"tool_name":"PowerShell","body":"assistant tool_use PowerShell {}"}`:             true,
 		`{"tool_name":"Grep","body":"assistant tool_use Grep {}"}`:                         false,
 		// MCP tools/call: Cowork hooks and the Compliance API.
-		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"bash","arguments":{"command":"env"}}}`:  true,
-		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"mcp__workspace__bash","arguments":{}}}`: true,
-		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"outlook_email_search","arguments":{}}}`: false,
-		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"bash_history_search","arguments":{}}}`:  false,
-		`{"jsonrpc":"2.0","method":"tools/list","params":{"name":"bash"}}`:                                false,
+		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"bash","arguments":{"command":"env"}}}`:      true,
+		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"mcp__workspace__bash","arguments":{}}}`:     true,
+		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"mcp__windows__powershell","arguments":{}}}`: true,
+		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"outlook_email_search","arguments":{}}}`:     false,
+		`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"bash_history_search","arguments":{}}}`:      false,
+		`{"jsonrpc":"2.0","method":"tools/list","params":{"name":"bash"}}`:                                    false,
 		// A prompt that merely mentions bash.
 		`{"body":"user please run bash for me"}`: false,
 	}
