@@ -1231,12 +1231,12 @@ public class TestExecutor {
                         + " | cause: " + (e.getCause() != null ? e.getCause().getClass().getName() + " - " + e.getCause().getMessage() : "none")
                         + " | producerStatus: " + Producer.getProducerStatus());
                 }
-                executeLegacyTesting(apiInfoKey, summaryId, messages, testConfig, testLogs, isApiInfoTested);
+                executeLegacyTesting(apiInfoKey, summaryId, messages, testConfig, isApiInfoTested);
                 throttleNumber.decrementAndGet();
             }
         }else{ 
             // Use legacy testing approach (either IS_NEW_TESTING_ENABLED is false OR kafkaFallbackMode is true)
-            executeLegacyTesting(apiInfoKey, summaryId, messages, testConfig, testLogs, isApiInfoTested);
+            executeLegacyTesting(apiInfoKey, summaryId, messages, testConfig, isApiInfoTested);
             throttleNumber.decrementAndGet();
         }
         totalTestsCount.decrementAndGet();
@@ -1251,8 +1251,7 @@ public class TestExecutor {
      * @return TestingRunResult if test executed, null otherwise
      */
     private TestingRunResult executeLegacyTesting(ApiInfo.ApiInfoKey apiInfoKey, ObjectId summaryId, 
-            List<String> messages, TestConfig testConfig, List<TestingRunResult.TestLog> testLogs, 
-            AtomicBoolean isApiInfoTested) {
+            List<String> messages, TestConfig testConfig, AtomicBoolean isApiInfoTested) {
         
         if(shouldContinueTestExecution(summaryId)){
             TestingConfigurations instance = TestingConfigurations.getInstance();
@@ -1263,6 +1262,9 @@ public class TestExecutor {
                 Context.accountId.set(currentAccountId);
                 setTestRunActivityContext(summaryId);
                 try {
+                    // Per-test list: the run-wide list is shared by every API thread, so persisting it below
+                    // threw ConcurrentModificationException under load and the result was dropped.
+                    List<TestingRunResult.TestLog> testLogs = new ArrayList<>();
                     TestingRunResult legacyResult = runTestNew(apiInfoKey, summaryId, instance.getTestingUtil(), summaryId, testConfig,
                         instance.getTestingRunConfig(), instance.isDebug(), testLogs, sampleMessage);
                     persistTestLogsToDb(legacyResult != null ? legacyResult.getTestLogs() : null);
@@ -1277,7 +1279,7 @@ public class TestExecutor {
                 future.cancel(true);
                 loggerMaker.errorAndAddToDb(e, "Legacy test timed out after " + MAX_LEGACY_PER_TEST_TIMEOUT_SECONDS + "s for apiInfoKey: " + apiInfoKey);
             } catch (Exception e) {
-                loggerMaker.errorAndAddToDb(e, "Legacy test execution error for apiInfoKey: " + apiInfoKey);
+                loggerMaker.errorAndAddToDb(e, "Legacy test execution error for apiInfoKey: " + apiInfoKey + " cause: " + e.getCause());
             }
             if (testingRunResult != null) {
                 List<String> errorList = testingRunResult.getErrorsList();
