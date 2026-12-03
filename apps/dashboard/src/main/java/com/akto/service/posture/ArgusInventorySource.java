@@ -214,4 +214,9 @@ public class ArgusInventorySource {
         }
         return out;
     }
+    
+    public static void invalidateAccount(int accountId) {
+        String prefix = accountId + "_";
+        CACHE.removeKeysIf(key -> key.startsWith(prefix));
+    }
 }

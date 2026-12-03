@@ -4,6 +4,7 @@ import com.akto.dao.context.Context;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.service.insights.InsightContext;
+import com.akto.service.insights.InsightService;
 import com.akto.service.posture.ArgusInventoryService;
 import com.akto.service.posture.ArgusInventorySource;
 import com.akto.utils.ArgusCollectionScope;
@@ -52,6 +53,7 @@ public class ArgusInventoryAction extends UserAction {
     @Getter @Setter private int skip;
     @Getter @Setter private int limit;
     @Getter @Setter private String tab;
+    @Getter @Setter private boolean force;
 
     @Getter private BasicDBObject response = new BasicDBObject();
 
@@ -71,6 +73,10 @@ public class ArgusInventoryAction extends UserAction {
 
     private String serve(String failureMessage, Function<ArgusInventoryService, BasicDBObject> read) {
         try {
+            if (force) {
+                InsightService.invalidateAccount(Context.accountId.get());
+                ArgusInventorySource.invalidateAccount(Context.accountId.get());
+            }
             ArgusInventorySource.Snapshot snapshot = inventorySource.load(context(), environment);
             response = read.apply(new ArgusInventoryService(snapshot.getRows(), snapshot.getNow(), snapshot.getDeactivatedRows()));
             return SUCCESS.toUpperCase();
