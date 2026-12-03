@@ -43,5 +43,13 @@ public class NhiViolationDao extends AccountsContextDaoWithContextSource<NhiViol
 
         fieldNames = new String[]{NhiViolation.CONTEXT_SOURCE, NhiViolation.STATUS};
         MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
+
+        // open violations of the identities on one table page
+        fieldNames = new String[]{NhiViolation.IDENTITIES + "._id", NhiViolation.STATUS};
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
+
+        // open violations by severity, answered from the index alone
+        fieldNames = new String[]{NhiViolation.CONTEXT_SOURCE, NhiViolation.STATUS, NhiViolation.SEVERITY};
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
     }
 }

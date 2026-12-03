@@ -57,6 +57,15 @@ public class NhiIdentityDao extends AccountsContextDao<NhiIdentity> {
         // compound: contextSource + status — most common combined filter
         fieldNames = new String[]{NhiIdentity.CONTEXT_SOURCE, NhiIdentity.STATUS};
         MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
+
+        // Identities page: date range + sort, the stats counts/groups and the name search answered from the index alone
+        fieldNames = new String[]{NhiIdentity.CONTEXT_SOURCE, NhiIdentity.CREATED_AT, NhiIdentity.IDENTITY_TYPE,
+                NhiIdentity.AGENT_NAME, NhiIdentity.EXPIRY_DATE, NhiIdentity.STATUS, NhiIdentity.IDENTITY_NAME};
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
+
+        // policy evaluation looks up other identities with the same credential
+        fieldNames = new String[]{NhiIdentity.HASH};
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
     }
 
     public void upsertOne(NhiIdentity ni) {

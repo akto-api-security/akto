@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <!--
+        Mirrors NhiIdentityDao and NhiViolationDao createIndicesIfAbsent: the NHI Identities page's
+        date range, sort, stats and name search, the policy evaluator's lookup by credential hash, and open
+        violation counts per identity and by severity. Names match the DAOs, so this is a no-op
+        where the DAO already built them.
+    -->
+
+    <changeSet id="046-account-nhi-identities-identities-page-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="nhi_identities"/>
+        </preConditions>
+        <mongodb:createIndex collectionName="nhi_identities">
+            <mongodb:keys>{ "contextSource": -1, "createdAt": -1, "identityType": -1, "agentName": -1, "expiryDate": -1, "status": -1, "identityName": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "con-cre-ide-age-exp-sta-ide_-1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="nhi_identities">
+                <mongodb:keys>{ "contextSource": -1, "createdAt": -1, "identityType": -1, "agentName": -1, "expiryDate": -1, "status": -1, "identityName": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="046-account-nhi-identities-hash-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="nhi_identities"/>
+        </preConditions>
+        <mongodb:createIndex collectionName="nhi_identities">
+            <mongodb:keys>{ "hash": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "hash_-1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="nhi_identities">
+                <mongodb:keys>{ "hash": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="046-account-nhi-violations-identity-status-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="nhi_violations"/>
+        </preConditions>
+        <mongodb:createIndex collectionName="nhi_violations">
+            <mongodb:keys>{ "identities._id": -1, "status": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "_id-status_-1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="nhi_violations">
+                <mongodb:keys>{ "identities._id": -1, "status": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="046-account-nhi-violations-severity-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="nhi_violations"/>
+        </preConditions>
+        <mongodb:createIndex collectionName="nhi_violations">
+            <mongodb:keys>{ "contextSource": -1, "status": -1, "severity": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "contextSo-status-severity_-1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="nhi_violations">
+                <mongodb:keys>{ "contextSource": -1, "status": -1, "severity": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <!--
+        Agent rules are keyed by the shield's client type (tests-library agent-file-config). Rules
+        restored before that change carry the old display name; renaming them avoids duplicates on
+        the next Restore. Not reversible: the old name is not kept.
+    -->
+    <changeSet id="046-account-file-inspection-rules-claude-agent-key" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="file_inspection_rules"/>
+        </preConditions>
+        <mongodb:runCommand>
+            <mongodb:command>{ "update": "file_inspection_rules", "updates": [{ "q": { "agent": "Claude Code" }, "u": { "$set": { "agent": "claude-cli-user" } }, "multi": true }] }</mongodb:command>
+        </mongodb:runCommand>
+    </changeSet>
+
+</databaseChangeLog>

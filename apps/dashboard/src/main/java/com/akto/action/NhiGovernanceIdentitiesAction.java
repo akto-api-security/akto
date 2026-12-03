@@ -2,10 +2,14 @@ package com.akto.action;
 
 import com.akto.dao.context.Context;
 import com.akto.dao.nhi_governance.NhiIdentityDao;
+import com.akto.dao.nhi_governance.NhiViolationDao;
 import com.akto.dto.nhi_governance.NhiIdentity;
+import com.akto.dto.nhi_governance.NhiViolation;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.mongodb.client.MongoCursor;
+import com.mongodb.BasicDBObject;
+import com.mongodb.client.model.Accumulators;
 import com.mongodb.client.model.Aggregates;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Sorts;
@@ -18,7 +22,10 @@ import org.bson.conversions.Bson;
 import org.bson.types.ObjectId;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 public class NhiGovernanceIdentitiesAction extends UserAction {
@@ -49,8 +56,10 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     @Setter private String sortKey;
     @Setter private int sortOrder;      // 1 asc, -1 desc (Mongo convention)
     @Setter private String queryValue;  // search on identityName / agentName
-    @Setter private String status;      // tab filter: "Expired" / "Disabled" / null-or-"All"
+    @Setter private String status;      // "Active" / "Expired" / "Disabled" / null-or-"All"
+    @Setter private String identityType; // type tab filter, e.g. "OAuth Token"; null = all types
     @Getter private long total;
+    @Getter private Map<String, Map<String, Integer>> violationCounts; // hexId -> severity -> open violations, for the page
 
     // ---- Lightweight counts for fetchNhiIdentitiesStats (summary cards / tab badges) ----
     @Setter private List<String> violatingIdentityIds; // hex ids known to have violations (from the
@@ -62,6 +71,14 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     @Getter private long statExpired;
     @Getter private long statDisabled;
     @Getter private long statWithViolations;
+    @Getter private List<BasicDBObject> statByType;   // [{_id: identityType, count}]
+    @Getter private List<BasicDBObject> statTopAgents; // [{_id: agentName, count}], top 5
+    @Getter private long statExpiringSoon;            // expires within EXPIRING_SOON_SECONDS
+    @Getter private List<NhiIdentity> expiringSoon;   // the soonest few of those
+    @Getter private List<BasicDBObject> statViolationsBySeverity; // [{_id: severity, count}] of open violations
+
+    private static final int EXPIRING_SOON_SECONDS = 30 * 24 * 60 * 60;
+    private static final int TOP_LIST_SIZE = 5;
 
     // NhiIdentityDao extends the plain AccountsContextDao (not AccountsContextDaoWithContextSource
     // like NhiViolationDao), so contextSource is applied explicitly here, mirroring
@@ -120,8 +137,15 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     public String fetchAllNhiIdentities() {
         try {
             List<Bson> matchConditions = buildIdentityMatchConditions();
+            if (StringUtils.isNotBlank(identityType)) {
+                matchConditions.add(Filters.eq(NhiIdentity.IDENTITY_TYPE, identityType));
+            }
             if (StringUtils.isNotBlank(status) && !"All".equalsIgnoreCase(status)) {
-                if ("Expired".equalsIgnoreCase(status)) {
+                if ("Active".equalsIgnoreCase(status)) {
+                    int nowEpoch = (int) (System.currentTimeMillis() / 1000);
+                    matchConditions.add(Filters.ne(NhiIdentity.STATUS, "INACTIVE"));
+                    matchConditions.add(Filters.or(Filters.lte(NhiIdentity.EXPIRY_DATE, 0), Filters.gte(NhiIdentity.EXPIRY_DATE, nowEpoch)));
+                } else if ("Expired".equalsIgnoreCase(status)) {
                     int nowEpoch = (int) (System.currentTimeMillis() / 1000);
                     matchConditions.add(Filters.gt(NhiIdentity.EXPIRY_DATE, 0));
                     matchConditions.add(Filters.lt(NhiIdentity.EXPIRY_DATE, nowEpoch));
@@ -157,6 +181,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             while (cursor.hasNext()) {
                 identities.add(cursor.next());
             }
+            violationCounts = openViolationCounts(identities);
 
             return Action.SUCCESS.toUpperCase();
         } catch (Exception e) {
@@ -206,12 +231,75 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
                 statWithViolations = 0;
             }
 
+            List<Bson> openViolations = new ArrayList<>();
+            if (Context.contextSource.get() != null) {
+                openViolations.add(Filters.eq(NhiViolation.CONTEXT_SOURCE, Context.contextSource.get().name()));
+            }
+            openViolations.add(Filters.ne(NhiViolation.STATUS, "Fixed"));
+            statViolationsBySeverity = new ArrayList<>();
+            try (MongoCursor<BasicDBObject> cursor = NhiViolationDao.instance.getMCollection().aggregate(Arrays.asList(
+                    Aggregates.match(Filters.and(openViolations)),
+                    Aggregates.group("$" + NhiViolation.SEVERITY, Accumulators.sum("count", 1))), BasicDBObject.class).cursor()) {
+                while (cursor.hasNext()) statViolationsBySeverity.add(cursor.next());
+            }
+
+            statByType = countBy(baseFilter, NhiIdentity.IDENTITY_TYPE, 0);
+            statTopAgents = countBy(baseFilter, NhiIdentity.AGENT_NAME, TOP_LIST_SIZE);
+
+            List<Bson> expiringConditions = new ArrayList<>(baseConditions);
+            expiringConditions.add(Filters.gte(NhiIdentity.EXPIRY_DATE, nowEpoch));
+            expiringConditions.add(Filters.lte(NhiIdentity.EXPIRY_DATE, nowEpoch + EXPIRING_SOON_SECONDS));
+            expiringConditions.add(Filters.ne(NhiIdentity.STATUS, "INACTIVE"));
+            Bson expiringFilter = combineIdentityMatch(expiringConditions);
+            statExpiringSoon = NhiIdentityDao.instance.count(expiringFilter);
+            expiringSoon = NhiIdentityDao.instance.findAll(expiringFilter, 0, TOP_LIST_SIZE, Sorts.ascending(NhiIdentity.EXPIRY_DATE));
+
             return Action.SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error fetching NHI identities stats: " + e.getMessage());
             addActionError(e.getMessage());
             return Action.ERROR.toUpperCase();
         }
+    }
+
+    // Open violations per severity of each identity on a page, keyed by the identity's hex id.
+    private static Map<String, Map<String, Integer>> openViolationCounts(List<NhiIdentity> page) {
+        Map<String, Map<String, Integer>> out = new HashMap<>();
+        List<ObjectId> ids = new ArrayList<>();
+        for (NhiIdentity identity : page) {
+            if (identity.getId() != null) ids.add(identity.getId());
+        }
+        if (ids.isEmpty()) return out;
+        String idField = NhiViolation.IDENTITIES + "._id";
+        List<Bson> pipeline = Arrays.asList(
+                Aggregates.match(Filters.and(Filters.in(idField, ids), Filters.ne(NhiViolation.STATUS, "Fixed"))),
+                Aggregates.unwind("$" + NhiViolation.IDENTITIES),
+                Aggregates.match(Filters.in(idField, ids)),
+                Aggregates.group(new BasicDBObject("id", "$" + idField).append("severity", "$" + NhiViolation.SEVERITY),
+                        Accumulators.sum("count", 1)));
+        try (MongoCursor<BasicDBObject> cursor = NhiViolationDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor()) {
+            while (cursor.hasNext()) {
+                BasicDBObject row = cursor.next();
+                BasicDBObject key = (BasicDBObject) row.get("_id");
+                out.computeIfAbsent(String.valueOf(key.get("id")), k -> new HashMap<>())
+                        .put(String.valueOf(key.get("severity")), row.getInt("count"));
+            }
+        }
+        return out;
+    }
+
+    // [{_id: value, count}] of identities per value of field, most first; limit 0 = all values.
+    private static List<BasicDBObject> countBy(Bson filter, String field, int limit) {
+        List<Bson> pipeline = new ArrayList<>();
+        pipeline.add(Aggregates.match(filter));
+        pipeline.add(Aggregates.group("$" + field, Accumulators.sum("count", 1)));
+        pipeline.add(Aggregates.sort(Sorts.descending("count")));
+        if (limit > 0) pipeline.add(Aggregates.limit(limit));
+        List<BasicDBObject> out = new ArrayList<>();
+        try (MongoCursor<BasicDBObject> cursor = NhiIdentityDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor()) {
+            while (cursor.hasNext()) out.add(cursor.next());
+        }
+        return out;
     }
 
     public String disableNhiIdentity() {
