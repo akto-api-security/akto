@@ -98,7 +98,7 @@ public class CredentialExposureProvider extends AbstractInsightProvider {
         // "exclude" drops Skills Evaluations traffic — a skill's own documentation matching a
         // credential-shaped pattern isn't a live credential leak (same convention as
         // AlertFatigueProvider and PromptInjectionRepeatsProvider).
-        List<DashboardMaliciousEvent> events = bundle.fetchViolationEvents(scope, EVENT_PAGE_LIMIT, null, "exclude");
+        List<DashboardMaliciousEvent> events = bundle.fetchMinimalViolationEvents(scope, EVENT_PAGE_LIMIT, null, "exclude");
         if (events == null) events = new ArrayList<>();
 
         if (events.isEmpty()) {

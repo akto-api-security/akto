@@ -51,6 +51,7 @@ public class MaliciousEventDto {
   public static final String EVAL_TYPE = "evalType";
   public static final String EVAL_TYPE_CONFIG = "CONFIG";
   public static final String EVAL_TYPE_SKILL = "SKILL";
+  public static final String EVAL_TYPE_APP_VULN = "APP_VULN";
   public static final String DEDUPE_KEY = "dedupeKey";
   public static final String FIRST_DETECTED_AT = "firstDetectedAt";
   private String evalType;

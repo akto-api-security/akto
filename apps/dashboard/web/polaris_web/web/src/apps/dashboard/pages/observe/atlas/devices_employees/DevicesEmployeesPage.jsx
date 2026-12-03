@@ -17,7 +17,7 @@ import PeopleTable from "./PeopleTable";
 import RiskHistogramCard from "./RiskHistogramCard";
 import ViolationsBySeverityCard from "./ViolationsBySeverityCard";
 import PeopleFlyout from "./PeopleFlyout";
-import { ASK_ATLAS_PLACEHOLDER, ASK_ATLAS_SUGGESTIONS, ATLAS_CHAT_SCOPE } from "./constants";
+import { ASK_ATLAS_PLACEHOLDER, ATLAS_CHAT_SCOPE, ATLAS_PEOPLE_ASK_SUGGESTIONS } from "./constants";
 import {
     CATEGORY_ORDER, DAY_SECONDS, DEVICE_SCOPES, EMPTY_PEOPLE_FILTERS, EXPORT_PAGE_SIZE, EXPORT_ROW_LIMIT, HIGH_RISK_THRESHOLD, MIN_SEARCH_LENGTH,
 } from "./peopleConstants";
@@ -212,7 +212,7 @@ function DevicesEmployeesPage() {
                     key="ask-atlas"
                     label="Ask Atlas"
                     placeholder={ASK_ATLAS_PLACEHOLDER}
-                    suggestions={ASK_ATLAS_SUGGESTIONS}
+                    suggestions={ATLAS_PEOPLE_ASK_SUGGESTIONS}
                     chatScope={ATLAS_CHAT_SCOPE}
                 />,
                 <SummaryCardInfo key="stats-row" summaryItems={transform.buildStatItems(stats, onSelectStat, transform.activeStatCard(tab, filters, clickedStat))} />,

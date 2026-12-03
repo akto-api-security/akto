@@ -6,26 +6,18 @@ import com.akto.dto.audit_logs.Resource;
 
 import com.opensymphony.xwork2.Action;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 import com.akto.action.UserAction;
-import com.akto.dao.CustomRoleDao;
 import com.akto.dao.SSOConfigsDao;
-import com.akto.dao.UsersDao;
 import com.akto.dao.context.Context;
-import com.akto.dto.RBAC.Role;
-import com.akto.dto.User;
 import com.akto.dto.Config.ConfigType;
 import com.akto.dto.sso.SAMLConfig;
 import com.akto.util.Constants;
+import com.akto.utils.SsoRoleMapping;
 import com.akto.utils.sso.SsoUtils;
-import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
-import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.DeleteResult;
-import org.bson.conversions.Bson;
 
 public class AzureSsoAction extends UserAction{
     
@@ -69,11 +61,7 @@ public class AzureSsoAction extends UserAction{
         DeleteResult result = SSOConfigsDao.instance.deleteAll(Filters.eq(Constants.ID, String.valueOf(accountId)));
 
         if (result.getDeletedCount() > 0) {
-            for (Object obj : UsersDao.instance.getAllUsersInfoForTheAccount(Context.accountId.get())) {
-                BasicDBObject detailsObj = (BasicDBObject) obj;
-                UsersDao.instance.updateOne("login", detailsObj.getString(User.LOGIN), Updates.set("refreshTokens", new ArrayList<>()));
-                UsersDao.instance.updateOne("login", detailsObj.getString(User.LOGIN), Updates.unset("signupInfoMap." + this.configType.name()));
-            }
+            SsoUtils.logoutUsersOfRemovedSso(accountId, this.configType);
         }
     }
 
@@ -100,54 +88,18 @@ public class AzureSsoAction extends UserAction{
 
     @Audit(description = "User changed the SSO group to role mapping", resource = Resource.SSO_CONFIG, operation = Operation.UPDATE, metadataGenerators = {"auditSsoMapping"})
     public String saveSamlGroupRoleMapping() {
-        if (this.groupRoleMapping != null) {
-            for (Map.Entry<String, String> entry : this.groupRoleMapping.entrySet()) {
-                String group = entry.getKey();
-                String role = entry.getValue();
-                // Mongo map keys cannot contain '.' or start with '$'
-                if (group == null || group.trim().isEmpty()) {
-                    addActionError("Enter a group name or ID.");
-                    return ERROR.toUpperCase();
-                }
-                if (group.contains(".") || group.startsWith("$")) {
-                    addActionError("Group names can't contain '.' or start with '$': " + group);
-                    return ERROR.toUpperCase();
-                }
-                boolean validRole = Role.fromName(role) != null ? Role.fromName(role) != Role.NO_ACCESS
-                        : role != null && CustomRoleDao.instance.findRoleByName(role) != null;
-                if (!validRole) {
-                    addActionError("The role " + role + " doesn't exist anymore. Pick another role for " + group + ".");
-                    return ERROR.toUpperCase();
-                }
-            }
-        }
-
-        if (this.groupRoleMapping != null) {
-            java.util.Map<String, String> normalized = new java.util.HashMap<>();
-            this.groupRoleMapping.forEach((group, role) -> normalized.put(group.trim(), com.akto.utils.RoleAssignment.normalizeRoleName(role)));
-            this.groupRoleMapping = normalized;
+        String error = SsoRoleMapping.validateGroupRoleMapping(this.groupRoleMapping, this.removeAccessWithoutGroup);
+        if (error != null) {
+            addActionError(error);
+            return ERROR.toUpperCase();
         }
         if (findSamlConfig() == null) {
             addActionError("Set up SSO first, then map groups to roles.");
             return ERROR.toUpperCase();
         }
-        boolean hasMapping = this.groupRoleMapping != null && !this.groupRoleMapping.isEmpty();
-        if (Boolean.TRUE.equals(this.removeAccessWithoutGroup) && !hasMapping) {
-            addActionError("Map at least one group to a role before removing access for users in no group.");
-            return ERROR.toUpperCase();
-        }
-
-        List<Bson> updates = new ArrayList<>();
-        updates.add(Updates.set(SAMLConfig.GROUP_ROLE_MAPPING, this.groupRoleMapping));
-        if (this.removeAccessWithoutGroup != null) {
-            updates.add(Updates.set(SAMLConfig.REMOVE_ACCESS_WITHOUT_GROUP, this.removeAccessWithoutGroup && hasMapping));
-        } else if (!hasMapping) {
-            // with no mapping left there is no group to keep users in
-            updates.add(Updates.set(SAMLConfig.REMOVE_ACCESS_WITHOUT_GROUP, false));
-        }
         SSOConfigsDao.instance.updateOne(
             Filters.eq(Constants.ID, String.valueOf(Context.accountId.get())),
-            Updates.combine(updates)
+            SsoRoleMapping.groupRoleMappingUpdate(this.groupRoleMapping, this.removeAccessWithoutGroup)
         );
         return SUCCESS.toUpperCase();
     }

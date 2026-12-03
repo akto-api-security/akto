@@ -140,13 +140,16 @@ async def store_results(completed: list[dict[str, Any]], scanner_name: str) -> N
 async def store_tripwire_result(record: dict[str, Any]) -> None:
     """Upload one Tripwire record as its own JSON blob (Azure Put Blob, authorised by the SAS token in
     TRIPWIRE_RESULTS_BLOB_URL). Blobs are named <yyyy>/<mm>/<dd>/<hh>/<time>-<id>.json, so an hour or a day
-    lists together. The URL carries the SAS token, so it is never logged: not here, and not by httpx, which
-    every runtime keeps at WARNING (scan_diag.quiet_http_client_logs)."""
+    lists together; Toxicity records go under toxicity/ instead, so a download of prompt-injection records (which
+    Tripwire's training reads as benign prompts) never picks them up. The URL carries the SAS token, so it is
+    never logged: not here, and not by httpx, which every runtime keeps at WARNING
+    (scan_diag.quiet_http_client_logs)."""
     container = (settings.TRIPWIRE_RESULTS_BLOB_URL or "").strip()
     if not container:
         return
     now = datetime.now(UTC)
-    name = f"{now:%Y/%m/%d/%H}/{now:%Y%m%dT%H%M%S%f}Z-{uuid.uuid4().hex[:12]}.json"
+    prefix = "toxicity/" if record.get("scanner") == "Toxicity" else ""
+    name = f"{prefix}{now:%Y/%m/%d/%H}/{now:%Y%m%dT%H%M%S%f}Z-{uuid.uuid4().hex[:12]}.json"
     base, _, sas = container.partition("?")
     url = f"{base.rstrip('/')}/{name}" + (f"?{sas}" if sas else "")
     started = time.perf_counter()

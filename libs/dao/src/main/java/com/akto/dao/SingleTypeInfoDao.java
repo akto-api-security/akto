@@ -74,6 +74,11 @@ public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo
         fieldNames = new String[]{SingleTypeInfo.SUB_TYPE, SingleTypeInfo._RESPONSE_CODE};
         MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, true);
 
+        // sensitive data page: filter by subType, sort by timestamp, count without fetching docs
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(),
+            Indexes.compoundIndex(Indexes.ascending(SingleTypeInfo.SUB_TYPE), Indexes.descending(SingleTypeInfo._TIMESTAMP), Indexes.ascending(SingleTypeInfo._API_COLLECTION_ID)),
+            new IndexOptions().name("subType_1_timestamp_-1_apiCollectionId_1"));
+
         MCollection.createIndexIfAbsent(getDBName(), getCollName(),
             new String[] { SingleTypeInfo.LAST_SEEN, SingleTypeInfo._API_COLLECTION_ID }, false);
 

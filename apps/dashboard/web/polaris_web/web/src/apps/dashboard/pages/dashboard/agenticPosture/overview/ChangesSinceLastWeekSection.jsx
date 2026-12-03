@@ -1,10 +1,11 @@
-import { Box, Card, HorizontalStack, Icon, Text, VerticalStack } from '@shopify/polaris'
+import { Box, Card, HorizontalStack, Icon, Link, Text, VerticalStack } from '@shopify/polaris'
 import { CircleAlertMajor, CirclePlusMinor, CircleTickMajor } from '@shopify/polaris-icons'
 import { TONE_TEXT_COLOR } from '../../agenticPostureShared'
 
 const ICONS = { plus: CirclePlusMinor, tick: CircleTickMajor, alert: CircleAlertMajor }
 
-function ChangeRow({ row }) {
+// A count is a link when the row has somewhere to open: the assets, issues or policies behind it.
+function ChangeRow({ row, onOpen }) {
     const Icon_ = ICONS[row.icon] || CirclePlusMinor
     return (
         <HorizontalStack gap="3" blockAlign="center">
@@ -18,14 +19,16 @@ function ChangeRow({ row }) {
             <Box>
                 <Icon source={Icon_} color={TONE_TEXT_COLOR[row.tone] || 'subdued'} />
             </Box>
-            <Text variant="bodyMd" fontWeight="semibold">{row.count}</Text>
+            {onOpen
+                ? <Link monochrome onClick={() => onOpen(row)}><Text as="span" variant="bodyMd" fontWeight="semibold">{row.count}</Text></Link>
+                : <Text variant="bodyMd" fontWeight="semibold">{row.count}</Text>}
             <Text variant="bodyMd" color="subdued">{row.label}</Text>
             {row.detail && <Text variant="bodySm" color="subdued">({row.detail})</Text>}
         </HorizontalStack>
     )
 }
 
-function ChangesSinceLastWeekSection({ changesThisWeek }) {
+function ChangesSinceLastWeekSection({ changesThisWeek, onOpenRow }) {
     const rows = changesThisWeek || []
     if (rows.length === 0) {
         return (
@@ -44,7 +47,7 @@ function ChangesSinceLastWeekSection({ changesThisWeek }) {
                         const display = row.status === 'COMING_SOON'
                             ? { icon: 'plus', count: row.illustrative?.count ?? 0, label: row.label }
                             : row
-                        return <ChangeRow key={row.id} row={display} />
+                        return <ChangeRow key={row.id} row={display} onOpen={row.status === 'COMING_SOON' ? undefined : onOpenRow} />
                     })}
                 </VerticalStack>
             </Box>
