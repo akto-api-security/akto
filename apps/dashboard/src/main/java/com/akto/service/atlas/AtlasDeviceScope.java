@@ -40,8 +40,7 @@ public final class AtlasDeviceScope {
             if (devices.isEmpty()) continue;
             AtlasToolRow copy = row.toBuilder().build();
             copy.setDeviceIds(devices);
-            copy.setDeviceLastSeen(timesIn(row.getDeviceLastSeen(), devices));
-            copy.setDeviceFirstSeen(timesIn(row.getDeviceFirstSeen(), devices));
+            copy.setDeviceLastSeen(lastSeenIn(row.getDeviceLastSeen(), devices));
             Map<String, Set<String>> mcpDevices = new HashMap<>();
             for (Map.Entry<String, Set<String>> e : row.getMcpDevices().entrySet()) {
                 Set<String> serverDevices = inScope(e.getValue(), wantBrowser, browserDevices);
@@ -70,10 +69,10 @@ public final class AtlasDeviceScope {
         }
     }
 
-    private static Map<String, Integer> timesIn(Map<String, Integer> timeByDevice, Set<String> devices) {
+    private static Map<String, Integer> lastSeenIn(Map<String, Integer> lastSeen, Set<String> devices) {
         Map<String, Integer> kept = new HashMap<>();
         for (String device : devices) {
-            Integer seen = timeByDevice.get(device);
+            Integer seen = lastSeen.get(device);
             if (seen != null) kept.put(device, seen);
         }
         return kept;

@@ -10,9 +10,6 @@ import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.service.atlas.AtlasAssetStatus;
 import com.akto.service.atlas.AtlasAssetStatusService;
-import com.akto.service.atlas.AtlasChatContext;
-import com.akto.service.atlas.AtlasChatPrompt;
-import com.akto.service.atlas.AtlasChatTools;
 import com.akto.service.atlas.AtlasDeviceScope;
 import com.akto.service.atlas.AtlasDiscoveryService;
 import com.akto.service.atlas.AtlasPeople;
@@ -139,7 +136,7 @@ public class AtlasDiscoveryAction extends UserAction {
     // Runs one read over the discovery service; users restricted to some collections get an empty page, an unknown tool an error.
     private String serve(String failureMessage, Function<AtlasDiscoveryService, Map<String, Object>> read) {
         try {
-            AtlasDiscoveryService service = buildService(getSUser());
+            AtlasDiscoveryService service = buildService();
             if (service == null) return SUCCESS.toUpperCase();
             Map<String, Object> result = read.apply(service);
             if (result == null) {
@@ -186,8 +183,8 @@ public class AtlasDiscoveryAction extends UserAction {
 
     // Null for users restricted to some collections: employee-level data is account-wide, so they get an empty page.
     // Like the Devices & employees endpoints, this only applies in Argus contexts (ArgusCollectionScope); in Endpoint security nobody is restricted.
-    private AtlasDiscoveryService buildService(User user) {
-        if (ArgusCollectionScope.isLimited(user)) return null;
+    private AtlasDiscoveryService buildService() {
+        if (ArgusCollectionScope.isLimited(getSUser())) return null;
         int now = Context.now();
         AtlasPeopleSource.Snapshot account = peopleSource.load();
         Map<String, Map<String, String>> devices = loadDevices();
@@ -253,26 +250,5 @@ public class AtlasDiscoveryAction extends UserAction {
     @Override
     public String execute() {
         return SUCCESS.toUpperCase();
-    }
-
-    // Ask Atlas: the overview's context, or a tool's when chatData has assetKey; null makes the caller fall back.
-    public String chatContext(User user, Map<String, Object> chatData) {
-        try {
-            this.deviceScope = textOf(chatData.get("deviceScope"));
-            String assetKey = textOf(chatData.get("assetKey"));
-            AtlasDiscoveryService service = buildService(user);
-            if (service == null) return null;
-            AtlasChatContext chat = new AtlasChatContext(service, AtlasChatPrompt.zoneOf(textOf(chatData.get("timeZone"))), AtlasChatTools::load, AtlasChatTools::risky);
-            boolean flyout = StringUtils.isNotBlank(assetKey);
-            Map<String, Object> context = flyout ? chat.tool(assetKey) : chat.overview();
-            return context == null ? null : AtlasChatPrompt.of(context, flyout);
-        } catch (Exception e) {
-            loggerMaker.errorAndAddToDb(e, "Atlas discovery: Ask Atlas context failed: " + e.getMessage());
-            return null;
-        }
-    }
-
-    private static String textOf(Object value) {
-        return value instanceof String ? (String) value : null;
     }
 }

@@ -93,8 +93,6 @@ public class GroupSummary {
     // unrelated member's; fall back to the first non-blank description seen otherwise.
     public String selfDescription;
     public String fallbackDescription;
-    // Atlas: device -> first time this group was seen on it.
-    public final Map<String, Integer> endpointFirstSeen = new HashMap<>();
 
     public String description() {
         return selfDescription != null ? selfDescription : fallbackDescription;
@@ -177,7 +175,6 @@ public class GroupSummary {
         if (collTraffic > maxTrafficTimestamp) maxTrafficTimestamp = collTraffic;
         int cStartTs = c.getStartTs();
         if (cStartTs > 0 && (minStartTs == 0 || cStartTs < minStartTs)) minStartTs = cStartTs;
-        if (deviceId != null && cStartTs > 0) endpointFirstSeen.merge(deviceId, cStartTs, Math::min);
     }
 
     // Deliberately excludes hostNames/collectionIds/skillNames/mcpServers/mcpServerCollectionIds

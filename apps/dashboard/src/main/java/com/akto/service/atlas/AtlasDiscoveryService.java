@@ -2,7 +2,6 @@ package com.akto.service.atlas;
 
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
-import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import org.apache.commons.lang3.StringUtils;
@@ -31,7 +30,7 @@ public class AtlasDiscoveryService {
     private static final int DECISIONS_LIMIT = 5;
     private static final int ADOPTION_LIMIT = 6;
     private static final int RISK_REACH_LIMIT = 50;
-    static final int DETAIL_LIST_LIMIT = 10;
+    private static final int DETAIL_LIST_LIMIT = 10;
     private static final int DAY_SECONDS = 24 * 60 * 60;
     private static final int WEEK_SECONDS = 7 * DAY_SECONDS;
     private static final int TREND_WEEKS = 12;
@@ -42,11 +41,8 @@ public class AtlasDiscoveryService {
     /** A row's collection whose saved risk-score factors the action loads; removed before the row is sent. */
     public static final String WINNING_COLLECTION_ID = "winningCollectionId";
 
-    @Getter(AccessLevel.PACKAGE)
     private final List<AtlasTool> tools = new ArrayList<>();
-    @Getter(AccessLevel.PACKAGE)
     private final AtlasPeople people;
-    @Getter(AccessLevel.PACKAGE)
     private final int now;
     private final int trendWeeks;
     private final int adoptionWindowDays;
@@ -107,7 +103,7 @@ public class AtlasDiscoveryService {
     }
 
     // One failing section blanks only its own card.
-    void section(Map<String, Object> out, List<String> unavailable, String name, Supplier<Object> body) {
+    private void section(Map<String, Object> out, List<String> unavailable, String name, Supplier<Object> body) {
         try {
             out.put(name, body.get());
         } catch (Exception e) {
@@ -193,7 +189,7 @@ public class AtlasDiscoveryService {
 
     /** One tool for the flyout: its row, the employees who used it most recently and its connections; null when the key is unknown. */
     public Map<String, Object> detail(String key) {
-        AtlasTool tool = find(key);
+        AtlasTool tool = tools.stream().filter(t -> t.key().equals(key)).findFirst().orElse(null);
         if (tool == null) return null;
         Map<String, Object> out = tableRow(tool);
         putRiskScoreSource(out, tool.getRow());
@@ -258,12 +254,12 @@ public class AtlasDiscoveryService {
     }
 
     // Only the users on devices with a personal account; a tool with no per-device detail falls back to all its users.
-    Set<String> personalUsersOf(AtlasTool tool) {
+    private Set<String> personalUsersOf(AtlasTool tool) {
         Set<String> personalDevices = tool.getRow().getPersonalDeviceIds();
         return personalDevices.isEmpty() ? tool.getUsers() : people.usersOf(personalDevices);
     }
 
-    Map<String, Object> tiles() {
+    private Map<String, Object> tiles() {
         List<Map<String, Object>> categories = new ArrayList<>();
         for (String category : AtlasCategory.ORDER) {
             int count = 0, unapproved = 0, malicious = 0;
@@ -301,7 +297,7 @@ public class AtlasDiscoveryService {
         return pageDecisions(skip, limit, true);
     }
 
-    Map<String, Object> pageDecisions(int skip, int limit, boolean withRiskScoreSource) {
+    private Map<String, Object> pageDecisions(int skip, int limit, boolean withRiskScoreSource) {
         List<AtlasTool> pending = tools.stream().filter(AtlasTool::needsDecision)
                 .filter(t -> t.getRow().getRiskScore() > 0 || t.getRow().isMalicious() || isNew(t))
                 .sorted(Comparator.comparingDouble((AtlasTool t) -> t.getRow().getRiskScore()).reversed()
@@ -333,7 +329,7 @@ public class AtlasDiscoveryService {
     }
 
     // First seen within the last NEW_TOOL_SECONDS.
-    boolean isNew(AtlasTool tool) {
+    private boolean isNew(AtlasTool tool) {
         int firstSeen = tool.getRow().getFirstSeen();
         return firstSeen > 0 && firstSeen >= now - NEW_TOOL_SECONDS;
     }
@@ -414,9 +410,5 @@ public class AtlasDiscoveryService {
                 .limit(RISK_REACH_LIMIT)
                 .map(AtlasTool::summary)
                 .collect(Collectors.toList());
-    }
-
-    AtlasTool find(String key) {
-        return tools.stream().filter(t -> t.key().equals(key)).findFirst().orElse(null);
     }
 }

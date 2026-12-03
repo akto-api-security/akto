@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BinaryOperator;
 
 /** Who the discovered devices belong to: device -> username, and username -> team. */
 public class AtlasPeople {
@@ -114,21 +113,12 @@ public class AtlasPeople {
 
     /** Known user -> the newest of the given per-device times (epoch seconds) on their devices. */
     public Map<String, Integer> lastSeenPerUser(Map<String, Integer> lastSeenByDevice) {
-        return perUser(lastSeenByDevice, Math::max);
-    }
-
-    /** Known user -> the oldest of the given per-device times (epoch seconds) on their devices. */
-    public Map<String, Integer> firstSeenPerUser(Map<String, Integer> firstSeenByDevice) {
-        return perUser(firstSeenByDevice, Math::min);
-    }
-
-    private Map<String, Integer> perUser(Map<String, Integer> timeByDevice, BinaryOperator<Integer> pick) {
-        Map<String, Integer> byUser = new HashMap<>();
-        for (Map.Entry<String, Integer> e : timeByDevice.entrySet()) {
+        Map<String, Integer> lastSeen = new HashMap<>();
+        for (Map.Entry<String, Integer> e : lastSeenByDevice.entrySet()) {
             String username = usernameOf(e.getKey());
-            if (AtlasPeopleService.isRealUsername(username)) byUser.merge(username, e.getValue(), pick);
+            if (AtlasPeopleService.isRealUsername(username)) lastSeen.merge(username, e.getValue(), Math::max);
         }
-        return byUser;
+        return lastSeen;
     }
 
     /** Null when the user has no team tag. */

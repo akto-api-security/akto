@@ -3,7 +3,6 @@ package com.akto.action;
 import com.akto.dao.ApiCollectionsDao;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.rbac.UsersCollectionsList;
-import com.akto.service.atlas.AtlasChatPrompt;
 import com.akto.service.scripts.validation.ScriptValidationFeedback;
 import com.akto.service.scripts.validation.TestScriptValidationContextBuilder;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -181,12 +180,9 @@ public class McpAgentAction extends UserAction {
                     // Pass only the minimal asset/device identity (assetName/assetType/collectionIds
                     // or deviceId). The MCP agent fetches what it needs on demand via the focused
                     // akto_agentic_* tools (collections_search / users_search / skills / audit_data)
-                    // — see the agentic_observe system prompt in test-editor-services. Atlas discovery
-                    // is the exception: its context is built from the page's data.
+                    // — see the agentic_observe system prompt in test-editor-services.
                     if (data != null && data instanceof Map) {
-                        Map<String, Object> dataMap = (Map<String, Object>) data;
-                        String atlasContext = AtlasChatPrompt.SCOPE.equals(dataMap.get("scope")) ? new AtlasDiscoveryAction().chatContext(getSUser(), dataMap) : null;
-                        contextString = atlasContext != null ? atlasContext : agenticObserveContext(dataMap);
+                        contextString = agenticObserveContext((Map<String, Object>) data);
                         tokensLimit = 20000;
                     }
                     break;

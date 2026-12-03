@@ -1,11 +1,12 @@
 import { typeLabelOf } from "../../agentic/inventoryCategories";
 import { BRAND_PURPLE, PURPLE_LIGHT, REVIEW_YELLOW, RISKY_RED } from "@/apps/dashboard/components/shared/dataColors";
-import { ASK_ATLAS_SUGGESTIONS } from "../devices_employees/constants";
 export const ATLAS_DISCOVERY_CHAT_SCOPE = "atlas_agentic_discovery";
-// Ask Atlas dates use this zone, like the page.
-export const BROWSER_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
-// The overview's context can't answer the auto-approve question.
-export const OVERVIEW_ASK_SUGGESTIONS = ASK_ATLAS_SUGGESTIONS.filter((question) => !question.includes("auto-approve"));
+// Questions the overview's own data answers.
+export const OVERVIEW_ASK_SUGGESTIONS = [
+    "Which tools need a decision first?",
+    "How many employees use personal AI accounts, by category?",
+    "How many new AI tools appeared this week?",
+];
 
 // Tiles on the overview, in the mockup's order.
 export const CATEGORY_ORDER = ["agents", "ide", "mcp", "browser", "skills"];

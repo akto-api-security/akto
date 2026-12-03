@@ -23,8 +23,8 @@ import static org.junit.Assert.assertTrue;
 
 public class TestAtlasDiscoveryService {
 
-    static final int NOW = 1_800_000_000;
-    static final int DAY = 24 * 60 * 60;
+    private static final int NOW = 1_800_000_000;
+    private static final int DAY = 24 * 60 * 60;
 
     // The client type each row type gets from AgenticAssetGrouping.
     private static final Map<String, String> CLIENT_TYPES = new HashMap<>();
@@ -35,7 +35,7 @@ public class TestAtlasDiscoveryService {
         CLIENT_TYPES.put("plugin", "Plugin");
     }
 
-    static AtlasToolRow tool(String rowType, String key, double risk, int firstSeen, String... devices) {
+    private static AtlasToolRow tool(String rowType, String key, double risk, int firstSeen, String... devices) {
         AtlasToolRow row = new AtlasToolRow();
         row.setRowType(rowType);
         row.setGroupKey(key);
@@ -54,13 +54,13 @@ public class TestAtlasDiscoveryService {
         return map;
     }
 
-    static AtlasDiscoveryService service(List<AtlasToolRow> rows, Map<String, AtlasAssetStatus> decisions, Set<String> allowlist) {
+    private static AtlasDiscoveryService service(List<AtlasToolRow> rows, Map<String, AtlasAssetStatus> decisions, Set<String> allowlist) {
         return new AtlasDiscoveryService(rows, decisions, allowlist, new AtlasPeople(users("d1", "user.one", "d2", "user.two"),
                 users("user.one", "Platform")), NOW);
     }
 
     @SuppressWarnings("unchecked")
-    static Map<String, Object> section(Map<String, Object> overview, String name) {
+    private static Map<String, Object> section(Map<String, Object> overview, String name) {
         return (Map<String, Object>) overview.get(name);
     }
 
@@ -372,9 +372,6 @@ public class TestAtlasDiscoveryService {
         agent.getDeviceLastSeen().put("desk-one", NOW);
         agent.getDeviceLastSeen().put("browser-one", NOW - DAY);
         assertEquals(Collections.singletonMap("desk-one", NOW), desktop(rows, browsers).getDeviceLastSeen());
-        agent.getDeviceFirstSeen().put("desk-one", NOW - DAY);
-        agent.getDeviceFirstSeen().put("browser-one", NOW - 2 * DAY);
-        assertEquals(Collections.singletonMap("desk-one", NOW - DAY), desktop(rows, browsers).getDeviceFirstSeen());
         // A scoped copy keeps every other field of the row.
         assertEquals("agent-a", desktop(rows, browsers).getName());
         assertEquals(agent.getRiskScore(), desktop(rows, browsers).getRiskScore(), 0);

@@ -4293,7 +4293,6 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             if (row.isMalicious() && AtlasAssetStatusService.ROW_TYPE_SKILL.equals(g.rowType)) row.setCollectionIds(new ArrayList<>(g.collectionIds));
             row.setDeviceIds(new HashSet<>(g.endpointIds));
             row.setDeviceLastSeen(new HashMap<>(g.endpointLastSeen));
-            row.setDeviceFirstSeen(new HashMap<>(g.endpointFirstSeen));
             row.setCapabilityCollectionIds(g.capabilityCollectionIds.stream().limit(ATLAS_CAPABILITY_COLLECTIONS).collect(Collectors.toList()));
             if (AgenticObserveUtil.CLIENT_TYPE_AI_AGENT.equals(g.clientType)) row.setRawValues(new ArrayList<>(aiAgentRawValues(g)));
             // Servers that differ only by case are one server; one with no resolved device is left out.
