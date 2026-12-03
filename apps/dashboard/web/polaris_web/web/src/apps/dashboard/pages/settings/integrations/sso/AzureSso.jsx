@@ -3,7 +3,7 @@ import settingFunctions from '../../module';
 import settingRequests from '../../api';
 import CustomSamlSso from './CustomSamlSso';
 import CopyCommand from '../../../../components/shared/CopyCommand';
-import SamlGroupRoleMapping from './SamlGroupRoleMapping';
+import SsoGroupRoleMapping from './SsoGroupRoleMapping';
 
 function AzureSso() {
 
@@ -99,7 +99,7 @@ function AzureSso() {
             pageTitle={"Azure AD SSO SAML"}
             loading={loading}
             certificateName={"Federation Metadata XML"}
-            additionalComponent={<SamlGroupRoleMapping configType={"AZURE"} savedMapping={groupRoleMapping} savedRemoveAccessWithoutGroup={removeAccessWithoutGroup} />}
+            additionalComponent={<SsoGroupRoleMapping configType={"AZURE"} savedMapping={groupRoleMapping} savedRemoveAccessWithoutGroup={removeAccessWithoutGroup} />}
         />
     )
 }

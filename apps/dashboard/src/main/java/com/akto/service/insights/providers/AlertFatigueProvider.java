@@ -112,7 +112,7 @@ public class AlertFatigueProvider extends AbstractInsightProvider {
         // no-op on non-ENDPOINT accounts where the concept doesn't exist. The LIST-scope aggregate
         // above has no equivalent exclusion (the backend's cheap aggregate endpoint doesn't support
         // it), so its total can run slightly high until this DETAIL view resolves the real count.
-        List<DashboardMaliciousEvent> events = bundle.fetchViolationEvents(scope, EVENT_PAGE_LIMIT, null, "exclude");
+        List<DashboardMaliciousEvent> events = bundle.fetchMinimalViolationEvents(scope, EVENT_PAGE_LIMIT, null, "exclude");
         if (events == null) events = new ArrayList<>();
 
         if (events.isEmpty()) {

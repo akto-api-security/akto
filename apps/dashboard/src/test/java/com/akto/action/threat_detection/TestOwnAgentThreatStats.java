@@ -52,6 +52,25 @@ public class TestOwnAgentThreatStats {
     }
 
     @Test
+    public void testTypeCountsFollowTheEndpointLikeTheTableDoes() {
+        // /chat -> Prompt (x2), /skills/web-search -> Skill, /tools -> Tool
+        List<ThreatCategoryCount> counts = stats().typeCounts();
+        assertEquals(3, counts.size());
+        assertEquals("Prompt", counts.get(0).getCategory());
+        assertEquals(2, counts.get(0).getCount());
+        assertEquals("", counts.get(0).getSubCategory());
+        assertTrue(counts.stream().anyMatch(c -> "Skill".equals(c.getCategory()) && c.getCount() == 1));
+        assertTrue(counts.stream().anyMatch(c -> "Tool".equals(c.getCategory()) && c.getCount() == 1));
+        assertEquals(4, counts.stream().mapToInt(ThreatCategoryCount::getCount).sum());
+    }
+
+    @Test
+    public void testTypeCountsWithoutEventsAreEmpty() {
+        assertTrue(new OwnAgentThreatStats(Collections.emptyList()).typeCounts().isEmpty());
+        assertTrue(new OwnAgentThreatStats(null).typeCounts().isEmpty());
+    }
+
+    @Test
     public void testDailyActorsAndSummary() {
         OwnAgentThreatStats stats = stats();
         List<DailyActorsCount> days = stats.dailyActors();

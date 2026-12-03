@@ -1,45 +1,58 @@
+import PersistStore from '../../../../../main/PersistStore'
+
 const DAY_SECONDS = 86400
 const YEAR_SECONDS = 365 * DAY_SECONDS
+
+// The accounts whose old Collections page showed an Access Type column; the same list, so it comes back for them only.
+export const ACCESS_TYPE_ACCOUNTS = [1736798101, 1718042191]
 
 export const agentPath = (id) => `/dashboard/agentic-posture/agent/${id}`
 
 export const INVENTORY_PATH = '/dashboard/observe/agent-inventory'
 // The agent page as opened from Inventory; agentPath is the same page under Posture.
 export const inventoryAgentPath = (id) => `${INVENTORY_PATH}/agent/${id}`
-export const ALL_ASSETS_URL = `${INVENTORY_PATH}?tab=all`
+export const ALL_ASSETS_URL = INVENTORY_PATH
 // Where the table keeps its own Source filter and sort between visits (its default key for this page).
 export const TABLE_STATE_KEY = `${INVENTORY_PATH}/`
 
-// The page's tab and filter live in the URL, so back from an agent lands on the same view.
-export const TAB_NAMES = ['summary', 'analytics', 'all']
-const FILTER_KEYS = ['flag', 'flagLabel', 'platform', 'team', 'type', 'quad', 'used', 'week', 'tool']
+// The page is the assets table, so its filter lives in the URL and back from an agent lands on the same view.
+const FILTER_KEYS = ['flag', 'flagLabel', 'platform', 'team', 'type', 'quad', 'used', 'week', 'tool', 'env']
 
-// Only the All assets tab has a filter; a filter in the URL of another tab is ignored.
 export function viewOf(params) {
-    const tab = Math.max(TAB_NAMES.indexOf(params.get('tab')), 0)
     const filter = {}
-    if (tab === TAB_NAMES.length - 1) {
-        for (const key of FILTER_KEYS) {
-            const value = key === 'week' ? Number(params.get(key) || NaN) : params.get(key)
-            if (value || value === 0) filter[key] = value
-        }
+    for (const key of FILTER_KEYS) {
+        const value = key === 'week' ? Number(params.get(key) || NaN) : params.get(key)
+        if (value || value === 0) filter[key] = value
     }
-    return { tab, filter }
+    return filter
 }
 
-export function paramsOf(tab, filter) {
-    const params = new URLSearchParams({ tab: TAB_NAMES[tab] })
+export function paramsOf(filter) {
+    const params = new URLSearchParams()
     for (const key of FILTER_KEYS) {
         if (filter[key] !== undefined && filter[key] !== '') params.set(key, String(filter[key]))
     }
     return params
 }
 
+// The three posture groups, as the flags the backend filters on.
+export const POSTURE_FLAGS = ['atRisk', 'attention', 'healthy']
+
+// Opens the assets table from any page. A posture group becomes the table's own Posture filter, any other flag a chip.
+// The Posture page's environment tab rides along as env, so a number counted for Staging opens the Staging assets.
+export function openAssets(navigate, filter = {}, options = {}) {
+    const posture = POSTURE_FLAGS.includes(filter.flag) ? filter.flag : ''
+    const { flag, flagLabel, ...rest } = filter
+    const { filtersMap, setFiltersMap } = PersistStore.getState()
+    const remembered = posture ? [{ key: 'posture', value: { values: [posture], negated: false } }] : []
+    setFiltersMap({ ...filtersMap, [TABLE_STATE_KEY]: { filters: remembered, sort: filtersMap[TABLE_STATE_KEY]?.sort || [] } })
+    const params = paramsOf(posture ? rest : filter).toString()
+    navigate(params ? `${INVENTORY_PATH}?${params}` : INVENTORY_PATH, options)
+}
+
 // Red, yellow and green for the three posture groups: the hex for the charts, the Badge tone for the labels beside them.
 export const POSTURE_COLORS = { atRisk: '#F24122', attention: '#F2B322', healthy: '#16A679' }
 export const POSTURE_TONES = { atRisk: 'critical', attention: 'attention', healthy: 'success' }
-// The three posture groups, as the flags the backend filters on.
-export const POSTURE_FLAGS = ['atRisk', 'attention', 'healthy']
 
 // One color per platform, shared by the plot, the bars and the table. "Other" is always grey.
 const PLATFORM_PALETTE = ['#6D3BEF', '#00A0AC', '#B98900', '#2C6ECB', '#C0267F', '#8A5A2B']
@@ -62,7 +75,20 @@ const FLAG_LABELS = {
     noTeam: 'No owning team',
     exposed: 'Exposed to the internet',
     privileged: 'Has privileged tools',
+    sensitive: 'Handles sensitive data',
+    dangerous: 'Has dangerous tools',
+    malicious: 'Flagged as malicious',
+    comboExposed: 'Exposed + dangerous tools',
+    comboShadow: 'Shadow AI + sensitive data',
+    comboUnreviewed: 'Unreviewed + privileged tools',
+    comboDormant: 'Dormant + privileged tools',
+    shadowObserved: 'Shadow AI, observed only',
+    shadowPersonal: 'Shadow AI, personal account',
+    exposedUnreviewed: 'Exposed + unreviewed',
+    noPolicyNew: 'No policy, created this week',
 }
+
+const ENV_LABELS = { production: 'Production', staging: 'Staging', development: 'Development' }
 
 export const QUAD_LABELS = {
     hiA: 'Active, high risk',
@@ -73,7 +99,7 @@ export const QUAD_LABELS = {
 
 export const USED_LABELS = { today: 'Today', w: '1–7 days', m: '8–30 days', q: '31–90 days', old: '90+ days', never: 'Never' }
 
-// One removable chip per filter in use: any of { flag, platform, team, type, quad, used, week, tool }.
+// One removable chip per filter in use: any of { flag, platform, team, type, quad, used, week, tool, env }.
 export function filterChips(filter) {
     const labels = {
         flag: filter.flagLabel || FLAG_LABELS[filter.flag],
@@ -84,6 +110,7 @@ export function filterChips(filter) {
         used: `Last used: ${USED_LABELS[filter.used]}`,
         week: filter.week === 0 ? 'Created this week' : `Created ${filter.week} weeks ago`,
         tool: `Tool: ${filter.tool}`,
+        env: `Environment: ${ENV_LABELS[filter.env] || filter.env}`,
     }
     return Object.keys(labels).filter((key) => filter[key] !== undefined && filter[key] !== '').map((key) => ({ key, label: labels[key] }))
 }

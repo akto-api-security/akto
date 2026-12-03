@@ -25,6 +25,8 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
+from settings import is_on
+
 
 def _now() -> float:
     """Monotonic clock (seconds). Indirected so tests can control time."""
@@ -35,7 +37,7 @@ def _env_bool(name: str, default: bool) -> bool:
     raw = os.environ.get(name, "")
     if not raw:
         return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return is_on(raw)
 
 
 def _env_int(name: str, default: int) -> int:

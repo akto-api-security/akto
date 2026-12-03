@@ -13,6 +13,9 @@ import ProtectionSection from './agentDetail/ProtectionSection'
 import ScoreBreakdownSection from './agentDetail/ScoreBreakdownSection'
 import RemediationSection from './agentDetail/RemediationSection'
 import GuardrailActivitySection from './agentDetail/GuardrailActivitySection'
+import AgentDiscoverGraph from '../../observe/api_collections/AgentDiscoverGraph'
+import AgentDiscoverGraphWithDummyData from '../../observe/api_collections/AgentDiscoveryGraphWithDummyData'
+import { dummyCollections } from '../../observe/api_collections/AgentDiscoveryDummyData'
 
 // StepNav, OwnerSection, IdentitySection and DangerousPathCallout are intentionally not rendered.
 // The sections have no data source in the Argus context; the step nav is hidden for now. All are
@@ -83,12 +86,17 @@ function AgentDetail() {
 
             <Box id="agent">
                 <AgentHeaderCard
+                    collectionId={collectionId}
                     header={detail.header}
                     redTeam={detail.redTeam}
                     guardrailActivity={detail.guardrailActivity}
                     tools={detail.tools}
                 />
             </Box>
+
+            {dummyCollections.has(collectionId)
+                ? <AgentDiscoverGraphWithDummyData apiCollectionId={collectionId} />
+                : <AgentDiscoverGraph apiCollectionId={collectionId} maxHeight={500} />}
 
             <Section id="scoreBreakdown" title="Score breakdown">
                 <VerticalStack gap="4">

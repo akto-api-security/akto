@@ -467,6 +467,38 @@ const settingRequests = {
         })
     },
 
+    fetchOneLoginOidcSso() {
+        return request({
+            url: '/api/fetchOneLoginOidcSso',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    addOneLoginOidcSso(issuerUrl, clientId, clientSecret, redirectUri) {
+        return request({
+            url: '/api/addOneLoginOidcSso',
+            method: 'post',
+            data: {issuerUrl, clientId, clientSecret, redirectUri}
+        })
+    },
+
+    deleteOneLoginOidcSso() {
+        return request({
+            url: '/api/deleteOneLoginOidcSso',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    saveOneLoginOidcGroupRoleMapping(groupRoleMapping, removeAccessWithoutGroup) {
+        return request({
+            url: '/api/saveOneLoginOidcGroupRoleMapping',
+            method: 'post',
+            data: {groupRoleMapping, removeAccessWithoutGroup}
+        })
+    },
+
     addGithubAppSecretKey(githubAppSecretKey, githubAppId) {
         return request({
             url: '/api/addGithubAppSecretKey',

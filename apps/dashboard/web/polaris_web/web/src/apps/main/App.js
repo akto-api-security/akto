@@ -92,6 +92,8 @@ import AdvancedTrafficFilters from "../dashboard/pages/settings/traffic-conditio
 import ProxyPatterns from "../dashboard/pages/settings/proxy_patterns/ProxyPatterns";
 import FileInspection from "../dashboard/pages/settings/file_inspection/FileInspection";
 import GoogleSamlSso from "../dashboard/pages/settings/integrations/sso/GoogleSamlSso";
+import OneLoginSso from "../dashboard/pages/settings/integrations/sso/OneLoginSso";
+import OneLoginOidcSso from "../dashboard/pages/settings/integrations/sso/OneLoginOidcSso";
 import SignUpWithSSO from "../signup/components/SignUpWithSSO";
 
 import TeamsWebhooks from "../dashboard/pages/settings/integrations/teamsWebhooks/TeamsWebhooks";
@@ -645,6 +647,14 @@ const router = createBrowserRouter([
                     {
                         path: "integrations/google_workspace_sso",
                         element: <GoogleSamlSso/>
+                    },
+                    {
+                        path: "integrations/onelogin_sso",
+                        element: <OneLoginSso/>
+                    },
+                    {
+                        path: "integrations/onelogin_oidc_sso",
+                        element: <OneLoginOidcSso/>
                     },
                     {
                         path: "integrations/github_app",

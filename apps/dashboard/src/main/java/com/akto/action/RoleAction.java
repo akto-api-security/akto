@@ -15,6 +15,7 @@ import com.akto.dao.RbacCacheVersionDao;
 import com.akto.dao.SSOConfigsDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.Config.OktaConfig;
+import com.akto.dto.Config.OneLoginOidcConfig;
 import com.akto.dto.CustomRole;
 import com.akto.dto.PendingInviteCode;
 import com.akto.dto.RBAC;
@@ -424,6 +425,10 @@ public class RoleAction extends UserAction {
                 if (mapping != null && mapping.containsValue(roleName)) {
                     return "Okta";
                 }
+            }
+            OneLoginOidcConfig oneLoginOidc = OneLoginOidcConfig.findByAccountId(accountId);
+            if (oneLoginOidc != null && oneLoginOidc.getGroupRoleMapping() != null && oneLoginOidc.getGroupRoleMapping().containsValue(roleName)) {
+                return "OneLogin";
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error checking SSO mappings for role " + roleName + ": " + e.getMessage());

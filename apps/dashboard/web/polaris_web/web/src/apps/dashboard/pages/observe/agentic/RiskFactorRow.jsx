@@ -7,7 +7,7 @@ export function RiskFactorRow({ factor, onClick }) {
     return (
         <div
             onClick={onClick}
-            className="agentic-clickable-row"
+            className={onClick ? "agentic-clickable-row" : undefined}
         >
             <HorizontalStack gap="4" align="start" blockAlign="start" wrap={false}>
                 <Box width="72px" paddingBlock="2">
@@ -19,9 +19,11 @@ export function RiskFactorRow({ factor, onClick }) {
                         <Text variant="bodySm" color="subdued">{factor.description}</Text>
                     </VerticalStack>
                 </Box>
-                <Box paddingBlock="2">
-                    <Icon source={ChevronRightMinor} color="subdued" />
-                </Box>
+                {onClick && (
+                    <Box paddingBlock="2">
+                        <Icon source={ChevronRightMinor} color="subdued" />
+                    </Box>
+                )}
             </HorizontalStack>
         </div>
     );
