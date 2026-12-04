@@ -807,8 +807,19 @@ public class Executor {
 
         authHeaders.add(authMechanismHeaderKey);
 
+        // auth keys can also be cookie names (e.g. a custom auth type for a session cookie); those never show up
+        // as header names, so an untouched token cookie kept authenticating the test request
+        Map<String, String> originalCookies = com.akto.runtime.utils.Utils.parseCookie(originalRequestHeaders.get("cookie"));
+        Map<String, String> testCookies = com.akto.runtime.utils.Utils.parseCookie(testRequestHeaders.get("cookie"));
+
         for (String headerAuthKey: authHeaders) {
-            if (unchangedHeaders.contains(headerAuthKey)) {
+            if (headerAuthKey == null) continue;
+            // request header names are lowercase, auth type keys are saved as the user typed them
+            String headerName = headerAuthKey.toLowerCase();
+            boolean cookieUnchanged = originalCookies.containsKey(headerAuthKey) && originalCookies.get(headerAuthKey).equals(testCookies.get(headerAuthKey));
+            if (unchangedHeaders.contains(headerName)) {
+                removed = Operations.deleteHeader(testRawApi, headerName).getErrMsg().isEmpty() || removed;
+            } else if (cookieUnchanged) {
                 removed = Operations.deleteHeader(testRawApi, headerAuthKey).getErrMsg().isEmpty() || removed;
             }
         }
