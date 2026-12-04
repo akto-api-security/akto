@@ -17,9 +17,10 @@ import useToolCapabilities from "../useToolCapabilities";
 import {
     ASSET_STATUS, ATLAS_DISCOVERY_CHAT_SCOPE, CAPABILITY_TITLES, CATEGORY_LABELS, GUARDRAIL_POLICIES_PATH, INSTALL_METHODS, LOAD_STATE, VIOLATION_WINDOW_LABEL,
 } from "../constants";
-import { capabilityTags, formatDate, plural, signalsOf } from "../transform";
+import { capabilityTags, formatDate, plural, signalsOf, toolChatData } from "../transform";
 
-const askSuggestions = (name) => [`Who installed ${name} first?`, `What did ${name} access this week?`, `Is there an approved alternative to ${name}?`];
+// Only agents and MCP servers list their tools.
+const askSuggestions = (name, withCapabilities) => [`Who used ${name} most recently?`, ...(withCapabilities ? [`Which of ${name}'s tools have privileged access?`] : [])];
 
 // Same tile as the employee flyout (critical colour from the high-risk threshold), with the AI inventory's risk-score tooltip.
 function riskTile(detail) {
@@ -146,8 +147,9 @@ export default function AssetFlyout({ row, deviceScope, refreshKey, onClose, onU
                     key={key}
                     label="Ask Atlas"
                     placeholder={`Ask Atlas about ${row.name}`}
-                    suggestions={askSuggestions(row.name)}
+                    suggestions={askSuggestions(row.name, !!CAPABILITY_TITLES[rowType])}
                     chatScope={ATLAS_DISCOVERY_CHAT_SCOPE}
+                    chatData={toolChatData(detail, capabilities, !!CAPABILITY_TITLES[rowType])}
                 />
             )}
             stats={detail && statsOf(detail, statActions)}
