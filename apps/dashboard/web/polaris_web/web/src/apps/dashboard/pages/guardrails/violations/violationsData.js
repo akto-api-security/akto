@@ -12,9 +12,20 @@ const VALUE_SECTION_LABELS = {
     Tool: "Tool Call",
     Skill: "Skill",
     Config: "Config Value",
+    Vulnerability: "Vulnerable Apps",
     LLM: "Flagged Content",
     Other: "Flagged Content",
 };
+
+// One block per app: name, version, then each CVE id (with severity, score and exploited flag when the event carries them).
+function formatVulnerableApps(req) {
+    const apps = Array.isArray(req?.apps) ? req.apps : [];
+    return apps.map(app => {
+        const cves = (app.cves || []).map(c => `  ${[c.id, c.severity, c.score, c.knownExploited && "known exploited"].filter(Boolean).join("  ")}`);
+        const more = app.cveCount > cves.length ? [`  ... and ${app.cveCount - cves.length} more`] : [];
+        return [`${app.name} ${app.version} (${app.cveCount} CVEs${app.severity ? `, ${app.severity}` : ""})`, ...cves, ...more].join("\n");
+    }).join("\n\n");
+}
 
 function _parseAktoOuter(payloadStr) {
     if (!payloadStr) return null;
@@ -125,6 +136,7 @@ export function parseAktoPayload(payloadStr) {
 
 export function deriveAgenticType(url, method) {
     const lower = (url || "").toLowerCase();
+    if (lower.startsWith("/vulnerable-apps/")) return "Vulnerability";
     if (lower.includes("tool")) return "Tool";
     if (lower.includes("skill")) return "Skill";
     if (lower.includes("resource")) return "Resource";
@@ -318,6 +330,9 @@ export function buildFallbackDetail(row) {
                 fileTabLabel = "Config.json";
                 const { field, value } = parseConfigEvidence(req?.evidence, row.violation);
                 if (value) fileHighlights = [field ? { field, phrase: value } : { phrase: value }];
+            } else if (row.type === "Vulnerability") {
+                fileContent = formatVulnerableApps(req);
+                fileTabLabel = "Vulnerable apps";
             } else if (row.type === "Skill" || row.type === "Tool") {
                 if (row.type === "Skill") skillName = req?.skill_name || null;
                 if (req?.skill_name || req?.skill_description) {
@@ -423,7 +438,7 @@ export function buildFallbackDetail(row) {
     // the block envelope, already rendered as Behaviour/Blocked By/Reason. The evidence line only
     // drives highlighting, since its async enrichment can be missing.
     const showsResponseBody = !!responseText && !resp?.error
-        && (isEndpointSecurityCategory() || isAgenticSecurityCategory()) && row.type !== "Config";
+        && (isEndpointSecurityCategory() || isAgenticSecurityCategory()) && row.type !== "Config" && row.type !== "Vulnerability";
     const responseEvidence = showsResponseBody
         ? buildEvidenceVulnerabilitySegments(row.evidenceLine, "", responseText).map((segment) => segment.phrase)
         : [];
@@ -470,7 +485,7 @@ export function buildFallbackDetail(row) {
             // captured file (Config.json with the flagged field highlighted / the skill's
             // name+description+content) instead of just the small evidence excerpt - same
             // content the old separate Config.json/Skill Info tabs used to show.
-            const showsFullFile = row.type === "Config" || row.type === "Skill";
+            const showsFullFile = row.type === "Config" || row.type === "Skill" || row.type === "Vulnerability";
             const promptBody = (showsFullFile ? fileContent : null) || primaryValueFull || undefined;
             return {
                 valueLabel: VALUE_SECTION_LABELS[row.type] || VALUE_SECTION_LABELS.Other,
@@ -485,7 +500,7 @@ export function buildFallbackDetail(row) {
                 message: resp?.error?.message || resp?.message || undefined,
             };
         })(),
-        overview: row.type === "Config" ? (metaOverview || undefined) : undefined,
+        overview: (row.type === "Config" || row.type === "Vulnerability") ? (metaOverview || undefined) : undefined,
         // Stored LLM markdown wins; otherwise per-event metadata, then
         // the frontend rule catalogue / generic template. Skill events keep the tab hidden
         // when nothing stored is present - the generic copy adds no context there.

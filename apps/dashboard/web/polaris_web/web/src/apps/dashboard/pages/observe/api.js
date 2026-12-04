@@ -2,6 +2,25 @@ import request from "../../../../util/request"
 
 
 export default {
+    exportSensitiveParamsCsv(sortKey, sortOrder, filters, filterOperators, startTimestamp, endTimestamp, isRequest, queryValue) {
+        return request({
+            url: '/api/exportSensitiveParamsCsv',
+            method: 'post',
+            data: {
+                sortKey,
+                sortOrder,
+                filters,
+                filterOperators,
+                startTimestamp,
+                endTimestamp,
+                sensitive: true,
+                request: isRequest,
+                searchString: queryValue
+            },
+            responseType: 'blob',
+            timeout: 600000
+        })
+    },
     async fetchChanges(sortKey, sortOrder, skip, limit, filters, filterOperators, startTimestamp, endTimestamp, sensitive, isRequest, queryValue) {
         const resp = await request({
             url: '/api/fetchChanges',

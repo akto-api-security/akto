@@ -1,6 +1,12 @@
 import { typeLabelOf } from "../../agentic/inventoryCategories";
 import { BRAND_PURPLE, PURPLE_LIGHT, REVIEW_YELLOW, RISKY_RED } from "@/apps/dashboard/components/shared/dataColors";
 export const ATLAS_DISCOVERY_CHAT_SCOPE = "atlas_agentic_discovery";
+// Questions the overview's own data answers.
+export const OVERVIEW_ASK_SUGGESTIONS = [
+    "Which tools need a decision first?",
+    "How many employees use personal AI accounts, by category?",
+    "How many new AI tools appeared this week?",
+];
 
 // Tiles on the overview, in the mockup's order.
 export const CATEGORY_ORDER = ["agents", "ide", "mcp", "browser", "skills"];

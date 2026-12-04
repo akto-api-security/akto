@@ -1,12 +1,12 @@
-import { Badge, Box, Button, Card, HorizontalGrid, HorizontalStack, Text, VerticalStack } from '@shopify/polaris'
-import func from '@/util/func'
+import { Box, Button, Card, HorizontalGrid, HorizontalStack, Text, VerticalStack } from '@shopify/polaris'
 import DonutChart from '../../../../components/shared/DonutChart'
-import SegmentBar from '../../../../components/shared/SegmentBar'
 import LineChart from '../../../../components/charts/LineChart'
 import Dot from './Dot'
+import RecentlyDiscovered from './RecentlyDiscovered'
+import RiskyCombinationsSection from '../../../dashboard/agenticPosture/overview/RiskyCombinationsSection'
+import QuietIdentitiesCard from '../../../dashboard/agenticPosture/overview/QuietIdentitiesCard'
 import MiniBar from './MiniBar'
-import { revokeIdentity } from './inventoryApi'
-import { POSTURE_COLORS, ago, breakAtDots, lastUsedText, percent, plural } from './inventoryUtils'
+import { POSTURE_COLORS, percent } from './inventoryUtils'
 
 const DONUT_SIZE = 168
 const PLATFORM_DONUT_SIZE = 76
@@ -18,7 +18,6 @@ const TREND_OPTIONS = {
     tooltip: { shared: true, xDateFormat: '%b %e, %Y' },
 }
 const WEEKS_BACK = 4
-const CARD_ACCENT = { critical: 'border-critical', caution: 'border-caution' }
 const HEALTHY_FADED = `${POSTURE_COLORS.healthy}8C`
 
 const donutOf = (posture, counts) => Object.fromEntries(posture.map((group) => [group.label, { text: counts[group.key], color: POSTURE_COLORS[group.key] }]))
@@ -85,41 +84,6 @@ function Hero({ data, onFilter }) {
                 </VerticalStack>
             </HorizontalGrid>
         </Card>
-    )
-}
-
-function Combos({ combos, colors, onFilter }) {
-    if (combos.length === 0) return null
-    return (
-        <VerticalStack gap="3">
-            <HorizontalStack gap="3" blockAlign="baseline">
-                <Text variant="headingMd" as="h2">Risky combinations</Text>
-                <Text variant="bodyMd" color="subdued">One risk factor is common. These agents have several at once.</Text>
-            </HorizontalStack>
-            <HorizontalGrid columns={{ xs: 1, sm: 2, lg: 4 }} gap="4">
-                {combos.map((combo) => (
-                    <Box key={combo.id} background="bg" borderRadius="2" shadow="md" borderBlockStartWidth="3" borderColor={CARD_ACCENT[combo.tone] || CARD_ACCENT.caution} padding="4">
-                        <VerticalStack gap="3">
-                            <HorizontalStack gap="2" blockAlign="end">
-                                <Text variant="heading2xl" as="p">{combo.count}</Text>
-                                <Text variant="bodyMd" color="subdued">{combo.count === 1 ? 'agent' : 'agents'}</Text>
-                            </HorizontalStack>
-                            <HorizontalStack gap="1">
-                                {combo.parts.map((part) => <Badge key={part}>{part}</Badge>)}
-                            </HorizontalStack>
-                            <Text variant="bodyMd" color="subdued">{combo.why}</Text>
-                            <VerticalStack gap="1">
-                                <SegmentBar height="6px" segments={combo.platforms.map((p) => ({ label: p.name, count: p.count, color: colors[p.name] }))} />
-                                <Text variant="bodySm" color="subdued">{combo.platforms.map((p) => `${p.name} ${p.count}`).join(' · ')}</Text>
-                            </VerticalStack>
-                            <Box>
-                                <Button onClick={() => onFilter({ flag: combo.id, flagLabel: combo.parts.join(' + ') })}>{`Review ${plural(combo.count, 'agent')}`}</Button>
-                            </Box>
-                        </VerticalStack>
-                    </Box>
-                ))}
-            </HorizontalGrid>
-        </VerticalStack>
     )
 }
 
@@ -200,82 +164,22 @@ function RiskByTeam({ teams, onFilter, onAnalytics }) {
     )
 }
 
-function Recent({ recent, generatedAt, colors, onOpen, onFilter }) {
-    return (
-        <Card padding="4">
-            <VerticalStack gap="3">
-                <HorizontalStack align="space-between" blockAlign="center">
-                    <Text variant="headingMd" as="h2">Recently discovered</Text>
-                    <Button plain onClick={() => onFilter({ flag: 'new' })}>View all</Button>
-                </HorizontalStack>
-                {recent.map((asset) => (
-                    <HorizontalStack key={asset.id} gap="3" blockAlign="start" wrap={false}>
-                        <Box paddingBlockStart="1"><Dot color={colors[asset.platform]} size={10} /></Box>
-                        {/* minWidth 0 lets a long host name wrap inside the card instead of pushing the policy label out. */}
-                        <Box width="100%" minWidth="0">
-                            <VerticalStack gap="0">
-                                <Box><Button plain monochrome removeUnderline textAlign="left" onClick={() => onOpen(asset.id)}><Text as="span" fontWeight="semibold" breakWord>{breakAtDots(asset.name)}</Text></Button></Box>
-                                <Text variant="bodySm" color="subdued">{`${ago(asset.createdTs, generatedAt)} · ${asset.platform} · ${asset.type}`}</Text>
-                            </VerticalStack>
-                        </Box>
-                        <Box minWidth="100px">
-                            {asset.policies > 0
-                                ? <Text as="p" variant="bodySm" color="success" alignment="end">Policy attached</Text>
-                                : <Text as="p" variant="bodySm" color="critical" alignment="end">No policy</Text>}
-                        </Box>
-                    </HorizontalStack>
-                ))}
-            </VerticalStack>
-        </Card>
-    )
-}
-
-// Identities unused for 30 days that still hold access; Revoke disables the identity after a confirm.
-function Quiet({ quiet, generatedAt, onIdentities, onRevoked }) {
-    const revoke = (identity) => func.showConfirmationModal(`Revoke ${identity.name}? It will lose its access.`, 'Revoke', async () => {
-        try {
-            if (!await revokeIdentity(identity.id)) throw new Error('not revoked')
-            func.setToast(true, false, 'Identity revoked')
-            onRevoked()
-        } catch (error) {
-            func.setToast(true, true, 'Failed to revoke the identity')
-        }
-    })
-    return (
-        <Card padding="4">
-            <VerticalStack gap="3">
-                <HorizontalStack align="space-between" blockAlign="center">
-                    <Text variant="headingMd" as="h2">Gone quiet, still has access</Text>
-                    {quiet.total > 0 && <Button plain onClick={onIdentities}>{`View all ${quiet.total}`}</Button>}
-                </HorizontalStack>
-                {quiet.items.length === 0 && <Text variant="bodyMd" color="subdued">No identities have gone quiet in the last 30 days.</Text>}
-                {quiet.items.map((identity) => (
-                    <HorizontalStack key={identity.id} gap="3" blockAlign="center" wrap={false}>
-                        {/* minWidth 0 lets a long identity name truncate instead of pushing Revoke out of the card. */}
-                        <Box width="100%" minWidth="0">
-                            <VerticalStack gap="0">
-                                <Text as="span" fontWeight="semibold" truncate>{identity.name}</Text>
-                                <Text variant="bodySm" color="subdued" truncate>{`Last used ${lastUsedText(identity.lastUsedTs, generatedAt)} · ${identity.agentName || identity.accessLevel}`}</Text>
-                            </VerticalStack>
-                        </Box>
-                        <Box minWidth="64px"><Button size="slim" outline destructive onClick={() => revoke(identity)}>Revoke</Button></Box>
-                    </HorizontalStack>
-                ))}
-            </VerticalStack>
-        </Card>
-    )
-}
-
 function InventorySummary({ data, colors, onFilter, onOpen, onAnalytics, onIdentities, onRevoked }) {
     return (
         <VerticalStack gap="4">
             <Hero data={data} onFilter={onFilter} />
-            <Combos combos={data.combos} colors={colors} onFilter={onFilter} />
+            <VerticalStack gap="3">
+                <HorizontalStack gap="3" blockAlign="baseline">
+                    <Text variant="headingMd" as="h2">Risky combinations</Text>
+                    <Text variant="bodyMd" color="subdued">One risk factor is common. These agents have several at once.</Text>
+                </HorizontalStack>
+                <RiskyCombinationsSection combos={data.combos} colors={colors} onFilter={onFilter} />
+            </VerticalStack>
             <Platforms platforms={data.platforms} colors={colors} onFilter={onFilter} />
             <HorizontalGrid columns={{ xs: 1, md: 2, lg: 3 }} gap="4">
                 <RiskByTeam teams={data.teams} onFilter={onFilter} onAnalytics={onAnalytics} />
-                <Recent recent={data.recent} generatedAt={data.generatedAt} colors={colors} onOpen={onOpen} onFilter={onFilter} />
-                <Quiet quiet={data.quiet} generatedAt={data.generatedAt} onIdentities={onIdentities} onRevoked={onRevoked} />
+                <RecentlyDiscovered recent={data.recent} generatedAt={data.generatedAt} colors={colors} onOpen={onOpen} onFilter={onFilter} />
+                <QuietIdentitiesCard quiet={data.quiet} generatedAt={data.generatedAt} onIdentities={onIdentities} onRevoked={onRevoked} />
             </HorizontalGrid>
         </VerticalStack>
     )

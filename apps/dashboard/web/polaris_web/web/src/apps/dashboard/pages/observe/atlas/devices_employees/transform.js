@@ -297,6 +297,31 @@ function footprintLayout(model, highlight) {
     return { nodes, edges, height };
 }
 
+const isoOrNull = (epoch) => (epoch > 0 ? new Date(epoch * 1000).toISOString() : null);
+
+const chatTools = (tools = []) => tools.map((tool) => ({
+    name: tool.name,
+    category: tool.category,
+    approved: tool.approved,
+    personalAccount: tool.personal,
+    misconfigured: tool.misconfigured,
+    skillCount: tool.skillCount,
+    collectionId: tool.collectionId,
+}));
+
+const chatDevice = (device) => ({
+    name: device.label || device.name,
+    owner: device.owner,
+    os: osLabel(device.os),
+    atlasAgentVersion: device.agentVersion,
+    atlasAgentHealth: HEALTH_LABELS[device.health] || device.health,
+    guardrailMode: MODE_LABELS[device.guardrailMode] || device.guardrailMode,
+    lastCheckIn: isoOrNull(device.lastHeartbeat),
+    personalAiAccounts: device.personalAccounts,
+    unapprovedTools: device.unapprovedTools,
+    tools: chatTools(device.tools),
+});
+
 const transform = {
     footprintLayout,
     statCardTarget: (id) => STAT_CARD_TARGETS[id],
@@ -364,6 +389,25 @@ const transform = {
         const deviceId = isDevice ? (prefix || (detail.extension ? undefined : detail.name)) : undefined;
         return { hostNames, deviceId };
     },
+    deviceChatData: (detail, deviceId) => ({
+        deviceId,
+        deviceEndpoint: detail.name,
+        ...chatDevice(detail),
+        violationsLast7Days: detail.violationCount,
+        violationWindow: { from: isoOrNull(detail.violationStartTimestamp), to: isoOrNull(detail.violationEndTimestamp) },
+    }),
+    employeeChatData: (detail) => ({
+        username: detail.username,
+        teams: detail.teams || [],
+        riskScore: detail.riskScore,
+        deviceIds: transform.assetDeviceOptions(detail).map((option) => option.value),
+        personalAiAccounts: detail.personalAccounts,
+        unapprovedTools: detail.unapprovedTools,
+        violationsLast7Days: detail.violationCount,
+        violationWindow: { from: isoOrNull(detail.violationStartTimestamp), to: isoOrNull(detail.violationEndTimestamp) },
+        lastActive: isoOrNull(detail.lastActive),
+        devices: (detail.deviceDetails || []).map(chatDevice),
+    }),
     peopleParams: (deviceScope, filters, searchString) => ({
         deviceScope,
         atlasQuery: searchString,

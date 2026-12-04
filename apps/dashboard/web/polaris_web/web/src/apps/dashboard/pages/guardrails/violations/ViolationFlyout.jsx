@@ -20,6 +20,7 @@ import { MobileCancelMajor } from "@shopify/polaris-icons";
 
 import AgenticFlyoutShell from "@/apps/dashboard/pages/observe/agentic/AgenticFlyoutShell";
 import AiChatSection from "@/apps/dashboard/pages/observe/agentic/AiChatSection";
+import SpinnerCentered from "@/apps/dashboard/components/progress/SpinnerCentered";
 import { buildAgenticObserveChatMetadata } from "@/apps/dashboard/pages/observe/agentic/agenticObserveApi";
 import { SeverityBadge } from "@/apps/dashboard/pages/observe/agentic/AgenticCellRenderers";
 import { isBackfillRefId } from "@/apps/dashboard/pages/threat_detection/utils/formatUtils";
@@ -423,6 +424,15 @@ function FlyoutHeader({ row, onClose, onStatusUpdate, onHumanApproval }) {
 
 // ─── Flyout ─────────────────────────────────────────────────────────────────────
 
+// A grouped activity row also fetches its other events, so each prompt can be paged through.
+const groupEventIdsOf = (row) => (row?.groupCount > 1 ? (row.groupEventIds || []) : []);
+
+// The row's own payload is enough unless it is empty or a grouped activity; the event is then fetched on open.
+const needsPayloadFetch = (row) => !!row && !((row.payload && groupEventIdsOf(row).length === 0) || !row.refId || !row.eventType || !row.filterId);
+
+// Tabs whose content is built from the fetched payload.
+const PAYLOAD_TABS = ["overview", "promptResponse", "remediation"];
+
 export default function ViolationFlyout({ violation: rowViolation, toAttemptRow, show, onClose, onStatusUpdate, onHumanApproval }) {
     const [selectedTab, setSelectedTab] = useState(0);
     // Captured events to show: the row's own, or every event of a grouped activity, newest first.
@@ -437,6 +447,13 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
         [attempt, toAttemptRow, rowViolation]
     );
 
+    // Which row's fetch has settled, and whether it failed; a row that needs a fetch is loading until its own key settles.
+    const [settledFetch, setSettledFetch] = useState({ key: null, failed: false });
+    const fetchKey = `${rowViolation?.id}|${rowViolation?.refId}|${rowViolation?.eventType}|${rowViolation?.filterId}|${rowViolation?.actor}|${groupEventIdsOf(rowViolation).join(",")}`;
+    const fetchNeeded = needsPayloadFetch(rowViolation);
+    const payloadLoading = fetchNeeded && settledFetch.key !== fetchKey;
+    const payloadFailed = fetchNeeded && settledFetch.key === fetchKey && settledFetch.failed;
+
     useEffect(() => { setSelectedTab(0); }, [rowViolation?.id]);
 
     // The list endpoint's row doesn't always carry the full captured request/response
@@ -447,18 +464,19 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
     useEffect(() => {
         setAttemptPayloads([]);
         setAttemptIndex(0);
-        const groupEventIds = rowViolation?.groupCount > 1 ? (rowViolation.groupEventIds || []) : [];
-        if ((rowViolation?.payload && groupEventIds.length === 0) || !rowViolation?.refId || !rowViolation?.eventType || !rowViolation?.filterId) return;
+        if (!needsPayloadFetch(rowViolation)) return;
+        const groupEventIds = groupEventIdsOf(rowViolation);
         let cancelled = false;
         threatDetectionApi.fetchMaliciousRequest(rowViolation.refId, rowViolation.eventType, rowViolation.actor || "", rowViolation.filterId, groupEventIds)
             .then(res => {
                 if (cancelled) return;
                 const attempts = (res?.maliciousPayloadsResponses || []).filter(p => p?.orig);
                 setAttemptPayloads(attempts.map(p => ({ ...p, orig: redactSampleDataByKeywords(p.orig) })));
+                setSettledFetch({ key: fetchKey, failed: false });
             })
-            .catch(() => {});
+            .catch(() => { if (!cancelled) setSettledFetch({ key: fetchKey, failed: true }); });
         return () => { cancelled = true; };
-    }, [rowViolation?.id, rowViolation?.refId, rowViolation?.eventType, rowViolation?.filterId, rowViolation?.actor, rowViolation?.payload, rowViolation?.groupCount, rowViolation?.groupEventIds]);
+    }, [fetchKey, rowViolation?.payload, rowViolation?.groupCount, rowViolation?.groupEventIds]);
 
     const detail = useMemo(() => {
         if (!violation) return null;
@@ -491,11 +509,12 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
         ];
         let middle = null;
         if (!isHumanApprovalEvent) {
-            if (detail?.remediation) tabs.push({ id: "remediation", content: "Remediation" });
+            // While the event loads we don't know yet whether it has remediation guidance, so the tab is shown with a loader.
+            if (detail?.remediation || payloadLoading) tabs.push({ id: "remediation", content: "Remediation" });
             tabs.push(hasCase ? { id: "case", content: "Review case" } : { id: "timeline", content: "Timeline" });
         }
         return { tabs, middle };
-    }, [detail, violation, isHumanApprovalEvent, hasCase]);
+    }, [detail, violation, isHumanApprovalEvent, hasCase, payloadLoading]);
 
     // Tabs are picked by position, but the last tab changes between Case and Timeline with the event's status:
     // keep the tab the user is on when the list changes under them (marking for review turns Timeline into Case).
@@ -508,6 +527,10 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
         if (idx >= 0) {
             activeTabIdRef.current = ids[idx];
             setSelectedTab(idx);
+        } else {
+            // The tab the user was on went away (Remediation, once the event loaded without any guidance).
+            activeTabIdRef.current = "overview";
+            setSelectedTab(0);
         }
     }, [tabModel]);
     const handleTabSelect = useCallback((idx) => {
@@ -520,6 +543,21 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
     const activeId = tabModel.tabs[selectedTab]?.id;
 
     function renderTabContent(id) {
+        if (payloadLoading && PAYLOAD_TABS.includes(id)) return <SpinnerCentered height="40vh" text="Loading event details…" />;
+        if (payloadFailed && PAYLOAD_TABS.includes(id)) {
+            return (
+                <>
+                    <Box paddingBlockStart="3" paddingInlineEnd="4" paddingInlineStart="4">
+                        <Text as="p" variant="bodySm" color="critical">Couldn't load the captured request and response; showing what the list has.</Text>
+                    </Box>
+                    {renderTab(id)}
+                </>
+            );
+        }
+        return renderTab(id);
+    }
+
+    function renderTab(id) {
         switch (id) {
             case "overview":        return <OverviewSection row={violation} detail={detail} />;
             case "promptResponse":  return (

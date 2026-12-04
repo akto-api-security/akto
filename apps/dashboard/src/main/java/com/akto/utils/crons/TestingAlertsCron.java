@@ -81,7 +81,7 @@ public class TestingAlertsCron {
                         }
                     }, "update-org-feature-cache");
                     
-                    logger.debug("Completed organization feature cache update. Cached " + orgsWithTestingAlertsFeature.size() + " orgs");
+                    logger.info("Completed organization feature cache update. Cached " + orgsWithTestingAlertsFeature.size() + " orgs");
                 } catch (Exception e) {
                     logger.errorAndAddToDb(e, "Error in organization feature cache update");
                 }

@@ -58,6 +58,7 @@ public class ProviderGuardrailAction extends ActionSupport {
     private static final String MCP_PATH = "/mcp";
     private static final String TOOL_CALL_SEGMENT = "/tool-call";
     private static final String THIRD_PARTY_TOOL = "third_party";
+    private static final String EMPTY_JSON = "{}";
 
     static {
         gateway.setDataPublisher(new KafkaDataPublisher());
@@ -87,17 +88,9 @@ public class ProviderGuardrailAction extends ActionSupport {
                 return Action.SUCCESS.toUpperCase();
             }
 
-            List<ParsedRequest.ToolCall> calls = frame.toolCalls != null
-                    ? frame.toolCalls
-                    : Collections.<ParsedRequest.ToolCall>singletonList(null);
-            Map<String, Object> denied = null;
-            for (ParsedRequest.ToolCall call : calls) {
-                Map<String, Object> guardrailsResult = process(frame, call);
-                if (guardrailsResult != null && !isAllowed(guardrailsResult)) {
-                    denied = guardrailsResult;
-                    break;
-                }
-            }
+            Map<String, Object> denied = TOOL_CALL_EVENT.equals(frame.eventType)
+                    ? processToolCalls(frame)
+                    : processPrompt(frame);
 
             String reason = denied == null ? null : stringOrNull(denied.get("Reason"));
             response = adapter.verdict(denied == null, reason, frame.requestId);
@@ -113,22 +106,115 @@ public class ProviderGuardrailAction extends ActionSupport {
         }
     }
 
-    private Map<String, Object> process(ParsedRequest frame, ParsedRequest.ToolCall call) {
-        Map<String, Object> requestData = buildEnvelope(frame, call);
-        // Judge only what is new; the full transcript in requestPayload is still ingested.
-        if (call == null && frame.verdictPrompt != null) {
-            requestData.put(Gateway.GUARDRAILS_REQUEST_PAYLOAD,
-                    toJson(Collections.singletonMap("body", frame.verdictPrompt)));
+    private Map<String, Object> processToolCalls(ParsedRequest frame) {
+        List<ParsedRequest.ToolCall> calls = frame.toolCalls != null
+                ? frame.toolCalls
+                : Collections.<ParsedRequest.ToolCall>singletonList(null);
+        for (ParsedRequest.ToolCall call : calls) {
+            Map<String, Object> requestData = buildEnvelope(frame, call,
+                    toJson(requestPayload(frame, call, mcpTarget(call))), EMPTY_JSON, frame.requestId);
+            if (call == null) {
+                requestData.put(Gateway.GUARDRAILS_REQUEST_PAYLOAD, toJson(Collections.singletonMap("body", frame.prompt)));
+            }
+            Map<String, Object> verdict = judge(requestData);
+            if (isDenied(verdict)) {
+                ingest(requestData, verdict);
+                return verdict;
+            }
         }
-        // The model's last response, judged against response policies and recorded on the trace.
-        // It already reached the user, so the verdict below ignores it (request side only).
-        if (call == null && frame.lastResponse != null) {
-            requestData.put("responsePayload", toJson(Collections.singletonMap("body", frame.lastResponse)));
+        return null;
+    }
+
+    private Map<String, Object> processPrompt(ParsedRequest frame) {
+        Object input = frame.input != null ? frame.input : Collections.singletonMap("body", frame.prompt);
+        Map<String, Object> requestData = buildEnvelope(frame, null,
+                toJson(input), EMPTY_JSON, turnTraceId(frame, frame.userTurns));
+        String judged = frame.verdictPrompt != null ? frame.verdictPrompt : frame.prompt;
+        requestData.put(Gateway.GUARDRAILS_REQUEST_PAYLOAD, toJson(Collections.singletonMap("body", judged)));
+        Map<String, Object> verdict = judge(requestData);
+        boolean denied = isDenied(verdict);
+
+        if (frame.step != null) {
+            ingestStep(frame);
+        }
+        if (denied) {
+            ingest(requestData, verdict);
+            return verdict;
+        }
+        if (frame.step == null) {
+            requestData.put("requestPayload", EMPTY_JSON);
+            ingest(requestData, verdict);
+        }
+        return null;
+    }
+
+    private void ingestStep(ParsedRequest frame) {
+        ParsedRequest.Step step = frame.step;
+        String traceId = turnTraceId(frame, step.turn);
+        Map<String, Object> requestData = buildEnvelope(frame, null,
+                toJson(step.request), toJson(step.response), traceId);
+        if (frame.lastResponse != null) {
+            requestData.put(Gateway.GUARDRAILS_RESPONSE_PAYLOAD,
+                    toJson(Collections.singletonMap("body", frame.lastResponse)));
             requestData.put("response_guardrails", "true");
         }
-        requestData.put("guardrails", "true");
         requestData.put("ingest_data", "true");
+        gateway.processHttpProxy(requestData);
+
+        if (step.toolCalls == null) {
+            return;
+        }
+        for (ParsedRequest.ToolCall call : step.toolCalls) {
+            String[] mcp = mcpTarget(call);
+            Map<String, Object> toolData = buildEnvelope(frame, call,
+                    toJson(requestPayload(frame, call, mcp)), toJson(toolResponse(call, mcp)), traceId);
+            toolData.put("ingest_data", "true");
+            gateway.processHttpProxy(toolData);
+        }
+    }
+
+    private void ingest(Map<String, Object> requestData, Map<String, Object> verdict) {
+        try {
+            gateway.ingestWithVerdict(requestData, verdict);
+        } catch (Exception e) {
+            loggerMaker.error("Provider guardrail: ingest failed - provider: " + provider + ", path: " + requestData.get("path"), e);
+        }
+    }
+
+    private Map<String, Object> judge(Map<String, Object> requestData) {
+        requestData.put("guardrails", "true");
+        requestData.put("ingest_data", "false");
         return extractGuardrailsResult(gateway.processHttpProxy(requestData));
+    }
+
+    private static boolean isDenied(Map<String, Object> verdict) {
+        return verdict != null && !isAllowed(verdict);
+    }
+
+    private static Map<String, Object> toolResponse(ParsedRequest.ToolCall call, String[] mcp) {
+        Map<String, Object> response = new HashMap<>();
+        if (mcp != null) {
+            Map<String, Object> result = null;
+            if (call.answered) {
+                result = new HashMap<>();
+                result.put("content", Collections.singletonList(textBlock(call.result)));
+                result.put("isError", call.resultError);
+            }
+            response.put("jsonrpc", "2.0");
+            response.put("id", call.id);
+            response.put("result", result);
+        } else if (call.answered) {
+            response.put("is_error", call.resultError);
+            response.put("output", call.result);
+        }
+        return response;
+    }
+
+    private static Map<String, Object> textBlock(String text) {
+        Map<String, Object> block = new HashMap<>();
+        block.put("type", "text");
+        block.put("text", text);
+        return block;
     }
 
     private static String[] mcpTarget(ParsedRequest.ToolCall call) {
@@ -182,12 +268,20 @@ public class ProviderGuardrailAction extends ActionSupport {
         return payload;
     }
 
+    private static String turnTraceId(ParsedRequest frame, int turn) {
+        if (frame.sessionId == null || frame.sessionId.trim().isEmpty()) {
+            return frame.requestId;
+        }
+        return frame.sessionId + "-turn-" + turn;
+    }
+
     /**
      * Build the flat Akto envelope for processHttpProxy. Host names the collection
      * (one per provider); important metadata (webhook/request id, session, tenant,
      * model, actor) is carried through so it is recorded and available to policies.
      */
-    private Map<String, Object> buildEnvelope(ParsedRequest frame, ParsedRequest.ToolCall call) {
+    private Map<String, Object> buildEnvelope(ParsedRequest frame, ParsedRequest.ToolCall call,
+                                              String requestPayload, String responsePayload, String traceId) {
         String[] mcp = mcpTarget(call);
         String app = normalizeApp(frame.application);
         String host = mcp != null
@@ -198,7 +292,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         requestHeaders.put("host", host);
         requestHeaders.put("content-type", "application/json");
         putIfPresent(requestHeaders, SESSION_HEADER, frame.sessionId);
-        putIfPresent(requestHeaders, MESSAGE_HEADER, frame.requestId);
+        putIfPresent(requestHeaders, MESSAGE_HEADER, traceId);
         putIfPresent(requestHeaders, USER_EMAIL_HEADER, extractEmail(frame.actor));
 
         Map<String, Object> responseHeaders = new HashMap<>();
@@ -267,8 +361,8 @@ public class ProviderGuardrailAction extends ActionSupport {
         envelope.put("akto_connector", provider.toLowerCase());
         envelope.put("path", path);
         envelope.put("method", "POST");
-        envelope.put("requestPayload", toJson(requestPayload(frame, call, mcp)));
-        envelope.put("responsePayload", "{}");
+        envelope.put("requestPayload", requestPayload);
+        envelope.put("responsePayload", responsePayload);
         envelope.put("requestHeaders", toJson(requestHeaders));
         envelope.put("responseHeaders", toJson(responseHeaders));
         envelope.put("ip", "0.0.0.0");

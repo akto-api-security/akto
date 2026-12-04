@@ -472,6 +472,61 @@ public class AbstractThreatDetectionAction extends UserAction {
     return fetchSubcategoryWiseCounts(startTimestamp, endTimestamp, latestAttack, statusFilter, null);
   }
 
+  /**
+   * Events by type (Tool, Skill, Resource, Prompt, Config) for the window: get_type_wise_count, derived from each event's endpoint
+   * like the Violations table's Type column. category carries the type, subCategory is empty. Null when the backend rejected the
+   * host scope. Unlike fetchSubcategoryWiseCounts, a failure (network error, non-2xx such as a backend without this route, or an
+   * unparseable body) throws, so the caller can show "unavailable" instead of an empty chart.
+   */
+  protected List<com.akto.action.threat_detection.ThreatCategoryCount> fetchTypeWiseCountsOrThrow(
+      int startTimestamp, int endTimestamp, List<String> latestAttack, String statusFilter, Map<String, Object> hostScope) throws IOException {
+    String url = String.format("%s/api/dashboard/get_type_wise_count", this.getBackendUrl());
+    MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+
+    Map<String, Object> body = new HashMap<String, Object>() {
+      {
+        put("start_ts", startTimestamp);
+        put("end_ts", endTimestamp);
+        put("latestAttack", latestAttack);
+        if (statusFilter != null && !statusFilter.isEmpty()) put("status", statusFilter);
+        if (hostScope != null) put("hostScope", hostScope);
+      }
+    };
+    String msg = objectMapper.valueToTree(body).toString();
+    String contextSourceValue = Context.contextSource.get() != null ? Context.contextSource.get().toString() : "";
+
+    Request.Builder request = new Request.Builder()
+        .url(url)
+        .post(RequestBody.create(msg, JSON))
+        .addHeader("Authorization", "Bearer " + this.getApiToken())
+        .addHeader("Content-Type", "application/json")
+        .addHeader("x-context-source", contextSourceValue);
+    // Skills Evaluations / Misconfigured Settings partitions (Atlas), as on the other counts (see addEvaluationModeHeaders).
+    if (this.skillEvaluationMode != null && !this.skillEvaluationMode.isEmpty()) {
+      request.addHeader("x-skill-eval-mode", this.skillEvaluationMode);
+    }
+    if (this.configEvaluationMode != null && !this.configEvaluationMode.isEmpty()) {
+      request.addHeader("x-config-eval-mode", this.configEvaluationMode);
+    }
+
+    try (Response resp = httpClient.newCall(request.build()).execute()) {
+      if (hostScopeRejected(hostScope, resp.code())) {
+        return null;
+      }
+      if (!resp.isSuccessful()) {
+        throw new IOException("get_type_wise_count returned HTTP " + resp.code());
+      }
+      String responseBody = resp.body() != null ? resp.body().string() : "";
+      return ProtoMessageUtils.<com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ThreatCategoryWiseCountResponse>toProtoMessage(
+          com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ThreatCategoryWiseCountResponse.class,
+          responseBody
+      ).orElseThrow(() -> new IOException("get_type_wise_count returned an unparseable body"))
+          .getCategoryWiseCountsList().stream()
+          .map(c -> new com.akto.action.threat_detection.ThreatCategoryCount(c.getCategory(), c.getSubCategory(), c.getCount()))
+          .collect(Collectors.toList());
+    }
+  }
+
   // hostScope: see backendHostScope(); null counts the whole account. Null result when the backend rejected the host scope.
   protected List<com.akto.action.threat_detection.ThreatCategoryCount> fetchSubcategoryWiseCounts(
       int startTimestamp, int endTimestamp, List<String> latestAttack, String statusFilter, Map<String, Object> hostScope) {

@@ -13,7 +13,14 @@ from typing import Any
 
 from constants import observes
 from prompts import build_scan_prompt, resolve_response_format
-from providers import LLMProvider, Qwen3GuardOutput, TripwireProvider, parse_qwen3guard_result, parse_tripwire_result
+from providers import (
+    LLMProvider,
+    Qwen3GuardOutput,
+    TripwireProvider,
+    parse_qwen3guard_result,
+    parse_tripwire_result,
+    parse_tripwire_toxicity,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -189,9 +196,14 @@ class LLMScanner:
             logger.debug(f"[LLMScanner] {scanner_name} qwen3guard raw response: {raw!r}")
             result = parse_qwen3guard_result(scanner_name, raw, logprobs)
         elif isinstance(self.provider, TripwireProvider):
-            if not observes(scanner_name, scanner_type):
-                raise ValueError(f"Tripwire observes PromptInjection input only, not {scanner_name} {scanner_type}")
-            result = parse_tripwire_result(await self.provider.detect(text))
+            check = observes(scanner_name, scanner_type)
+            if check == "attack":
+                result = parse_tripwire_result(await self.provider.detect(text))
+            elif check == "toxicity":
+                body = await self.provider.detect(text, check)
+                result = parse_tripwire_toxicity(body, config.get("harmfulCategories"))
+            else:
+                raise ValueError(f"Tripwire doesn't observe {scanner_name} {scanner_type}")
         else:
             prompt = build_scan_prompt(
                 scanner_name,

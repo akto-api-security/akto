@@ -12,7 +12,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
+import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.ConfigsDao;
 import com.akto.dao.WizIntegrationDao;
 import com.akto.dao.context.Context;
@@ -23,6 +25,8 @@ import com.akto.dao.testing_run_findings.TestingRunIssuesDao;
 import com.akto.dto.ApiInfo.ApiInfoKey;
 import com.akto.dto.Config.AktoHostUrlConfig;
 import com.akto.dto.Config.ConfigType;
+import com.akto.dto.ApiCollection;
+import com.akto.dto.ApiInfo;
 import com.akto.dto.OriginalHttpRequest;
 import com.akto.dto.OriginalHttpResponse;
 import com.akto.dto.test_editor.Info;
@@ -72,6 +76,9 @@ public class WizIntegrationUtils {
     public static final String AUTH_ENDPOINT = "https://auth.app.wiz.io/oauth/token";
     private static final int TESTING_RUN_RESULT_BATCH_SIZE = 500;
     private static final int LARGE_TEXT_BATCH_SIZE = 50;
+    private static final int API_COLLECTION_BATCH_SIZE = 1000;
+    private static final Pattern ABSOLUTE_URL = Pattern.compile("^https?://", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HOST_WITH_PORT_80 = Pattern.compile(":80$");
     // MCollection.findAll without paging silently returns at most this many documents
     private static final int WIZ_SYNC_MAX_ISSUES = 1_000_000;
 
@@ -361,7 +368,23 @@ public class WizIntegrationUtils {
         return assetDetails;
     }
 
-    public static BasicDBObject buildAssetAttackSurfaceFinding(TestingIssuesId testingIssuesId, TestingRunIssues testingRunIssues, TestingRunResult testingRunResult, YamlTemplate yamlTemplate, Remediation remediation) throws Exception{
+    /**
+     * Absolute url of an issue. An absolute url is returned as is; a relative one is resolved against the host name of its api collection.
+     * The scheme of a host without one is assumed (https by default, http for an explicit :80), as the real scheme is not known here.
+     * The scheme is matched as "http(s)://" (not as a prefix of the text), so paths like "httpstatus/200" and hosts like "httpbin.org" are handled correctly.
+     */
+    static String resolveIssueUrl(String url, String hostName) throws Exception {
+        if (ABSOLUTE_URL.matcher(url).find()) return url;
+        if (hostName == null || hostName.trim().isEmpty()) throw new IllegalStateException("Host name not found");
+        String host = hostName.trim();
+        // the collection host carries no scheme, so it is assumed: https, except an explicit :80 which is taken as http
+        if (!ABSOLUTE_URL.matcher(host).find()) {
+            host = (HOST_WITH_PORT_80.matcher(host).find() ? "http://" : "https://") + host;
+        }
+        return OriginalHttpRequest.makeUrlAbsolute(url, host, null);
+    }
+
+    public static BasicDBObject buildAssetAttackSurfaceFinding(TestingIssuesId testingIssuesId, TestingRunIssues testingRunIssues, TestingRunResult testingRunResult, YamlTemplate yamlTemplate, Remediation remediation, String resolvedUrl) throws Exception{
         BasicDBObject assetAttackSurfaceFinding = new BasicDBObject();
         if (testingIssuesId != null && testingRunIssues != null && yamlTemplate != null) {
             try {
@@ -372,7 +395,7 @@ public class WizIntegrationUtils {
                 ApiInfoKey apiInfoKey = testingIssuesId.getApiInfoKey();
                 URLMethods.Method method = apiInfoKey.getMethod(); 
 
-                String url = apiInfoKey.getUrl();
+                String url = resolvedUrl;
                 URL richUrl = new URL(url);
                 String path = richUrl.getPath();
                 
@@ -544,13 +567,56 @@ public class WizIntegrationUtils {
         Set<String> testSubCategorySet = new HashSet<>();
         Map<WizEndpointAsset, Set<TestingIssuesId>> endpointAssetTestingIssuesIdMap = new HashMap<>();
 
+        Map<Integer, String> apiCollectionIdToHostNameMap = new HashMap<>();
+
+        for (TestingIssuesId testingIssuesId: testingIssuesIdList) {
+            if (testingIssuesId == null || testingIssuesId.getApiInfoKey() == null) continue;
+            ApiInfo.ApiInfoKey apiInfoKey = testingIssuesId.getApiInfoKey();
+            int apiCollectionId = apiInfoKey.getApiCollectionId();
+            apiCollectionIdToHostNameMap.put(apiCollectionId, null);
+        }
+
+        // Relative urls have no host, so fetch the host name of each api collection in batches and populate apiCollectionIdToHostNameMap
+        List<Integer> apiCollectionIds = new ArrayList<>(apiCollectionIdToHostNameMap.keySet());
+        for (int i=0; i<apiCollectionIds.size(); i+=API_COLLECTION_BATCH_SIZE) {
+            int end = Math.min(i + API_COLLECTION_BATCH_SIZE, apiCollectionIds.size());
+            List<Integer> batch = apiCollectionIds.subList(i, end);
+            // Fetch host names for this batch and populate apiCollectionIdToHostNameMap
+            try {
+                List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(
+                    Filters.in(ApiCollection.ID, batch),
+                    Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME)
+                );
+                for (ApiCollection apiCollection : apiCollections) {
+                    apiCollectionIdToHostNameMap.put(apiCollection.getId(), apiCollection.getHostName());
+                }
+            } catch (Exception e) {
+                loggerMaker.error(String.format("Error fetching host names for api collections batch [%d-%d]: %s", i, end, e.getMessage()));
+            }
+        }
+
+        // Absolute url of each issue. The stored url (and so the TestingIssuesId) is left unchanged: it is the db id and part of the wiz finding id.
+        Map<TestingIssuesId, String> resolvedUrlMap = new HashMap<>();
+        for (TestingIssuesId testingIssuesId : testingIssuesIdList) {
+            try {
+                ApiInfoKey apiInfoKey = testingIssuesId.getApiInfoKey();
+                String url = resolveIssueUrl(apiInfoKey.getUrl(), apiCollectionIdToHostNameMap.get(apiInfoKey.getApiCollectionId()));
+
+                new URL(url); // validate here, so only usable urls get into the map
+                resolvedUrlMap.put(testingIssuesId, url);
+            } catch (Exception e) {
+                loggerMaker.error(String.format("Error resolving url for testingIssueId %s: %s", testingIssuesId, e.getMessage()));
+            }
+        }
+
         for (TestingIssuesId testingIssuesId: testingIssuesIdList) {
             try {
                 String testSubCategory = testingIssuesId.getTestSubCategory();
                 testSubCategorySet.add(testSubCategory);
 
-                ApiInfoKey apiInfoKey = testingIssuesId.getApiInfoKey();
-                String url = apiInfoKey.getUrl();
+                String url = resolvedUrlMap.get(testingIssuesId);
+                if (url == null) continue; 
+
                 URL richUrl = new URL(url);
 
                 String protocol = richUrl.getProtocol();
@@ -588,7 +654,13 @@ public class WizIntegrationUtils {
                     TestingRunResult testingRunResult = testingRunResultMap.get(testingIssuesId);
                     YamlTemplate yamlTemplate = yamlTemplateMap.get(testingIssuesId.getTestSubCategory());
                     Remediation remediation = remediationMap.get(testingIssuesId.getTestSubCategory());
-                    BasicDBObject finding = WizIntegrationUtils.buildAssetAttackSurfaceFinding(testingIssuesId, testingRunIssues, testingRunResult, yamlTemplate, remediation);
+
+                    String resolvedUrl = resolvedUrlMap.get(testingIssuesId);
+                    if (resolvedUrl == null) {
+                        throw new IllegalStateException("Resolved URL not found for testingIssueId: " + testingIssuesId.toString());
+                    }
+
+                    BasicDBObject finding = WizIntegrationUtils.buildAssetAttackSurfaceFinding(testingIssuesId, testingRunIssues, testingRunResult, yamlTemplate, remediation, resolvedUrl);
                      if (finding != null && !finding.isEmpty()) {
                         findingList.add(finding);
                      }
@@ -626,8 +698,7 @@ public class WizIntegrationUtils {
         dataSource.put("assets", assetList);
 
         BasicDBObject enrichmentJSONObj = new BasicDBObject();
-        // integration id for all wiz customers as specified by wiz in the docs.
-        enrichmentJSONObj.put("integrationId", "55c176cc-d155-43a2-98ed-aa56873a1ca1");
+        enrichmentJSONObj.put("integrationId", "1af3840d-ae62-448c-93ec-2a9a96f78200");
         enrichmentJSONObj.put("dataSources", Collections.singletonList(dataSource));
 
         String enrichmentJSON = enrichmentJSONObj.toJson();
@@ -915,6 +986,10 @@ public class WizIntegrationUtils {
                     if (convertedStatus == null) {
                         // Unknown Wiz status: leave the Akto issue untouched rather than guess a status
                         unrecognisedWizStatusCounts.merge(wizFindingStatus, 1, Integer::sum);
+                        continue;
+                    }
+                    if (convertedStatus == GlobalEnums.TestRunIssueStatus.OPEN) {
+                        // Only Wiz RESOLVED and REJECTED are applied; an OPEN Wiz finding never reopens an Akto issue
                         continue;
                     }
                     if (!status.equals(convertedStatus.toString())) {

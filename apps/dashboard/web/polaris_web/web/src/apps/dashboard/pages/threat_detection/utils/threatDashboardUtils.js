@@ -304,13 +304,14 @@ export const fetchEndpointViolationCounts = async (startTimestamp, endTimestamp)
         api.fetchSuspectSampleData(0, [], [], [], [], {}, startTimestamp, endTimestamp, [], 1, status, undefined, undefined, undefined, undefined, undefined, false, [], skillEvaluationMode, configEvaluationMode)
             .then((resp) => resp?.total ?? null)
             .catch(() => null);
-    const [active, skillsEvaluations, misconfiguredSettings, underReview, ignored] = await Promise.all([
+    const [active, skillsEvaluations, misconfiguredSettings, underReview, ignored, vulnerableApps] = await Promise.all([
         countRows("ACTIVE", "exclude", "exclude"),
         countRows("ACTIVE", "only", undefined),
         countRows("ACTIVE", undefined, "only"),
         countRows("UNDER_REVIEW"),
         countRows("IGNORED"),
+        countRows("ACTIVE", undefined, "vulnApps"),
     ]);
-    const total = [active, skillsEvaluations, misconfiguredSettings, underReview, ignored].reduce((sum, c) => sum + (c || 0), 0);
-    return { active, skillsEvaluations, misconfiguredSettings, underReview, ignored, total };
+    const total = [active, skillsEvaluations, misconfiguredSettings, underReview, ignored, vulnerableApps].reduce((sum, c) => sum + (c || 0), 0);
+    return { active, skillsEvaluations, misconfiguredSettings, underReview, ignored, vulnerableApps, total };
 };

@@ -29,7 +29,7 @@ public class OrganizationTask {
             }
             organization.setAccounts(activeAccounts);
             try {
-                logger.info("executing " + taskName + " for org: " + organization.getName() + ": " + organization.getId());
+                logger.debug("executing " + taskName + " for org: " + organization.getName() + ": " + organization.getId());
                 consumeOrganization.accept(organization);
             } catch (Exception e) {
                 String msgString = String.format("Error in executing task %s for organizatons %s - %s", taskName, organization.getId(), organization.getName());

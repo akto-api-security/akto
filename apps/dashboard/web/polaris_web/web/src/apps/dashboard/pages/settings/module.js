@@ -1,6 +1,6 @@
 import settingRequests from './api';
 import func from '@/util/func';
-import { parseString } from "xml2js"
+import { parseString, processors } from "xml2js"
 
 const setupOptions = [
   { label: 'STAGING', value: 'STAGING' },
@@ -475,7 +475,8 @@ const settingFunctions = {
       let loginUrl= ""
       let x509Certificate = ""
 
-      parseString(xmlText, (err, result) => {
+      // IdPs like OneLogin prefix tags (ds:KeyInfo, md:EntityDescriptor), so match on the local name
+      parseString(xmlText, { tagNameProcessors: [processors.stripPrefix] }, (err, result) => {
         if (err) {
           console.log(err)
           return {};
@@ -483,7 +484,10 @@ const settingFunctions = {
           const entityDescriptor = result.EntityDescriptor;
           if (entityDescriptor) {
             entityID = entityDescriptor.$.entityID;
-            loginUrl = entityDescriptor.IDPSSODescriptor[0].SingleSignOnService[0].$.Location;
+            // AuthnRequests are sent with HTTP-Redirect, so prefer that endpoint when the IdP lists several
+            const ssoServices = entityDescriptor.IDPSSODescriptor[0].SingleSignOnService;
+            const redirectService = ssoServices.find((service) => service.$.Binding?.endsWith("HTTP-Redirect"));
+            loginUrl = (redirectService || ssoServices[0]).$.Location;
             x509Certificate = entityDescriptor.IDPSSODescriptor[0].KeyDescriptor[0].KeyInfo[0].X509Data[0].X509Certificate[0];
           }
         }

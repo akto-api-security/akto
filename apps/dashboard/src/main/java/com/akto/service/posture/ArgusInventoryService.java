@@ -1,6 +1,7 @@
 package com.akto.service.posture;
 
 import com.akto.util.enums.GlobalEnums.Severity;
+import com.akto.dto.traffic.CollectionTags;
 import com.mongodb.BasicDBObject;
 import lombok.Getter;
 import lombok.Setter;
@@ -19,6 +20,9 @@ import java.util.stream.Collectors;
 
 /** Builds the agent inventory page from its rows: the Summary and Analytics roll-up, and the table filtered, sorted and paged. */
 public class ArgusInventoryService {
+
+    // The most common tags offered as a filter.
+    private static final int TAG_CHOICES = 100;
 
     private static final int WEEK_SECONDS = 7 * 86400;
     private static final int WEEKS = 12;
@@ -54,6 +58,21 @@ public class ArgusInventoryService {
         // One of ArgusInventoryRow.LAST_USED.
         private String used;
         private String tool;
+        // The table's own filters; each narrows the rows with the others. A list matches any of its values.
+        private List<String> types;
+        private List<String> teams;
+        private List<String> tags;
+        private List<String> sensitive;
+        private List<String> severities;
+        private List<String> accessTypes;
+        // One of none, low, high, full, unknown.
+        private String coverageBand;
+        // One of never, week, month, older.
+        private String testedBand;
+        // yes or no.
+        private String outOfScope;
+        // none or attached.
+        private String policy;
         // Created this many weeks ago; null for any.
         private Integer week;
         private String text;
@@ -80,7 +99,34 @@ public class ArgusInventoryService {
         summary.put("createdPerWeek", createdPerWeek());
         summary.put("lastUsed", lastUsed());
         summary.put("points", points());
+        summary.put("filterChoices", filterChoices());
         return summary;
+    }
+
+    // The values each of the table's filters can pick from, taken from the rows themselves.
+    private BasicDBObject filterChoices() {
+        java.util.Set<String> types = new java.util.TreeSet<>();
+        java.util.Set<String> teams = new java.util.TreeSet<>();
+        java.util.Set<String> sensitive = new java.util.TreeSet<>();
+        java.util.Set<String> accessTypes = new java.util.TreeSet<>();
+        Map<String, Integer> tagCounts = new HashMap<>();
+        for (ArgusInventoryRow row : rows) {
+            types.add(row.getType());
+            teams.addAll(row.getTeams());
+            sensitive.addAll(row.getSensitiveTypes());
+            accessTypes.add(row.accessTypeLabel());
+            for (String tag : row.tagLabels()) tagCounts.merge(tag, 1, Integer::sum);
+        }
+        List<String> tags = tagCounts.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                .limit(TAG_CHOICES).map(Map.Entry::getKey).collect(Collectors.toList());
+        BasicDBObject choices = new BasicDBObject();
+        choices.put("types", new ArrayList<>(types));
+        choices.put("teams", new ArrayList<>(teams));
+        choices.put("tags", tags);
+        choices.put("sensitive", new ArrayList<>(sensitive));
+        choices.put("accessTypes", new ArrayList<>(accessTypes));
+        return choices;
     }
 
     /** One page of the agents table, with how many matched. */
@@ -112,7 +158,27 @@ public class ArgusInventoryService {
         if (StringUtils.isNotBlank(query.getUsed()) && !row.lastUsed(now).equals(query.getUsed())) return false;
         if (query.getWeek() != null && query.getWeek() != row.weeksAgo(now)) return false;
         if (StringUtils.isNotBlank(query.getTool()) && !row.getToolNames().contains(query.getTool())) return false;
+        if (!matchesTableFilters(row, query)) return false;
         return text.isEmpty() || row.matchesText(text);
+    }
+
+    // The table's filters, one per column; a blank one is not applied.
+    private boolean matchesTableFilters(ArgusInventoryRow row, Query query) {
+        if (isSet(query.getTypes()) && !query.getTypes().contains(row.getType())) return false;
+        if (isSet(query.getTeams()) && query.getTeams().stream().noneMatch(team -> hasTeam(row, team))) return false;
+        if (isSet(query.getTags()) && row.tagLabels().stream().noneMatch(query.getTags()::contains)) return false;
+        if (isSet(query.getSensitive()) && row.getSensitiveTypes().stream().noneMatch(query.getSensitive()::contains)) return false;
+        if (isSet(query.getSeverities()) && query.getSeverities().stream().noneMatch(severity -> row.getIssues().getOrDefault(severity, 0) > 0)) return false;
+        if (isSet(query.getAccessTypes()) && !query.getAccessTypes().contains(row.accessTypeLabel())) return false;
+        if (StringUtils.isNotBlank(query.getCoverageBand()) && !row.coverageBand().equals(query.getCoverageBand())) return false;
+        if (StringUtils.isNotBlank(query.getTestedBand()) && !row.testedBand(now).equals(query.getTestedBand())) return false;
+        if (StringUtils.isNotBlank(query.getOutOfScope()) && row.isOutOfTestingScope() != "yes".equals(query.getOutOfScope())) return false;
+        if (StringUtils.isNotBlank(query.getPolicy()) && (row.getPolicies() == 0) != "none".equals(query.getPolicy())) return false;
+        return true;
+    }
+
+    private static boolean isSet(List<String> values) {
+        return values != null && !values.isEmpty();
     }
 
     private static boolean hasTeam(ArgusInventoryRow row, String team) {
@@ -127,6 +193,17 @@ public class ArgusInventoryService {
             case "policies": base = Comparator.comparingInt(ArgusInventoryRow::getPolicies); break;
             case "seenTs": base = Comparator.comparingInt(ArgusInventoryRow::getSeenTs); break;
             case "createdTs": base = Comparator.comparingInt(ArgusInventoryRow::getCreatedTs); break;
+            case "platform": base = Comparator.comparing(row -> row.getPlatform().toLowerCase(Locale.ROOT)); break;
+            case "teams": base = Comparator.comparing(row -> row.getTeams().isEmpty() ? "" : row.getTeams().get(0).toLowerCase(Locale.ROOT)); break;
+            case "endpoints": base = Comparator.comparingInt(ArgusInventoryRow::components); break;
+            case "issues": base = Comparator.comparingLong(ArgusInventoryRow::issueScore); break;
+            case "sensitive": base = Comparator.comparingInt(row -> row.getSensitiveTypes().size()); break;
+            case "tags": base = Comparator.comparingInt(row -> row.getTags().size()); break;
+            case "description": base = Comparator.comparing(row -> row.getDescription().toLowerCase(Locale.ROOT)); break;
+            case "outOfScope": base = Comparator.comparing(row -> row.isOutOfTestingScope() ? 1 : 0); break;
+            case "accessType": base = Comparator.comparing(row -> row.accessTypeLabel().toLowerCase(Locale.ROOT)); break;
+            case "coverage": base = Comparator.comparingInt(ArgusInventoryRow::coverage); break;
+            case "lastTestedTs": base = Comparator.comparingInt(ArgusInventoryRow::getLastTestedTs); break;
             default: base = Comparator.comparingInt(ArgusInventoryRow::getRisk);
         }
         Comparator<ArgusInventoryRow> ordered = query.getSortOrder() == 1 ? base : base.reversed();
@@ -142,12 +219,26 @@ public class ArgusInventoryService {
         out.put("teams", row.getTeams());
         out.put("risk", row.getRisk());
         out.put("tools", row.getTools());
+        out.put("components", row.components());
         out.put("privileged", row.getPrivileged());
         out.put("policies", row.getPolicies());
         out.put("createdTs", row.getCreatedTs());
         out.put("seenTs", row.getSeenTs());
         out.put("reason", row.reason(now));
         out.put("dormant", row.isDormant());
+        // What the old Collections page showed beside these: coverage is null when it could not be read.
+        out.put("description", row.getDescription());
+        out.put("outOfTestingScope", row.isOutOfTestingScope());
+        out.put("accessType", row.getAccessType());
+        List<BasicDBObject> tags = new ArrayList<>();
+        for (CollectionTags tag : row.getTags()) tags.add(new BasicDBObject("keyName", tag.getKeyName()).append("value", tag.getValue()));
+        out.put("tags", tags);
+        out.put("sensitiveTypes", row.getSensitiveTypes());
+        out.put("issues", row.getIssues());
+        out.put("endpoints", row.getEndpoints());
+        out.put("testedEndpoints", row.getTestedEndpoints());
+        out.put("coverage", row.isCoverageKnown() ? row.coverage() : null);
+        out.put("lastTestedTs", row.getLastTestedTs());
         return out;
     }
 

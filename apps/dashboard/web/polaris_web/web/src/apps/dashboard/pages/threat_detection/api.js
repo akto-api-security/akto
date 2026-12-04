@@ -156,6 +156,18 @@ const threatDetectionRequests = {
             data,
         })
     },
+    // Violations by type (Tool/Skill/Resource/Prompt/Config), derived from each event's endpoint like the table's Type column.
+    fetchThreatTypeCount(startTs, endTs, severityStatusFilter, skillEvaluationMode, configEvaluationMode) {
+        const data = { startTs, endTs };
+        if (severityStatusFilter) data.severityStatusFilter = severityStatusFilter;
+        if (skillEvaluationMode) data.skillEvaluationMode = skillEvaluationMode;
+        if (configEvaluationMode) data.configEvaluationMode = configEvaluationMode;
+        return request({
+            url: '/api/fetchThreatTypeCount',
+            method: 'post',
+            data,
+        })
+    },
     // eventIds: a grouped activity row's events, returned as the attempts to page through.
     fetchMaliciousRequest(refId, eventType, actor, filterId, eventIds = []) {
         return request({

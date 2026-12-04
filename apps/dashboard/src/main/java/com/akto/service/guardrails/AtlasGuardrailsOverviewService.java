@@ -38,7 +38,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 public class AtlasGuardrailsOverviewService {
@@ -96,11 +95,17 @@ public class AtlasGuardrailsOverviewService {
             days.add(point);
         }
         for (DashboardMaliciousEvent e : current) {
+            if (!AtlasGuardrailUtils.isConfigFinding(e)) continue;
             BasicDBObject point = byDay.get(e.getTimestamp() - e.getTimestamp() % Constants.ONE_DAY_TIMESTAMP);
             if (point == null) continue;
             String decision = AtlasGuardrailUtils.BEHAVIOUR_BLOCK.equalsIgnoreCase(e.getBehaviour()) ? "blocked"
                     : AtlasGuardrailUtils.BEHAVIOUR_APPROVAL.equalsIgnoreCase(e.getBehaviour()) ? "approval" : "alerted";
             point.put(decision, point.getLong(decision) + AtlasGuardrailUtils.eventCount(e));
+        }
+        for (Map.Entry<Long, Map<String, Long>> day : AtlasGuardrailUtils.overviewSummary(bundle, true).getDecisionsByDay().entrySet()) {
+            BasicDBObject point = byDay.get(day.getKey());
+            if (point == null) continue;
+            day.getValue().forEach((decision, count) -> point.put(decision, point.getLong(decision) + count));
         }
         return response;
     }
@@ -137,7 +142,7 @@ public class AtlasGuardrailsOverviewService {
             List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.currentCaseEvents(bundle);
             current = current == null ? null : AtlasGuardrailUtils.collapseConfigFindings(current);
             kpis.put("criticalUnassigned", criticalUnassigned(current));
-            kpis.put("medianTriage", medianTriage(current));
+            kpis.put("medianTriage", medianTriage(bundle));
         } else if ("behaviour".equals(section)) {
             List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.currentPeriodEvents(bundle);
             kpis.put("blocked", blocked(current == null ? null : AtlasGuardrailUtils.collapseConfigFindings(current)));
@@ -159,7 +164,7 @@ public class AtlasGuardrailsOverviewService {
         kpis.put("criticalUnassigned", criticalUnassigned(current));
         kpis.put("blocked", blocked(current));
         kpis.put("employeesInvolved", employeesInvolved(current, bundle));
-        kpis.put("medianTriage", medianTriage(current));
+        kpis.put("medianTriage", medianTriage(bundle));
         return kpis;
     }
 
@@ -371,33 +376,12 @@ public class AtlasGuardrailsOverviewService {
         return kpi;
     }
 
-    private static BasicDBObject medianTriage(List<DashboardMaliciousEvent> current) {
+    private static BasicDBObject medianTriage(InsightDataBundle bundle) {
         BasicDBObject kpi = new BasicDBObject();
         kpi.put("targetHours", AtlasGuardrailUtils.TRIAGE_TARGET_HOURS);
-        if (current == null) return kpi;
-        Map<Long, Long> waits = new TreeMap<>();
-        long count = 0;
-        for (DashboardMaliciousEvent e : current) {
-            if (e.getFirstTriagedAt() > 0 && e.getFirstTriagedAt() >= e.getTimestamp()) {
-                long occurrences = AtlasGuardrailUtils.eventCount(e);
-                waits.merge(e.getFirstTriagedAt() - e.getTimestamp(), occurrences, Long::sum);
-                count += occurrences;
-            }
-        }
-        if (count > 0) {
-            long lower = (count - 1) / 2;
-            long upper = count / 2;
-            long seen = 0;
-            Long first = null;
-            for (Map.Entry<Long, Long> entry : waits.entrySet()) {
-                seen += entry.getValue();
-                if (first == null && seen > lower) first = entry.getKey();
-                if (seen > upper) {
-                    kpi.put("seconds", Math.round(first / 2.0 + entry.getKey() / 2.0));
-                    break;
-                }
-            }
-        }
+        AtlasOverviewSummary summary = AtlasGuardrailUtils.overviewSummary(bundle, false);
+        if (summary == null) return kpi;
+        if (summary.getMedianTriageSeconds() != null) kpi.put("seconds", summary.getMedianTriageSeconds());
         return kpi;
     }
 

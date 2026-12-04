@@ -17,8 +17,11 @@ function groupError(group, mapping) {
     return ''
 }
 
-// Maps SSO groups (as sent in the SAML groups claim) to Akto roles, applied on every login.
-function SamlGroupRoleMapping({ configType, savedMapping, savedRemoveAccessWithoutGroup }) {
+// Maps SSO groups (as sent in the IdP's groups claim) to Akto roles, applied on every login.
+// SAML configs are saved by configType; other providers pass their own saveMapping and saveApi.
+function SsoGroupRoleMapping({ configType, savedMapping, savedRemoveAccessWithoutGroup,
+    saveMapping = (mapping, removeAccessWithoutGroup) => settingRequests.saveSamlGroupRoleMapping(mapping, configType, removeAccessWithoutGroup),
+    saveApi = 'api/saveSamlGroupRoleMapping' }) {
     const { canCall } = usePermissions()
     const [saved, setSaved] = useState({ mapping: {}, removeAccessWithoutGroup: false })
     const [mapping, setMapping] = useState({})
@@ -68,7 +71,7 @@ function SamlGroupRoleMapping({ configType, savedMapping, savedRemoveAccessWitho
     const handleSave = async () => {
         setSaving(true)
         try {
-            await settingRequests.saveSamlGroupRoleMapping(mapping, configType, removeAccessWithoutGroup && hasMapping)
+            await saveMapping(mapping, removeAccessWithoutGroup && hasMapping)
             setSaved({ mapping, removeAccessWithoutGroup: removeAccessWithoutGroup && hasMapping })
             func.setToast(true, false, "Group mapping saved")
         } catch (e) {
@@ -145,7 +148,7 @@ function SamlGroupRoleMapping({ configType, savedMapping, savedRemoveAccessWitho
                     ) : null}
                     <HorizontalStack align="end" gap="3" blockAlign="center">
                         {changed ? <Text variant="bodySm" color="subdued">Unsaved changes</Text> : null}
-                        <AllowedAction allowed={canCall('api/saveSamlGroupRoleMapping')}>
+                        <AllowedAction allowed={canCall(saveApi)}>
                         <Button primary loading={saving} disabled={!changed} onClick={handleSave}>Save</Button>
                         </AllowedAction>
                     </HorizontalStack>
@@ -155,4 +158,4 @@ function SamlGroupRoleMapping({ configType, savedMapping, savedRemoveAccessWitho
     )
 }
 
-export default SamlGroupRoleMapping
+export default SsoGroupRoleMapping
