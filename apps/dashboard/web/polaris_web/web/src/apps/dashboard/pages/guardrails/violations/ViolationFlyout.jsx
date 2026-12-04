@@ -61,7 +61,7 @@ function buildViolationDescription(row) {
     return [
         "Guardrail Violation Alert",
         "",
-        `Policy: ${row?.policyName || "N/A"}`,
+        ...(row?.type === "Vulnerability" ? [] : [`Policy: ${row?.policyName || "N/A"}`]),
         `Severity: ${row?.severity || "N/A"}`,
         `Type: ${row?.type || "N/A"}`,
         `Agentic Asset: ${row?.agenticAsset || "N/A"}`,
@@ -499,22 +499,23 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
     // An event marked for review is a case (owner, notes); one that has been one keeps its case data.
     const hasCase = violation?._status === "UNDER_REVIEW" || !!violation?.caseOwner || !!violation?.caseNotes;
 
+    // A vulnerable-apps alert is the CVE table in the Overview, so it has no Values or Remediation tab.
+    const isVulnerableAppsEvent = violation?.type === "Vulnerability";
+
     // Tabs: Overview · Values · Remediation · and last either Review case or Timeline. A case is one tab: its
     // owner and notes, with the timeline below them. An event that isn't a case keeps the plain Timeline tab.
     // Human Approval only needs Overview and Values.
     const tabModel = useMemo(() => {
-        const tabs = [
-            { id: "overview", content: "Overview" },
-            { id: "promptResponse", content: "Values" },
-        ];
+        const tabs = [{ id: "overview", content: "Overview" }];
+        if (!isVulnerableAppsEvent) tabs.push({ id: "promptResponse", content: "Values" });
         let middle = null;
         if (!isHumanApprovalEvent) {
             // While the event loads we don't know yet whether it has remediation guidance, so the tab is shown with a loader.
-            if (detail?.remediation || payloadLoading) tabs.push({ id: "remediation", content: "Remediation" });
+            if (!isVulnerableAppsEvent && (detail?.remediation || payloadLoading)) tabs.push({ id: "remediation", content: "Remediation" });
             tabs.push(hasCase ? { id: "case", content: "Review case" } : { id: "timeline", content: "Timeline" });
         }
         return { tabs, middle };
-    }, [detail, violation, isHumanApprovalEvent, hasCase, payloadLoading]);
+    }, [detail, violation, isHumanApprovalEvent, isVulnerableAppsEvent, hasCase, payloadLoading]);
 
     // Tabs are picked by position, but the last tab changes between Case and Timeline with the event's status:
     // keep the tab the user is on when the list changes under them (marking for review turns Timeline into Case).
