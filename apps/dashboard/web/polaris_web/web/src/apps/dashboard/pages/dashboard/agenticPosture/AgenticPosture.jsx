@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Box, Button, HorizontalGrid, HorizontalStack, Text, VerticalStack } from '@shopify/polaris'
-import { RefreshMajor } from '@shopify/polaris-icons'
+import { NoteMajor, RefreshMajor } from '@shopify/polaris-icons'
 import { produce } from 'immer'
 import PageWithMultipleCards from '../../../components/layouts/PageWithMultipleCards'
 import DateRangeFilter from '../../../components/layouts/DateRangeFilter'
@@ -420,7 +420,12 @@ function AgenticPosture() {
                     isFirstPage={true}
                     components={[<Box key="body">{pageBody}</Box>]}
                     secondaryActions={
-                        <AllowedAction allowed={canCall('api/triggerArgusPostureRegenerate')}><Button icon={RefreshMajor} onClick={regenerate} loading={regenerating} disabled={regenerating}>Regenerate</Button></AllowedAction>
+                        <HorizontalStack gap="2">
+                            {window.USER_ROLE === 'ADMIN' && func.checkForFeatureSaas('ARGUS_WEEKLY_REPORT') && (
+                                <Button icon={NoteMajor} onClick={() => navigate('/dashboard/agentic-posture/weekly-report')}>Weekly report</Button>
+                            )}
+                            <AllowedAction allowed={canCall('api/triggerArgusPostureRegenerate')}><Button icon={RefreshMajor} onClick={regenerate} loading={regenerating} disabled={regenerating}>Regenerate</Button></AllowedAction>
+                        </HorizontalStack>
                     }
                     primaryAction={
                         <DateRangeFilter

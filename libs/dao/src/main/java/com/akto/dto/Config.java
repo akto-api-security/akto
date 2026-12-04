@@ -41,7 +41,7 @@ public abstract class Config {
 
     public enum ConfigType {
         SLACK, GOOGLE, WEBPUSH, PASSWORD, SALESFORCE, SENDGRID, AUTH0, GITHUB, STIGG, MIXPANEL, SLACK_ALERT, OKTA, AZURE, HYBRID_SAAS, SLACK_ALERT_USAGE, GOOGLE_SAML, AWS_WAF, SPLUNK_SIEM, AKTO_DASHBOARD_HOST_URL, CLOUDFLARE_WAF, RSA_KP, MCP_REGISTRY,
-        SLACK_ALERT_INTERNAL, ABUSEIPDB, DATA_DOG, BLOCK_ACCESS_WEBHOOK, DATADOG_FORWARDER, ONELOGIN, ONELOGIN_OIDC;
+        SLACK_ALERT_INTERNAL, ABUSEIPDB, DATA_DOG, BLOCK_ACCESS_WEBHOOK, DATADOG_FORWARDER, ONELOGIN, ONELOGIN_OIDC, WEEKLY_REPORT, SLACK_ALERT_WEEKLY_REPORT;
     }
 
     public ConfigType configType;
@@ -1346,6 +1346,48 @@ public abstract class Config {
             this.slack_app_name = slack_app_name;
         }
 
+    }
+
+    /**
+     * When each product's weekly report email is sent, keyed by report category (e.g. AGENTIC): ISO day of week
+     * (1 = Monday) and hour (0-23), in each account's timezone. A category missing here uses the time in code.
+     * Lets Akto move the send time without a release.
+     */
+    @BsonDiscriminator
+    public static class WeeklyReportConfig extends Config {
+        public static final String CONFIG_ID = ConfigType.WEEKLY_REPORT.name();
+
+        private Map<String, Integer> dayOfWeek = new HashMap<>();
+        private Map<String, Integer> hour = new HashMap<>();
+
+        public WeeklyReportConfig() {
+            this.configType = ConfigType.WEEKLY_REPORT;
+            this.id = CONFIG_ID;
+        }
+
+        public Map<String, Integer> getDayOfWeek() { return dayOfWeek; }
+        public void setDayOfWeek(Map<String, Integer> dayOfWeek) { this.dayOfWeek = dayOfWeek; }
+        public Map<String, Integer> getHour() { return hour; }
+        public void setHour(Map<String, Integer> hour) { this.hour = hour; }
+    }
+
+    /**
+     * The Slack incoming webhook that gets a message for every weekly report run: the account, who got it,
+     * and any failure. No document, or no URL, means no messages.
+     */
+    @BsonDiscriminator
+    public static class SlackAlertWeeklyReportConfig extends Config {
+        public static final String CONFIG_ID = ConfigType.SLACK_ALERT_WEEKLY_REPORT.name();
+
+        private String slackWebhookUrl;
+
+        public SlackAlertWeeklyReportConfig() {
+            this.configType = ConfigType.SLACK_ALERT_WEEKLY_REPORT;
+            this.id = CONFIG_ID;
+        }
+
+        public String getSlackWebhookUrl() { return slackWebhookUrl; }
+        public void setSlackWebhookUrl(String slackWebhookUrl) { this.slackWebhookUrl = slackWebhookUrl; }
     }
 
     @Getter
