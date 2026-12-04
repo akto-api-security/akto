@@ -48,11 +48,8 @@ public class NvdClient {
             return Collections.emptyList();
         }
 
-        // the reviewed AI app list says exactly which product an app is; only an app it does not cover is guessed from its name
+        // alerts are raised for the reviewed AI app list, which says exactly which product an app is; a guess from the name can land on another product and raise an alert for CVEs that are not the app's
         String[] vendorProduct = AiAppCatalog.nvdProductOf(appName);
-        if (vendorProduct == null) {
-            vendorProduct = resolveVendorProduct(normalizedName);
-        }
         if (vendorProduct == null) {
             return Collections.emptyList();
         }

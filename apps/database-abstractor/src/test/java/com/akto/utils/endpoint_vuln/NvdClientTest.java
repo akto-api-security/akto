@@ -28,4 +28,11 @@ public class NvdClientTest {
         assertFalse(NvdClient.matchesSignificantWords("plesk obsidian", Arrays.asList("google", "chrome")));
         assertFalse(NvdClient.matchesSignificantWords("microsoft windows", Arrays.asList("windows", "app")));
     }
+
+    @Test
+    public void queryFindings_appWithNoNvdProductInTheCatalog_isNotGuessedFromItsNameAndNvdIsNotAsked() throws Exception {
+        assertTrue(NvdClient.queryFindings("Trae", "1.0").isEmpty());
+        assertTrue(NvdClient.queryFindings("Google Chrome", "115.0").isEmpty());
+        assertTrue(NvdClient.queryFindings("   ", "1.0").isEmpty());
+    }
 }

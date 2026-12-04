@@ -114,14 +114,14 @@ public final class CveSeverity {
         return new CveFinding(id, severity, 0);
     }
 
-    /** One finding per id, the better rated one when both sources know the id, worst first. */
+    /** One finding per id: the better rated one when both sources know the id, and on equal ratings the one with the higher CVSS score; worst first. */
     public static List<CveFinding> merge(List<CveFinding> first, List<CveFinding> second) {
         Map<String, CveFinding> byId = new LinkedHashMap<>();
         for (List<CveFinding> list : Arrays.asList(first, second)) {
             if (list == null) continue;
             for (CveFinding finding : list) {
                 CveFinding known = byId.get(finding.getId());
-                if (known == null || rank(finding.getSeverity()) > rank(known.getSeverity())) byId.put(finding.getId(), finding);
+                if (known == null || isBetter(finding, known)) byId.put(finding.getId(), finding);
             }
         }
         List<CveFinding> merged = new ArrayList<>(byId.values());
@@ -147,6 +147,12 @@ public final class CveSeverity {
         for (String level : LEVELS) counts.put(level, 0);
         for (CveFinding finding : findings) counts.merge(normalize(finding.getSeverity()), 1, Integer::sum);
         return counts;
+    }
+
+    private static boolean isBetter(CveFinding candidate, CveFinding known) {
+        int candidateRank = rank(candidate.getSeverity());
+        int knownRank = rank(known.getSeverity());
+        return candidateRank > knownRank || (candidateRank == knownRank && candidate.getScore() > known.getScore());
     }
 
     @SuppressWarnings("unchecked")
