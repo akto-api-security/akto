@@ -18,6 +18,10 @@ export default function useInsightsEntryPoint() {
 
     const handleOpen = useCallback(() => { setInitialInsightId(null); setOpen(true); }, []);
     const handleClose = useCallback(() => setOpen(false), []);
+    const openInsight = useCallback((insightId) => {
+        setInitialInsightId(insightId || null);
+        setOpen(true);
+    }, []);
 
     useEffect(() => {
         if (!granted || !searchParams.has(INSIGHT_DEEP_LINK_PARAM)) return;
@@ -28,5 +32,5 @@ export default function useInsightsEntryPoint() {
         setSearchParams(next, { replace: true });
     }, [granted, searchParams, setSearchParams]);
 
-    return { granted, open, initialInsightId, handleOpen, handleClose };
+    return { granted, open, initialInsightId, handleOpen, handleClose, openInsight };
 }

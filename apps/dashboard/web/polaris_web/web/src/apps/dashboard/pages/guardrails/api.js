@@ -34,6 +34,24 @@ export default {
         return resp
     },
 
+    async saveGuardrailPolicyDraft(policyData) {
+        const resp = await request({
+            url: '/api/saveGuardrailPolicyDraft',
+            method: 'post',
+            data: policyData
+        })
+        return resp
+    },
+
+    async fetchGuardrailPolicyDrafts() {
+        const resp = await request({
+            url: '/api/fetchGuardrailPolicyDrafts',
+            method: 'post',
+            data: {}
+        })
+        return resp?.guardrailPolicyDrafts || []
+    },
+
     async deleteGuardrailPolicies(policyIds) {
         const resp = await request({
             url: '/api/deleteGuardrailPolicies',

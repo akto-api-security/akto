@@ -2,6 +2,7 @@ package com.akto.action;
 
 import com.akto.dao.AgentUsersDao;
 import com.akto.dao.GuardrailPoliciesDao;
+import com.akto.dao.GuardrailPolicyDraftsDao;
 import com.akto.dao.RBACDao;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.EnterpriseLicenseComplianceCatalog;
@@ -64,9 +65,14 @@ public class GuardrailPoliciesAction extends UserAction {
     @Getter
     @Setter
     GuardrailPolicies policy;
-    // For updating existing policies
+    // For updating existing policies / returning a saved draft id
+    @Getter
     @Setter
     private String hexId;
+
+    // When publishing a new policy from a draft, delete this draft after a successful create.
+    @Setter
+    private String draftHexId;
 
     // For approving a server to bypass an "approval" behaviour (from threat activity).
     @Setter
@@ -83,6 +89,9 @@ public class GuardrailPoliciesAction extends UserAction {
 
     @Getter
     private List<GuardrailPolicies> guardrailPolicies;
+
+    @Getter
+    private List<GuardrailPolicies> guardrailPolicyDrafts;
 
     @Getter
     private long total;
@@ -298,11 +307,22 @@ public class GuardrailPoliciesAction extends UserAction {
             }
 
             // Perform upsert using updateOne with upsert option
-            GuardrailPoliciesDao.instance.getMCollection().updateOne(
+            UpdateResult createResult = GuardrailPoliciesDao.instance.getMCollection().updateOne(
                 filter,
                 Updates.combine(updates),
                 new UpdateOptions().upsert(true)
             );
+
+            if ((hexId == null || hexId.isEmpty()) && createResult.getUpsertedId() != null) {
+                hexId = createResult.getUpsertedId().asObjectId().getValue().toHexString();
+            }
+
+            // Publishing a draft into a real policy: drop the draft once the policy write succeeded.
+            if (StringUtils.isNotBlank(draftHexId)) {
+                GuardrailPolicyDraftsDao.instance.getMCollection().deleteOne(
+                    Filters.eq(Constants.ID, new ObjectId(draftHexId))
+                );
+            }
             
             String action = (hexId != null && !hexId.isEmpty()) ? "Updated" : "Created";
             loggerMaker.info(action + " guardrail policy: " + policy.getName() + " by user: " + user.getLogin());
@@ -310,6 +330,103 @@ public class GuardrailPoliciesAction extends UserAction {
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error creating guardrail policy: " + e.getMessage(), LogDb.DASHBOARD);
+            return ERROR.toUpperCase();
+        }
+    }
+
+    public String saveGuardrailPolicyDraft() {
+        try {
+            if (policy == null) {
+                addActionError("Draft policy payload is required");
+                return ERROR.toUpperCase();
+            }
+
+            User user = getSUser();
+            int currentTime = Context.now();
+
+            CONTEXT_SOURCE contextSource = Context.contextSource.get();
+            if (contextSource == null) {
+                contextSource = CONTEXT_SOURCE.AGENTIC;
+            }
+
+            // Drafts are never enforced; always persist as inactive.
+            policy.setActive(false);
+
+            boolean isUpdate = StringUtils.isNotBlank(hexId);
+            ObjectId draftId = isUpdate ? new ObjectId(hexId) : new ObjectId();
+            if (!isUpdate) {
+                hexId = draftId.toHexString();
+            }
+            if (isUpdate) {
+                policy.setUpdatedTimestamp(currentTime);
+                policy.setUpdatedBy(user.getLogin());
+            } else if (policy.getCreatedTimestamp() == 0) {
+                policy.setCreatedTimestamp(currentTime);
+            }
+            if (StringUtils.isBlank(policy.getCreatedBy())) {
+                policy.setCreatedBy(user.getLogin());
+            }
+
+            Bson filter = Filters.eq(Constants.ID, draftId);
+
+            String accessError = validatePolicyAccess(() -> {
+                List<GuardrailPolicies> policiesToCheck = new ArrayList<>();
+                policiesToCheck.add(policy);
+                if (isUpdate) {
+                    GuardrailPolicies existing = GuardrailPolicyDraftsDao.instance.findOne(filter);
+                    if (existing != null) {
+                        policiesToCheck.add(existing);
+                    }
+                }
+                return policiesToCheck;
+            });
+            if (accessError != null) {
+                addActionError(accessError);
+                return ERROR.toUpperCase();
+            }
+
+            EnterpriseLicenseComplianceCatalog.applyToPolicy(policy);
+            policy.setUserMetadata(AgentUsersDao.instance.resolveUserMetadata(policy.getTargetUserNames()));
+
+            List<Bson> updates = buildPolicyUpdates(policy, contextSource);
+            updates.add(Updates.setOnInsert("createdBy", user.getLogin()));
+            updates.add(Updates.setOnInsert("createdTimestamp", currentTime));
+            updates.add(Updates.set("updatedTimestamp", currentTime));
+            if (isUpdate) {
+                updates.add(Updates.set("updatedBy", user.getLogin()));
+            }
+
+            GuardrailPolicyDraftsDao.instance.getMCollection().updateOne(
+                filter,
+                Updates.combine(updates),
+                new UpdateOptions().upsert(true)
+            );
+
+            loggerMaker.info("Saved guardrail policy draft: " + hexId + " by user: " + user.getLogin());
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Error saving guardrail policy draft: " + e.getMessage(), LogDb.DASHBOARD);
+            return ERROR.toUpperCase();
+        }
+    }
+
+    public String fetchGuardrailPolicyDrafts() {
+        try {
+            List<ApiCollection> ownCollections = ArgusCollectionScope.getRestrictedCollections(getSUser());
+            List<GuardrailPolicies> drafts = GuardrailPolicyDraftsDao.instance.findAllSortedByUpdatedTimestamp();
+            if (ownCollections != null) {
+                Set<String> allowedTargets = allowedTargets(ownCollections);
+                List<GuardrailPolicies> visible = new ArrayList<>();
+                for (GuardrailPolicies p : drafts) {
+                    if (isVisibleToScope(p, allowedTargets)) visible.add(p);
+                }
+                drafts = visible;
+            }
+            this.guardrailPolicyDrafts = drafts;
+            loggerMaker.info("Fetched " + drafts.size() + " guardrail policy drafts");
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Error fetching guardrail policy drafts: " + e.getMessage(), LogDb.DASHBOARD);
             return ERROR.toUpperCase();
         }
     }
@@ -466,14 +583,21 @@ public class GuardrailPoliciesAction extends UserAction {
             }
 
             Bson filter = Filters.in(GuardrailPoliciesDao.ID, objectIds);
-            String accessError = validatePolicyAccess(() -> GuardrailPoliciesDao.instance.findAll(filter));
+            String accessError = validatePolicyAccess(() -> {
+                List<GuardrailPolicies> toCheck = new ArrayList<>();
+                toCheck.addAll(GuardrailPoliciesDao.instance.findAll(filter));
+                toCheck.addAll(GuardrailPolicyDraftsDao.instance.findAll(filter));
+                return toCheck;
+            });
             if (accessError != null) {
                 addActionError(accessError);
                 return ERROR.toUpperCase();
             }
             GuardrailPoliciesDao.instance.getMCollection().deleteMany(filter);
+            // Same ids may belong to drafts; ObjectIds are unique across collections.
+            GuardrailPolicyDraftsDao.instance.getMCollection().deleteMany(filter);
 
-            loggerMaker.info("Deleted " + policyIds.size() + " guardrail policies by user: " + user.getLogin());
+            loggerMaker.info("Deleted " + policyIds.size() + " guardrail policies/drafts by user: " + user.getLogin());
 
             return SUCCESS.toUpperCase();
         } catch (Exception e) {

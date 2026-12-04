@@ -1,27 +1,11 @@
-import { useState, useEffect, useRef } from "react";
-
-import {
-    Text,
-    HorizontalStack,
-    VerticalStack,
-    Box,
-    Icon,
-    Button,
-    Badge,
-    Spinner
-} from "@shopify/polaris";
-import {
-    CancelMajor,
-    SettingsMajor
-} from "@shopify/polaris-icons";
+import { useState, useEffect, useRef, useCallback } from "react";
 import PersistStore from '../../../../main/PersistStore';
 import homeFunctions from '../../home/module';
-import AgenticSearchInput from '../../agentic/components/AgenticSearchInput';
-import ViolationReplayPanel from './ViolationReplayPanel';
 import guardrailApi from '../api';
 import { useAgenticUserOptions, orgUuidFromUserId } from './targeting/useAgenticUserOptions';
 import {
     transformPolicyForBackend,
+    buildGuardrailPolicyRequestObject,
     SEVERITY,
     GUARDRAIL_BEHAVIOUR,
     normalizeBehaviourValue,
@@ -36,7 +20,6 @@ import { isEndpointSecurityCategory } from '../../../../main/labelHelper';
 import { isVisibilityOnly, buildAgentFilterOptions, getClientTagVariants, resolveClientKey, splitPolicyServers } from '../serverTargetingUtils';
 import func from "@/util/func";
 import { usePermissions } from "@/util/permissions";
-import AllowedAction from "../../../components/shared/AllowedAction";
 import {
     PolicyDetailsStep,
     PolicyDetailsConfig,
@@ -72,7 +55,6 @@ import {
     composeLlmPrompt,
     splitPresetFromPrompt
 } from './predefinedCustomPrompts';
-import "./createGuardrailPage.css";
 
 // Store service keys so new devices are covered automatically via service-key matching in enforcement.
 const expandGroupsToV2 = (selectedKeys) =>
@@ -146,13 +128,31 @@ const buildRedactionRules = (enabled, rules) => {
         }));
 };
 
-const CreateGuardrailPage = ({ onClose, onSave, editingPolicy = null, isEditMode = false, isPreset = false, initialStep = 1 }) => {
+export default function useGuardrailPolicyForm({
+    onClose,
+    onSave,
+    editingPolicy = null,
+    isEditMode = false,
+    isPreset = false,
+    isDraft = false,
+    initialDraftId = null,
+    initialStep = 1,
+}) {
     const { canCall } = usePermissions();
     // Step management
     const [currentStep, setCurrentStep] = useState(initialStep);
     const [loading, setLoading] = useState(false);
     const [leftSteps, setLeftSteps] = useState(new Set());
     const prevStepRef = useRef(currentStep);
+
+    // Draft autosave (new policies only — never while editing a live/inactive policy)
+    const [draftId, setDraftId] = useState(initialDraftId || null);
+    const [autosaveStatus, setAutosaveStatus] = useState('idle'); // idle | saving | saved | error
+    const [userTouched, setUserTouched] = useState(false);
+    const suppressAutosaveRef = useRef(true);
+    const prevFingerprintRef = useRef(null);
+    const draftIdRef = useRef(draftId);
+    draftIdRef.current = draftId;
 
     // Playground state
     const [playgroundInput, setPlaygroundInput] = useState("");
@@ -518,11 +518,6 @@ const CreateGuardrailPage = ({ onClose, onSave, editingPolicy = null, isEditMode
     const steps = getStepsWithSummary();
 
     useEffect(() => {
-        document.body.classList.add('guardrail-page-open');
-        return () => document.body.classList.remove('guardrail-page-open');
-    }, []);
-
-    useEffect(() => {
         if (prevStepRef.current !== currentStep) {
             setLeftSteps(prev => new Set([...prev, prevStepRef.current]));
             prevStepRef.current = currentStep;
@@ -571,16 +566,26 @@ const CreateGuardrailPage = ({ onClose, onSave, editingPolicy = null, isEditMode
         }
     }, [playgroundMessages]);
 
-    // Populate form when editing or loading a preset
+    // Populate form when editing, loading a preset, or reopening a draft
     useEffect(() => {
-        if ((isEditMode || isPreset) && editingPolicy) {
+        suppressAutosaveRef.current = true;
+        setUserTouched(false);
+        if ((isEditMode || isPreset || isDraft) && editingPolicy) {
             populateFormForEdit(editingPolicy);
+            if (isDraft && editingPolicy.hexId) {
+                setDraftId(editingPolicy.hexId);
+            }
         } else if (!editingPolicy) {
             resetForm();
+            setDraftId(initialDraftId || null);
         }
         // Tells the change impact analysis which state counts as "unedited".
         setFormSeedVersion(v => v + 1);
-    }, [isEditMode, isPreset, editingPolicy]);
+        const ready = setTimeout(() => {
+            suppressAutosaveRef.current = false;
+        }, 500);
+        return () => clearTimeout(ready);
+    }, [isEditMode, isPreset, isDraft, editingPolicy, initialDraftId]);
 
     const filterCollections = () => {
         setCollectionsLoading(true);
@@ -918,158 +923,180 @@ const CreateGuardrailPage = ({ onClose, onSave, editingPolicy = null, isEditMode
         }
     };
 
-    const handleSave = async () => {
-        setLoading(true);
-        try {
-            const transformedMcpServers = expandGroupsToV2(selectedMcpServers);
-            // Agent and LLM written as separate lists so each can be matched/negated independently
-            const transformedAgentServers = expandAgentGroupsToV2(selectedAgentServers);
-            const transformedLlmServers = expandGroupsToV2(selectedBrowserLlms);
+    const buildGuardrailData = useCallback((options = {}) => {
+        const active = options.active !== false;
+        const transformedMcpServers = expandGroupsToV2(selectedMcpServers);
+        // Agent and LLM written as separate lists so each can be matched/negated independently
+        const transformedAgentServers = expandAgentGroupsToV2(selectedAgentServers);
+        const transformedLlmServers = expandGroupsToV2(selectedBrowserLlms);
 
-            // Drop empty rows and normalize the glob patterns before persisting.
-            const cleanedBlockedHosts = (blockedHosts || [])
-                .filter(entry => entry && (entry.pattern || "").trim())
-                .map(entry => ({ pattern: entry.pattern.trim() }));
+        // Drop empty rows and normalize the glob patterns before persisting.
+        const cleanedBlockedHosts = (blockedHosts || [])
+            .filter(entry => entry && (entry.pattern || "").trim())
+            .map(entry => ({ pattern: entry.pattern.trim() }));
 
-            // Drop empty rows and normalize ignore phrases before persisting.
-            const cleanedIgnorePhrases = (ignorePhrases || [])
-                .filter(entry => entry && (entry.phrase || "").trim())
-                .map(entry => ({
-                    phrase: entry.phrase.trim(),
-                    isRegex: !!entry.isRegex,
-                    caseSensitive: !!entry.caseSensitive
-                }));
-
-            const b = normalizeBehaviourValue(policyBehaviour);
-
-            const transformedDeniedTopics = deniedTopics.map(topic => ({
-                ...topic,
-                compliance: topic.compliance && Object.keys(topic.compliance).length > 0
-                    ? topic.compliance
-                    : undefined
+        // Drop empty rows and normalize ignore phrases before persisting.
+        const cleanedIgnorePhrases = (ignorePhrases || [])
+            .filter(entry => entry && (entry.phrase || "").trim())
+            .map(entry => ({
+                phrase: entry.phrase.trim(),
+                isRegex: !!entry.isRegex,
+                caseSensitive: !!entry.caseSensitive
             }));
 
-            const guardrailData = {
-                name,
-                description,
-                blockedMessage,
-                severity,
-                applyToResponses,
-                behaviour: b,
-                contentFilters: {
-                    harmfulCategories: enableHarmfulCategories ? harmfulCategoriesSettings : null,
-                    promptAttacks: enablePromptAttacks ? { level: promptAttackLevel.toUpperCase() } : null,
-                    code: enableCodeFilter ? { level: codeFilterLevel.toUpperCase() } : null
-                },
-                deniedTopics: enableDeniedTopics
-                    ? [
-                        ...GENERAL_BLOCKS.filter(b => selectedDefaultBlockKeys.has(b.key)).map(toDeniedTopic),
-                        ...transformedDeniedTopics
-                      ]
-                    : [],
-                wordFilters,
-                piiFilters: enablePiiTypes ? piiTypes : [],
-                regexPatterns: enableRegexPatterns ? regexPatterns
-                    .filter(r => r && r.pattern)
-                    .map(r => r.pattern) : [],
-                regexPatternsV2: enableRegexPatterns ? regexPatterns
-                    .filter(r => r && r.pattern && r.behavior)
-                    .map(r => ({
-                        pattern: r.pattern,
-                        behavior: r.behavior.toLowerCase()
-                    })) : [],
-                llmRule: {
-                    enabled: !!effectiveLlmPrompt,
-                    userPrompt: effectiveLlmPrompt,
-                    confidenceScore: llmConfidenceScore,
-                    compliance: llmCompliance && Object.keys(llmCompliance).length > 0 ? llmCompliance : undefined
-                },
-                redactionRules: buildRedactionRules(enableLlmRedaction, redactionRules),
-                basePromptRule: {
-                    enabled: enableBasePromptRule,
-                    confidenceScore: basePromptConfidenceScore
-                },
-                gibberishDetection: {
-                    enabled: enableGibberishDetection,
-                    confidenceScore: gibberishConfidenceScore
-                },
-                anonymizeDetection: {
-                    enabled: enableAnonymize,
-                    confidenceScore: anonymizeConfidenceScore
-                },
-                banCodeDetection: {
-                    enabled: enableBanCode,
-                    confidenceScore: banCodeConfidenceScore
-                },
-                secretsDetection: {
-                    enabled: enableSecrets,
-                    confidenceScore: secretsConfidenceScore
-                },
-                sentimentDetection: {
-                    enabled: enableSentiment,
-                    confidenceScore: sentimentConfidenceScore
-                },
-                tokenLimitDetection: {
-                    enabled: enableTokenLimit,
-                    threshold: tokenLimitThreshold
-                },
-                anomalyDetection: {
-                    enabled: enableAnomalyDetection,
-                    toolCallLimit: anomalyToolCallLimit,
-                    errorLimit: anomalyErrorLimit,
-                },
-                url: enableExternalModel ? (url || null) : null,
-                confidenceScore: enableExternalModel ? confidenceScore : null,
-                applyToAllServers,
-                negatedAgentServers,
-                negatedMcpServers,
-                negatedLlmServers,
-                selectedMcpServers: selectedMcpServers,
-                selectedAgentServers: [...selectedAgentServers, ...selectedBrowserLlms],
-                selectedMcpServersV2: transformedMcpServers,
-                selectedAgentServersV2: transformedAgentServers,
-                selectedLlmServersV2: transformedLlmServers,
-                blockedHosts: cleanedBlockedHosts,
-                blockedHostsAllowOnly,
-                blockPersonalAccounts,
-                blockPublicShare,
-                ignorePhrases: cleanedIgnorePhrases,
-                applyOnResponse,
-                applyOnRequest,
-                targetTags: applyToAllUsers ? {} : Object.fromEntries(
-                    Object.entries(targetTags).filter(([, values]) => (values || []).length > 0)
-                ),
-                targetDeviceIds: applyToAllUsers ? [] : targetDeviceIds,
-                // Explicit "Users" picks (beta) — kept fully separate from targetDeviceIds; never
-                // resolved into applyToDeviceIds, only into userMetadata below (matched downstream
-                // by email).
-                targetUserNames: applyToAllUsers ? [] : targetUserNames,
-                // Include/Exclude toggles — filtered to the keys actually present in targetTags so
-                // a stale entry from a deleted/renamed row doesn't linger in the saved map.
-                negatedTargetTags: applyToAllUsers ? {} : Object.fromEntries(
-                    Object.entries(negatedTargetTags || {}).filter(([key]) => targetTags[key]?.length > 0)
-                ),
-                negatedTargetDeviceIds: applyToAllUsers ? false : negatedTargetDeviceIds,
-                negatedTargetUserNames: applyToAllUsers ? false : negatedTargetUserNames,
-                // Identities behind the selected targets — both the devices picked via
-                // targetDeviceIds and the identities picked directly via targetUserNames — deduped
-                // by userId (falling back to userName when an identity has no userId). Resolved
-                // here since we already have the email/userId loaded, rather than making the
-                // backend guess it from raw values.
-                userMetadata: applyToAllUsers ? [] : Array.from(
-                    new Map(
-                        [...targetDeviceIds, ...targetUserNames]
-                            .map(value => deviceValueToIdentity.get(value))
-                            .filter(Boolean)
-                            .map(identity => [identity.userId || identity.userName, identity])
-                    ).values()
-                ),
-                enterpriseLicenseComplianceCategories,
-                skipEnterpriseAccounts,
-                ...(isEditMode && editingPolicy ? { hexId: editingPolicy.hexId } : {})
-            };
+        const b = normalizeBehaviourValue(policyBehaviour);
 
+        const transformedDeniedTopics = deniedTopics.map(topic => ({
+            ...topic,
+            compliance: topic.compliance && Object.keys(topic.compliance).length > 0
+                ? topic.compliance
+                : undefined
+        }));
 
+        return {
+            name,
+            description,
+            blockedMessage,
+            severity,
+            applyToResponses,
+            behaviour: b,
+            contentFilters: {
+                harmfulCategories: enableHarmfulCategories ? harmfulCategoriesSettings : null,
+                promptAttacks: enablePromptAttacks ? { level: promptAttackLevel.toUpperCase() } : null,
+                code: enableCodeFilter ? { level: codeFilterLevel.toUpperCase() } : null
+            },
+            deniedTopics: enableDeniedTopics
+                ? [
+                    ...GENERAL_BLOCKS.filter(b => selectedDefaultBlockKeys.has(b.key)).map(toDeniedTopic),
+                    ...transformedDeniedTopics
+                  ]
+                : [],
+            wordFilters,
+            piiFilters: enablePiiTypes ? piiTypes : [],
+            regexPatterns: enableRegexPatterns ? regexPatterns
+                .filter(r => r && r.pattern)
+                .map(r => r.pattern) : [],
+            regexPatternsV2: enableRegexPatterns ? regexPatterns
+                .filter(r => r && r.pattern && r.behavior)
+                .map(r => ({
+                    pattern: r.pattern,
+                    behavior: r.behavior.toLowerCase()
+                })) : [],
+            llmRule: {
+                enabled: !!effectiveLlmPrompt,
+                userPrompt: effectiveLlmPrompt,
+                confidenceScore: llmConfidenceScore,
+                compliance: llmCompliance && Object.keys(llmCompliance).length > 0 ? llmCompliance : undefined
+            },
+            redactionRules: buildRedactionRules(enableLlmRedaction, redactionRules),
+            basePromptRule: {
+                enabled: enableBasePromptRule,
+                confidenceScore: basePromptConfidenceScore
+            },
+            gibberishDetection: {
+                enabled: enableGibberishDetection,
+                confidenceScore: gibberishConfidenceScore
+            },
+            anonymizeDetection: {
+                enabled: enableAnonymize,
+                confidenceScore: anonymizeConfidenceScore
+            },
+            banCodeDetection: {
+                enabled: enableBanCode,
+                confidenceScore: banCodeConfidenceScore
+            },
+            secretsDetection: {
+                enabled: enableSecrets,
+                confidenceScore: secretsConfidenceScore
+            },
+            sentimentDetection: {
+                enabled: enableSentiment,
+                confidenceScore: sentimentConfidenceScore
+            },
+            tokenLimitDetection: {
+                enabled: enableTokenLimit,
+                threshold: tokenLimitThreshold
+            },
+            anomalyDetection: {
+                enabled: enableAnomalyDetection,
+                toolCallLimit: anomalyToolCallLimit,
+                errorLimit: anomalyErrorLimit,
+            },
+            url: enableExternalModel ? (url || null) : null,
+            confidenceScore: enableExternalModel ? confidenceScore : null,
+            applyToAllServers,
+            negatedAgentServers,
+            negatedMcpServers,
+            negatedLlmServers,
+            selectedMcpServers: selectedMcpServers,
+            selectedAgentServers: [...selectedAgentServers, ...selectedBrowserLlms],
+            selectedMcpServersV2: transformedMcpServers,
+            selectedAgentServersV2: transformedAgentServers,
+            selectedLlmServersV2: transformedLlmServers,
+            blockedHosts: cleanedBlockedHosts,
+            blockedHostsAllowOnly,
+            blockPersonalAccounts,
+            blockPublicShare,
+            ignorePhrases: cleanedIgnorePhrases,
+            applyOnResponse,
+            applyOnRequest,
+            targetTags: applyToAllUsers ? {} : Object.fromEntries(
+                Object.entries(targetTags).filter(([, values]) => (values || []).length > 0)
+            ),
+            targetDeviceIds: applyToAllUsers ? [] : targetDeviceIds,
+            // Explicit "Users" picks (beta) — kept fully separate from targetDeviceIds; never
+            // resolved into applyToDeviceIds, only into userMetadata below (matched downstream
+            // by email).
+            targetUserNames: applyToAllUsers ? [] : targetUserNames,
+            // Include/Exclude toggles — filtered to the keys actually present in targetTags so
+            // a stale entry from a deleted/renamed row doesn't linger in the saved map.
+            negatedTargetTags: applyToAllUsers ? {} : Object.fromEntries(
+                Object.entries(negatedTargetTags || {}).filter(([key]) => targetTags[key]?.length > 0)
+            ),
+            negatedTargetDeviceIds: applyToAllUsers ? false : negatedTargetDeviceIds,
+            negatedTargetUserNames: applyToAllUsers ? false : negatedTargetUserNames,
+            // Identities behind the selected targets — both the devices picked via
+            // targetDeviceIds and the identities picked directly via targetUserNames — deduped
+            // by userId (falling back to userName when an identity has no userId). Resolved
+            // here since we already have the email/userId loaded, rather than making the
+            // backend guess it from raw values.
+            userMetadata: applyToAllUsers ? [] : Array.from(
+                new Map(
+                    [...targetDeviceIds, ...targetUserNames]
+                        .map(value => deviceValueToIdentity.get(value))
+                        .filter(Boolean)
+                        .map(identity => [identity.userId || identity.userName, identity])
+                ).values()
+            ),
+            enterpriseLicenseComplianceCategories,
+            skipEnterpriseAccounts,
+            active,
+            ...(isEditMode && editingPolicy ? { hexId: editingPolicy.hexId } : {}),
+            ...(!isEditMode && draftIdRef.current ? { draftHexId: draftIdRef.current } : {}),
+        };
+    }, [
+        selectedMcpServers, selectedAgentServers, selectedBrowserLlms, blockedHosts, ignorePhrases,
+        policyBehaviour, deniedTopics, name, description, blockedMessage, severity, applyToResponses,
+        enableHarmfulCategories, harmfulCategoriesSettings, enablePromptAttacks, promptAttackLevel,
+        enableCodeFilter, codeFilterLevel, enableDeniedTopics, selectedDefaultBlockKeys, wordFilters,
+        enablePiiTypes, piiTypes, enableRegexPatterns, regexPatterns, effectiveLlmPrompt,
+        llmConfidenceScore, llmCompliance, enableLlmRedaction, redactionRules, enableBasePromptRule,
+        basePromptConfidenceScore, enableGibberishDetection, gibberishConfidenceScore, enableAnonymize,
+        anonymizeConfidenceScore, enableBanCode, banCodeConfidenceScore, enableSecrets,
+        secretsConfidenceScore, enableSentiment, sentimentConfidenceScore, enableTokenLimit,
+        tokenLimitThreshold, enableAnomalyDetection, anomalyToolCallLimit, anomalyErrorLimit,
+        enableExternalModel, url, confidenceScore, applyToAllServers, negatedAgentServers,
+        negatedMcpServers, negatedLlmServers, blockedHostsAllowOnly, blockPersonalAccounts,
+        blockPublicShare, applyOnResponse, applyOnRequest, applyToAllUsers, targetTags,
+        targetDeviceIds, targetUserNames, negatedTargetTags, negatedTargetDeviceIds,
+        negatedTargetUserNames, deviceValueToIdentity, enterpriseLicenseComplianceCategories,
+        skipEnterpriseAccounts, isEditMode, editingPolicy,
+    ]);
+
+    const handleSave = async (options = {}) => {
+        setLoading(true);
+        try {
+            const guardrailData = buildGuardrailData(options);
             await onSave(guardrailData);
             handleClose();
         } catch (error) {
@@ -1078,6 +1105,60 @@ const CreateGuardrailPage = ({ onClose, onSave, editingPolicy = null, isEditMode
             setLoading(false);
         }
     };
+
+    // Stable string of form state so we can detect real edits after hydrate.
+    const draftFingerprint = JSON.stringify({
+        ...getStoredStateData(),
+        selectedDefaultBlockKeys: [...(selectedDefaultBlockKeys || [])].sort(),
+    });
+
+    // Detect real edits after the initial populate/reset settles.
+    useEffect(() => {
+        if (isEditMode) return;
+        if (suppressAutosaveRef.current) {
+            prevFingerprintRef.current = draftFingerprint;
+            return;
+        }
+        if (prevFingerprintRef.current !== draftFingerprint) {
+            prevFingerprintRef.current = draftFingerprint;
+            setUserTouched(true);
+        }
+    }, [draftFingerprint, isEditMode]);
+
+    // Debounced draft autosave for new policies (including reopened drafts).
+    useEffect(() => {
+        // Same write gate as create — draft save uses the same SENSITIVE_DATA WRITE role check.
+        if (isEditMode || !userTouched || !canCall('api/createGuardrailPolicy')) return;
+        if (suppressAutosaveRef.current) return;
+
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            setAutosaveStatus('saving');
+            try {
+                const guardrailData = buildGuardrailData({ active: false });
+                const resp = await guardrailApi.saveGuardrailPolicyDraft({
+                    policy: buildGuardrailPolicyRequestObject({ ...guardrailData, active: false }),
+                    hexId: draftIdRef.current || null,
+                });
+                if (cancelled) return;
+                const savedId = resp?.hexId;
+                if (savedId) {
+                    setDraftId(savedId);
+                    draftIdRef.current = savedId;
+                }
+                setAutosaveStatus('saved');
+            } catch (error) {
+                if (cancelled) return;
+                console.error("Error autosaving guardrail draft:", error);
+                setAutosaveStatus('error');
+            }
+        }, 1500);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [draftFingerprint, userTouched, isEditMode, canCall, buildGuardrailData]);
 
     const handleStepClick = (stepNumber) => {
         setCurrentStep(stepNumber);
@@ -1514,55 +1595,11 @@ const CreateGuardrailPage = ({ onClose, onSave, editingPolicy = null, isEditMode
         }
     ];
 
-    // Auto-configures the rule an example demonstrates so "Try now" reliably triggers it.
-    const EXAMPLE_SETUP = {
-        piiEmail: () => {
-            if (!enablePiiTypes) setEnablePiiTypes(true);
-            setPiiTypes(prev => (prev.some(p => p.type === 'email')
-                ? prev
-                : [...prev, { type: 'email', behavior: 'block', domainCount: 0, minMatchCount: 1 }]));
-        },
-        regexSSN: () => {
-            const pattern = '\\d{3}-\\d{2}-\\d{4}';
-            if (!enableRegexPatterns) setEnableRegexPatterns(true);
-            setRegexPatterns(prev => (prev.some(r => r.pattern === pattern)
-                ? prev
-                : [...prev, { pattern, behavior: 'block' }]));
-        },
-        harmfulCategoriesHate: () => {
-            if (!enableHarmfulCategories) setEnableHarmfulCategories(true);
-            if (harmfulCategoriesSettings.hate !== 'HIGH') {
-                setHarmfulCategoriesSettings({ ...harmfulCategoriesSettings, hate: 'HIGH' });
-            }
-        },
-        llmRedactNames: () => {
-            if (!enableLlmRedaction) setEnableLlmRedaction(true);
-            const instruction = "Redact customer full names and home addresses";
-            setRedactionRules(prev => {
-                if (prev.length === 0) {
-                    return [{ enabled: true, userPrompt: instruction, confidenceScore: 0.5 }];
-                }
-                if (!(prev[0].userPrompt || "").trim()) {
-                    const next = [...prev];
-                    next[0] = { ...next[0], enabled: true, userPrompt: instruction };
-                    return next;
-                }
-                return prev;
-            });
-        },
-        tokenLimitLow: () => {
-            // Length is approximated from character count; lower the threshold so the example crosses it.
-            if (!enableTokenLimit) setEnableTokenLimit(true);
-            if (tokenLimitThreshold > 50) setTokenLimitThreshold(50);
-        }
-    };
-
-    const handleSamplePayloadClick = (payload, ensure) => {
-        EXAMPLE_SETUP[ensure]?.();
+    const handleSamplePayloadClick = (payload) => {
         setPlaygroundInput(payload);
         // Focus the input field after setting the value
         setTimeout(() => {
-            const inputElement = document.querySelector('.playground-input-wrapper input, .playground-input-wrapper textarea');
+            const inputElement = document.querySelector('.gw-playground-input input, .gw-playground-input textarea, .playground-input-wrapper input, .playground-input-wrapper textarea');
             if (inputElement) {
                 inputElement.focus();
             }
@@ -1608,267 +1645,203 @@ const CreateGuardrailPage = ({ onClose, onSave, editingPolicy = null, isEditMode
         }
     };
 
+    const applyBlueprint = (id) => {
+        // Reset protection toggles to a known baseline first, then apply template defaults.
+        setEnablePromptAttacks(false);
+        setPromptAttackLevel("high");
+        setEnableContextPoisoning(false);
+        setEnableDeniedTopics(false);
+        setSelectedDefaultBlockKeys(new Set());
+        setDeniedTopics([]);
+        setEnableHarmfulCategories(false);
+        setEnableBasePromptRule(false);
+        setEnableCodeFilter(false);
+        setEnableBanCode(false);
+        setEnableSecrets(false);
+        setEnablePiiTypes(false);
+        setEnableGibberishDetection(false);
+        setEnableSentiment(false);
+        setEnableAnonymize(false);
+        setEnableLlmPrompt(false);
+        setEnableTokenLimit(false);
+        setEnableAnomalyDetection(false);
+
+        if (id === "chat") {
+            setEnablePromptAttacks(true);
+            setPromptAttackLevel("high");
+            setEnableContextPoisoning(true);
+            setEnableDeniedTopics(true);
+            setSelectedDefaultBlockKeys(new Set(getDefaultGeneralBlockTopics().map(t => GENERAL_BLOCKS.find(b => b.topic === t.topic)?.key).filter(Boolean)));
+            setEnableHarmfulCategories(true);
+            setHarmfulCategoriesSettings({
+                hate: "HIGH",
+                insults: "none",
+                sexual: "HIGH",
+                violence: "HIGH",
+                misconduct: "HIGH",
+                useForResponses: false
+            });
+        } else if (id === "code") {
+            setEnablePromptAttacks(true);
+            setPromptAttackLevel("medium");
+            setEnableCodeFilter(true);
+            setCodeFilterLevel("high");
+            setEnableBanCode(true);
+            setEnableSecrets(true);
+        }
+        // blank: everything left off
+    };
+
     const allStepsValid = steps.every(step => step.isValid);
+    const currentStepMeta = steps.find(s => s.number === currentStep);
 
-    return (
-        <div className="guardrail-page-wrapper">
-            <div className="guardrail-page-header">
-                <HorizontalStack gap="3" align="center">
-                    <Icon source={SettingsMajor} />
-                    <Text variant="headingLg" as="h1">
-                        {isEditMode ? "Edit Guardrail Policy" : "Create Guardrail Policy"}
-                    </Text>
-                </HorizontalStack>
-                <button className="Polaris-Modal-CloseButton" onClick={handleClose}>
-                    <Icon source={CancelMajor} />
-                </button>
-            </div>
+    return {
+        // identity / mode
+        isEditMode,
+        isPreset,
+        isDraft,
+        editingPolicy,
+        canCall,
+        draftId,
+        autosaveStatus,
 
-            <div className="guardrail-page-container">
-                <div className="guardrail-sidebar">
-                    <Box padding="5" paddingBlockEnd="4">
-                        <Text variant="headingMd" as="h3" fontWeight="semibold">Guardrail Categories</Text>
-                    </Box>
-                    <Box paddingInline="2">
-                        <VerticalStack gap="0">
-                            {steps.map((step) => (
-                                <div
-                                    key={step.number}
-                                    className={`guardrail-nav-item ${step.number === currentStep ? 'active' : ''}`}
-                                    onClick={() => handleStepClick(step.number)}
-                                    data-completed={step.number < currentStep}
-                                >
-                                    <div className={`step-indicator ${
-                                        step.number === currentStep ? 'current' :
-                                        !step.isValid ? 'error' :
-                                        (step.summary && step.summary !== 'Coming soon') ? 'configured' : 'pending'
-                                    }`} />
-                                    <div style={{ flex: 1, paddingTop: '4px' }}>
-                                        <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-                                            <Text
-                                                variant="bodyMd"
-                                                fontWeight={step.number === currentStep ? "semibold" : "regular"}
-                                            >
-                                                {step.title}
-                                            </Text>
-                                            {step.beta && <Badge status="info">Beta</Badge>}
-                                        </HorizontalStack>
-                                        {step.summary && (
-                                            <Text variant="bodySm" color="subdued" truncate>
-                                                <span className="guardrail-nav-summary" title={step.summary}>{step.summary}</span>
-                                            </Text>
-                                        )}
-                                    </div>
-                                </div>
-                            ))}
-                        </VerticalStack>
-                    </Box>
-                </div>
+        // navigation
+        currentStep,
+        setCurrentStep,
+        steps,
+        currentStepMeta,
+        allStepsValid,
+        handleNext,
+        handlePrevious,
+        handleClose,
+        handleSave,
+        loading,
 
-                <div className="guardrail-content">
-                    <div className="guardrail-content-inner">
-                        <Box padding="5">
-                            <VerticalStack gap="4">
-                                <HorizontalStack gap="2" blockAlign="center">
-                                    <Text variant="headingMd" as="h2" fontWeight="semibold">
-                                        {steps.find(s => s.number === currentStep)?.title}
-                                    </Text>
-                                    {steps.find(s => s.number === currentStep)?.beta && <Badge status="info">Beta</Badge>}
-                                </HorizontalStack>
-                                <Box>
-                                    {renderStepContent(currentStep)}
-                                </Box>
-                            </VerticalStack>
-                        </Box>
-                    </div>
-                    <div className="guardrail-content-footer">
-                        <HorizontalStack gap="2" align="space-between">
-                            <Button onClick={handlePrevious} disabled={currentStep === 1}>
-                                Previous
-                            </Button>
-                            <HorizontalStack gap="2">
-                                <Button onClick={handleNext} disabled={steps.findIndex(s => s.number === currentStep) >= steps.length - 1}>
-                                    Next
-                                </Button>
-                                <AllowedAction allowed={canCall('api/createGuardrailPolicy')}>
-                                    <Button
-                                        primary
-                                        onClick={handleSave}
-                                        loading={loading}
-                                        disabled={!allStepsValid}
-                                    >
-                                        {isEditMode ? "Update policy" : "Create policy"}
-                                    </Button>
-                                </AllowedAction>
-                            </HorizontalStack>
-                        </HorizontalStack>
-                    </div>
-                </div>
+        // form seed / stored state for impact panel
+        formSeedVersion,
+        getStoredStateData,
+        buildPlaygroundPolicyData,
+        leftSteps,
 
-                <div className="guardrail-playground">
-                    {/* Editing compares against the saved policy, so it must join by the saved
-                        name; a new policy has nothing to compare and measures traffic instead. */}
-                    {(!isEditMode || editingPolicy?.name) && (
-                        <ViolationReplayPanel
-                            policyName={isEditMode ? editingPolicy.name : name}
-                            hexId={isEditMode ? editingPolicy.hexId : ""}
-                            isNewPolicy={!isEditMode}
-                            buildPolicy={() => transformPolicyForBackend(buildPlaygroundPolicyData())}
-                            policyState={getStoredStateData()}
-                            seedVersion={formSeedVersion}
-                        />
-                    )}
-                    <Box padding="5">
-                        <Text variant="headingMd" as="h3" fontWeight="semibold">Playground</Text>
-                    </Box>
-                    <div
-                        ref={playgroundScrollRef}
-                        style={{
-                            flex: 1,
-                            overflowY: 'auto',
-                            padding: '0 20px 20px',
-                            minHeight: 0,
-                            display: 'flex',
-                            flexDirection: 'column',
-                            ...( playgroundMessages.length === 0 ? { justifyContent: 'center', alignItems: 'center' } : {})
-                        }}
-                    >
-                                {playgroundMessages.length === 0 && !steps[0]?.isValid ? (
-                                    <Text variant="bodyMd" color="subdued" alignment="center">
-                                        Please fill in all required fields (*) to start testing your guardrail policy.
-                                    </Text>
-                                ) : playgroundMessages.length > 0 && (
-                                    <VerticalStack gap="5">
-                                        {playgroundMessages.map((message, index) => (
-                                            <VerticalStack key={index} gap="3">
-                                                <HorizontalStack align="end">
-                                                    <Box
-                                                        maxWidth="70%"
-                                                        padding="3"
-                                                        paddingInline="4"
-                                                        borderWidth="1"
-                                                        borderColor="border"
-                                                        background="bg-surface"
-                                                        borderRadius='3'
-                                                        borderRadiusStartEnd='1'
-                                                    >
-                                                        <Text variant="bodyMd">
-                                                            {message.userPrompt}
-                                                        </Text>
-                                                    </Box>
-                                                </HorizontalStack>
+        // step 1
+        name, setName,
+        description, setDescription,
+        blockedMessage, setBlockedMessage,
+        severity, setSeverity,
+        applyToResponses, setApplyToResponses,
 
-                                                {message.pending ? (
-                                                    <HorizontalStack align="start" gap="2" blockAlign="center">
-                                                        <Spinner size="small" />
-                                                        <Text variant="bodyMd" color="subdued">Testing against guardrail policy…</Text>
-                                                    </HorizontalStack>
-                                                ) : (
-                                                <>
-                                                <Box paddingBlockStart="1">
-                                                    <Text
-                                                        variant="bodyMd"
-                                                        color={message.action === 'Blocked' || message.action === 'Error' ? 'critical' : 'success'}
-                                                    >
-                                                        {message.action}
-                                                        {message.reason && ` - ${message.reason}`}
-                                                    </Text>
-                                                </Box>
+        // step 2
+        enablePromptAttacks, setEnablePromptAttacks,
+        promptAttackLevel, setPromptAttackLevel,
+        enableContextPoisoning, setEnableContextPoisoning,
+        enableDeniedTopics, setEnableDeniedTopics,
+        selectedDefaultBlockKeys, setSelectedDefaultBlockKeys,
+        deniedTopics, setDeniedTopics,
+        enableHarmfulCategories, setEnableHarmfulCategories,
+        harmfulCategoriesSettings, setHarmfulCategoriesSettings,
+        enableBasePromptRule, setEnableBasePromptRule,
+        basePromptConfidenceScore, setBasePromptConfidenceScore,
 
-                                                {message.action === 'Blocked' ? (
-                                                    <HorizontalStack align="start">
-                                                        <Box
-                                                            maxWidth="70%"
-                                                            background="bg-fill-critical"
-                                                            borderRadius='3'
-                                                            borderRadiusEndStart='1'
-                                                        >
-                                                            <Text variant="bodyMd">
-                                                                {message.message}
-                                                            </Text>
-                                                        </Box>
-                                                    </HorizontalStack>
-                                                ) : message.aiResponse && (
-                                                    <HorizontalStack align="start">
-                                                        <Box
-                                                            maxWidth="70%"
-                                                            padding="3"
-                                                            paddingInline="4"
-                                                            background="bg-surface"
-                                                            borderWidth="1"
-                                                            borderColor="border"
-                                                            borderRadius='3'
-                                                            borderRadiusEndStart='1'
-                                                        >
-                                                            <Text variant="bodyMd" style={{ whiteSpace: 'pre-wrap' }}>
-                                                                {message.aiResponse}
-                                                            </Text>
-                                                        </Box>
-                                                    </HorizontalStack>
-                                                )}
-                                                </>
-                                                )}
-                                            </VerticalStack>
-                                        ))}
-                                    </VerticalStack>
-                                )}
-                        </div>
-                        <div className="playground-input-wrapper">
-                            {/* Sample Payload Templates */}
-                            <Box paddingBlockEnd="3">
-                                <VerticalStack gap="2">
-                                    <Text variant="bodySm" color="subdued" fontWeight="medium">
-                                        Quick Test Prompts
-                                    </Text>
-                                    <VerticalStack gap="2">
-                                        {samplePayloads.map((sample, index) => (
-                                            <Box 
-                                                key={index} 
-                                                as="span" 
-                                                display="inlineBlock"
-                                                onClick={() => {
-                                                    if (allStepsValid && !playgroundLoading) {
-                                                        handleSamplePayloadClick(sample.payload);
-                                                    }
-                                                }}
-                                                style={{ 
-                                                    cursor: (!allStepsValid || playgroundLoading) ? 'not-allowed' : 'pointer',
-                                                    opacity: (!allStepsValid || playgroundLoading) ? 0.5 : 1
-                                                }}
-                                            >
-                                                <Box
-                                                    as="span"
-                                                    paddingInlineStart="3"
-                                                    paddingInlineEnd="3"
-                                                    paddingBlockStart="1"
-                                                    paddingBlockEnd="1"
-                                                    borderRadius="2"
-                                                    borderWidth="1"
-                                                    borderColor="border"
-                                                    background="transparent"
-                                                >
-                                                    <Text variant="bodySm" color="subdued" as="span" fontWeight="regular">
-                                                        {sample.payload}
-                                                    </Text>
-                                                </Box>
-                                            </Box>
-                                        ))}
-                                    </VerticalStack>
-                                </VerticalStack>
-                            </Box>
-                            <AgenticSearchInput
-                                value={playgroundInput}
-                                onChange={setPlaygroundInput}
-                                onSubmit={handlePlaygroundTest}
-                                placeholder="Test your guardrail policy..."
-                                isStreaming={playgroundLoading}
-                                disabled={!allStepsValid}
-                            />
-                        </div>
-                </div>
-            </div>
-        </div>
-    );
-};
+        // step 3
+        enableGibberishDetection, setEnableGibberishDetection,
+        gibberishConfidenceScore, setGibberishConfidenceScore,
+        enableSentiment, setEnableSentiment,
+        sentimentConfidenceScore, setSentimentConfidenceScore,
+        wordFilters, setWordFilters,
+        newCustomWord, setNewCustomWord,
+        enableMultiLingualBlock, setEnableMultiLingualBlock,
 
-export default CreateGuardrailPage;
+        // step 4
+        enablePiiTypes, setEnablePiiTypes,
+        piiTypes, setPiiTypes,
+        enableRegexPatterns, setEnableRegexPatterns,
+        regexPatterns, setRegexPatterns,
+        newRegexPattern, setNewRegexPattern,
+        enableSecrets, setEnableSecrets,
+        secretsConfidenceScore, setSecretsConfidenceScore,
+        enableAnonymize, setEnableAnonymize,
+        anonymizeConfidenceScore, setAnonymizeConfidenceScore,
+
+        // step 5
+        enableCodeFilter, setEnableCodeFilter,
+        codeFilterLevel, setCodeFilterLevel,
+        enableBanCode, setEnableBanCode,
+        banCodeConfidenceScore, setBanCodeConfidenceScore,
+
+        // step 6
+        enableLlmPrompt, setEnableLlmPrompt,
+        llmPrompt, setLlmPrompt,
+        presetPrompts, setPresetPrompts,
+        selectedTemplateIds,
+        llmConfidenceScore, setLlmConfidenceScore,
+        llmCompliance, setLlmCompliance,
+        enableLlmRedaction, setEnableLlmRedaction,
+        redactionRules, setRedactionRules,
+        enableExternalModel, setEnableExternalModel,
+        url, setUrl,
+        confidenceScore, setConfidenceScore,
+        togglePredefinedTemplate,
+        changePresetPrompt,
+
+        // step 7
+        enableTokenLimit, setEnableTokenLimit,
+        tokenLimitThreshold, setTokenLimitThreshold,
+
+        // step 8
+        enableAnomalyDetection, setEnableAnomalyDetection,
+        anomalyToolCallLimit, setAnomalyToolCallLimit,
+        anomalyErrorLimit, setAnomalyErrorLimit,
+
+        // step 9
+        enableToolMisuse, setEnableToolMisuse,
+        enableMaliciousTools, setEnableMaliciousTools,
+        enableToolNameDescriptionMismatch, setEnableToolNameDescriptionMismatch,
+
+        // step 11
+        blockedHosts, setBlockedHosts,
+        blockedHostsAllowOnly, setBlockedHostsAllowOnly,
+        blockPersonalAccounts, setBlockPersonalAccounts,
+        blockPublicShare, setBlockPublicShare,
+        browserConfigs,
+
+        // step 13
+        ignorePhrases, setIgnorePhrases,
+
+        // step 10 / scope
+        applyToAllServers, setApplyToAllServers,
+        selectedMcpServers, setSelectedMcpServers,
+        selectedAgentServers, setSelectedAgentServers,
+        selectedBrowserLlms, setSelectedBrowserLlms,
+        applyOnResponse, setApplyOnResponse,
+        applyOnRequest, setApplyOnRequest,
+        policyBehaviour, setPolicyBehaviour,
+        negatedAgentServers, setNegatedAgentServers,
+        negatedMcpServers, setNegatedMcpServers,
+        negatedLlmServers, setNegatedLlmServers,
+        mcpServers, agentServers, browserLlmServers, collectionsLoading,
+        applyToAllUsers, setApplyToAllUsers,
+        targetTags, setTargetTags,
+        targetDeviceIds, setTargetDeviceIds,
+        targetUserNames, setTargetUserNames,
+        negatedTargetTags, setNegatedTargetTags,
+        negatedTargetDeviceIds, setNegatedTargetDeviceIds,
+        negatedTargetUserNames, setNegatedTargetUserNames,
+        availableTagKeyValues, availableUsers, availableDevices, matchingDeviceRows, usersLoading,
+        enterpriseLicenseComplianceCategories, setEnterpriseLicenseComplianceCategories,
+        skipEnterpriseAccounts, setSkipEnterpriseAccounts,
+
+        // playground
+        playgroundInput, setPlaygroundInput,
+        playgroundLoading,
+        playgroundMessages,
+        playgroundScrollRef,
+        samplePayloads,
+        handleSamplePayloadClick,
+        handlePlaygroundTest,
+
+        // render helpers
+        renderExistingStep: renderStepContent,
+        applyBlueprint,
+    };
+}
+
