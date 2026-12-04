@@ -3,6 +3,8 @@ package endpointshield
 import (
 	"strings"
 
+	"github.com/akto-api-security/akto-endpoint-shield/mcp/credentials"
+
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi/extract"
 )
@@ -25,6 +27,13 @@ var agentRoleTargets = map[string]map[string]Target{
 	},
 }
 
+// roleUsedFor is each role's default; a parser that knows better sets it per credential.
+var roleUsedFor = map[string]credentials.UsedFor{
+	"agent_login":     credentials.UsedForAIAgent,
+	"mcp_credentials": credentials.UsedForMCPServer,
+	"mcp_config":      credentials.UsedForMCPServer,
+}
+
 // agentTarget returns the parser for an agent-rule result (all matches of one rule share its role).
 func agentTarget(r dbabstractor.FileInspectionResult) (Target, bool) {
 	if len(r.Matches) == 0 {
@@ -40,6 +49,7 @@ func agentTarget(r dbabstractor.FileInspectionResult) (Target, bool) {
 		}
 		t.AgentName = r.Agent
 		t.ClientType = r.Agent
+		t.UsedFor = roleUsedFor[strings.ToLower(r.Matches[0].Role)]
 		return t, true
 	}
 	return Target{}, false

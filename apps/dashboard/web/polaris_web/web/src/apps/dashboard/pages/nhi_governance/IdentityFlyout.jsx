@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, Box, Divider, HorizontalStack, Spinner, Tabs, Text, VerticalStack } from "@shopify/polaris";
 import DetailPanelHeader from "@/apps/dashboard/components/shared/DetailPanelHeader";
 import SummaryCardInfo from "@/apps/dashboard/components/shared/SummaryCardInfo";
+import TooltipText from "@/apps/dashboard/components/shared/TooltipText";
 import AgGridTable from "@/apps/dashboard/components/tables/AgGridTable";
 import func from "@/util/func";
 import AgenticFlyoutShell from "../observe/agentic/AgenticFlyoutShell";
@@ -10,7 +11,7 @@ import DetailGrid from "../observe/agentic/DetailGrid";
 import observeRequests from "../observe/api";
 import { IdentityIcon } from "./nhiViolationsData";
 import { formatRelativeTime } from "./nhiUtils";
-import { accessTokenExpiry, agentDisplayName, expiryText, kindOf, mcpServerOf, ownerOf, statusOf } from "./identityModel";
+import { accessTokenExpiry, agentDisplayName, expiryText, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
 import { buildIdentityFootprint, IDENTITY_FOOTPRINT_LEGEND } from "./identityFootprint";
 import "../../components/layouts/style.css";
 
@@ -26,6 +27,13 @@ const VIOLATION_COLS = [
     { field: "discovered", headerName: "Discovered", width: 140 },
 ];
 
+// A summary value that ellipsizes in its column and shows the full text on hover.
+const truncated = (value) => (
+    <Box minWidth="0" paddingInlineEnd="2">
+        <TooltipText tooltip={value} text={value} textProps={{ variant: "bodyMd", fontWeight: "semibold" }} />
+    </Box>
+);
+
 function Section({ title, children }) {
     return (
         <VerticalStack gap="3">
@@ -39,7 +47,7 @@ function detailsOf(identity) {
     const meta = identity.metadata || {};
     const fingerprint = identity.prefix || identity.suffix ? `${identity.prefix || ""}…${identity.suffix || ""}` : "";
     return [
-        { label: "Kind", value: kindOf(identity) },
+        { label: "Used for", value: usedForLabel(identity) },
         { label: "Type", value: identity.identityType },
         { label: "AI agent", value: agentDisplayName(identity.agentName) },
         { label: "MCP server", value: mcpServerOf(identity), href: meta.serverUrl },
@@ -105,7 +113,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                 badge={(
                     <HorizontalStack gap="2" blockAlign="center">
                         <Badge status={STATUS_BADGE[status]}>{status}</Badge>
-                        <Badge>{kindOf(identity)}</Badge>
+                        {usedForLabel(identity) && <Badge>{`For ${usedForLabel(identity)}`}</Badge>}
                     </HorizontalStack>
                 )}
                 subtitle={[identity.identityType || "Identity", agentDisplayName(identity.agentName)]}
@@ -119,8 +127,8 @@ export default function IdentityFlyout({ identity, show, onClose }) {
     );
 
     const stats = [
-        { title: "Owner", data: ownerOf(identity) || "-" },
-        { title: "Device", data: identity.deviceLabel || "-" },
+        { title: "Agent account", data: truncated(ownerOf(identity) || "-"), isComp: true },
+        { title: "OS user · device", data: truncated([identity.osUser, identity.deviceLabel].filter(Boolean).join(" · ") || "-"), isComp: true },
         { title: "Refresh token expires", data: expiryText(identity.expiryDate) },
         { title: "Last rotated", data: identity.lastRotatedAt ? formatRelativeTime(identity.lastRotatedAt) : "-" },
     ];

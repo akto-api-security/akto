@@ -61,6 +61,12 @@ func homeOf(r dbabstractor.FileInspectionResult, t Target, m dbabstractor.FileIn
 	return ""
 }
 
+// osUserOf is the OS account of a home folder: /Users/mann, /home/mann or C:\Users\mann -> mann.
+func osUserOf(home string) string {
+	home = strings.TrimRight(strings.ReplaceAll(home, "\\", "/"), "/")
+	return home[strings.LastIndex(home, "/")+1:]
+}
+
 func (s *Source) logInfo(msg string, keysAndValues ...any) {
 	s.logger.Sugar().Infow(msg, keysAndValues...)
 }

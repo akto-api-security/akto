@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akto-api-security/akto-endpoint-shield/mcp/credentials"
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi/extract"
@@ -257,6 +258,9 @@ func (s *Source) processMatches(r dbabstractor.FileInspectionResult, target Targ
 			AgentType:     target.AgentType,
 			ContextSource: contextSource,
 			ClientType:    target.ClientType,
+			UsedFor:       string(target.UsedFor),
+			OSUser:        osUserOf(home),
+			DeviceOS:      r.OS,
 		}, findings)
 	}
 }
@@ -320,6 +324,8 @@ type Target struct {
 	Login extract.LoginFunc
 	// ClientType is the shield's client type for agent rules (the rule's agent value).
 	ClientType string
+	// UsedFor is what this source's credentials give access to, unless the parser says per credential.
+	UsedFor credentials.UsedFor
 }
 
 // DefaultTargets is the curated set of credential locations the guardrails
@@ -345,7 +351,7 @@ func DefaultTargets() []Target {
 	addMCP := func(agentName string, paths ...string) {
 		for _, p := range paths {
 			targets = append(targets, Target{
-				Path: p, SourceType: "mcp_config",
+				Path: p, SourceType: "mcp_config", UsedFor: credentials.UsedForMCPServer,
 				AgentName: agentName, AgentType: "CODE_EDITOR",
 				Extractor: extract.MCPConfig,
 			})
@@ -491,5 +497,11 @@ func DefaultTargets() []Target {
 		targets = append(targets, t)
 	}
 
+	// MCP config files are marked above; every other source holds the agent's own login or keys.
+	for i := range targets {
+		if targets[i].UsedFor == "" {
+			targets[i].UsedFor = credentials.UsedForAIAgent
+		}
+	}
 	return targets
 }

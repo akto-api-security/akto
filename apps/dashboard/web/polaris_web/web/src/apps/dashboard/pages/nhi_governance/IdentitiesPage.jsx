@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { produce } from "immer";
-import { Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Modal, Tabs, Text, TextField } from "@shopify/polaris";
+import { Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
 import { SearchMinor } from "@shopify/polaris-icons";
 import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCards";
 import DateRangeFilter from "../../components/layouts/DateRangeFilter";
@@ -15,13 +15,31 @@ import AssetIcon from "../observe/agentic/AssetIcon";
 import observeRequests from "../observe/api";
 import { formatRelativeTime } from "./nhiUtils";
 import { IdentityIcon, ViolationBubbles } from "./nhiViolationsData";
-import { agentDisplayName, expiryText, isExpiringSoon, mcpServerOf, ownerOf, statusOf } from "./identityModel";
+import { agentDisplayName, expiryText, isExpiringSoon, mcpServerOf, ownerOf, statusOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
 
-const STATUSES = ["Active", "Expired", "Disabled"];
+// Expiry states, defined once on the server (fetchNhiIdentitiesStats / fetchAllNhiIdentities).
+const LIFECYCLE = [
+    { key: "EXPIRED", label: "Expired", color: "#DC2626" },
+    { key: "EXPIRING_SOON", label: "Expiring soon", color: "#F97316" },
+    { key: "NO_EXPIRY", label: "No expiry recorded", color: "#EAB308" },
+    { key: "HEALTHY", label: "Healthy", color: "#4cbebb" },
+];
+const LIFECYCLE_BY_LABEL = Object.fromEntries(LIFECYCLE.map((l) => [l.label, l.key]));
+const TYPE_COLORS = ["#9642FC", "#4cbebb", "#EAB308", "#4F46E5", "#D1D5DB"];
+// owner.emailCategory as stored at write time; anything else counts as unknown.
+const OWNER_CATEGORIES = [
+    { key: "enterprise", label: "Company", color: "#4cbebb" },
+    { key: "personal", label: "Personal", color: "#DC2626" },
+    { key: "unknown", label: "Unknown", color: "#D1D5DB" },
+];
 const STATUS_BADGE = { Active: "success", Expired: "critical", Disabled: undefined };
-const TYPE_COLORS = ["#9642FC", "#4cbebb", "#EAB308", "#DB2777", "#4F46E5", "#D1D5DB"];
+const USED_FOR_TABS = [
+    { id: "AI_AGENT", content: "AI Agents", color: "#9642FC" },
+    { id: "MCP_SERVER", content: "MCP Servers", color: "#4cbebb" },
+];
+
 const SORT_FIELDS = { identityName: "identityName", expiryDate: "expiryDate", createdAt: "createdAt" };
 
 const THEME_PARAMS = {
@@ -35,24 +53,26 @@ const DEFAULT_COL_DEF = { sortable: false, resizable: true, filter: false, cellS
 const ROW_SELECTION = { mode: "multiRow", checkboxes: true, headerCheckbox: true, enableClickSelection: false };
 const SELECTION_COLUMN_DEF = { pinned: "left" };
 
-const nameCell = ({ data }) => data ? (
+// Name with a second line, like the AI Inventory's name cell.
+const twoLine = (icon, title, sub, bold) => (
     <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-        <IdentityIcon name={data.identityName} />
-        <Text variant="bodyMd" fontWeight="medium" truncate>{data.identityName}</Text>
+        {icon}
+        <VerticalStack gap="0">
+            <Text variant="bodyMd" fontWeight={bold ? "medium" : undefined} truncate>{title}</Text>
+            {sub && <Text variant="bodySm" color="subdued" truncate>{sub}</Text>}
+        </VerticalStack>
     </HorizontalStack>
-) : null;
-const agentCell = ({ data }) => data?.agentName ? (
-    <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-        <AssetIcon assetTagValue={data.agentName} />
-        <Text variant="bodyMd" truncate>{agentDisplayName(data.agentName)}</Text>
-    </HorizontalStack>
-) : "-";
-const mcpCell = ({ data }) => data?.mcpServer ? (
-    <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-        <AssetIcon type="MCP Server" />
-        <Text variant="bodyMd" truncate>{data.mcpServer}</Text>
-    </HorizontalStack>
-) : "-";
+);
+// The identity, with the agent holding it underneath.
+const nameCell = ({ data }) => data
+    ? twoLine(<IdentityIcon name={data.identityName} />, data.identityName, data.agentName ? agentDisplayName(data.agentName) : "", true)
+    : null;
+// What the credential gives access to: the MCP server, or the agent itself.
+const usedForCell = ({ data }) => {
+    if (data?.usedFor === "MCP_SERVER" && data.mcpServer) return twoLine(<AssetIcon assetTagValue={data.mcpServer} />, data.mcpServer, USED_FOR_LABELS.MCP_SERVER);
+    if (data?.usedFor === "AI_AGENT" && data.agentName) return twoLine(<AssetIcon assetTagValue={data.agentName} />, agentDisplayName(data.agentName), USED_FOR_LABELS.AI_AGENT);
+    return USED_FOR_LABELS[data?.usedFor] || "-";
+};
 const badgeCell = (statusMap) => ({ value }) => (value ? <Badge status={statusMap?.[value]}>{value}</Badge> : "-");
 const expiresCell = ({ data }) => {
     if (!data) return null;
@@ -63,9 +83,9 @@ const violationsCell = ({ data }) => data ? <ViolationBubbles critical={data.vio
 
 const COL_DEFS = [
     { field: "identityName", headerName: "Identity", width: 260, minWidth: 180, pinned: "left", sortable: true, cellRenderer: nameCell },
-    { field: "agentName", headerName: "AI agent", width: 170, cellRenderer: agentCell },
-    { field: "mcpServer", headerName: "MCP server", width: 180, cellRenderer: mcpCell },
-    { field: "ownerEmail", headerName: "Owner", width: 190 },
+    { field: "usedFor", headerName: "Used for", width: 220, cellRenderer: usedForCell },
+    { field: "ownerEmail", headerName: "Agent account", width: 190 },
+    { field: "osUser", headerName: "OS user", width: 120 },
     { field: "deviceLabel", headerName: "Device", width: 200 },
     { field: "identityType", headerName: "Type", width: 140, cellRenderer: badgeCell() },
     { field: "status", headerName: "Status", width: 110, cellRenderer: badgeCell(STATUS_BADGE) },
@@ -89,8 +109,10 @@ function shapeRow(identity, counts = {}) {
 export default function IdentitiesPage() {
     const gridRef = useRef(null);
     const [stats, setStats] = useState(null);
-    const [typeTab, setTypeTab] = useState("all");
-    const [status, setStatus] = useState([]);
+    const [usedForTab, setUsedForTab] = useState("AI_AGENT");
+    const [lifecycle, setLifecycle] = useState(null);
+    const [typeFilter, setTypeFilter] = useState(null);
+    const [ownerCategory, setOwnerCategory] = useState(null);
     const [refreshKey, setRefreshKey] = useState(0);
     const [flyout, setFlyout] = useState(null);
     const [selectedRows, setSelectedRows] = useState([]);
@@ -121,9 +143,12 @@ export default function IdentitiesPage() {
         return acc;
     }, { total: 0 }), [stats]);
 
-    const typeBreakdown = useMemo(() => (stats?.byType || [])
-        .filter((t) => t._id)
-        .map((t, i) => ({ label: t._id, key: t._id, count: t.count, color: TYPE_COLORS[i % TYPE_COLORS.length] })), [stats]);
+    const usedForCounts = useMemo(() => Object.fromEntries((stats?.byUsedFor || []).map((u) => [u._id || "OTHER", u.count])), [stats]);
+    const lifecycleBreakdown = useMemo(() => LIFECYCLE.map((l) => ({ ...l, count: stats?.lifecycle?.[l.key] || 0 })), [stats]);
+    const typeBreakdown = useMemo(() => (stats?.byType || []).filter((t) => t._id)
+        .map((t, i) => ({ key: t._id, label: t._id, count: t.count, color: TYPE_COLORS[i % TYPE_COLORS.length] })), [stats]);
+    const ownerBreakdown = useMemo(() => OWNER_CATEGORIES.map((o) => ({ ...o, count: stats?.ownerCategories?.[o.key] || 0 })), [stats]);
+    const toggle = (setter) => (key) => setter((current) => (current === key ? null : key));
     const violationBreakdown = [
         { label: "Critical", key: "Critical", count: violationTotals.Critical || 0, color: "#DC2626" },
         { label: "High", key: "High", count: violationTotals.High || 0, color: "#F97316" },
@@ -135,17 +160,13 @@ export default function IdentitiesPage() {
         id: a._id, name: agentDisplayName(a._id), assetTagValue: a._id, count: a.count,
         renderValue: (row) => <Text variant="bodyMd">{row.count}</Text>,
     }));
-    const expiringRows = (stats?.expiringSoon || []).map((identity) => ({
-        id: identity.hexId, name: identity.identityName, identity,
-        renderValue: (row) => <Text variant="bodyMd" color="warning">{expiryText(row.identity.expiryDate)}</Text>,
-        onClick: (row) => setFlyout(shapeRow(row.identity)),
-    }));
+
 
     const tabs = useMemo(() => [
         { id: "all", content: "All", badge: String(stats?.total || 0) },
-        ...typeBreakdown.map((t) => ({ id: t.key, content: t.label, badge: String(t.count) })),
-    ], [stats, typeBreakdown]);
-    const selectedTab = Math.max(0, tabs.findIndex((t) => t.id === typeTab));
+        ...USED_FOR_TABS.map((t) => ({ id: t.id, content: t.content, badge: String(usedForCounts[t.id] || 0) })),
+    ], [stats, usedForCounts]);
+    const selectedTab = Math.max(0, tabs.findIndex((t) => t.id === usedForTab));
 
     const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
         // AG Grid sends -1 for asc and 1 for desc; the backend uses Mongo's 1 asc / -1 desc.
@@ -154,10 +175,12 @@ export default function IdentitiesPage() {
             skip, limit: limit || 50,
             sortKey: SORT_FIELDS[sortKey] || "createdAt", sortOrder: mongoSortOrder,
             queryValue: searchString || undefined,
-            status: status[0],
-            identityType: typeTab === "all" ? undefined : typeTab,
+            lifecycle: lifecycle || undefined,
+            identityType: typeFilter || undefined,
+            ownerCategory: ownerCategory || undefined,
+            usedFor: usedForTab === "all" ? undefined : usedForTab,
         }).then((res) => ({ value: (res.identities || []).map((i) => shapeRow(i, res.violationCounts[i.hexId])), total: res.total || 0 }));
-    }, [startTimestamp, endTimestamp, status, typeTab]);
+    }, [startTimestamp, endTimestamp, lifecycle, typeFilter, ownerCategory, usedForTab]);
 
     const handleSelectionChanged = useCallback((e) => {
         const rows = [];
@@ -205,10 +228,15 @@ export default function IdentitiesPage() {
                         onClearButtonClick={() => onChange("")}
                     />
                 </Box>
-                <FilterToggleButtons options={STATUSES} selected={status} onChange={setStatus} single />
+                <FilterToggleButtons
+                    options={LIFECYCLE.map((l) => l.label)}
+                    selected={lifecycle ? [LIFECYCLE.find((l) => l.key === lifecycle).label] : []}
+                    onChange={(labels) => setLifecycle(LIFECYCLE_BY_LABEL[labels[0]] || null)}
+                    single
+                />
             </HorizontalStack>
         </Box>
-    ), [status]);
+    ), [lifecycle]);
 
     const summaryCards = !stats ? (
         <Card key="summary-cards"><SpinnerCentered /></Card>
@@ -219,11 +247,11 @@ export default function IdentitiesPage() {
                     <Box className="agentic-stats-card-item">
                         <AgenticStatsCard
                             title="Identities"
-                            titleTooltip="Credentials (OAuth tokens, API keys, ...) that AI agents hold on your devices."
+                            titleTooltip="Credentials (OAuth tokens, API keys, ...) that AI agents hold on your devices, by expiry."
                             total={stats?.total || 0}
-                            breakdown={typeBreakdown}
-                            onFilterClick={(key) => setTypeTab((current) => (current === key ? "all" : key))}
-                            activeFilter={new Set(typeTab === "all" ? [] : [typeTab])}
+                            breakdown={lifecycleBreakdown}
+                            onFilterClick={(key) => setLifecycle((current) => (current === key ? null : key))}
+                            activeFilter={new Set(lifecycle ? [lifecycle] : [])}
                             noCard
                         />
                     </Box>
@@ -239,14 +267,32 @@ export default function IdentitiesPage() {
                 rows={topAgentRows}
                 emptyStateText="No identities yet."
             />
-            <AgenticTopListCard
-                title="Expiring soon"
-                titleTooltip="Identities that expire in the next 30 days."
-                columns={[{ label: "Identity" }, { label: "Expires" }]}
-                rows={expiringRows}
-                renderIcon={(row) => <IdentityIcon name={row.name} />}
-                emptyStateText="Nothing expires in the next 30 days."
-            />
+            <Card padding="0">
+                <Box className="agentic-stats-card-fill">
+                    <Box className="agentic-stats-card-item">
+                        <AgenticStatsCard
+                            title="Credential types"
+                            total={stats?.total || 0}
+                            breakdown={typeBreakdown}
+                            onFilterClick={toggle(setTypeFilter)}
+                            activeFilter={new Set(typeFilter ? [typeFilter] : [])}
+                            noCard
+                        />
+                    </Box>
+                    <Divider />
+                    <Box className="agentic-stats-card-item">
+                        <AgenticStatsCard
+                            title="Agent accounts"
+                            titleTooltip="The account each AI agent is signed in with: a company email, a personal one (e.g. Gmail), or unknown."
+                            total={stats?.total || 0}
+                            breakdown={ownerBreakdown}
+                            onFilterClick={toggle(setOwnerCategory)}
+                            activeFilter={new Set(ownerCategory ? [ownerCategory] : [])}
+                            noCard
+                        />
+                    </Box>
+                </Box>
+            </Card>
         </HorizontalGrid>
     );
 
@@ -255,9 +301,9 @@ export default function IdentitiesPage() {
             <Box paddingInlineStart="4" paddingInlineEnd="4" paddingBlockStart="4">
                 <Text as="h2" variant="headingMd">Inventory</Text>
             </Box>
-            <Tabs tabs={tabs} selected={selectedTab} onSelect={(i) => setTypeTab(tabs[i]?.id || "all")} />
+            <Tabs tabs={tabs} selected={selectedTab} onSelect={(i) => setUsedForTab(tabs[i]?.id || "all")} />
             <AgGridTable
-                key={`nhi-identities-${startTimestamp}-${endTimestamp}-${typeTab}-${status.join()}-${refreshKey}`}
+                key={`nhi-identities-${startTimestamp}-${endTimestamp}-${usedForTab}-${lifecycle}-${typeFilter}-${ownerCategory}-${refreshKey}`}
                 gridRef={gridRef}
                 columnDefs={COL_DEFS}
                 defaultColDef={DEFAULT_COL_DEF}

@@ -70,9 +70,13 @@ type Finding struct {
 	// name, header name, registry URL, ...). Persisted on the NhiIdentity.
 	Metadata map[string]any
 
-	// MCPServerName and MCPServerURL identify the MCP server the credential is for, if any.
+	// MCPServerName, MCPServerURL and MCPServerHost identify the MCP server the credential is for, if any.
 	MCPServerName string
 	MCPServerURL  string
+	MCPServerHost string
+
+	// UsedFor is set by parsers that know it per credential (credentials.UsedFor); else the source's default.
+	UsedFor string
 }
 
 // LoginFunc reads the signed-in user's email from an agent's login file. The email becomes the
@@ -839,6 +843,8 @@ func claudeCredentialFinding(c claudecli.Credential) (Finding, bool) {
 		Metadata:      meta,
 		MCPServerName: c.ServerName,
 		MCPServerURL:  c.ServerURL,
+		MCPServerHost: c.ServerHost,
+		UsedFor:       string(c.UsedFor),
 	}, true
 }
 

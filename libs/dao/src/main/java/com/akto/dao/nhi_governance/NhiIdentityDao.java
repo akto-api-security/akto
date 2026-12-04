@@ -59,8 +59,12 @@ public class NhiIdentityDao extends AccountsContextDao<NhiIdentity> {
         MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
 
         // Identities page: date range + sort, the stats counts/groups and the name search answered from the index alone
-        fieldNames = new String[]{NhiIdentity.CONTEXT_SOURCE, NhiIdentity.CREATED_AT, NhiIdentity.IDENTITY_TYPE,
+        fieldNames = new String[]{NhiIdentity.CONTEXT_SOURCE, NhiIdentity.CREATED_AT, NhiIdentity.USED_FOR, NhiIdentity.IDENTITY_TYPE,
                 NhiIdentity.AGENT_NAME, NhiIdentity.EXPIRY_DATE, NhiIdentity.STATUS, NhiIdentity.IDENTITY_NAME};
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
+
+        // identities held for personal email accounts, per date range
+        fieldNames = new String[]{NhiIdentity.CONTEXT_SOURCE, NhiIdentity.OWNER_EMAIL_CATEGORY, NhiIdentity.CREATED_AT};
         MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
 
         // policy evaluation looks up other identities with the same credential

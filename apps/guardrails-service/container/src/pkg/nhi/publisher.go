@@ -76,6 +76,10 @@ func (p *Publisher) Publish(pctx PublishContext, findings []extract.Finding) {
 			DeviceLabel:   pctx.DeviceLabel,
 			Metadata:      f.Metadata,
 		}
+		identity.UsedFor = coalesce(f.UsedFor, pctx.UsedFor)
+		identity.OSUser = pctx.OSUser
+		identity.DeviceOS = pctx.DeviceOS
+		identity.McpServerHost = f.MCPServerHost
 		identity.AgentCollectionID, identity.MCPServerCollectionID = collectionLinks(pctx, f)
 		batch = append(batch, identity)
 
@@ -129,7 +133,11 @@ func owner(label, email string) *Owner {
 	if label == "" && email == "" {
 		return nil
 	}
-	return &Owner{Name: label, Email: email}
+	o := &Owner{Name: label, Email: email}
+	if email != "" {
+		o.EmailCategory = mcp.ClassifyEmail(email)
+	}
+	return o
 }
 
 // defaultAccessLevel is a conservative guess at what the credential can do.

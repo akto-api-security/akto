@@ -44,6 +44,7 @@ type FileInspectionResult struct {
 	DeviceID     string                `json:"deviceId"`
 	DeviceLabel  string                `json:"deviceLabel"`
 	UserHome     string                `json:"userHome"`
+	OS           string                `json:"os"`    // darwin | linux | windows, from the shield
 	Agent        string                `json:"agent"` // set by the shield for agent rules
 	ExecutedAt   int                   `json:"executedAt"`
 	Status       string                `json:"status"`

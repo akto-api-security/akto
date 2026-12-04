@@ -1,10 +1,11 @@
 import { assetIconSrc } from "../observe/agentic/AssetIcon";
 import MCPIcon from "@/assets/MCP_Icon.svg";
-import { agentDisplayName, agentServiceOf, isMcpCredential, kindOf, mcpServerOf, ownerOf, statusOf } from "./identityModel";
+import { agentDisplayName, agentServiceOf, isMcpCredential, mcpServerOf, ownerOf, OS_LABELS, statusOf } from "./identityModel";
 
-// Footprint of one identity, in the AI Inventory's column layout: Employee -> Device -> AI agent ->
-// credential -> what it is for (the MCP server, or for an agent login the agent's own service), plus
-// open violations by severity. The employee is the agent's signed-in user.
+// Footprint of one identity, in the AI Inventory's column layout, read as a sentence: the OS user on
+// this device uses this AI agent (signed in with its account), which holds this identity, which reaches
+// an MCP server or, for the agent's own login, the agent's service. Plus open violations by severity.
+// Each node's top line is a fact about it, never the column name.
 
 const SEVERITY_STATUS = { Critical: "bad", High: "bad", Medium: "review", Low: undefined };
 
@@ -23,23 +24,23 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
     const add = (head, node) => { heads.push(head); columns.push([node]); chain.push(node.id); };
 
     const agent = agentDisplayName(identity.agentName);
-    const owner = ownerOf(identity);
+    const account = ownerOf(identity);
     const meta = identity.metadata || {};
-    if (owner) add("Employee", { id: "employee", category: "external", label: owner, sub: identity.agentName ? `${agent} login` : "Owner" });
-    if (identity.deviceLabel) add("Device", { id: "device", category: "device", label: identity.deviceLabel, sub: "Device" });
-    if (identity.agentName) add("AI agent", { id: "agent", category: "agent", label: agent, sub: owner ? `Signed in as ${owner}` : "AI agent", iconSrc: assetIconSrc(null, identity.agentName) || undefined });
+    if (identity.osUser) add("User", { id: "user", category: "external", label: identity.osUser, sub: "OS user" });
+    if (identity.deviceLabel) add("Device", { id: "device", category: "device", label: identity.deviceLabel, sub: OS_LABELS[identity.deviceOs] || "Device" });
+    if (identity.agentName) add("AI agent", { id: "agent", category: "agent", label: agent, sub: account ? `Signed in as ${account}` : "AI agent", iconSrc: assetIconSrc(null, identity.agentName) || undefined });
 
     const status = statusOf(identity);
-    const credentialSub = [kindOf(identity), identity.identityType, meta.scope].filter(Boolean).join(" · ");
+    const credentialSub = [identity.identityType, meta.scope].filter(Boolean).join(" · ");
     const issuedBy = [meta.issuer && `issued by ${meta.issuer}`, meta.clientId && `to client ${meta.clientId}`].filter(Boolean).join(" ");
-    add("Credential", { id: "identity", category: "tool", label: identity.identityName, sub: credentialSub, tooltip: [identity.identityName, issuedBy].filter(Boolean).join(", "), status: status === "Active" ? undefined : "bad" });
+    add("Identity", { id: "identity", category: "tool", label: identity.identityName, sub: credentialSub, tooltip: [identity.identityName, issuedBy].filter(Boolean).join(", "), status: status === "Active" ? undefined : "bad" });
 
     if (isMcpCredential(identity)) {
         const server = mcpServerOf(identity);
-        add("MCP server", { id: "mcp", category: "mcp", label: server, sub: "MCP server", tooltip: `${server}: the account the token belongs to is not visible (the token does not carry it)`, iconSrc: assetIconSrc(null, server) || MCPIcon });
+        add("Reaches", { id: "mcp", category: "mcp", label: server, sub: "MCP server", tooltip: `${server}: the account the token belongs to is not visible (the token does not carry it)`, iconSrc: assetIconSrc(null, server) || MCPIcon });
     } else {
         const service = agentServiceOf(identity.agentName);
-        if (service) add("Account", { id: "service", category: "external", label: service, sub: [`${agent} account`, meta.subscriptionType && `${meta.subscriptionType} plan`].filter(Boolean).join(" · "), iconSrc: assetIconSrc(null, identity.agentName) || undefined });
+        if (service) add("Reaches", { id: "service", category: "agent", label: service, sub: meta.subscriptionType ? `${agent} · ${meta.subscriptionType} plan` : agent, iconSrc: assetIconSrc(null, identity.agentName) || undefined });
     }
 
     for (let i = 1; i < chain.length; i++) edges.push({ source: chain[i - 1], target: chain[i] });

@@ -57,7 +57,10 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     @Setter private int sortOrder;      // 1 asc, -1 desc (Mongo convention)
     @Setter private String queryValue;  // search on identityName / agentName
     @Setter private String status;      // "Active" / "Expired" / "Disabled" / null-or-"All"
-    @Setter private String identityType; // type tab filter, e.g. "OAuth Token"; null = all types
+    @Setter private String identityType; // e.g. "OAuth Token"; null = all types
+    @Setter private String usedFor;      // tab filter: AI_AGENT / MCP_SERVER; null = all
+    @Setter private String lifecycle;    // EXPIRED / EXPIRING_SOON / NO_EXPIRY / HEALTHY; null = all
+    @Setter private String ownerCategory; // enterprise / personal / unknown (no owner email or unclassified); null = all
     @Getter private long total;
     @Getter private Map<String, Map<String, Integer>> violationCounts; // hexId -> severity -> open violations, for the page
 
@@ -72,10 +75,13 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     @Getter private long statDisabled;
     @Getter private long statWithViolations;
     @Getter private List<BasicDBObject> statByType;   // [{_id: identityType, count}]
+    @Getter private List<BasicDBObject> statByUsedFor; // [{_id: usedFor, count}]
     @Getter private List<BasicDBObject> statTopAgents; // [{_id: agentName, count}], top 5
     @Getter private long statExpiringSoon;            // expires within EXPIRING_SOON_SECONDS
     @Getter private List<NhiIdentity> expiringSoon;   // the soonest few of those
     @Getter private List<BasicDBObject> statViolationsBySeverity; // [{_id: severity, count}] of open violations
+    @Getter private Map<String, Long> statLifecycle;   // lifecycle -> identities
+    @Getter private Map<String, Long> statOwnerCategories; // enterprise / personal / unknown -> identities
 
     private static final int EXPIRING_SOON_SECONDS = 30 * 24 * 60 * 60;
     private static final int TOP_LIST_SIZE = 5;
@@ -137,6 +143,18 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     public String fetchAllNhiIdentities() {
         try {
             List<Bson> matchConditions = buildIdentityMatchConditions();
+            if (StringUtils.isNotBlank(usedFor)) {
+                matchConditions.add(Filters.eq(NhiIdentity.USED_FOR, usedFor));
+            }
+            if ("unknown".equalsIgnoreCase(ownerCategory)) {
+                matchConditions.add(Filters.nin(NhiIdentity.OWNER_EMAIL_CATEGORY, "enterprise", "personal"));
+            } else if (StringUtils.isNotBlank(ownerCategory)) {
+                matchConditions.add(Filters.eq(NhiIdentity.OWNER_EMAIL_CATEGORY, ownerCategory));
+            }
+            Bson lifecycleFilter = lifecycleFilter(lifecycle, (int) (System.currentTimeMillis() / 1000));
+            if (lifecycleFilter != null) {
+                matchConditions.add(lifecycleFilter);
+            }
             if (StringUtils.isNotBlank(identityType)) {
                 matchConditions.add(Filters.eq(NhiIdentity.IDENTITY_TYPE, identityType));
             }
@@ -243,7 +261,22 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
                 while (cursor.hasNext()) statViolationsBySeverity.add(cursor.next());
             }
 
+            statLifecycle = new HashMap<>();
+            for (String state : LIFECYCLE_STATES) {
+                List<Bson> conditions = new ArrayList<>(baseConditions);
+                conditions.add(lifecycleFilter(state, nowEpoch));
+                statLifecycle.put(state, NhiIdentityDao.instance.count(combineIdentityMatch(conditions)));
+            }
+
+            statOwnerCategories = new HashMap<>();
+            for (BasicDBObject row : countBy(baseFilter, NhiIdentity.OWNER_EMAIL_CATEGORY, 0)) {
+                Object value = row.get("_id");
+                String category = "enterprise".equals(value) || "personal".equals(value) ? (String) value : "unknown";
+                statOwnerCategories.merge(category, ((Number) row.get("count")).longValue(), Long::sum);
+            }
+
             statByType = countBy(baseFilter, NhiIdentity.IDENTITY_TYPE, 0);
+            statByUsedFor = countBy(baseFilter, NhiIdentity.USED_FOR, 0);
             statTopAgents = countBy(baseFilter, NhiIdentity.AGENT_NAME, TOP_LIST_SIZE);
 
             List<Bson> expiringConditions = new ArrayList<>(baseConditions);
@@ -259,6 +292,21 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             loggerMaker.errorAndAddToDb("Error fetching NHI identities stats: " + e.getMessage());
             addActionError(e.getMessage());
             return Action.ERROR.toUpperCase();
+        }
+    }
+
+    private static final String[] LIFECYCLE_STATES = {"EXPIRED", "EXPIRING_SOON", "NO_EXPIRY", "HEALTHY"};
+
+    // The four expiry states never overlap and together cover every identity: no expiry recorded,
+    // expired, expiring within EXPIRING_SOON_SECONDS, or later than that. Null for any other value.
+    private static Bson lifecycleFilter(String state, int now) {
+        if (state == null) return null;
+        switch (state) {
+            case "EXPIRED": return Filters.and(Filters.gt(NhiIdentity.EXPIRY_DATE, 0), Filters.lt(NhiIdentity.EXPIRY_DATE, now));
+            case "EXPIRING_SOON": return Filters.and(Filters.gte(NhiIdentity.EXPIRY_DATE, now), Filters.lte(NhiIdentity.EXPIRY_DATE, now + EXPIRING_SOON_SECONDS));
+            case "NO_EXPIRY": return Filters.or(Filters.lte(NhiIdentity.EXPIRY_DATE, 0), Filters.exists(NhiIdentity.EXPIRY_DATE, false));
+            case "HEALTHY": return Filters.gt(NhiIdentity.EXPIRY_DATE, now + EXPIRING_SOON_SECONDS);
+            default: return null;
         }
     }
 
