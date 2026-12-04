@@ -253,7 +253,7 @@ public class WizIntegrationUtils {
 
         // Construct GraphQL query
         String graphqlQuery = String.format(
-            "{\"query\":\"query RequestSecurityScanUpload($filename: String!) { requestSecurityScanUpload(filename: $filename) { upload { id url systemActivityId } } }\",\"variables\":{\"filename\":\"%s\"}}",
+            "{\"query\":\"query RequestSecurityScanUpload($input: SecurityScanUploadInput!) { requestSecurityScanUpload(input: $input) { upload { id url systemActivityId } } }\",\"variables\":{\"input\":{\"filename\":\"%s\",\"format\":\"ENRICHMENT\"}}}",
             filename.replace("\"", "\\\"")
         );
 
