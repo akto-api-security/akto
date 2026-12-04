@@ -80,6 +80,7 @@ public class FileInspectionResult {
     private String deviceId;
     private String deviceLabel;
     private String userHome; // home of the OS user whose agent ran the rule (several users can share a device)
+    private String os; // darwin | linux | windows, from the shield
     private int executedAt;
     private Status status;
     private String errorMessage;

@@ -4959,6 +4959,18 @@ public class DbLayer {
         if (StringUtils.isNotBlank(identity.getDeviceLabel())) {
             updates.add(Updates.set(NhiIdentity.DEVICE_LABEL, identity.getDeviceLabel()));
         }
+        if (StringUtils.isNotBlank(identity.getOsUser())) {
+            updates.add(Updates.set(NhiIdentity.OS_USER, identity.getOsUser()));
+        }
+        if (StringUtils.isNotBlank(identity.getDeviceOs())) {
+            updates.add(Updates.set(NhiIdentity.DEVICE_OS, identity.getDeviceOs()));
+        }
+        if (StringUtils.isNotBlank(identity.getUsedFor())) {
+            updates.add(Updates.set(NhiIdentity.USED_FOR, identity.getUsedFor()));
+        }
+        if (StringUtils.isNotBlank(identity.getMcpServerHost())) {
+            updates.add(Updates.set(NhiIdentity.MCP_SERVER_HOST, identity.getMcpServerHost()));
+        }
         if (identity.getMcpServerCollectionId() != null) {
             updates.add(Updates.set(NhiIdentity.MCP_SERVER_COLLECTION_ID, identity.getMcpServerCollectionId()));
         }
@@ -4985,6 +4997,7 @@ public class DbLayer {
             NhiIdentity.Owner o = new NhiIdentity.Owner();
             o.setEmail(sentOwner.getEmail());
             o.setName(StringUtils.isNotBlank(sentOwner.getName()) ? sentOwner.getName() : identity.getDeviceLabel());
+            o.setEmailCategory(sentOwner.getEmailCategory());
             updates.add(Updates.set(NhiIdentity.OWNER, o));
         } else if (StringUtils.isNotBlank(identity.getDeviceLabel())) {
             if (existing == null) {
