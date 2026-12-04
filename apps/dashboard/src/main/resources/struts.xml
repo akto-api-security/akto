@@ -12789,6 +12789,37 @@
             </result>
         </action>
 
+        <action name="api/downloadWeeklyReportPdf" class="com.akto.action.WeeklyReportAction" method="downloadWeeklyReportPdf">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <!-- Admins only, like the weekly email -->
+            <interceptor-ref name="roleAccessInterceptor">
+                <param name="featureLabel">ADMIN_ACTIONS</param>
+                <param name="accessType">READ</param>
+            </interceptor-ref>
+            <interceptor-ref name="usageInterceptor">
+                <param name="featureLabel">ARGUS_WEEKLY_REPORT</param>
+            </interceptor-ref>
+            <result name="SUCCESS" type="json">
+                <param name="includeProperties">^jobId,^status,^pdf,^error</param>
+            </result>
+            <result name="FORBIDDEN" type="json">
+                <param name="statusCode">403</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+            <result name="UNAUTHORIZED" type="json">
+                <param name="statusCode">403</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
         <action name="api/generateThreatReport" class="com.akto.action.threat_detection.ThreatReportAction" method="generateThreatReport">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />

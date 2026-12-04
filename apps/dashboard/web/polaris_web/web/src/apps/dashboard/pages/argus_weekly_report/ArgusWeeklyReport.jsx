@@ -1,6 +1,7 @@
 // Argus weekly security report: two Letter-size pages, printed to PDF for the weekly email.
-// Hidden route, not linked from the UI: /dashboard/argus/report/weekly?category=AGENTIC&week=YYYY-MM-DD
+// Print route, with no app chrome: /dashboard/argus/report/weekly?category=AGENTIC&week=YYYY-MM-DD
 // &debug=1 lists the API value behind every number; &variant=notests forces the no-tests page 1.
+// The dashboard shows the same pages in ArgusWeeklyReportView (Posture Overview > Weekly report).
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
@@ -16,7 +17,7 @@ if (categoryOverride) {
     PersistStore.getState().setDashboardCategory(categoryOverride)
 }
 
-const CONTACT_EMAIL = 'help@akto.io'
+const CONTACT_EMAIL = 'support@akto.io'
 const SEVERITY_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
 const STATUS_LABEL = { OPEN: 'Open', FIXED: 'Fixed', IGNORED: 'Ignored' }
 
@@ -420,7 +421,7 @@ function PageTwo({ r, customer, period }) {
                     <span className="awr-14 awr-strong">Questions about this report?</span>
                     <span className="awr-13 awr-muted">Contact {CONTACT_EMAIL} for email support.</span>
                 </div>
-                <a className="awr-btn" href={`${window.location.origin}/dashboard`}>Open live dashboard</a>
+                <a className="awr-btn" href={`${window.location.origin}/dashboard/observe/agent-discovery`}>Open live dashboard</a>
             </section>
             <Footer customer={customer} />
         </div>
@@ -431,19 +432,19 @@ function PageTwo({ r, customer, period }) {
 
 function DebugPanel({ r }) {
     const rows = [
-        ['Agent posture score', r.score.value, 'fetchArgusPostureSummary → postureScore.value (same as the posture page; latest hourly score, not as of the week)'],
-        ['Score change', r.score.delta, 'fetchArgusPostureSummary → postureScore.delta (now vs 7 days ago)'],
-        ['Agents (total)', r.agents.total, 'fetchArgusPostureSummary → kpis[assets]'],
-        ['Guardrail coverage %', r.agents.coveragePercent, 'fetchArgusPostureSummary → kpis[protectionCoverage]'],
+        ['Agent posture score', r.score.value, 'fetchArgusPostureSummary(asOf = week end) → postureScore.value (last hourly score before the week ended)'],
+        ['Score change', r.score.delta, 'fetchArgusPostureSummary(asOf) → postureScore.delta (week end vs 7 days before)'],
+        ['Agents (total)', r.agents.total, 'fetchArgusPostureSummary → kpis[assets] (today)'],
+        ['Guardrail coverage %', r.agents.coveragePercent, 'fetchArgusPostureSummary → kpis[protectionCoverage] (today)'],
         ['Red-team tests run', `${r.redTeam.testsRun} (last week ${r.redTeam.testsRunLastWeek})`, 'fetchCategoryWiseScores(redteaming) → Σ pass+fail'],
         ['Red-team failed', r.redTeam.failed, 'fetchCategoryWiseScores → Σ fail'],
         ['Prompt injections blocked', `${fmt(r.promptInjection.blocked)} (last week ${fmt(r.promptInjection.blockedLastWeek)})`, 'fetchGuardrailActionCounts({subCategory:[PromptInjection]}) → total.blocked'],
         ['Guardrail violations', `${fmt(r.guardrail.violations)} (last week ${fmt(r.guardrail.violationsLastWeek)})`, 'fetchGuardrailActionCounts → total blocked+alerted+flagged'],
-        ['Open findings', JSON.stringify(r.findings.open), 'fetchSeverityInfoForIssues(OPEN) → Σ over agents'],
+        ['Open findings', JSON.stringify(r.findings.open), 'fetchSeverityInfoForIssues(OPEN, created before week end) → Σ over agents'],
         ['New findings this week', JSON.stringify(r.findings.newThisWeek), 'fetchAllIssues(severity, creationTime in week) → open+fixed+ignored counts'],
         ['8-week trend', r.guardrail.trend.map((b) => b.blocked).join(', '), 'fetchGuardrailActionCounts(56 days) → days[].blocked summed per week'],
         ['Top policy', r.guardrail.topPolicies.map((p) => `${p.name}: ${p.count}`).join(', '), 'fetchGuardrailTopPolicies'],
-        ['Last test run', r.lastRun ? `${r.lastRun.name} @ ${r.lastRun.endTimestamp}` : '–', 'retrieveAllCollectionTests (latest by endTimestamp)'],
+        ['Last test run', r.lastRun ? `${r.lastRun.name} @ ${r.lastRun.endTimestamp}` : '–', 'retrieveAllCollectionTests (scheduled before week end; newest that finished before it)'],
     ]
     return (
         <div className="awr-debug">
@@ -486,21 +487,34 @@ const ArgusWeeklyReport = () => {
         return () => { cancelled = true }
     }, [weekStart])
 
+    // Tells the PDF printer (puppeteer-replay) the data is in and the pages are drawn.
+    useEffect(() => {
+        if (report || error) window.__AKTO_REPORT_READY = true
+    }, [report, error])
+
     if (error) return <div className="awr-scroll"><p className="awr-p">Could not build the report: {error}</p></div>
     if (!report) return <div className="awr-scroll"><p className="awr-p awr-muted awr-loading">Loading report…</p></div>
 
+    return (
+        <div className="awr-scroll" id="argus-weekly-report" data-report-ready="true">
+            <ArgusWeeklyReportPages report={report} forceNoTests={forceNoTests} />
+            {debug && <DebugPanel r={report} />}
+        </div>
+    )
+}
+
+// The report's two pages, for the print route above and the dashboard view.
+export function ArgusWeeklyReportPages({ report, forceNoTests }) {
     const customer = window.ACCOUNT_NAME || 'your team'
     const period = periodLabel(report.weekStart, report.weekStart + WEEK - 1)
     const noTests = forceNoTests || report.redTeam.testsRun === 0
-
     return (
-        <div className="awr-scroll" id="argus-weekly-report" data-report-ready="true">
+        <>
             {noTests
                 ? <PageOneNoTests r={report} customer={customer} period={period} />
                 : <PageOne r={report} customer={customer} period={period} />}
             <PageTwo r={report} customer={customer} period={period} />
-            {debug && <DebugPanel r={report} />}
-        </div>
+        </>
     )
 }
 

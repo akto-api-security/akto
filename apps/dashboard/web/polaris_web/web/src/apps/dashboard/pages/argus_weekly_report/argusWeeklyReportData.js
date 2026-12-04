@@ -10,6 +10,7 @@ export const WEEK = 7 * DAY
 export const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
+const RUNS_TO_SCAN = 10
 const REDTEAM_DASHBOARD_CATEGORY = 'Agentic Security'
 const PROMPT_INJECTION_FILTER = { subCategory: ['PromptInjection'] }
 
@@ -107,6 +108,9 @@ export async function fetchArgusWeeklyReport(weekStart) {
     const prevEnd = weekStart - 1
     const trendStart = weekStart - (TREND_WEEKS - 1) * WEEK
     const now = Math.floor(Date.now() / 1000)
+    // Everything that is a state rather than a count over the week is read as of the end of the week,
+    // so the report describes one moment, whenever it is opened.
+    const asOf = weekEnd + 1
 
     const newIssuesCalls = {}
     SEVERITIES.forEach((sev) => {
@@ -116,7 +120,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
     })
 
     const { data, errors } = await settle({
-        postureSummary: () => dashboardApi.fetchArgusPostureSummary(weekStart, weekEnd, null),
+        postureSummary: () => dashboardApi.fetchArgusPostureSummary(weekStart, weekEnd, null, weekEnd),
         guardrailThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}),
         guardrailLastWeek: () => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}),
         promptInjectionThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, PROMPT_INJECTION_FILTER),
@@ -125,9 +129,11 @@ export async function fetchArgusWeeklyReport(weekStart) {
         topPolicies: () => threatApi.fetchGuardrailTopPolicies(weekStart, weekEnd, {}, 0, 3),
         redTeamThisWeek: () => testingApi.fetchCategoryWiseScores(weekStart, weekEnd, REDTEAM_DASHBOARD_CATEGORY, 'redteaming'),
         redTeamLastWeek: () => testingApi.fetchCategoryWiseScores(prevStart, prevEnd, REDTEAM_DASHBOARD_CATEGORY, 'redteaming'),
-        openSeverity: () => testingApi.fetchSeverityInfoForIssues({ filterStatus: ['OPEN'] }, [], 0),
-        topFindings: () => issuesApi.fetchIssues(0, TOP_FINDINGS, ['OPEN'], [], [], [], 'severity', -1, 0, 0),
-        lastRun: () => testingApi.fetchTestingDetails(0, now, 'endTimestamp', -1, 0, 1, {}, null, ''),
+        // Open findings found before the week ended. Their status is today's: one fixed since then is not counted.
+        openSeverity: () => testingApi.fetchSeverityInfoForIssues({ filterStatus: ['OPEN'] }, [], asOf),
+        topFindings: () => issuesApi.fetchIssues(0, TOP_FINDINGS, ['OPEN'], [], [], [], 'severity', -1, 0, asOf),
+        // Runs scheduled before the week ended, newest finish first; the first one that finished in time is used.
+        lastRun: () => testingApi.fetchTestingDetails(0, weekEnd, 'endTimestamp', -1, 0, RUNS_TO_SCAN, {}, null, ''),
         ...newIssuesCalls,
     })
 
@@ -159,8 +165,8 @@ export async function fetchArgusWeeklyReport(weekStart) {
         newBySeverity[sev] = r ? (r.openIssuesCount || 0) + (r.fixedIssuesCount || 0) + (r.ignoredIssuesCount || 0) : null
     })
 
-    const latestRun = data.lastRun?.testingRuns?.[0] || null
-    const latestSummary = latestRun ? data.lastRun?.latestTestingRunResultSummaries?.[latestRun.hexId || latestRun.id] : null
+    const runEnd = (run) => run.endTimestamp || data.lastRun?.latestTestingRunResultSummaries?.[run.hexId || run.id]?.endTimestamp || 0
+    const latestRun = (data.lastRun?.testingRuns || []).find((run) => runEnd(run) > 0 && runEnd(run) < asOf) || null
 
     return {
         weekStart,
@@ -209,13 +215,13 @@ export async function fetchArgusWeeklyReport(weekStart) {
                     endpoint: issue.id?.apiInfoKey ? `${issue.id.apiInfoKey.method} ${issue.id.apiInfoKey.url}` : '',
                     severity: issue.severity,
                     status: issue.testRunIssueStatus,
-                    openDays: issue.creationTime ? Math.max(0, Math.floor((now - issue.creationTime) / DAY)) : null,
+                    openDays: issue.creationTime ? Math.max(0, Math.floor((asOf - issue.creationTime) / DAY)) : null,
                 }
             }),
         },
         lastRun: latestRun ? {
             name: latestRun.name,
-            endTimestamp: latestRun.endTimestamp || latestSummary?.endTimestamp || 0,
+            endTimestamp: runEnd(latestRun),
             state: latestRun.state,
         } : null,
         raw: data,

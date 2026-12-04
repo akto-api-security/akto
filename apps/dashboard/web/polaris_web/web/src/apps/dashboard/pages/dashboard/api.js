@@ -198,14 +198,16 @@ const api = {
         })
     },
 
-    fetchArgusPostureSummary: async (startTimestamp, endTimestamp, environment) => {
+    // asOf (optional): the posture score as it was at that time, for the weekly report. Omitted = now.
+    fetchArgusPostureSummary: async (startTimestamp, endTimestamp, environment, asOf) => {
         return await request({
             url: '/api/fetchArgusPostureSummary',
             method: 'post',
             data: {
                 startTimestamp,
                 endTimestamp,
-                environment
+                environment,
+                ...(asOf ? { asOf } : {})
             }
         })
     },

@@ -86,6 +86,7 @@ import VulnerabilityReport from "../dashboard/pages/testing/vulnerability_report
 import ThreatDetectionPage from "../dashboard/pages/threat_detection/ThreatDetectionPage";
 import ThreatReport from "../dashboard/pages/threat_detection/threat_report/ThreatReport";
 import ArgusWeeklyReport from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReport";
+import ArgusWeeklyReportView from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReportView";
 
 import {PollingProvider} from "./PollingProvider";
 import Help from "../dashboard/pages/settings/help_and_support/Help";
@@ -202,6 +203,11 @@ const router = createBrowserRouter([
                     {
                         path: "agentic-posture/agent/:collectionId",
                         element: <AgenticPostureAgentDetail/>,
+                    },
+                    {
+                        // The weekly report email's pages for last week, with a PDF download
+                        path: "agentic-posture/weekly-report",
+                        element: <ArgusWeeklyReportView/>,
                     },
                     {
                         path: "view",

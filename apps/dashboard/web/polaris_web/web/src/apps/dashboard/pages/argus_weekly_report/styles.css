@@ -29,7 +29,9 @@
 
 @media print {
     .awr-scroll { height: auto; overflow: visible; background: #FFFFFF; padding: 0; }
-    .awr-page { margin: 0; box-shadow: none; page-break-after: always; break-after: page; }
+    /* 1px under a Letter page: at exactly 1056px, rounding spills onto a blank extra page. */
+    .awr-page { margin: 0; box-shadow: none; height: 1055px; }
+    .awr-page + .awr-page { page-break-before: always; break-before: page; }
     .awr-debug { display: none; }
 }
 
@@ -129,3 +131,6 @@
 .awr-debug { width: 816px; margin: 0 auto 24px; box-sizing: border-box; padding: 24px 32px; background: #FFFFFF; border: 2px dashed #5B3FD6; display: flex; flex-direction: column; gap: 12px; font-size: 12px; }
 .awr-debug-errors { background: #FDE8E7; color: #A1231A; padding: 10px 12px; border-radius: 8px; }
 .awr-debug pre { max-height: 480px; overflow: auto; background: #F6F4FB; padding: 12px; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+
+/* The same pages inside the dashboard (ArgusWeeklyReportView): no full-height scroller of its own. */
+.awr-scroll.awr-embedded { height: auto; overflow-x: auto; overflow-y: visible; padding: 24px 16px; border-radius: 8px; }
