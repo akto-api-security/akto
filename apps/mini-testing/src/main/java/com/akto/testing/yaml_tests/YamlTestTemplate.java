@@ -13,6 +13,7 @@ import com.akto.test_editor.auth.AuthValidator;
 import com.akto.test_editor.execution.Executor;
 import com.akto.test_editor.execution.TestPhaseTimer;
 import com.akto.testing.StatusCodeAnalyser;
+import com.akto.testing.kafka_utils.TestingConfigurations;
 
 import java.util.List;
 import java.util.Map;
@@ -54,8 +55,9 @@ public class YamlTestTemplate extends SecurityTestTemplate {
         }
 
         // no filteration when template allowed for smart testing
+        // only when the run is automated too, matching Executor; otherwise the YAML runs as-is and needs its filters
         boolean templateAllowsAutomated = varMap.containsKey("agenticTestingAllowed") && Boolean.TRUE.equals(varMap.get("agenticTestingAllowed"));
-        if(templateAllowsAutomated){
+        if(templateAllowsAutomated && TestingConfigurations.getInstance().isRunAutomatedTests()){
             return true;
         }
 

@@ -218,6 +218,83 @@ public class ExecutorTest {
         assertEquals("victim123", payload.getString("password"));
     }
 
+    private static final String JWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6ImFrdG8iLCJpYXQiOjE1MTYyMzkwMjJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+
+    private com.akto.dto.RawApi requestWithTokenInHeaderAndCookie() {
+        com.akto.dto.OriginalHttpRequest req = new com.akto.dto.OriginalHttpRequest();
+        req.setMethod("POST");
+        req.setUrl("https://example.com/mcp");
+        java.util.Map<String, List<String>> headers = new HashMap<>();
+        headers.put("authorization", new ArrayList<>(java.util.Collections.singletonList("Bearer " + JWT)));
+        headers.put("cookie", new ArrayList<>(java.util.Collections.singletonList("auth_access_token=" + JWT + "; AWSALB=lb1")));
+        req.setHeaders(headers);
+        req.setBody("{}");
+
+        com.akto.dto.OriginalHttpResponse resp = new com.akto.dto.OriginalHttpResponse();
+        resp.setBody("{}");
+        resp.setHeaders(new HashMap<>());
+        resp.setStatusCode(200);
+        return new com.akto.dto.RawApi(req, resp, "");
+    }
+
+    private ExecutorSingleOperationResp replaceWithNoneAlgoToken(com.akto.dto.RawApi rawApi, List<com.akto.dto.CustomAuthType> customAuthTypes) {
+        List<com.akto.dto.testing.AuthParam> authParams = new ArrayList<>();
+        authParams.add(new com.akto.dto.testing.HardcodedAuthParam(com.akto.dto.testing.AuthParam.Location.HEADER, "authorization", "x", true));
+        com.akto.dto.testing.AuthMechanism authMechanism = new com.akto.dto.testing.AuthMechanism(authParams, new ArrayList<>(), "HARDCODED", null);
+        List<String> authHeaders = new ArrayList<>(java.util.Collections.singletonList("authorization"));
+        for (com.akto.dto.CustomAuthType customAuthType : customAuthTypes) {
+            authHeaders.addAll(customAuthType.getHeaderKeys());
+        }
+        java.util.Map<String, Object> varMap = new HashMap<>();
+        varMap.put("auth_headers", authHeaders);
+        return new Executor().runOperation("replace_auth_header", rawApi, "${auth_context.none_algo_token}", null,
+                varMap, authMechanism, customAuthTypes, new com.akto.dto.ApiInfo.ApiInfoKey(0, "/mcp", URLMethods.Method.POST));
+    }
+
+    @Test
+    public void testReplaceAuthHeaderDropsUnchangedCustomAuthCookie() {
+        com.akto.dto.RawApi rawApi = requestWithTokenInHeaderAndCookie();
+        com.akto.dto.CustomAuthType sessionCookie = new com.akto.dto.CustomAuthType("auth_access_token",
+                java.util.Collections.singletonList("auth_access_token"), new ArrayList<>(), true, 0, null, null);
+
+        ExecutorSingleOperationResp opResp = replaceWithNoneAlgoToken(rawApi, java.util.Collections.singletonList(sessionCookie));
+
+        assertTrue(opResp.getSuccess());
+        java.util.Map<String, List<String>> headers = rawApi.getRequest().getHeaders();
+        String forged = headers.get("authorization").get(0);
+        assertNotEquals("Bearer " + JWT, forged);
+        String forgedHeader = new String(java.util.Base64.getUrlDecoder().decode(forged.replace("Bearer ", "").split("\\.")[0]));
+        assertTrue(forgedHeader, forgedHeader.contains("none"));
+        // the real token in the cookie would otherwise still authenticate the forged request
+        String cookie = String.join(";", headers.getOrDefault("cookie", new ArrayList<>()));
+        assertFalse(cookie, cookie.contains("auth_access_token"));
+        assertTrue(cookie, cookie.contains("AWSALB=lb1"));
+    }
+
+    @Test
+    public void testReplaceAuthHeaderDropsUnchangedCustomAuthHeaderWhateverItsCase() {
+        com.akto.dto.RawApi rawApi = requestWithTokenInHeaderAndCookie();
+        java.util.Map<String, List<String>> headers = rawApi.getRequest().getHeaders();
+        headers.put("x-api-key", new ArrayList<>(java.util.Collections.singletonList("k1")));
+        com.akto.dto.CustomAuthType apiKey = new com.akto.dto.CustomAuthType("api key",
+                java.util.Collections.singletonList("X-Api-Key"), new ArrayList<>(), true, 0, null, null);
+
+        ExecutorSingleOperationResp opResp = replaceWithNoneAlgoToken(rawApi, java.util.Collections.singletonList(apiKey));
+
+        assertTrue(opResp.getSuccess());
+        assertFalse(rawApi.getRequest().getHeaders().containsKey("x-api-key"));
+    }
+
+    @Test
+    public void testReplaceAuthHeaderKeepsCookiesThatAreNotAuthKeys() {
+        com.akto.dto.RawApi rawApi = requestWithTokenInHeaderAndCookie();
+
+        ExecutorSingleOperationResp opResp = replaceWithNoneAlgoToken(rawApi, new ArrayList<>());
+
+        assertTrue(opResp.getSuccess());
+        assertEquals("auth_access_token=" + JWT + "; AWSALB=lb1", rawApi.getRequest().getHeaders().get("cookie").get(0));
+    }
+
     // Integration tests with real HTTP requests showing actual error categorization
     @Test
     public void testRealErrorCategorization_ConnectionTimeout() {
