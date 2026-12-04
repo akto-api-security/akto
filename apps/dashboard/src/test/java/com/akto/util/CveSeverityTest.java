@@ -125,6 +125,13 @@ public class CveSeverityTest {
     }
 
     @Test
+    public void merge_sameIdAndSeverityFromBothSources_keepsTheCvssScore() {
+        // OSV rates an advisory without a score and is asked first; NVD has the score
+        assertEquals(7.5, CveSeverity.merge(Arrays.asList(new CveFinding("CVE-A", "HIGH", 0)), Arrays.asList(new CveFinding("CVE-A", "HIGH", 7.5))).get(0).getScore(), 0.001);
+        assertEquals(7.5, CveSeverity.merge(Arrays.asList(new CveFinding("CVE-A", "HIGH", 7.5)), Arrays.asList(new CveFinding("CVE-A", "HIGH", 0))).get(0).getScore(), 0.001);
+    }
+
+    @Test
     public void worst_picksTheHighestRankAndTreatsEmptyAsUnknown() {
         assertEquals("CRITICAL", CveSeverity.worst(Arrays.asList(new CveFinding("a", "LOW", 1), new CveFinding("b", "CRITICAL", 9.1))));
         assertEquals("UNKNOWN", CveSeverity.worst(Collections.<CveFinding>emptyList()));

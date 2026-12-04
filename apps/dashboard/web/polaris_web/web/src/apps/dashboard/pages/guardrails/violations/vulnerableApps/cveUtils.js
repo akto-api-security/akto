@@ -51,13 +51,10 @@ export function breakdownText(counts) {
         .join(" · ");
 }
 
-// The CVEs a stored verdict lists, worst first. A verdict saved before severities were kept has ids only, and those show as unrated.
+// The CVEs the backend sent for a verdict, worst first; a verdict saved before severities were kept arrives with its CVEs rated UNKNOWN.
 export function verdictCves(vuln) {
     if (!vuln?.misconfiguredApp) return [];
-    const rated = Array.isArray(vuln.vulnerabilities) ? vuln.vulnerabilities : [];
-    const known = new Set(rated.map(cve => cve.id));
-    const unrated = (vuln.vulnIds || []).filter(id => !known.has(id)).map(id => ({ id }));
-    return sortCves([...rated, ...unrated]);
+    return sortCves(Array.isArray(vuln.vulnerabilities) ? vuln.vulnerabilities : []);
 }
 
 export function worstSeverity(cves) {
