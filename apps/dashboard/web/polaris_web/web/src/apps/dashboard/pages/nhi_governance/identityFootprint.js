@@ -1,0 +1,58 @@
+import { assetIconSrc } from "../observe/agentic/AssetIcon";
+import MCPIcon from "@/assets/MCP_Icon.svg";
+import { agentDisplayName, agentServiceOf, isMcpCredential, mcpServerOf, ownerOf, OS_LABELS, statusOf } from "./identityModel";
+
+// Footprint of one identity, in the AI Inventory's column layout, read as a sentence: the OS user on
+// this device uses this AI agent (signed in with its account), which holds this identity, which reaches
+// an MCP server or, for the agent's own login, the agent's service. Plus open violations by severity.
+// Each node's top line is a fact about it, never the column name.
+
+const SEVERITY_STATUS = { Critical: "bad", High: "bad", Medium: "review", Low: undefined };
+
+export const IDENTITY_FOOTPRINT_LEGEND = [
+    { color: "#D72C0D", label: "Expired, disabled or critical/high violations" },
+    { color: "#E4C300", label: "Medium violations" },
+    { color: "#6200EA", label: "Selected" },
+];
+
+// severityCounts: open violations of this identity by severity, e.g. { Critical: 1, High: 2 }.
+export function buildIdentityFootprint({ identity, severityCounts = {} }) {
+    const heads = [];
+    const columns = [];
+    const edges = [];
+    const chain = [];
+    const add = (head, node) => { heads.push(head); columns.push([node]); chain.push(node.id); };
+
+    const agent = agentDisplayName(identity.agentName);
+    const account = ownerOf(identity);
+    const meta = identity.metadata || {};
+    if (identity.osUser) add("User", { id: "user", category: "external", label: identity.osUser, sub: "OS user" });
+    if (identity.deviceLabel) add("Device", { id: "device", category: "device", label: identity.deviceLabel, sub: OS_LABELS[identity.deviceOs] || "Device" });
+    if (identity.agentName) add("AI agent", { id: "agent", category: "agent", label: agent, sub: account ? `Signed in as ${account}` : "AI agent", iconSrc: assetIconSrc(null, identity.agentName) || undefined });
+
+    const status = statusOf(identity);
+    const credentialSub = [identity.identityType, meta.scope].filter(Boolean).join(" · ");
+    const issuedBy = [meta.issuer && `issued by ${meta.issuer}`, meta.clientId && `to client ${meta.clientId}`].filter(Boolean).join(" ");
+    add("Identity", { id: "identity", category: "tool", label: identity.identityName, sub: credentialSub, tooltip: [identity.identityName, issuedBy].filter(Boolean).join(", "), status: status === "Active" ? undefined : "bad" });
+
+    if (isMcpCredential(identity)) {
+        const server = mcpServerOf(identity);
+        add("Reaches", { id: "mcp", category: "mcp", label: server, sub: "MCP server", tooltip: `${server}: the account the token belongs to is not visible (the token does not carry it)`, iconSrc: assetIconSrc(null, server) || MCPIcon });
+    } else {
+        const service = agentServiceOf(identity.agentName);
+        if (service) add("Reaches", { id: "service", category: "agent", label: service, sub: meta.subscriptionType ? `${agent} · ${meta.subscriptionType} plan` : agent, iconSrc: assetIconSrc(null, identity.agentName) || undefined });
+    }
+
+    for (let i = 1; i < chain.length; i++) edges.push({ source: chain[i - 1], target: chain[i] });
+
+    const violationNodes = Object.keys(SEVERITY_STATUS)
+        .filter((severity) => severityCounts[severity] > 0)
+        .map((severity) => ({ id: `sev-${severity}`, category: "violation", label: `${severityCounts[severity]} ${severity.toLowerCase()}`, sub: "Violations", status: SEVERITY_STATUS[severity] }));
+    if (violationNodes.length) {
+        heads.push("Violations");
+        columns.push(violationNodes);
+        violationNodes.forEach((n) => edges.push({ source: "identity", target: n.id }));
+    }
+
+    return { heads, columns, edges, expandKeys: {} };
+}

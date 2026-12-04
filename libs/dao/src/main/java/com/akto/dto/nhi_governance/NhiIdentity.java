@@ -21,6 +21,7 @@ public class NhiIdentity {
     public static final String AGENT_NAME = "agentName";
     public static final String AGENT_TYPE = "agentType";
     public static final String OWNER = "owner";
+    public static final String OWNER_EMAIL_CATEGORY = "owner.emailCategory";
     public static final String TARGET_RESOURCE = "targetResource";
     public static final String ACCESS_LEVEL = "accessLevel";
     public static final String EXPIRY_DATE = "expiryDate";
@@ -38,6 +39,12 @@ public class NhiIdentity {
     public static final String SOURCE_TYPE = "sourceType";
     public static final String DEVICE_ID = "deviceId";
     public static final String DEVICE_LABEL = "deviceLabel";
+    public static final String MCP_SERVER_COLLECTION_ID = "mcpServerCollectionId";
+    public static final String USED_FOR = "usedFor";
+    public static final String OS_USER = "osUser";
+    public static final String DEVICE_OS = "deviceOs";
+    public static final String MCP_SERVER_HOST = "mcpServerHost";
+    public static final String AGENT_COLLECTION_ID = "agentCollectionId";
     public static final String HASH = "hash";
     public static final String PREFIX = "prefix";
     public static final String SUFFIX = "suffix";
@@ -67,6 +74,14 @@ public class NhiIdentity {
     private String sourceType;
     private String deviceId;
     private String deviceLabel;
+    private int firstSeenAt;
+    private int lastSeenAt;
+    private String osUser;   // OS account on the device whose agent holds the credential
+    private String deviceOs; // darwin | linux | windows
+    private String usedFor;       // AI_AGENT | MCP_SERVER | OTHER: what the credential gives access to
+    private String mcpServerHost; // host of the MCP server it is for, e.g. mcp.linear.app
+    private Integer mcpServerCollectionId; // discovery collection of the MCP server the credential is for
+    private Integer agentCollectionId;     // discovery collection of the agent holding the credential
     private String hash;
     private String prefix;
     private String suffix;
@@ -89,6 +104,7 @@ public class NhiIdentity {
     public static class Owner {
         private String email;
         private String name;
+        private String emailCategory; // personal | enterprise | unknown, from the shield's email classifier
 
         public Owner(String email, String name) {
             this.email = email;
