@@ -5,22 +5,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.Map;
 
 import org.junit.Test;
 
 public class NvdClientTest {
-
-    private static Map<String, Object> cve(String criteria, boolean vulnerable) {
-        Map<String, Object> match = new HashMap<>();
-        match.put("criteria", criteria);
-        match.put("vulnerable", vulnerable);
-        Map<String, Object> node = Collections.singletonMap("cpeMatch", Collections.singletonList(match));
-        Map<String, Object> configuration = Collections.singletonMap("nodes", Collections.singletonList(node));
-        return Collections.singletonMap("configurations", Collections.singletonList(configuration));
-    }
 
     @Test
     public void normalize_noiseInTheName_isRemoved() {
@@ -35,16 +23,16 @@ public class NvdClientTest {
     }
 
     @Test
-    public void matchesSignificantWords_needsAMajorityOfTheBrandWords() {
+    public void matchesSignificantWords_needsEveryBrandWord() {
         assertTrue(NvdClient.matchesSignificantWords("google chrome", Arrays.asList("google", "chrome")));
         assertFalse(NvdClient.matchesSignificantWords("plesk obsidian", Arrays.asList("google", "chrome")));
+        assertFalse(NvdClient.matchesSignificantWords("microsoft windows", Arrays.asList("windows", "app")));
     }
 
     @Test
-    public void isVulnerableForProduct_onlyWhenTheProductIsNamedVulnerable() {
-        assertTrue(NvdClient.isVulnerableForProduct(cve("cpe:2.3:a:google:chrome:*:*:*:*:*:*:*:*", true), "google", "chrome"));
-        assertFalse(NvdClient.isVulnerableForProduct(cve("cpe:2.3:a:google:chrome:*:*:*:*:*:*:*:*", false), "google", "chrome"));
-        assertFalse(NvdClient.isVulnerableForProduct(cve("cpe:2.3:a:google:chrome:*:*:*:*:*:chrome:*:*", true), "google", "chrome"));
-        assertFalse(NvdClient.isVulnerableForProduct(cve("cpe:2.3:a:other:product:*:*:*:*:*:*:*:*", true), "google", "chrome"));
+    public void queryFindings_appWithNoNvdProductInTheCatalog_isNotGuessedFromItsNameAndNvdIsNotAsked() throws Exception {
+        assertTrue(NvdClient.queryFindings("Trae", "1.0").isEmpty());
+        assertTrue(NvdClient.queryFindings("Google Chrome", "115.0").isEmpty());
+        assertTrue(NvdClient.queryFindings("   ", "1.0").isEmpty());
     }
 }
