@@ -138,7 +138,8 @@ function Dashboard() {
         if (!isReportPage && (!subCategoryMap || (Object.keys(subCategoryMap).length === 0))) {
             fetchMetadata();
         }
-        if(Object.keys(threatFiltersMap).length === 0 && window?.STIGG_FEATURE_WISE_ALLOWED?.THREAT_DETECTION?.isGranted){
+        // The Argus weekly report is printed to PDF with a report token, which only allows the report's own APIs
+        if(!location.pathname.includes('/argus/report/') && Object.keys(threatFiltersMap).length === 0 && window?.STIGG_FEATURE_WISE_ALLOWED?.THREAT_DETECTION?.isGranted){
             fetchFilterYamlTemplates()
         }
         if(window.Beamer){

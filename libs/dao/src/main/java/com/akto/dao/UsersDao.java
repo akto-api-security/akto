@@ -160,6 +160,10 @@ public class UsersDao extends CommonContextDao<User> {
         return ret;
     }
 
+    public List<User> findAllForAccount(int accountId) {
+        return instance.findAll(Filters.exists("accounts."+accountId));
+    }
+
     public BasicDBList getAllUsersInfoForTheAccount(int accountId) {
         List<User> users = instance.findAll(Filters.exists("accounts."+accountId));
         BasicDBList result = new BasicDBList();

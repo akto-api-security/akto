@@ -85,6 +85,8 @@ import {TableContextProvider} from "@/apps/dashboard/components/tables/TableCont
 import VulnerabilityReport from "../dashboard/pages/testing/vulnerability_report/VulnerabilityReport";
 import ThreatDetectionPage from "../dashboard/pages/threat_detection/ThreatDetectionPage";
 import ThreatReport from "../dashboard/pages/threat_detection/threat_report/ThreatReport";
+import ArgusWeeklyReport from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReport";
+import ArgusWeeklyReportView from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReportView";
 
 import {PollingProvider} from "./PollingProvider";
 import Help from "../dashboard/pages/settings/help_and_support/Help";
@@ -203,6 +205,11 @@ const router = createBrowserRouter([
                     {
                         path: "agentic-posture/agent/:collectionId",
                         element: <AgenticPostureAgentDetail/>,
+                    },
+                    {
+                        // The weekly report email's pages for last week, with a PDF download
+                        path: "agentic-posture/weekly-report",
+                        element: <ArgusWeeklyReportView/>,
                     },
                     {
                         path: "view",
@@ -824,6 +831,11 @@ const router = createBrowserRouter([
             {
                 path: "threat-detection/report/:reportId",
                 element: <ThreatReport/>
+            },
+            {
+                // Argus weekly report (printed to PDF for the weekly email); not linked from the UI.
+                path: "argus/report/weekly",
+                element: <ArgusWeeklyReport/>
             },
             {
                 path: "mcp-oauth/consent",

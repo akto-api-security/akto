@@ -8,6 +8,7 @@ import com.sendgrid.Request;
 import com.sendgrid.Response;
 import com.sendgrid.SendGrid;
 import com.sendgrid.helpers.mail.Mail;
+import com.sendgrid.helpers.mail.objects.Attachments;
 import com.sendgrid.helpers.mail.objects.Content;
 import com.sendgrid.helpers.mail.objects.Email;
 import com.sendgrid.helpers.mail.objects.Personalization;
@@ -241,13 +242,36 @@ public class SendgridEmail {
 
     }
 
-    public void send(final Mail mail) throws IOException {
+    /** An email with our own text and HTML body (no SendGrid template) and one attachment. */
+    public Mail buildMailWithAttachment(String fromName, String fromEmail, String toEmail, String subject,
+                                        String textBody, String htmlBody,
+                                        String attachmentName, String attachmentType, String attachmentBase64) {
+        Mail mail = new Mail();
+        mail.setFrom(new Email(fromEmail, fromName));
+        Personalization personalization = new Personalization();
+        personalization.addTo(new Email(toEmail));
+        personalization.setSubject(subject);
+        mail.addPersonalization(personalization);
+        // SendGrid requires text/plain before text/html
+        mail.addContent(new Content("text/plain", textBody));
+        mail.addContent(new Content("text/html", htmlBody));
+        Attachments attachment = new Attachments();
+        attachment.setFilename(attachmentName);
+        attachment.setType(attachmentType);
+        attachment.setDisposition("attachment");
+        attachment.setContent(attachmentBase64);
+        mail.addAttachments(attachment);
+        return mail;
+    }
+
+    /** Sends the mail and returns SendGrid's response, or null when no SendGrid key is configured. */
+    public Response send(final Mail mail) throws IOException {
         String secretKey = Constants.getSendgridConfig().getSendgridSecretKey();
         if (secretKey == null || secretKey.isEmpty()) {
             logger.info("No sendgrid config found. Skipping sending email");
-            return;
+            return null;
         }
-        final SendGrid sg = new SendGrid(Constants.getSendgridConfig().getSendgridSecretKey());
+        final SendGrid sg = new SendGrid(secretKey);
         final Request request = new Request();
         request.setMethod(Method.POST);
         request.setEndpoint("mail/send");
@@ -257,6 +281,7 @@ public class SendgridEmail {
         logger.info(String.valueOf(response.getStatusCode()));
         logger.info(response.getBody());
         logger.info(response.getHeaders().toString());
+        return response;
     }
 
 }

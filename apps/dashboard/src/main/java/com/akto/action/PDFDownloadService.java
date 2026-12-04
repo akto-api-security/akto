@@ -56,6 +56,55 @@ public class PDFDownloadService {
         }
     }
 
+    private static final String DOWNLOAD_REPORT_PDF_PATH = "/downloadReportPDF";
+    private static final int RENDER_POLL_SECONDS = 5;
+
+    /** Starts a PDF job on puppeteer-replay (body with reportUrl) or polls one (body with only reportId). */
+    private static JsonNode callPuppeteer(JSONObject requestBody) {
+        String url = System.getenv("PUPPETEER_REPLAY_SERVICE_URL") + DOWNLOAD_REPORT_PDF_PATH;
+        return ApiRequest.postRequest(new HashMap<>(), url, requestBody.toString());
+    }
+
+    /**
+     * Starts printing a report page to PDF without a logged-in user: puppeteer-replay opens the page with the
+     * given report token. The PDF is then fetched with {@link #pollReportPdf} under the same job id.
+     */
+    public static void startReportPdf(String jobId, String reportUrl, String reportToken) {
+        JSONObject start = new JSONObject();
+        start.put("reportId", jobId);
+        start.put("reportUrl", reportUrl);
+        start.put("reportToken", reportToken);
+        callPuppeteer(start);
+    }
+
+    /** puppeteer-replay's state of a job: status (IN_PROGRESS, COMPLETED, FAILED, ERROR), base64PDF, message. */
+    public static JsonNode pollReportPdf(String jobId) {
+        JSONObject poll = new JSONObject();
+        poll.put("reportId", jobId);
+        return callPuppeteer(poll);
+    }
+
+    /** Prints a report page to PDF with a report token; blocks until it is ready and returns it base64-encoded. */
+    public static String renderReportPdf(String reportUrl, String reportToken, int timeoutSeconds) throws Exception {
+        String reportId = new ObjectId().toHexString();
+        startReportPdf(reportId, reportUrl, reportToken);
+
+        long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(RENDER_POLL_SECONDS * 1000L);
+            JsonNode node = pollReportPdf(reportId);
+            String status = node == null || node.get("status") == null ? null : node.get("status").textValue();
+            if ("COMPLETED".equals(status)) {
+                return node.get("base64PDF").textValue();
+            }
+            if (status == null || "FAILED".equals(status) || "ERROR".equals(status)) {
+                String reason = node == null || node.get("message") == null ? "" : ": " + node.get("message").textValue();
+                throw new Exception("PDF generation failed for report id " + reportId + ", status " + status + reason);
+            }
+        }
+        throw new Exception("PDF generation timed out after " + timeoutSeconds + "s for report id " + reportId);
+    }
+
     public static <T> PDFDownloadResult downloadPDF(
             String reportId,
             String organizationName,
