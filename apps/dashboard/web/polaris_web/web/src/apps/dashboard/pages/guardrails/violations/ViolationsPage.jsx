@@ -595,7 +595,8 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
     // flyout's Values tab extraction - not the policy name, which is user-editable
     // text and would misclassify (or dump into "Other") the moment someone renames a policy.
     const typeLabel = deriveAgenticType(event.url, event.method);
-    const policyName = meta.rule_violated || meta.npolicy_name || event.filterId || "-";
+    // a vulnerable-apps alert comes from the CVE scan, so there is no policy to name
+    const policyName = typeLabel === "Vulnerability" ? "-" : (meta.rule_violated || meta.npolicy_name || event.filterId || "-");
 
     const { req: reqPayload, resp: respPayload, raw: rawPayload } = parseAktoPayload(event.payload);
     const rawBehaviour = respPayload?.error?.data?.behaviour || meta.behaviour || meta.nbehaviour || null;

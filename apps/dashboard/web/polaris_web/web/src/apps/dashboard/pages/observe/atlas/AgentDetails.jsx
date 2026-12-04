@@ -4,7 +4,6 @@ import { useNavigate } from "react-router-dom"
 import { motion, AnimatePresence } from 'framer-motion'
 import { CodeMinor, DynamicSourceMinor, ClockMinor, CalendarMinor, ExportMinor, RefreshMinor, ChevronLeftMinor, ChevronRightMinor, CircleTickMajor } from '@shopify/polaris-icons'
 import InlineEditableText from "../../../components/shared/InlineEditableText"
-import ShowListInBadge from "../../../components/shared/ShowListInBadge"
 import func from "@/util/func"
 import FlyLayout from "../../../components/layouts/FlyLayout";
 import LayoutWithTabs from "../../../components/layouts/LayoutWithTabs";
@@ -15,6 +14,8 @@ import settingRequests from "../../settings/api";
 import DetailGrid from "../agentic/DetailGrid";
 import DiagnosticsTab from "./DiagnosticsTab";
 import { usePermissions } from "@/util/permissions";
+import { AppCveSummary, AppCvesModal, CveSeverityBadge } from "../../guardrails/violations/vulnerableApps/InstalledAppVulnerabilityComponent";
+import { overallSeverity, severityRank, verdictCves } from "../../guardrails/violations/vulnerableApps/cveUtils";
 
 const ANIMATION_DURATION = 0.2;
 // Badge status per level. DEBUG maps to no status on purpose — the neutral grey badge
@@ -183,35 +184,43 @@ const installedAppsHeaders = [
 ];
 
 const vulnStatusHeader = {
-    ...createSimpleHeader("Vulnerability Status", "vulnComp"),
+    ...createSimpleHeader("Vulnerabilities", "vulnComp"),
     title: (
         <HorizontalStack gap="1" wrap={false} blockAlign="center">
-            <Text as="span">Vulnerability Status</Text>
+            <Text as="span">Vulnerabilities</Text>
             <Badge size="small" status="info">Beta</Badge>
         </HorizontalStack>
     ),
 };
 
 const installedAppsHeadersWithVulnStatus = [
-    vulnStatusHeader,
     ...installedAppsHeaders,
+    vulnStatusHeader,
+    createSimpleHeader("Status", "statusComp"),
 ];
 
-// vuln is an InstalledAppVulnerability ({ misconfiguredApp, vulnIds }) from
-// checkInstalledAppVulnerabilities, keyed by "name#version". The apps table itself renders
-// immediately from selectedAgent; this column alone trails behind while the check is in flight —
-// checking is true until that fetch settles, vuln stays null/undefined until this row's result lands.
-const getAppVulnStatusComp = (vuln, checking) => {
+// vuln is the checkInstalledAppVulnerabilities verdict of one app, undefined until its result lands; checking is true until the fetch settles.
+// The Vulnerabilities cell links two of the app's CVEs and counts the rest; onShowAll opens them all.
+const getAppVulnsComp = (vuln, checking, cves, onShowAll) => {
     if (!vuln) return checking ? <Spinner size="small" accessibilityLabel="Checking for known vulnerabilities" /> : null;
-    if (vuln.misconfiguredApp) {
-        return <ShowListInBadge itemsArr={vuln.vulnIds} maxItems={3} status="critical" useTooltip={true} />;
-    }
+    if (vuln.misconfiguredApp) return <AppCveSummary cves={cves} total={vuln.total} severityCounts={vuln.severityCounts} onShowAll={onShowAll} />;
+    return <Text as="span" color="subdued">None</Text>;
+};
+
+// The Status column is the app as a whole: its worst CVE's severity, Medium when none is rated, a tick when it has none.
+const getAppStatusComp = (vuln, cves) => {
+    if (!vuln) return null;
+    if (vuln.misconfiguredApp) return <CveSeverityBadge severity={overallSeverity(cves)} />;
     return (
         <Tooltip content="No known vulnerabilities found" dismissOnMouseOut>
             <Icon source={CircleTickMajor} color="success" />
         </Tooltip>
     );
 };
+
+// Verdicts fetched for the Apps tab are kept for a few minutes, so coming back to the tab or reopening the device does not wait on the lookup again.
+const VERDICT_TTL_MS = 10 * 60 * 1000;
+const verdictCache = new Map(); // "name#version" -> { vuln, at }
 
 function AgentDetails({
     show,
@@ -252,10 +261,12 @@ function AgentDetails({
     const [editableDescription, setEditableDescription] = useState("");
     const [appVulnerabilities, setAppVulnerabilities] = useState({}); // "name#version" -> InstalledAppVulnerability
     const [appVulnLoading, setAppVulnLoading] = useState(false);
+    const appVulnRequestedRef = useRef(false); // the apps of this device were asked for already, so visiting the tab again does not ask again
     // GithubSimpleTable wraps `data` in a fetchData callback that GithubServerTable only re-invokes on
     // sort/filter/page changes or when this callFromOutside value changes — not on every parent re-render
     // — so without bumping it, the table keeps showing its initial (pre-fetch) snapshot forever.
     const [appVulnRefreshKey, setAppVulnRefreshKey] = useState(0);
+    const [cveApp, setCveApp] = useState(null); // the app whose full CVE list is open: { name, version, cves }
 
     const fetchPage = useCallback(async (afterId, updateTotal = false) => {
         if (!selectedAgent) return;
@@ -410,7 +421,9 @@ function AgentDetails({
         setIsEditingDescription(false);
         setAppVulnerabilities({});
         setAppVulnLoading(false);
+        appVulnRequestedRef.current = false;
         setAppVulnRefreshKey(0);
+        setCveApp(null);
 
         setLoading(true);
         settingRequests.getMcpServersByAgent(selectedAgent.agentId, selectedAgent.hostname)
@@ -444,18 +457,34 @@ function AgentDetails({
             }
             case 'installed-apps': {
                 if (!isVulnStatusEnabled) break;
-                // Apps table renders immediately from selectedAgent — don't gate it behind this fetch.
-                // Only the per-row Status cell (getAppVulnStatusComp) waits on appVulnLoading.
+                // the apps table renders from selectedAgent at once; only the Vulnerabilities and Status cells wait for this fetch
                 const appsToCheck = (selectedAgent.installedApps || [])
                     .map(app => ({ name: sanitizeAppText(app.name), version: app.version ? sanitizeAppText(app.version) : '' }))
                     .filter(app => app.name && app.version);
                 if (appsToCheck.length === 0) break;
+                // Only the apps without a recent verdict are asked for, and only once while this device is open.
+                const known = {};
+                const missing = [];
+                const now = Date.now();
+                appsToCheck.forEach(app => {
+                    const key = `${app.name}#${app.version}`;
+                    const hit = verdictCache.get(key);
+                    if (hit && now - hit.at < VERDICT_TTL_MS) known[key] = hit.vuln;
+                    else missing.push(app);
+                });
+                if (Object.keys(known).length > 0) {
+                    setAppVulnerabilities(prev => ({ ...known, ...prev }));
+                    setAppVulnRefreshKey(k => k + 1);
+                }
+                if (missing.length === 0 || appVulnRequestedRef.current) break;
+                appVulnRequestedRef.current = true;
                 setAppVulnLoading(true);
                 try {
-                    const res = await settingRequests.checkInstalledAppVulnerabilities(appsToCheck);
-                    setAppVulnerabilities(res);
+                    const res = await settingRequests.checkInstalledAppVulnerabilities(missing);
+                    Object.entries(res || {}).forEach(([key, vuln]) => verdictCache.set(key, { vuln, at: Date.now() }));
+                    setAppVulnerabilities(prev => ({ ...prev, ...res }));
                 } catch {
-                    setAppVulnerabilities({});
+                    appVulnRequestedRef.current = false; // the next visit tries again
                 } finally {
                     setAppVulnLoading(false);
                     setAppVulnRefreshKey(k => k + 1);
@@ -481,18 +510,19 @@ function AgentDetails({
             const name = sanitizeAppText(app.name);
             const version = app.version ? sanitizeAppText(app.version) : '';
             const vuln = (name && version) ? appVulnerabilities[`${name}#${version}`] : null;
-            return { name, version, vuln };
+            const cves = verdictCves(vuln);
+            return { name, version, vuln, cves };
         });
 
+        // vulnerable apps first, the worst of them leading; the rest by name
+        const rank = ({ vuln, cves }) => (vuln?.misconfiguredApp ? severityRank(overallSeverity(cves)) + 1 : 0);
         return enriched
-            .sort((a, b) => {
-                const vulnRank = (b.vuln?.misconfiguredApp ? 1 : 0) - (a.vuln?.misconfiguredApp ? 1 : 0);
-                return vulnRank !== 0 ? vulnRank : (a.name || '').localeCompare(b.name || '');
-            })
-            .map(({ name, version, vuln }) => ({
+            .sort((a, b) => (rank(b) - rank(a)) || (a.name || '').localeCompare(b.name || ''))
+            .map(({ name, version, vuln, cves }) => ({
                 name: name || '\u2014',
                 version: version || '\u2014',
-                vulnComp: getAppVulnStatusComp(vuln, appVulnLoading),
+                vulnComp: getAppVulnsComp(vuln, appVulnLoading, cves, () => setCveApp({ name, version, cves, total: vuln?.total })),
+                statusComp: getAppStatusComp(vuln, cves),
             }));
     }, [selectedAgent, appVulnerabilities, appVulnLoading]);
 
@@ -890,7 +920,8 @@ function AgentDetails({
                     currTab={handleTabChange}
                     selectedTabId={selectedTab.id}
                     selectedTabNonce={selectedTab.nonce}
-                />
+                />,
+                <AppCvesModal key="app-cves" app={cveApp} onClose={() => setCveApp(null)} />
             ].filter(Boolean)}
         />
     );
