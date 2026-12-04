@@ -40,6 +40,8 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.IntSupplier;
 
 /**
  * Sends the weekly report emails. Every 15 minutes one dashboard instance (callDibs) picks the schedules
@@ -92,11 +94,7 @@ public class WeeklyReportCron {
             List<WeeklyReportSchedule> due = WeeklyReportScheduleDao.instance.findAll(Filters.and(
                     Filters.eq(WeeklyReportSchedule.ENABLED, true),
                     Filters.lte(WeeklyReportSchedule.NEXT_RUN_AT, now)));
-            for (WeeklyReportSchedule schedule : due) {
-                if (claim(schedule, now)) {
-                    sendReport(schedule, now);
-                }
-            }
+            sendClaimed(due, Context::now, this::sendReport);
         } catch (Throwable e) {
             // Throwable, not Exception: anything that escapes stops scheduleAtFixedRate for good, without a log
             logger.errorAndAddToDb(e instanceof Exception ? (Exception) e : new Exception(e), "Weekly report scheduler failed");
@@ -195,6 +193,20 @@ public class WeeklyReportCron {
         if (accountValue != null && accountValue >= min && accountValue <= max) return accountValue;
         if (configValue != null && configValue >= min && configValue <= max) return configValue;
         return codeValue;
+    }
+
+    /**
+     * Claims and sends each due schedule, one after another. The time is read again for each one: sending can
+     * take longer than the claim lasts (RETRY_AFTER_SECONDS), and a claim from a time read before the loop could
+     * already be in the past, letting another instance claim and send the same report.
+     */
+    static void sendClaimed(List<WeeklyReportSchedule> due, IntSupplier clock, BiConsumer<WeeklyReportSchedule, Integer> send) {
+        for (WeeklyReportSchedule schedule : due) {
+            int runAt = clock.getAsInt();
+            if (claim(schedule, runAt)) {
+                send.accept(schedule, runAt);
+            }
+        }
     }
 
     /**

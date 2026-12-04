@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -79,6 +80,33 @@ public class TestWeeklyReportCron extends MongoBasedTest {
         // Both instances read the schedule before either claimed it
         assertTrue(WeeklyReportCron.claim(schedule, 2000));
         assertFalse(WeeklyReportCron.claim(schedule, 2000));
+    }
+
+    @Test
+    public void aReportReachedLateInTheRunIsStillClaimedIntoTheFuture() {
+        List<WeeklyReportSchedule> due = new ArrayList<>();
+        for (int account = 1; account <= 2; account++) {
+            WeeklyReportSchedule schedule = new WeeklyReportSchedule();
+            schedule.setId(WeeklyReportSchedule.idFor(account, "AGENTIC"));
+            schedule.setEnabled(true);
+            schedule.setNextRunAt(1000);
+            WeeklyReportScheduleDao.instance.insertOne(schedule);
+            due.add(schedule);
+        }
+        // The first account takes 40 minutes, longer than a claim lasts
+        int start = 10_000;
+        AtomicInteger clock = new AtomicInteger(start);
+        List<Integer> sentAt = new ArrayList<>();
+        WeeklyReportCron.sendClaimed(due, clock::get, (schedule, runAt) -> {
+            sentAt.add(runAt);
+            clock.addAndGet(40 * 60);
+        });
+
+        assertEquals(Arrays.asList(start, start + 40 * 60), sentAt);
+        WeeklyReportSchedule second = WeeklyReportScheduleDao.instance.findOne(WeeklyReportSchedule.ID, due.get(1).getId());
+        // Claimed from the time it was reached (not the run's start, which would give start + 30 min), so another
+        // instance looking for due reports while it is being sent does not find it
+        assertEquals(start + 40 * 60 + 30 * 60, second.getNextRunAt());
     }
 
     private static int epoch(int year, int month, int day, int hour, ZoneId zone) {
