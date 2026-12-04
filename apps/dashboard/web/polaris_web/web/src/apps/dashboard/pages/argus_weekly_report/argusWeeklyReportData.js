@@ -4,6 +4,7 @@ import dashboardApi from '../dashboard/api'
 import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
+import func from '@/util/func'
 
 export const DAY = 24 * 60 * 60
 export const WEEK = 7 * DAY
@@ -13,6 +14,14 @@ const TOP_FINDINGS = 5
 const RUNS_TO_SCAN = 10
 const REDTEAM_DASHBOARD_CATEGORY = 'Agentic Security'
 const PROMPT_INJECTION_FILTER = { subCategory: ['PromptInjection'] }
+
+// The weekly report is for admins of accounts with the ARGUS_WEEKLY_REPORT feature, like the email.
+// Checked on both pages that show it: the dashboard view and the print route the email is printed from.
+export function weeklyReportAccess() {
+    const isAdmin = window.USER_ROLE === 'ADMIN'
+    const featureGranted = func.checkForFeatureSaas('ARGUS_WEEKLY_REPORT')
+    return { isAdmin, featureGranted, allowed: isAdmin && featureGranted }
+}
 
 // The Monday (00:00 UTC) of the week given as YYYY-MM-DD, or of last week when none is given.
 // The weekly email covers the week that ended the night before it is sent.

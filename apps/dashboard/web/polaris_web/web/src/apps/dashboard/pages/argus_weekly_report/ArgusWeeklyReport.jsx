@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
-import { fetchArgusWeeklyReport, resolveWeekStart, SEVERITIES, WEEK } from './argusWeeklyReportData'
+import { fetchArgusWeeklyReport, resolveWeekStart, SEVERITIES, WEEK, weeklyReportAccess } from './argusWeeklyReportData'
 import './styles.css'
 
 // Set the category before the first request so every call runs as Argus (x-context-source: AGENTIC).
@@ -475,23 +475,28 @@ const ArgusWeeklyReport = () => {
     const forceNoTests = searchParams.get('variant') === 'notests'
     const [report, setReport] = useState(null)
     const [error, setError] = useState(null)
+    // This route is reachable by URL, so it checks access itself, like the dashboard view.
+    const { allowed } = weeklyReportAccess()
     // Agent names come from the collections the dashboard loads on its own; re-render when they arrive.
     PersistStore((state) => state.collectionsMap)
 
     useEffect(() => {
+        if (!allowed) return undefined
         let cancelled = false
         setReport(null)
         fetchArgusWeeklyReport(weekStart)
             .then((r) => { if (!cancelled) setReport(r) })
             .catch((e) => { if (!cancelled) setError(e?.message || String(e)) })
         return () => { cancelled = true }
-    }, [weekStart])
+    }, [weekStart, allowed])
 
-    // Tells the PDF printer (puppeteer-replay) the data is in and the pages are drawn.
+    // Tells the PDF printer (puppeteer-replay) the data is in and the pages are drawn. Never set when access
+    // is refused, so the printer times out and the email job fails and retries instead of mailing this message.
     useEffect(() => {
-        if (report || error) window.__AKTO_REPORT_READY = true
-    }, [report, error])
+        if (allowed && (report || error)) window.__AKTO_REPORT_READY = true
+    }, [allowed, report, error])
 
+    if (!allowed) return <div className="awr-scroll"><p className="awr-p awr-muted">The weekly report is available to admins of accounts that have it enabled.</p></div>
     if (error) return <div className="awr-scroll"><p className="awr-p">Could not build the report: {error}</p></div>
     if (!report) return <div className="awr-scroll"><p className="awr-p awr-muted awr-loading">Loading report…</p></div>
 
