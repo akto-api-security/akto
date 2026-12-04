@@ -780,7 +780,7 @@ public class WizIntegrationUtils {
         dataSource.put("assets", assetList);
 
         BasicDBObject enrichmentJSONObj = new BasicDBObject();
-        enrichmentJSONObj.put("integrationId", "1af3840d-ae62-448c-93ec-2a9a96f78200");
+        enrichmentJSONObj.put("integrationId", "55c176cc-d155-43a2-98ed-aa56873a1ca1");
         enrichmentJSONObj.put("tenantId", tenantId);
         enrichmentJSONObj.put("dataSources", Collections.singletonList(dataSource));
 
