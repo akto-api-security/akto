@@ -312,6 +312,85 @@ public class WizIntegrationUtils {
         return uploadResponse;
     }
 
+    /**
+     * Fetches the ID of the Wiz tenant that receives our uploads (viewerV2.tenant.id). WIN partners must send it in
+     * every upload; Wiz fails the upload if it does not match the receiving tenant. Fetched on every upload, not cached.
+     */
+    public static String fetchWizTenantId() throws Exception {
+        // Get valid access token
+        String accessToken = getValidAccessToken();
+
+        // Get Wiz integration configuration
+        WizIntegration wizIntegration = WizIntegrationDao.instance.findOne(new BasicDBObject());
+        if (wizIntegration == null) {
+            throw new Exception("WizIntegration cannot be null");
+        }
+
+        // Build GraphQL API endpoint
+        String apiUrl = String.format(
+            WizIntegration.API_BASE_URL_PATTERN,
+            wizIntegration.getTenantDataCenter(),
+            WizIntegration.ENVIRONMENT
+        );
+
+        if (WizIntegrationUtils.isWizDevMode()) {
+            apiUrl = getWizDevGraphQLEndpoint();
+            loggerMaker.infoAndAddToDb("Wiz dev mode enabled. Using dev GraphQL endpoint: " + apiUrl);
+        }
+
+        // Construct GraphQL query
+        String graphqlQuery = "{\"query\":\"query ViewerV2 { viewerV2 { tenant { id } } }\"}";
+
+        // Set headers
+        Map<String, List<String>> headers = new HashMap<>();
+        headers.put("Content-Type", Collections.singletonList("application/json"));
+        headers.put("Authorization", Collections.singletonList("Bearer " + accessToken));
+        headers.put("User-Agent", Collections.singletonList(USER_AGENT));
+
+        // Make request
+        OriginalHttpRequest request = new OriginalHttpRequest(apiUrl, "", "POST", graphqlQuery, headers, "");
+        OriginalHttpResponse response = ApiExecutor.sendRequest(request, true, null, true, new ArrayList<>(), WizIntegrationUtils.isWizDevMode());
+
+        if (response == null) {
+            throw new Exception("Failed to fetch Wiz tenant ID - null response");
+        }
+
+        int statusCode = response.getStatusCode();
+        String responsePayload = response.getBody();
+
+        if (statusCode != 200 || responsePayload == null) {
+            String errorMsg = String.format("Fetch Wiz tenant ID failed with status code: %d", statusCode);
+            if (responsePayload != null) {
+                errorMsg += " Response: " + responsePayload;
+            }
+            throw new Exception(errorMsg);
+        }
+
+        // Parse response
+        BasicDBObject responseObj = BasicDBObject.parse(responsePayload);
+
+        if (!responseObj.containsField("data")) {
+            throw new Exception("Invalid response: missing 'data' field");
+        }
+
+        BasicDBObject data = (BasicDBObject) responseObj.get("data");
+        if (!data.containsField("viewerV2")) {
+            throw new Exception("Invalid response: missing 'viewerV2' field");
+        }
+
+        BasicDBObject viewerV2 = (BasicDBObject) data.get("viewerV2");
+        if (!viewerV2.containsField("tenant")) {
+            throw new Exception("Invalid response: missing 'tenant' field");
+        }
+
+        BasicDBObject tenant = (BasicDBObject) viewerV2.get("tenant");
+        if (!tenant.containsField("id")) {
+            throw new Exception("Invalid response: missing 'id' field");
+        }
+
+        return tenant.getString("id");
+    }
+
     public static void uploadEnrichmentJSONToS3(String enrichmentJSON, String signedS3Url) throws Exception {
 
         // Set headers
@@ -533,7 +612,11 @@ public class WizIntegrationUtils {
         return remediationMap;
     }
 
-    public static String prepareMultipleIssueEnrichmentJSON(List<TestingRunIssues> testingRunIssuesList) throws Exception {
+    public static String prepareMultipleIssueEnrichmentJSON(List<TestingRunIssues> testingRunIssuesList, String tenantId) throws Exception {
+
+        if (tenantId == null || tenantId.trim().isEmpty()) {
+            throw new IllegalArgumentException("Wiz tenant ID is required for the enrichment JSON");
+        }
 
         Map<TestingIssuesId, TestingRunIssues> testingRunIssuesMap = new HashMap<>();
 
@@ -687,6 +770,7 @@ public class WizIntegrationUtils {
 
         BasicDBObject enrichmentJSONObj = new BasicDBObject();
         enrichmentJSONObj.put("integrationId", "1af3840d-ae62-448c-93ec-2a9a96f78200");
+        enrichmentJSONObj.put("tenantId", tenantId);
         enrichmentJSONObj.put("dataSources", Collections.singletonList(dataSource));
 
         String enrichmentJSON = enrichmentJSONObj.toJson();
@@ -726,9 +810,19 @@ public class WizIntegrationUtils {
             return;
         }   
         
+        // WIN partners must send the receiving tenant's ID in every upload; fetched each time, never cached.
+        // Without it the upload would fail at Wiz, so skip the upload and leave the issues for the next run.
+        String tenantId;
+        try {
+            tenantId = fetchWizTenantId();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error fetching Wiz tenant ID, skipping upload: " + e.getMessage());
+            return;
+        }
+
         String enrichmentJSON = null;
         try {
-            enrichmentJSON = prepareMultipleIssueEnrichmentJSON(testingRunIssuesList);
+            enrichmentJSON = prepareMultipleIssueEnrichmentJSON(testingRunIssuesList, tenantId);
         } catch (Exception e) {
             String errMsg = "Error preparing enrichment JSON for Wiz sync: " + e.getMessage();
             loggerMaker.errorAndAddToDb(e, errMsg);
