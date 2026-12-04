@@ -4959,6 +4959,12 @@ public class DbLayer {
         if (StringUtils.isNotBlank(identity.getDeviceLabel())) {
             updates.add(Updates.set(NhiIdentity.DEVICE_LABEL, identity.getDeviceLabel()));
         }
+        if (identity.getMcpServerCollectionId() != null) {
+            updates.add(Updates.set(NhiIdentity.MCP_SERVER_COLLECTION_ID, identity.getMcpServerCollectionId()));
+        }
+        if (identity.getAgentCollectionId() != null) {
+            updates.add(Updates.set(NhiIdentity.AGENT_COLLECTION_ID, identity.getAgentCollectionId()));
+        }
         if (identity.getMetadata() != null && !identity.getMetadata().isEmpty()) {
             updates.add(Updates.set(NhiIdentity.METADATA, identity.getMetadata()));
         }
