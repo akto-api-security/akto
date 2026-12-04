@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.ConfigsDao;
@@ -75,6 +76,8 @@ public class WizIntegrationUtils {
     private static final int TESTING_RUN_RESULT_BATCH_SIZE = 500;
     private static final int LARGE_TEXT_BATCH_SIZE = 50;
     private static final int API_COLLECTION_BATCH_SIZE = 1000;
+    private static final Pattern ABSOLUTE_URL = Pattern.compile("^https?://", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HOST_WITH_PORT_80 = Pattern.compile(":80$");
     // MCollection.findAll without paging silently returns at most this many documents
     private static final int WIZ_SYNC_MAX_ISSUES = 1_000_000;
 
@@ -312,6 +315,85 @@ public class WizIntegrationUtils {
         return uploadResponse;
     }
 
+    /**
+     * Fetches the ID of the Wiz tenant that receives our uploads (viewerV2.tenant.id). WIN partners must send it in
+     * every upload; Wiz fails the upload if it does not match the receiving tenant. Fetched on every upload, not cached.
+     */
+    public static String fetchWizTenantId() throws Exception {
+        // Get valid access token
+        String accessToken = getValidAccessToken();
+
+        // Get Wiz integration configuration
+        WizIntegration wizIntegration = WizIntegrationDao.instance.findOne(new BasicDBObject());
+        if (wizIntegration == null) {
+            throw new Exception("WizIntegration cannot be null");
+        }
+
+        // Build GraphQL API endpoint
+        String apiUrl = String.format(
+            WizIntegration.API_BASE_URL_PATTERN,
+            wizIntegration.getTenantDataCenter(),
+            WizIntegration.ENVIRONMENT
+        );
+
+        if (WizIntegrationUtils.isWizDevMode()) {
+            apiUrl = getWizDevGraphQLEndpoint();
+            loggerMaker.infoAndAddToDb("Wiz dev mode enabled. Using dev GraphQL endpoint: " + apiUrl);
+        }
+
+        // Construct GraphQL query
+        String graphqlQuery = "{\"query\":\"query ViewerV2 { viewerV2 { tenant { id } } }\"}";
+
+        // Set headers
+        Map<String, List<String>> headers = new HashMap<>();
+        headers.put("Content-Type", Collections.singletonList("application/json"));
+        headers.put("Authorization", Collections.singletonList("Bearer " + accessToken));
+        headers.put("User-Agent", Collections.singletonList(USER_AGENT));
+
+        // Make request
+        OriginalHttpRequest request = new OriginalHttpRequest(apiUrl, "", "POST", graphqlQuery, headers, "");
+        OriginalHttpResponse response = ApiExecutor.sendRequest(request, true, null, true, new ArrayList<>(), WizIntegrationUtils.isWizDevMode());
+
+        if (response == null) {
+            throw new Exception("Failed to fetch Wiz tenant ID - null response");
+        }
+
+        int statusCode = response.getStatusCode();
+        String responsePayload = response.getBody();
+
+        if (statusCode != 200 || responsePayload == null) {
+            String errorMsg = String.format("Fetch Wiz tenant ID failed with status code: %d", statusCode);
+            if (responsePayload != null) {
+                errorMsg += " Response: " + responsePayload;
+            }
+            throw new Exception(errorMsg);
+        }
+
+        // Parse response
+        BasicDBObject responseObj = BasicDBObject.parse(responsePayload);
+
+        if (!responseObj.containsField("data")) {
+            throw new Exception("Invalid response: missing 'data' field");
+        }
+
+        BasicDBObject data = (BasicDBObject) responseObj.get("data");
+        if (!data.containsField("viewerV2")) {
+            throw new Exception("Invalid response: missing 'viewerV2' field");
+        }
+
+        BasicDBObject viewerV2 = (BasicDBObject) data.get("viewerV2");
+        if (!viewerV2.containsField("tenant")) {
+            throw new Exception("Invalid response: missing 'tenant' field");
+        }
+
+        BasicDBObject tenant = (BasicDBObject) viewerV2.get("tenant");
+        if (!tenant.containsField("id")) {
+            throw new Exception("Invalid response: missing 'id' field");
+        }
+
+        return tenant.getString("id");
+    }
+
     public static void uploadEnrichmentJSONToS3(String enrichmentJSON, String signedS3Url) throws Exception {
 
         // Set headers
@@ -362,6 +444,22 @@ public class WizIntegrationUtils {
         
         BasicDBObject assetDetails = new BasicDBObject("endpoint", endpoint);
         return assetDetails;
+    }
+
+    /**
+     * Absolute url of an issue. An absolute url is returned as is; a relative one is resolved against the host name of its api collection.
+     * The scheme of a host without one is assumed (https by default, http for an explicit :80), as the real scheme is not known here.
+     * The scheme is matched as "http(s)://" (not as a prefix of the text), so paths like "httpstatus/200" and hosts like "httpbin.org" are handled correctly.
+     */
+    static String resolveIssueUrl(String url, String hostName) throws Exception {
+        if (ABSOLUTE_URL.matcher(url).find()) return url;
+        if (hostName == null || hostName.trim().isEmpty()) throw new IllegalStateException("Host name not found");
+        String host = hostName.trim();
+        // the collection host carries no scheme, so it is assumed: https, except an explicit :80 which is taken as http
+        if (!ABSOLUTE_URL.matcher(host).find()) {
+            host = (HOST_WITH_PORT_80.matcher(host).find() ? "http://" : "https://") + host;
+        }
+        return OriginalHttpRequest.makeUrlAbsolute(url, host, null);
     }
 
     public static BasicDBObject buildAssetAttackSurfaceFinding(TestingIssuesId testingIssuesId, TestingRunIssues testingRunIssues, TestingRunResult testingRunResult, YamlTemplate yamlTemplate, Remediation remediation, String resolvedUrl) throws Exception{
@@ -533,7 +631,11 @@ public class WizIntegrationUtils {
         return remediationMap;
     }
 
-    public static String prepareMultipleIssueEnrichmentJSON(List<TestingRunIssues> testingRunIssuesList) throws Exception {
+    public static String prepareMultipleIssueEnrichmentJSON(List<TestingRunIssues> testingRunIssuesList, String tenantId) throws Exception {
+
+        if (tenantId == null || tenantId.trim().isEmpty()) {
+            throw new IllegalArgumentException("Wiz tenant ID is required for the enrichment JSON");
+        }
 
         Map<TestingIssuesId, TestingRunIssues> testingRunIssuesMap = new HashMap<>();
 
@@ -580,15 +682,7 @@ public class WizIntegrationUtils {
         for (TestingIssuesId testingIssuesId : testingIssuesIdList) {
             try {
                 ApiInfoKey apiInfoKey = testingIssuesId.getApiInfoKey();
-                String url = apiInfoKey.getUrl();
-
-                if (!url.startsWith("http")) {
-                    String hostName = apiCollectionIdToHostNameMap.get(apiInfoKey.getApiCollectionId());
-                    if (hostName == null || hostName.trim().isEmpty()) {
-                        throw new IllegalStateException("Host name not found for API collection ID: " + apiInfoKey.getApiCollectionId());
-                    }
-                    url = OriginalHttpRequest.makeUrlAbsolute(url, hostName.trim(), "https");
-                }
+                String url = resolveIssueUrl(apiInfoKey.getUrl(), apiCollectionIdToHostNameMap.get(apiInfoKey.getApiCollectionId()));
 
                 new URL(url); // validate here, so only usable urls get into the map
                 resolvedUrlMap.put(testingIssuesId, url);
@@ -687,6 +781,7 @@ public class WizIntegrationUtils {
 
         BasicDBObject enrichmentJSONObj = new BasicDBObject();
         enrichmentJSONObj.put("integrationId", "1af3840d-ae62-448c-93ec-2a9a96f78200");
+        enrichmentJSONObj.put("tenantId", tenantId);
         enrichmentJSONObj.put("dataSources", Collections.singletonList(dataSource));
 
         String enrichmentJSON = enrichmentJSONObj.toJson();
@@ -726,9 +821,19 @@ public class WizIntegrationUtils {
             return;
         }   
         
+        // WIN partners must send the receiving tenant's ID in every upload; fetched each time, never cached.
+        // Without it the upload would fail at Wiz, so skip the upload and leave the issues for the next run.
+        String tenantId;
+        try {
+            tenantId = fetchWizTenantId();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error fetching Wiz tenant ID, skipping upload: " + e.getMessage());
+            return;
+        }
+
         String enrichmentJSON = null;
         try {
-            enrichmentJSON = prepareMultipleIssueEnrichmentJSON(testingRunIssuesList);
+            enrichmentJSON = prepareMultipleIssueEnrichmentJSON(testingRunIssuesList, tenantId);
         } catch (Exception e) {
             String errMsg = "Error preparing enrichment JSON for Wiz sync: " + e.getMessage();
             loggerMaker.errorAndAddToDb(e, errMsg);
