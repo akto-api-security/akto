@@ -1,5 +1,9 @@
 package com.akto.utils.endpoint_vuln;
 
+import com.akto.dto.monitoring.CveFinding;
+import com.akto.util.AiAppCatalog;
+import com.akto.util.CveSeverity;
+import com.akto.util.NvdCveFilter;
 import com.akto.util.http_util.CoreHTTPClient;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
@@ -27,8 +31,9 @@ public class NvdClient {
     private static final String NVD_API_KEY = System.getenv("NVD_API_KEY");
     // NVD allows 5 requests per 30s without a key and 50 with one, and a lookup makes 2 calls, so calls are spaced to stay under whichever applies
     private static final long MIN_INTERVAL_MILLIS = (NVD_API_KEY != null && !NVD_API_KEY.isEmpty()) ? 700 : 6500;
-    // CPE 2.3 field order: cpe:2.3:part:vendor:product:version:update:edition:language:sw_edition:target_sw:target_hw:other, so target_sw is index 10
-    private static final int TARGET_SW_FIELD_INDEX = 10;
+    private static final int CVES_PER_PAGE = 2000;
+    // an app with more CVEs than this is cut off, which is far beyond what any real app has
+    private static final int MAX_PAGES = 5;
     // installed-app names carry noise the CPE dictionary will not match: bitness and edition qualifiers in brackets, and locale suffixes like "- en-us"
     private static final Pattern NOISE = Pattern.compile(
             "[\\(\\[][^\\)\\]]*[\\)\\]]|-\\s*[a-z]{2}-[a-z]{2}\\s*$", Pattern.CASE_INSENSITIVE);
@@ -37,19 +42,23 @@ public class NvdClient {
     private static long lastRequestTs = 0L;
 
     // an app NVD has no confident product match for has no NVD CVEs, which is an empty list; only a failed call throws
-    public static List<String> queryVulnerabilityIds(String appName, String version) throws IOException {
+    public static List<CveFinding> queryFindings(String appName, String version) throws IOException {
         String normalizedName = normalize(appName);
         if (normalizedName.isEmpty()) {
             return Collections.emptyList();
         }
 
-        String[] vendorProduct = resolveVendorProduct(normalizedName);
+        // the reviewed AI app list says exactly which product an app is; only an app it does not cover is guessed from its name
+        String[] vendorProduct = AiAppCatalog.nvdProductOf(appName);
+        if (vendorProduct == null) {
+            vendorProduct = resolveVendorProduct(normalizedName);
+        }
         if (vendorProduct == null) {
             return Collections.emptyList();
         }
 
         String cpeName = "cpe:2.3:a:" + vendorProduct[0] + ":" + vendorProduct[1] + ":" + version + ":*:*:*:*:*:*:*";
-        return queryCves(cpeName, vendorProduct[0], vendorProduct[1]);
+        return queryCves(cpeName, vendorProduct[0], vendorProduct[1], version);
     }
 
     static String normalize(String appName) {
@@ -60,7 +69,7 @@ public class NvdClient {
         return cleaned.isEmpty() ? appName.trim() : cleaned;
     }
 
-    // the first CPE dictionary result whose vendor and product cover a majority of the app name's significant words, or null for no confident match
+    // the first application CPE dictionary result whose vendor and product cover every significant word of the app name, or null for no confident match
     @SuppressWarnings("unchecked")
     private static String[] resolveVendorProduct(String normalizedName) throws IOException {
         HttpUrl url = HttpUrl.parse(NVD_CPE_URL).newBuilder()
@@ -92,7 +101,8 @@ public class NvdClient {
             }
 
             String[] parts = cpeNameObj.toString().split(":");
-            if (parts.length < 6) {
+            // the dictionary also lists operating systems and hardware, which an installed app is not
+            if (parts.length < 6 || !"a".equals(parts[2])) {
                 continue;
             }
             String vendor = parts[3];
@@ -118,95 +128,57 @@ public class NvdClient {
 
     static boolean matchesSignificantWords(String candidate, List<String> significantWords) {
         String lowerCandidate = candidate.toLowerCase();
-        int matches = 0;
         for (String word : significantWords) {
-            if (lowerCandidate.contains(word)) {
-                matches++;
+            if (!lowerCandidate.contains(word)) {
+                return false;
             }
         }
-        return matches * 2 >= significantWords.size();
+        return true;
     }
 
     @SuppressWarnings("unchecked")
-    private static List<String> queryCves(String cpeName, String vendor, String product) throws IOException {
-        HttpUrl url = HttpUrl.parse(NVD_CVE_URL).newBuilder().addQueryParameter("cpeName", cpeName).build();
+    private static List<CveFinding> queryCves(String cpeName, String vendor, String product, String version) throws IOException {
+        List<CveFinding> findings = new ArrayList<>();
+        int startIndex = 0;
+        for (int page = 0; page < MAX_PAGES; page++) {
+            // noRejected: NVD would otherwise also send the CVEs it has since rejected
+            HttpUrl url = HttpUrl.parse(NVD_CVE_URL).newBuilder()
+                    .addQueryParameter("cpeName", cpeName)
+                    .addQueryParameter("noRejected", null)
+                    .addQueryParameter("resultsPerPage", String.valueOf(CVES_PER_PAGE))
+                    .addQueryParameter("startIndex", String.valueOf(startIndex))
+                    .build();
 
-        Map<String, Object> responseMap = get(url);
-        if (!(responseMap.get("vulnerabilities") instanceof List)) {
-            throw new IOException("NVD CVE answer has no vulnerabilities list");
-        }
-
-        List<String> ids = new ArrayList<>();
-        for (Object entry : (List<Object>) responseMap.get("vulnerabilities")) {
-            if (!(entry instanceof Map)) {
-                continue;
-            }
-            Object cve = ((Map<String, Object>) entry).get("cve");
-            if (!(cve instanceof Map)) {
-                continue;
-            }
-            Map<String, Object> cveMap = (Map<String, Object>) cve;
-
-            // NVD also matches a CVE that lists our CPE only as a platform context (vulnerable:false), so only a CVE that names our product as vulnerable counts
-            if (!isVulnerableForProduct(cveMap, vendor, product)) {
-                continue;
+            Map<String, Object> responseMap = get(url);
+            if (!(responseMap.get("vulnerabilities") instanceof List)) {
+                throw new IOException("NVD CVE answer has no vulnerabilities list");
             }
 
-            Object id = cveMap.get("id");
-            if (id != null) {
-                ids.add(id.toString());
-            }
-        }
-        return ids;
-    }
-
-    @SuppressWarnings("unchecked")
-    static boolean isVulnerableForProduct(Map<String, Object> cve, String vendor, String product) {
-        String criteriaPrefix = "cpe:2.3:a:" + vendor + ":" + product + ":";
-        Object configurations = cve.get("configurations");
-        if (!(configurations instanceof List)) {
-            return false;
-        }
-
-        for (Object configObj : (List<Object>) configurations) {
-            if (!(configObj instanceof Map)) {
-                continue;
-            }
-            Object nodes = ((Map<String, Object>) configObj).get("nodes");
-            if (!(nodes instanceof List)) {
-                continue;
-            }
-
-            for (Object nodeObj : (List<Object>) nodes) {
-                if (!(nodeObj instanceof Map)) {
+            List<Object> entries = (List<Object>) responseMap.get("vulnerabilities");
+            for (Object entry : entries) {
+                if (!(entry instanceof Map)) {
                     continue;
                 }
-                Object cpeMatches = ((Map<String, Object>) nodeObj).get("cpeMatch");
-                if (!(cpeMatches instanceof List)) {
+                Object cve = ((Map<String, Object>) entry).get("cve");
+                if (!(cve instanceof Map)) {
                     continue;
                 }
+                Map<String, Object> cveMap = (Map<String, Object>) cve;
 
-                for (Object matchObj : (List<Object>) cpeMatches) {
-                    if (!(matchObj instanceof Map)) {
-                        continue;
-                    }
-                    Map<String, Object> match = (Map<String, Object>) matchObj;
-                    Object criteria = match.get("criteria");
-                    Object vulnerable = match.get("vulnerable");
-                    if (criteria == null || !criteria.toString().startsWith(criteriaPrefix) || !Boolean.TRUE.equals(vulnerable)) {
-                        continue;
-                    }
-
-                    // our query wildcards target_sw, so a plugin or extension edition with its own version track must not match a desktop install of the same product
-                    String[] fields = criteria.toString().split(":");
-                    String targetSw = fields.length > TARGET_SW_FIELD_INDEX ? fields[TARGET_SW_FIELD_INDEX] : "*";
-                    if ("*".equals(targetSw)) {
-                        return true;
-                    }
+                // a CVE counts only when it is still valid, names this product as vulnerable at this very version, and is not about the mobile build alone
+                if (cveMap.get("id") == null || NvdCveFilter.isRejected(cveMap) || !NvdCveFilter.affectsVersion(cveMap, vendor, product, version) || !NvdCveFilter.runsOnDesktop(cveMap)) {
+                    continue;
                 }
+                findings.add(CveSeverity.fromNvdCve(cveMap));
+            }
+
+            startIndex += entries.size();
+            Object total = responseMap.get("totalResults");
+            if (entries.isEmpty() || !(total instanceof Number) || startIndex >= ((Number) total).intValue()) {
+                break;
             }
         }
-        return false;
+        return findings;
     }
 
     private static Map<String, Object> get(HttpUrl url) throws IOException {
