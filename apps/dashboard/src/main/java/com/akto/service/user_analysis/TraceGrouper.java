@@ -3,6 +3,8 @@ package com.akto.service.user_analysis;
 import com.akto.dto.agentic_sessions.TraceSummary;
 import com.akto.utils.elasticsearch.AgentQueryRecord;
 
+import com.akto.gpt.handlers.gpt_prompts.PromptText;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -70,8 +72,8 @@ public final class TraceGrouper {
         List<TraceWork.Turn> turns = new ArrayList<>();
         for (AgentQueryRecord r : recs.subList(Math.max(0, recs.size() - MAX_TURNS), recs.size())) {
             turns.add(new TraceWork.Turn(
-                truncate(r.getQueryPayload(), MAX_QUERY_CHARS),
-                truncate(r.getResponsePayload(), MAX_RESPONSE_CHARS)));
+                PromptText.truncate(r.getQueryPayload(), MAX_QUERY_CHARS),
+                PromptText.truncate(r.getResponsePayload(), MAX_RESPONSE_CHARS)));
         }
 
         Set<String> seen = new LinkedHashSet<>();
@@ -88,10 +90,5 @@ public final class TraceGrouper {
         return new TraceWork(traceId, latest.getSessionIdentifier(), latest.getServiceId(), latest.getDeviceId(),
             latest.getUserName(), latest.getIsAtlasTraffic(), turns, traceTopics,
             recs.get(0).getTimeStampMs(), latest.getTimeStampMs());
-    }
-
-    private static String truncate(String s, int max) {
-        if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max);
     }
 }

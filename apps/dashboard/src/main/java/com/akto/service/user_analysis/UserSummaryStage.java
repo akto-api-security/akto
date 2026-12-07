@@ -3,6 +3,7 @@ package com.akto.service.user_analysis;
 import com.akto.dao.agentic_sessions.UserAnalysisDataDao;
 import com.akto.dto.agentic_sessions.TraceSummary;
 import com.akto.dto.agentic_sessions.UserAnalysisData;
+import com.akto.gpt.handlers.gpt_prompts.PromptText;
 import com.akto.gpt.handlers.gpt_prompts.UserActivitySummarizer;
 import com.mongodb.BasicDBObject;
 
@@ -13,6 +14,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 /**
@@ -113,8 +115,8 @@ public final class UserSummaryStage {
             String label = "R" + (i + 1);
             byLabel.put(label, used.get(i));
             items.add(new BasicDBObject(UserActivitySummarizer.LABEL, label)
-                .append(UserActivitySummarizer.TITLE, nullToEmpty(used.get(i).getTitle()))
-                .append(UserActivitySummarizer.SUMMARY, nullToEmpty(used.get(i).getSummary())));
+                .append(UserActivitySummarizer.TITLE, Objects.toString(used.get(i).getTitle(), ""))
+                .append(UserActivitySummarizer.SUMMARY, Objects.toString(used.get(i).getSummary(), "")));
         }
 
         UserActivitySummarizer.Result r;
@@ -130,17 +132,10 @@ public final class UserSummaryStage {
             TraceSummary t = byLabel.get(label);
             if (t == null) continue;
             refs.add(new UserAnalysisData.SummaryRef(t.getId(), t.getSessionIdentifier(), t.getLatestTs(),
-                nullToEmpty(t.getTitle()), cap(t.getSummary(), MAX_REF_SUMMARY_CHARS)));
+                Objects.toString(t.getTitle(), ""), PromptText.truncate(t.getSummary(), MAX_REF_SUMMARY_CHARS)));
         }
         if (refs.isEmpty()) res.noCitations++;
         res.updates.put(key, new UserSummaryUpdate(r.summary, refs));
         res.updated++;
-    }
-
-    private static String nullToEmpty(String s) { return s == null ? "" : s; }
-
-    private static String cap(String s, int max) {
-        if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max);
     }
 }
