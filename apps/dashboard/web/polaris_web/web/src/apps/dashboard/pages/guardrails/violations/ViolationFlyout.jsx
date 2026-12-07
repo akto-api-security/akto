@@ -370,7 +370,7 @@ function ApproveServerButton({ row }) {
 
 // ─── Header ─────────────────────────────────────────────────────────────────────
 
-function FlyoutHeader({ row, onClose, onStatusUpdate, onHumanApproval }) {
+function FlyoutHeader({ row, payload, onClose, onStatusUpdate, onHumanApproval }) {
     const { canCall } = usePermissions();
     const isHumanApprovalEvent = String(row?._status || "").toUpperCase() === "HUMAN_APPROVAL";
     const humanResponse = String(row?.humanResponse || "PENDING").toUpperCase();
@@ -414,7 +414,7 @@ function FlyoutHeader({ row, onClose, onStatusUpdate, onHumanApproval }) {
                         {isHumanApprovalEvent && !pending && (
                             <HumanResponseBadge response={humanResponse} />
                         )}
-                        <OpenTraceButton traceId={row.traceId} />
+                        <OpenTraceButton traceId={row.traceId} payload={payload} />
                         <Button plain icon={MobileCancelMajor} onClick={onClose} accessibilityLabel="Close" />
                     </HorizontalStack>
                 </HorizontalStack>
@@ -619,7 +619,7 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
             width={840}
             header={
                 <>
-                    <FlyoutHeader row={violation} onClose={onClose} onStatusUpdate={onStatusUpdate} onHumanApproval={onHumanApproval} />
+                    <FlyoutHeader row={violation} payload={enrichedPayload || violation?.payload} onClose={onClose} onStatusUpdate={onStatusUpdate} onHumanApproval={onHumanApproval} />
                     <Box paddingInlineStart="1" paddingInlineEnd="1">
                         <Tabs tabs={tabModel.tabs} selected={selectedTab} onSelect={handleTabSelect} />
                     </Box>
