@@ -5,7 +5,7 @@ import SpanSection from "./LLMSpanSection";
 import api from "./api";
 import { enrichRow } from "./utils";
 import { formatDurationMs, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
-import { withEventVerdicts } from "./GuardrailVerdict";
+import { GuardrailBanner, eventVerdict, verdictTone, withEventVerdicts } from "./GuardrailVerdict";
 import { fetchTraceGuardrailEvents } from "../agentic/agenticObserveApi";
 import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 
@@ -154,7 +154,8 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
             .catch(() => {});
         return () => { cancelled = true; };
     }, [trace?.traceId]);
-    const displaySpans = useMemo(() => withEventVerdicts(spans, traceEvents), [spans, traceEvents]);
+    const { spans: displaySpans, unplaced: unplacedEvents } = useMemo(() => withEventVerdicts(spans, traceEvents), [spans, traceEvents]);
+    const traceVerdict = unplacedEvents.length > 0 ? eventVerdict(unplacedEvents[0], trace?.traceId) : null;
     const [loading, setLoading] = useState(false);
 
     // Compute the search window once. Prefer the parent's date range (same window
@@ -250,6 +251,11 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
                         <HorizontalStack align="center"><Spinner size="small" /></HorizontalStack>
                     ) : spans.length ? (
                         <VerticalStack gap="3">
+                            {traceVerdict && (
+                                <Box background={verdictTone(traceVerdict)?.bg} padding="2" borderRadius="2">
+                                    <GuardrailBanner span={traceVerdict} />
+                                </Box>
+                            )}
                             {displaySpans.map((span, i) => (
                                 <SpanSection key={span.spanId || i} span={span} index={i} id={spanSectionId(span, i)} />
                             ))}

@@ -114,33 +114,39 @@ function eventToolName(event) {
     return match ? decodeURIComponent(match[1]) : null;
 }
 
+export function eventVerdict(event, traceId) {
+    const rule = extractRuleViolated(event.metadata);
+    return {
+        traceId,
+        guardrailViolated: true,
+        guardrailAction: event.behaviour || extractBehaviour(event.metadata) || "",
+        guardrailPolicy: event.filterId || "",
+        guardrailRule: rule === "-" ? "" : rule,
+        guardrailReason: parseStoredReason(event.metadata),
+        guardrailSeverity: event.severity || "",
+        _guardrailEvent: event,
+    };
+}
+
 export function withEventVerdicts(spans, events) {
-    if (!spans?.length || !events?.length) return spans;
+    if (!spans?.length || !events?.length) return { spans, unplaced: events || [] };
+    const tools = spans.map(span => spanToolName(span));
     const assigned = new Map();
-    const promptIndex = spans.findIndex(span => !spanToolName(span));
+    const unplaced = [];
     for (const event of events) {
         const tool = eventToolName(event);
-        const index = tool
-            ? spans.findIndex((span, i) => !assigned.has(i) && normalizeTool(spanToolName(span)) === normalizeTool(tool))
-            : promptIndex;
-        if (index >= 0 && !assigned.has(index) && !spans[index].guardrailViolated) assigned.set(index, event);
+        const candidates = spans.map((_, i) => i).filter(i => (tool
+            ? tools[i] && normalizeTool(tools[i]) === normalizeTool(tool)
+            : !tools[i]));
+        if (candidates.length !== 1) {
+            unplaced.push(event);
+            continue;
+        }
+        const index = candidates[0];
+        if (!spans[index].guardrailViolated && !assigned.has(index)) assigned.set(index, event);
     }
-    if (assigned.size === 0) return spans;
-    return spans.map((span, i) => {
-        const event = assigned.get(i);
-        if (!event) return span;
-        const rule = extractRuleViolated(event.metadata);
-        return {
-            ...span,
-            guardrailViolated: true,
-            guardrailAction: event.behaviour || extractBehaviour(event.metadata) || "",
-            guardrailPolicy: event.filterId || "",
-            guardrailRule: rule === "-" ? "" : rule,
-            guardrailReason: parseStoredReason(event.metadata),
-            guardrailSeverity: event.severity || "",
-            _guardrailEvent: event,
-        };
-    });
+    const placed = spans.map((span, i) => (assigned.has(i) ? { ...span, ...eventVerdict(assigned.get(i), span.traceId) } : span));
+    return { spans: placed, unplaced };
 }
 
 function GuardrailActivityLink({ span }) {
