@@ -96,6 +96,8 @@ public class TestTraceSummaryDao extends MongoBasedTest {
         assertEquals(1, mixed.stale);
         assertEquals(0, mixed.failed);
         assertEquals("fresh", stored("t2").getSummary());
+        // callers must not cite the one that was not stored
+        assertEquals(new java.util.HashSet<>(Arrays.asList("t1")), mixed.notWrittenIds);
     }
 
     @Test

@@ -477,10 +477,12 @@ public class EndpointShieldAgentAction extends UserAction {
             return SUCCESS.toUpperCase();
         }
 
+        // summaryRefs hold prompt-derived titles and summaries, which only fetchUserSummaries releases (to admins).
         userAnalysis = UserAnalysisDataDao.instance.findOne(
             Filters.and(
                 Filters.eq(UserAnalysisData.USER_NAME, this.username)
-            )
+            ),
+            Projections.exclude(UserAnalysisData.SUMMARY_REFS)
         );
 
         return SUCCESS.toUpperCase();

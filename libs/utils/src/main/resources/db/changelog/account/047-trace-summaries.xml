@@ -13,10 +13,16 @@
         expiresAt is a BSON Date so the TTL index actually fires (a long epoch field never expires).
         The user index serves the per-user Recent activity timeline. Mirrors
         TraceSummaryDao.createIndicesIfAbsent exactly (same keys, same names), so this is a no-op on
-        deployments where that runtime call already built them.
+        deployments where that runtime call already built them. Rolling back the first changeset
+        drops the collection and with it every stored trace summary.
     -->
 
     <changeSet id="047-account-create-trace-summaries" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <mongodb:collectionExists collectionName="trace_summaries"/>
+            </not>
+        </preConditions>
         <mongodb:createCollection collectionName="trace_summaries"/>
         <rollback>
             <mongodb:dropCollection collectionName="trace_summaries"/>
@@ -24,6 +30,9 @@
     </changeSet>
 
     <changeSet id="047-account-trace-summaries-ttl-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="trace_summaries"/>
+        </preConditions>
         <mongodb:createIndex collectionName="trace_summaries">
             <mongodb:keys>{ "expiresAt": 1 }</mongodb:keys>
             <mongodb:options>{ "name": "expiresAt_ttl", "expireAfterSeconds": 0 }</mongodb:options>
@@ -36,6 +45,9 @@
     </changeSet>
 
     <changeSet id="047-account-trace-summaries-user-latest-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="trace_summaries"/>
+        </preConditions>
         <mongodb:createIndex collectionName="trace_summaries">
             <mongodb:keys>{ "userNameLower": 1, "latestTs": -1, "_id": -1 }</mongodb:keys>
             <mongodb:options>{ "name": "userNameLower_latestTs_id" }</mongodb:options>

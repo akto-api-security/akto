@@ -38,16 +38,21 @@ public final class TraceSummaryStage {
         public int llmFailed;
         public int unusableAnswer;
         public int skippedBudget;
+        public int skippedPriorLookup;
         public int written;
         public int stale;
         public int writeFailed;
         public boolean priorLookupFailed;
+        /** First exception message seen, so a run that only logged counters still says why. */
+        public String firstError;
 
         public String toLogString() {
             return "traces=" + traces + " alreadyCovered=" + alreadyCovered + " summarised=" + summarised
                 + " llmFailed=" + llmFailed + " unusableAnswer=" + unusableAnswer
-                + " skippedBudget=" + skippedBudget + " written=" + written + " stale=" + stale
-                + " writeFailed=" + writeFailed + " priorLookupFailed=" + priorLookupFailed;
+                + " skippedBudget=" + skippedBudget
+                + " skippedPriorLookup=" + skippedPriorLookup + " written=" + written + " stale=" + stale
+                + " writeFailed=" + writeFailed + " priorLookupFailed=" + priorLookupFailed
+                + (firstError == null ? "" : " firstError=" + firstError);
         }
     }
 
@@ -74,6 +79,13 @@ public final class TraceSummaryStage {
         if (work.isEmpty()) return res;
 
         Map<String, TraceSummary> prior = lookupPrior(work, res);
+        if (res.priorLookupFailed) {
+            // Without the stored summaries a trace can neither be skipped as covered nor continued from
+            // its earlier summary: a summary of only this tick's turns would replace a fuller one.
+            // Better to leave what is stored and count the work as skipped.
+            res.skippedPriorLookup = work.size();
+            return res;
+        }
 
         List<TraceWork> todo = new ArrayList<>();
         for (TraceWork w : work) {
@@ -101,9 +113,8 @@ public final class TraceSummaryStage {
                 out.putAll(priorLookup.apply(ids.subList(i, Math.min(i + TraceSummaryDao.MAX_IDS_PER_QUERY, ids.size()))));
             }
         } catch (Exception e) {
-            // Summarising without prior context is safe (the store's guard keeps newer data); it is
-            // reported so it does not look like a healthy run.
             res.priorLookupFailed = true;
+            res.firstError = e.getMessage();
             return new HashMap<>();
         }
         return out;
@@ -123,6 +134,7 @@ public final class TraceSummaryStage {
         try {
             answers = summarizer.summarize(inputs);
         } catch (Exception e) {
+            if (res.firstError == null) res.firstError = e.getMessage();
             answers = null;
         }
         if (answers == null) {
@@ -144,8 +156,13 @@ public final class TraceSummaryStage {
             res.stale += out.stale;
             res.writeFailed += out.failed;
             res.summarised += toWrite.size();
-            res.summaries.addAll(toWrite);
+            // Only what is actually stored may be cited later: a stale or failed item has no row
+            // (or an older one) in the store.
+            for (TraceSummary t : toWrite) {
+                if (!out.notWrittenIds.contains(t.getId())) res.summaries.add(t);
+            }
         } catch (Exception e) {
+            if (res.firstError == null) res.firstError = e.getMessage();
             res.writeFailed += toWrite.size();
         }
     }

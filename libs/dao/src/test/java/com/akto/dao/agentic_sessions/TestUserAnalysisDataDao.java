@@ -65,6 +65,19 @@ public class TestUserAnalysisDataDao extends MongoBasedTest {
     }
 
     @Test
+    public void citingTheSameTraceAgainReplacesItsRefInsteadOfAddingACopy() {
+        upsert("alice", "s1", Arrays.asList(ref("long-chat", 1000), ref("other", 900)), 1);
+        upsert("alice", "s2", Arrays.asList(ref("long-chat", 2000)), 2);
+        upsert("alice", "s3", Arrays.asList(ref("long-chat", 3000)), 3);
+
+        List<SummaryRef> refs = read().getSummaryRefs();
+        assertEquals(2, refs.size());
+        assertEquals("long-chat", refs.get(0).getTraceId());
+        assertEquals(3000, refs.get(0).getTimestampMs());
+        assertEquals("other", refs.get(1).getTraceId());
+    }
+
+    @Test
     public void aWriteWithNoSummaryOrRefsLeavesThePreviousOnesUntouched() {
         upsert("alice", "kept summary", Arrays.asList(ref("t1", 100)), 10);
 

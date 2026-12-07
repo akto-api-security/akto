@@ -83,7 +83,17 @@ public final class TraceSummaryService {
                 row.put(SUMMARY_AT, s.getSummaryAt());
             }
         } catch (Exception e) {
+            // Whatever went wrong, the rows must say so rather than look like "no trace".
             logger.error("TraceSummaryService: attach failed: " + e.getMessage());
+            for (Map<String, Object> row : rows) markUnavailable(row);
+        }
+    }
+
+    private static void markUnavailable(Map<String, Object> row) {
+        try {
+            if (row != null && traceId(row) != null) row.put(STATUS, UNAVAILABLE);
+        } catch (Exception ignored) {
+            // an immutable or malformed row cannot be marked; the request still succeeds
         }
     }
 

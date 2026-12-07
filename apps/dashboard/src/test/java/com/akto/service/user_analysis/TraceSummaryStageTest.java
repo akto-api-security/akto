@@ -121,13 +121,28 @@ public class TraceSummaryStageTest {
     }
 
     @Test
-    public void priorLookupFailureIsReportedAndSummarisingContinues() {
+    public void priorLookupFailureSkipsTheWorkSoAFullerStoredSummaryIsNeverReplacedByAPartialOne() {
+        int[] calls = {0};
+        List<List<TraceSummary>> written = new ArrayList<>();
         TraceSummaryStage s = new TraceSummaryStage(ids -> { throw new RuntimeException("down"); },
-            TraceSummaryStageTest::answerAll,
-            batch -> new TraceSummaryDao.WriteOutcome(batch.size(), 0, 0), () -> 1L, 5);
-        TraceSummaryStage.Result r = s.run(List.of(work("a", 1, 10)), OPEN);
+            in -> { calls[0]++; return answerAll(in); },
+            batch -> { written.add(batch); return new TraceSummaryDao.WriteOutcome(batch.size(), 0, 0); }, () -> 1L, 5);
+        TraceSummaryStage.Result r = s.run(List.of(work("a", 1, 10), work("b", 2, 20)), OPEN);
         assertTrue(r.priorLookupFailed);
-        assertEquals(1, r.summarised);
+        assertEquals(0, calls[0]);
+        assertTrue(written.isEmpty());
+        assertEquals(2, r.skippedPriorLookup);
+        assertEquals("down", r.firstError);
+    }
+
+    @Test
+    public void tracesWhoseWriteDidNotLandAreNotHandedToTheUserRollup() {
+        TraceSummaryStage s = new TraceSummaryStage(ids -> new HashMap<>(), TraceSummaryStageTest::answerAll,
+            batch -> new TraceSummaryDao.WriteOutcome(1, 0, 1, new java.util.HashSet<>(List.of("b"))), () -> 1L, 5);
+        TraceSummaryStage.Result r = s.run(List.of(work("a", 1, 10), work("b", 2, 20)), OPEN);
+        assertEquals(1, r.summaries.size());
+        assertEquals("a", r.summaries.get(0).getId());
+        assertEquals(1, r.writeFailed);
     }
 
     @Test

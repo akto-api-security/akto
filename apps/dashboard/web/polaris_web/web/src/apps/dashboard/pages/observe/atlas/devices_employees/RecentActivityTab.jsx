@@ -84,34 +84,33 @@ export default function RecentActivityTab({ username, canSeeText, onOpenTrace })
     const windowRef = useRef(activityWindow());
     const request = useRef(0);
 
-    const fetchPage = useCallback((after) => {
-        const id = ++request.current;
-        return api.fetchUserActivity({ username, ...windowRef.current, limit: ACTIVITY_PAGE_SIZE, cursor: after })
-            .then((page) => (id === request.current ? page : null));
-    }, [username]);
-
+    // Every request takes a ticket; only the holder of the latest one may touch state, so a slow or
+    // failed earlier request can neither overwrite nor flag an error over a newer listing.
     const loadFirst = useCallback(() => {
+        const ticket = ++request.current;
         windowRef.current = activityWindow();
         setStatus("loading");
+        setMoreStatus("idle");
         setEntries([]);
         setCursor(null);
-        fetchPage(null)
+        api.fetchUserActivity({ username, ...windowRef.current, limit: ACTIVITY_PAGE_SIZE })
             .then((page) => {
-                if (!page) return;
+                if (ticket !== request.current) return;
                 setEntries(page.entries);
                 setCursor(page.nextCursor);
                 setStatus("ready");
             })
-            .catch(() => { if (request.current) setStatus("error"); });
-    }, [fetchPage]);
+            .catch(() => { if (ticket === request.current) setStatus("error"); });
+    }, [username]);
 
     useEffect(() => { loadFirst(); }, [loadFirst]);
 
     const loadMore = useCallback(() => {
+        const ticket = ++request.current;
         setMoreStatus("loading");
-        fetchPage(cursor)
+        api.fetchUserActivity({ username, ...windowRef.current, limit: ACTIVITY_PAGE_SIZE, cursor })
             .then((page) => {
-                if (!page) return;
+                if (ticket !== request.current) return;
                 // De-duplicate by trace id as a belt-and-braces guard against any overlap between pages.
                 setEntries((prev) => {
                     const seen = new Set(prev.map((e) => e.traceId));
@@ -120,8 +119,8 @@ export default function RecentActivityTab({ username, canSeeText, onOpenTrace })
                 setCursor(page.nextCursor);
                 setMoreStatus("idle");
             })
-            .catch(() => setMoreStatus("error"));
-    }, [fetchPage, cursor]);
+            .catch(() => { if (ticket === request.current) setMoreStatus("error"); });
+    }, [username, cursor]);
 
     const days = useMemo(() => groupActivity(entries), [entries]);
 

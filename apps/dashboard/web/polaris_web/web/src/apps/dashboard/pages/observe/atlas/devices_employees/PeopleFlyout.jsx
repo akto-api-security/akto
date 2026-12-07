@@ -268,6 +268,10 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
     // Opening a trace fetches prompt content, so it goes through the same confirm-and-audit step as
     // the Traces page. The session is loaded around the trace's own time; no match is said out loud.
     const openTrace = useCallback((item) => {
+        if (!item.sessionIdentifier) {
+            func.setToast(true, true, "This trace has no session to open.");
+            return;
+        }
         requestReveal(async () => {
             const { since, until } = sessionWindow(item.timestampMs || item.latestTs);
             try {

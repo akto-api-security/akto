@@ -55,6 +55,16 @@ public class TraceSummaryServiceTest {
     }
 
     @Test
+    public void anUnexpectedFailureStillMarksTheUsableRowsUnavailable() {
+        TraceSummaryService svc = new TraceSummaryService(ids -> new HashMap<>());
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(null);                 // a malformed row breaks the pass over the rows
+        rows.add(row("t1"));
+        svc.attach(rows, true);
+        assertEquals("unavailable", rows.get(1).get("traceSummaryStatus"));
+    }
+
+    @Test
     public void chunksLookupsToTheDaoLimit() {
         List<Integer> sizes = new ArrayList<>();
         TraceSummaryService svc = new TraceSummaryService(ids -> { sizes.add(ids.size()); return new HashMap<>(); });

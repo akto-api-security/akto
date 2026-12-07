@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Divider, HorizontalGrid, HorizontalStack, Scrollable, Tabs, Text, VerticalStack } from "@shopify/polaris";
 import func from "@/util/func";
 import TopicsGuardrailList from "../../guardrails/components/TopicsGuardrailList";
@@ -215,8 +215,14 @@ export default function SessionFlyout({ session, currDateRange, onClose, initial
         return () => { cancelled = true; };
     }, [session?.sessionIdentifier, currDateRange]);
 
+    // The deep link is followed once per (session, trace): a later reload of the rows must not pull the
+    // user back into the trace they left, or repeat the toast.
+    const followedLink = useRef(null);
     useEffect(() => {
         if (!initialTraceId || hasMessages === null || traceLoading) return;
+        const linkKey = `${session?.sessionIdentifier}:${initialTraceId}`;
+        if (followedLink.current === linkKey) return;
+        followedLink.current = linkKey;
         setActiveTab(TAB_TRACES);
         const trace = traceRows.find(r => r.traceId === initialTraceId);
         if (trace) setTopNav({ label: trace._promptText ? truncate(trace._promptText, 28) : "Trace detail", trace });

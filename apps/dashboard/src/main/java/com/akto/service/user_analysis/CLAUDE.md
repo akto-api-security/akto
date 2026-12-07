@@ -39,12 +39,17 @@ flowchart LR
 
 - Spans without a `traceId` never get a summary.
 - Username matching uses `userNameLower`, because the stored `userName` is case-sensitive.
-- Refs are deduplicated by traceId when read, not when written.
+- Refs are deduplicated by traceId when written (an older ref of the same trace is pulled before the push, in a second, idempotent update) and again when read. They are the newest cited traces, not necessarily the ones the current summary text cites.
 - `getFeatureAccessSaas` returns no access on non-metered deployments.
 - Failed summaries are not retried: records are already marked `topicProcessed` by the topic pass.
 - The legacy one-line `aiSummary` keeps its old visibility, and the rollup is written into the same field, so the rollup text has that visibility too. Only the cited traces' titles and summaries are admin-only.
 - With the kill switch on, only the cited rollup may replace `aiSummary`; the per-record classifier sentence is ignored.
 - A trace is skipped without an LLM call when its stored summary already covers its latest span.
+- If the stored summaries cannot be read, the trace stage skips all work (counted as `skippedPriorLookup`): a summary of only this tick's turns would replace a fuller one.
+- Only records classified this tick are summarised; an unclassified record comes back next tick and is summarised then.
+- Only traces whose write landed are handed to the user rollup (`WriteOutcome.notWrittenIds`).
+- `/api/getUserAnalysis` excludes `summaryRefs`; prompt-derived ref text is released only by `fetchUserSummaries`, to admins.
+- Prompt text from traffic is collapsed to one line per turn, so a payload cannot forge another trace's block in a batched call.
 
 ## Open work
 

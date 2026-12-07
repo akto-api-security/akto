@@ -113,6 +113,17 @@ public class UserAnalysisDataDao extends AccountsContextDao<UserAnalysisData> {
             }
         }
 
+        // A trace that is re-summarised every tick would otherwise fill all the slots with copies of
+        // itself. Drop its older refs first; the pull and the push touch one field, so they cannot share
+        // an update. Each step is idempotent: a crash in between loses that trace's old ref until it is
+        // cited again, never duplicates it.
+        if (newRefs != null && !newRefs.isEmpty()) {
+            List<String> ids = new ArrayList<>();
+            for (UserAnalysisData.SummaryRef r : newRefs) ids.add(r.getTraceId());
+            instance.updateOneNoUpsert(filter, Updates.pull(UserAnalysisData.SUMMARY_REFS,
+                new Document(UserAnalysisData.SummaryRef.TRACE_ID, new Document("$in", ids))));
+        }
+
         instance.updateOne(filter, update);
     }
 

@@ -22,8 +22,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -63,11 +65,18 @@ public class TraceSummaryDao extends AccountsContextDao<TraceSummary> {
         /** Skipped because the stored summary already covers the same or a later point in the trace. */
         public final int stale;
         public final int failed;
+        /** Ids of the items that were not stored (stale or failed), so callers never cite what is not there. */
+        public final Set<String> notWrittenIds;
 
         public WriteOutcome(int written, int stale, int failed) {
+            this(written, stale, failed, new HashSet<>());
+        }
+
+        public WriteOutcome(int written, int stale, int failed, Set<String> notWrittenIds) {
             this.written = written;
             this.stale = stale;
             this.failed = failed;
+            this.notWrittenIds = notWrittenIds;
         }
     }
 
@@ -108,11 +117,13 @@ public class TraceSummaryDao extends AccountsContextDao<TraceSummary> {
      */
     public WriteOutcome bulkUpsert(List<TraceSummary> items) {
         List<WriteModel<TraceSummary>> ops = new ArrayList<>();
+        List<String> opIds = new ArrayList<>();
         if (items != null) {
             for (TraceSummary ts : items) {
                 if (ts == null || ts.getId() == null || ts.getId().isEmpty()) continue;
                 if (ts.getSummary() == null || ts.getSummary().trim().isEmpty()) continue;
                 ops.add(toUpsert(ts));
+                opIds.add(ts.getId());
             }
         }
         if (ops.isEmpty()) return new WriteOutcome(0, 0, 0);
@@ -125,11 +136,13 @@ public class TraceSummaryDao extends AccountsContextDao<TraceSummary> {
             // intended "already have newer" outcome, not a failure.
             int stale = 0;
             int failed = 0;
+            Set<String> notWritten = new HashSet<>();
             for (BulkWriteError err : e.getWriteErrors()) {
                 if (ErrorCategory.fromErrorCode(err.getCode()) == ErrorCategory.DUPLICATE_KEY) stale++;
                 else failed++;
+                notWritten.add(opIds.get(err.getIndex()));
             }
-            return new WriteOutcome(ops.size() - stale - failed, stale, failed);
+            return new WriteOutcome(ops.size() - stale - failed, stale, failed, notWritten);
         }
     }
 

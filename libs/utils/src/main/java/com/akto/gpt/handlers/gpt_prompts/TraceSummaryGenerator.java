@@ -107,7 +107,7 @@ public class TraceSummaryGenerator extends AzureOpenAIPromptHandler {
 
         for (BasicDBObject t : traces) {
             sb.append("TRACE ").append(t.getString(LABEL, "")).append(":\n");
-            String priorSummary = PromptText.truncate(t.getString(PRIOR_SUMMARY, ""), TraceSummary.MAX_SUMMARY_CHARS);
+            String priorSummary = PromptText.truncate(PromptText.oneLine(t.getString(PRIOR_SUMMARY, "")), TraceSummary.MAX_SUMMARY_CHARS);
             if (!priorSummary.isEmpty()) {
                 sb.append("PRIOR_TITLE: ").append(PromptText.oneLine(t.getString(PRIOR_TITLE, ""))).append("\n")
                   .append("PRIOR_SUMMARY: ").append(priorSummary).append("\n");
@@ -118,8 +118,10 @@ public class TraceSummaryGenerator extends AzureOpenAIPromptHandler {
                 for (Object o : (List<?>) turns) {
                     if (!(o instanceof BasicDBObject)) continue;
                     BasicDBObject turn = (BasicDBObject) o;
-                    sb.append(n++).append(". USER: ").append(turn.getString(QUERY, "")).append("\n")
-                      .append("   AGENT: ").append(turn.getString(RESPONSE, "")).append("\n");
+                    // One line each: a payload with its own newlines could otherwise start a line that
+                    // looks like another trace's block, and steer the title of a different user's trace.
+                    sb.append(n++).append(". USER: ").append(PromptText.oneLine(turn.getString(QUERY, ""))).append("\n")
+                      .append("   AGENT: ").append(PromptText.oneLine(turn.getString(RESPONSE, ""))).append("\n");
                 }
             }
             sb.append("\n");

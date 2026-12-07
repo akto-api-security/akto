@@ -204,6 +204,9 @@ public class UserAnalysisCron {
         Map<AggregateKey, String>              aggUserNames     = new HashMap<>();
         Map<AggregateKey, String>              aggSummaries     = new HashMap<>();
         Map<AgentQueryRecord, TraceSummary.Topic> topicByRecord = new IdentityHashMap<>();
+        // Records classified this tick. Only these are summarised: an unclassified record is not marked
+        // processed, comes back next tick, and is summarised then, together with its aggregates.
+        List<AgentQueryRecord> classifiedRecords = new ArrayList<>();
 
         for (AgentQueryRecord rec : llmRecords) {
             String hash = recToHash.get(rec);
@@ -220,6 +223,7 @@ public class UserAnalysisCron {
                 result = newClassifications.get(hash);
             }
             if (result == null) continue;
+            classifiedRecords.add(rec);
 
             AggregateKey key = new AggregateKey(rec.getServiceId(), rec.getDeviceId());
 
@@ -281,7 +285,7 @@ public class UserAnalysisCron {
         // a failure here never blocks the aggregates below.
         boolean summaryEnabled = isSummaryEnabled(accountId);
         Map<AggregateKey, UserSummaryUpdate> userUpdates = summaryEnabled
-            ? runSummaryStages(llmRecords, topicByRecord, accountId) : new HashMap<>();
+            ? runSummaryStages(classifiedRecords, topicByRecord, accountId) : new HashMap<>();
 
         // Step 6: One upsertAggregates per unique AggregateKey
         for (AggregateKey key : aggTokens.keySet()) {

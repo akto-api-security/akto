@@ -41,11 +41,13 @@ public final class UserSummaryStage {
         public int noCitations;
         public int skippedBudget;
         public boolean existingLookupFailed;
+        public String firstError;
 
         public String toLogString() {
             return "keys=" + keys + " updated=" + updated + " llmFailed=" + llmFailed
                 + " noCitations=" + noCitations + " skippedBudget=" + skippedBudget
-                + " existingLookupFailed=" + existingLookupFailed;
+                + " existingLookupFailed=" + existingLookupFailed
+                + (firstError == null ? "" : " firstError=" + firstError);
         }
     }
 
@@ -103,6 +105,7 @@ public final class UserSummaryStage {
         } catch (Exception e) {
             // Rolling up without the old summary would replace it with one that forgets the past.
             res.existingLookupFailed = true;
+            res.firstError = e.getMessage();
             return null;
         }
     }
@@ -123,6 +126,7 @@ public final class UserSummaryStage {
         try {
             r = rollup.rollup(existing, items);
         } catch (Exception e) {
+            if (res.firstError == null) res.firstError = e.getMessage();
             r = null;
         }
         if (r == null) { res.llmFailed++; return; }
