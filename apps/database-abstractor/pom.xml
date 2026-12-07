@@ -91,7 +91,20 @@
         <dependency>
             <groupId>com.azure</groupId>
             <artifactId>azure-storage-blob</artifactId>
-            <version>12.25.1</version>
+            <version>12.37.2</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.azure</groupId>
+                    <artifactId>azure-core-http-netty</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- Azure SDK HTTP client on OkHttp instead of reactor-netty: the patched reactor-netty
+             needs Netty 4.2, which conflicts with the netty-bom 4.1 pin. -->
+        <dependency>
+            <groupId>com.azure</groupId>
+            <artifactId>azure-core-http-okhttp</artifactId>
+            <version>1.14.0</version>
         </dependency>
 
         <!-- Prometheus metrics (latest stable). Micrometer >=1.13 moved the registry package to

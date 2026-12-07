@@ -70,6 +70,17 @@
             <!-- NOTE: spring-security-crypto High (CVE-2025-22228) has no 5.8.x fix
                  (5.8.16 is the latest 5.8 release); requires Spring Security 6.x.
                  Deferred to the Spring 6 migration. -->
+            <!-- Patched transitive guava (via protobuf-java-util) and rhino (via swagger-inflector), both Java 8 compatible. -->
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.7.2-jre</version>
+            </dependency>
+            <dependency>
+                <groupId>org.mozilla</groupId>
+                <artifactId>rhino</artifactId>
+                <version>1.7.15.1</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 

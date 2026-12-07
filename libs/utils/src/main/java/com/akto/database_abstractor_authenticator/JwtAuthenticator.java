@@ -98,7 +98,7 @@ public class JwtAuthenticator {
     }
 
     private static Jws<Claims> parse(String jwsString, PublicKey publicKey) {
-        return Jwts.parserBuilder()
+        return Jwts.parser()
                 .setSigningKey(publicKey)
                 .build()
                 .parseClaimsJws(jwsString);
