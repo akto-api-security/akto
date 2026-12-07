@@ -57,11 +57,10 @@ public class GetRunningTestsStatus {
     }
 
     public boolean isTestRunning(ObjectId runId){
-        if(currentRunningTestsMap == null || !currentRunningTestsMap.containsKey(runId) || currentRunningTestsMap.get(runId).equals(TestingRun.State.RUNNING)){
-            return true;
-        }else{
-            return false;
-        }
+        TestingRun.State state = currentRunningTestsMap.get(runId);
+        // SCHEDULED is not a stop: this map refreshes every 10s, so a queued run picked up
+        // within that window is still cached as SCHEDULED although it is already RUNNING.
+        return state == null || state == TestingRun.State.RUNNING || state == TestingRun.State.SCHEDULED;
     }
     
     public TestingRun.State getCurrentState(ObjectId runId){

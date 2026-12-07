@@ -114,6 +114,18 @@ public class TestExecutor {
         runMaxSec = maxRunTime;
     }
 
+    enum KafkaHandoff { STOPPED, NOTHING_QUEUED, KAFKA_FAILED, HANDED_OFF }
+
+    static KafkaHandoff decideKafkaHandoff(boolean shouldContinue, int totalRecords, int unsentRecords) {
+        if (!shouldContinue) {
+            return KafkaHandoff.STOPPED;
+        }
+        if (totalRecords == 0) {
+            return KafkaHandoff.NOTHING_QUEUED;
+        }
+        return unsentRecords == totalRecords ? KafkaHandoff.KAFKA_FAILED : KafkaHandoff.HANDED_OFF;
+    }
+
     public static boolean shouldContinueTestExecution(ObjectId summaryId) {
         if (!GetRunningTestsStatus.getRunningTests().isTestRunning(summaryId)) {
             return false;
@@ -600,11 +612,15 @@ public class TestExecutor {
                     int unsentRecords = throttleNumber.get();
                     loggerMaker.insertImportantTestingLog("Finished inserting records in kafka, Total records: " + totalRecords.get() + " Unsent records: " + unsentRecords);
 
-                    if (!shouldContinueTestExecution(summaryId)) {
+                    KafkaHandoff handoff = decideKafkaHandoff(shouldContinueTestExecution(summaryId), totalRecords.get(), unsentRecords);
+                    if (handoff == KafkaHandoff.STOPPED) {
                         loggerMaker.infoAndAddToDb("Test run time expired during Kafka production; deleting topic and skipping consumer.");
                         Producer.deleteTestResultsTopic(summaryId.toHexString());
                         TestingStateStore.clear();
-                    } else if (unsentRecords == totalRecords.get()) {
+                    } else if (handoff == KafkaHandoff.NOTHING_QUEUED) {
+                        // Not a Kafka failure: leave CONSUMER_RUNNING false so the consumer is skipped
+                        loggerMaker.insertImportantTestingLog("No records were queued for summaryId=" + summaryId.toHexString() + "; skipping consumer.");
+                    } else if (handoff == KafkaHandoff.KAFKA_FAILED) {
                         // Check producer status
                         loggerMaker.infoAndAddToDb("Producer status: " + Producer.getProducerStatus());
                         loggerMaker.infoAndAddToDb("KAFKA FAILURE DETECTED: All " + totalRecords.get() + " records failed to send. Switching to legacy mode immediately to run all tests.");
