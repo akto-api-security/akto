@@ -1248,6 +1248,8 @@ public class TestExecutor {
                         + " | producerStatus: " + Producer.getProducerStatus());
                 }
                 executeLegacyTesting(apiInfoKey, summaryId, messages, testConfig, isApiInfoTested);
+                // ran inline, never reached Kafka: don't count it towards the consumer's expectedRecords
+                totalRecords.decrementAndGet();
                 throttleNumber.decrementAndGet();
             }
         }else{ 

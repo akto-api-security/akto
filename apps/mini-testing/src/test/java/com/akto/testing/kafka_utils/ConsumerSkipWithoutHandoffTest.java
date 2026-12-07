@@ -3,16 +3,32 @@ package com.akto.testing.kafka_utils;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.akto.util.Constants;
 import com.mongodb.BasicDBObject;
+import java.io.File;
 import org.bson.types.ObjectId;
 import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 
 public class ConsumerSkipWithoutHandoffTest {
 
+    private final File stateDir = new File(Constants.TESTING_STATE_FOLDER_PATH);
+    private boolean stateDirExisted;
+
+    @Before
+    public void setUp() {
+        stateDirExisted = stateDir.exists();
+    }
+
     @After
     public void tearDown() {
         TestingStateStore.clear();
+        if (!stateDirExisted) {
+            // don't leave the state file this test persisted in the working directory
+            new File(stateDir, Constants.TESTING_STATE_FILE_NAME).delete();
+            stateDir.delete();
+        }
     }
 
     @Test

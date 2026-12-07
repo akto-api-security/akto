@@ -328,6 +328,7 @@ public class ConsumerUtil {
             // Producer never handed off to Kafka (nothing queued, or the run fell back to legacy mode):
             // there is nothing to consume, so waiting here would only stall and exit the process.
             loggerMaker.infoAndAddToDb("No Kafka hand-off for summaryId=" + summaryIdForTest + ", skipping consumer.");
+            Producer.deleteTestResultsTopic(summaryIdForTest);
             TestingStateStore.clear();
             return;
         }
