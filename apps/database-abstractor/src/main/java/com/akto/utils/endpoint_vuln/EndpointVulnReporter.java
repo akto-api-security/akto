@@ -3,11 +3,14 @@ package com.akto.utils.endpoint_vuln;
 import com.akto.action.skill_validation_v3.SkillThreatReporterV3;
 import com.akto.dao.context.Context;
 import com.akto.dao.monitoring.InstalledAppVulnerabilityDao;
+import com.akto.dto.monitoring.CveFinding;
+import com.akto.dto.monitoring.EndpointVulnState.AppAlert;
 import com.akto.dto.monitoring.InstalledAppVulnerability;
 import com.akto.dto.monitoring.ModuleInfo;
 import com.akto.dto.monitoring.ModuleInfo.ModuleType;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.util.CveSeverity;
 import com.akto.utils.endpoint_vuln.DeviceStateStore.State;
 import com.google.gson.Gson;
 import com.mongodb.client.model.Filters;
@@ -24,6 +27,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -37,9 +41,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 // On an endpoint device's heartbeat that carries its app list, looks each app version up in installed_app_vulnerabilities
-// and keeps one guardrail activity event per device current: raised when vulnerable apps appear or change, closed when gone.
-// That collection is filled by the dashboard's Apps tab and by AppVulnerabilityChecker, which looks up the versions a device reports that have no verdict yet. Verdicts never expire.
-// An app version with no verdict yet is "unchecked", not clean: it raises nothing and never closes an event raised for that app, until its lookup lands and the device's next app list is judged.
+// and keeps one guardrail activity alert per vulnerable AI app on the device current: raised when the app appears or its CVEs change, closed when it is gone or fixed.
+// That collection is filled by the dashboard's Apps tab and by AppVulnerabilityChecker, which looks up the versions a device reports that have no verdict yet, or a stale one.
+// An app version with no verdict yet is "unchecked", not clean: it raises nothing, and an alert raised for that very version is not closed, until its lookup lands and the device's next app list is judged.
 public class EndpointVulnReporter {
 
     private static final LoggerMaker logger = new LoggerMaker(EndpointVulnReporter.class, LogDb.DB_ABS);
@@ -55,10 +59,10 @@ public class EndpointVulnReporter {
     // the collection holds CVE ids only, so every device reports at this fixed severity
     static final String EVENT_SEVERITY = "MEDIUM";
     private static final String METHOD = "APP_SCAN";
-    private static final int MAX_APPS_IN_EVENT = 50;
-    private static final int MAX_CVES_PER_APP_IN_EVENT = 25;
-    private static final int MAX_APPS_IN_OVERVIEW = 20;
-    private static final int MAX_APPS_IN_STATE = 100;
+    // a device never has more alerts than this, the most severe apps first
+    private static final int MAX_ALERTS_PER_DEVICE = 50;
+    private static final int MAX_CVES_PER_APP_IN_EVENT = 200;
+    private static final int MAX_SLUG_LENGTH = 60;
     private static final int MAX_LABEL_LENGTH = 80;
     private static final int MAX_ACTOR_LENGTH = 200;
     private static final int LOOKUP_BATCH = 500;
@@ -85,7 +89,7 @@ public class EndpointVulnReporter {
     }
 
     public static class Stats {
-        public int appsDistinct, emitted, resolved, unchanged, unchecked, wouldEmit, wouldResolve;
+        public int appsDistinct, aiApps, emitted, resolved, unchanged, unchecked, wouldEmit, wouldResolve;
 
         @Override
         public String toString() {
@@ -94,14 +98,16 @@ public class EndpointVulnReporter {
     }
 
     public static class AppFinding {
-        public String name, version;
+        public String name, version, bundleId, severity;
+        // the same CVEs as ids and with their severity, worst first
         public List<String> cveIds;
+        public List<CveFinding> cves;
     }
 
     public static class DeviceReport {
         public List<AppFinding> findings = new ArrayList<>();
         public int appsChecked, cveCount;
-        public String hash;
+        public String hash, severity;
     }
 
     // ---- heartbeat entry points ----
@@ -276,58 +282,106 @@ public class EndpointVulnReporter {
 
     public Stats process(DeviceApps device, boolean eventsBlocked) throws Exception {
         Stats stats = new Stats();
-        Map<String, String[]> apps = distinctApps(device.apps);
-        stats.appsDistinct = apps.size();
+        Map<String, String[]> allApps = distinctApps(device.apps);
+        stats.appsDistinct = allApps.size();
+        // only AI apps are looked up and reported; the rest of the list still tells a device that is not empty from one that sent nothing
+        Map<String, String[]> apps = aiOnly(allApps);
+        stats.aiApps = apps.size();
 
         Verdicts verdicts = findVerdicts(apps.keySet());
         requestChecks(device.accountId, uncheckedApps(apps, verdicts));
-        DeviceReport report = buildReport(apps, verdicts.vulnerable);
+        DeviceReport report = buildReport(allApps.size(), apps, verdicts.vulnerable);
         State state = stateStore.get(device.deviceId);
-        String endpoint = endpointOf(device.label, device.deviceId);
         String host = device.label + HOST_SUFFIX;
-        boolean hasOpen = state != null && state.vulnerable;
-        boolean keyChanged = hasOpen && (!device.actor.equals(state.actor) || !endpoint.equals(state.endpoint));
 
-        if (!report.findings.isEmpty()) {
-            if (hasOpen && report.hash.equals(state.hash) && !keyChanged) {
+        // the open alerts of the device, by app version
+        Map<String, AppAlert> open = new LinkedHashMap<>();
+        if (state != null && state.appAlerts != null) for (AppAlert alert : state.appAlerts) open.put(alert.getAppKey(), alert);
+        // a new user is a new event key for every alert
+        boolean actorChanged = !open.isEmpty() && !device.actor.equals(state.actor);
+        Set<String> vulnerableKeys = new HashSet<>();
+        for (AppFinding f : report.findings) vulnerableKeys.add(keyOf(f));
+
+        List<AppFinding> toRaise = new ArrayList<>();
+        List<AppAlert> keep = new ArrayList<>();
+        List<String[]> toClose = new ArrayList<>(); // {actor, endpoint} of the events that are over
+        for (AppFinding f : report.findings.subList(0, Math.min(MAX_ALERTS_PER_DEVICE, report.findings.size()))) {
+            String key = keyOf(f), endpoint = appEndpointOf(device.label, device.deviceId, f.name, f.version), hash = hashOf(Collections.singletonList(f));
+            AppAlert existing = open.remove(key);
+            boolean sameKey = existing != null && endpoint.equals(existing.getEndpoint()) && !actorChanged;
+            if (sameKey && hash.equals(existing.getHash())) {
                 stats.unchanged++;
-                return stats;
+                keep.add(existing);
+                continue;
             }
-            if (eventsBlocked) {
-                // nothing is stored while events are blocked, so a device is logged again only when what it would report changes
-                if (BLOCKED_REPORTED.size() > 100_000) BLOCKED_REPORTED.clear();
-                if (!report.hash.equals(BLOCKED_REPORTED.put(device.deviceId, report.hash))) stats.wouldEmit++;
-                return stats;
-            }
-            emit(buildEvent(device.deviceId, device.label, endpoint, device.actor, report, Context.now()));
             // a new user or device name is a new event key; the new event goes first so a failing close cannot hold it back, and the close is retried on the next heartbeat
-            if (keyChanged) resolve(state.actor, state.endpoint);
-            stateStore.save(device.deviceId, report.hash, true, device.actor, host, endpoint, namesOf(report));
-            stats.emitted++;
-        } else if (hasOpen && report.appsChecked > 0) {
-            // an empty app list is never taken as "all fixed", and neither is an app of the event that is still there at a version nobody has checked
-            if (stillUnchecked(state, apps, verdicts)) {
-                stats.unchecked++;
-                return stats;
-            }
-            if (eventsBlocked) {
-                stats.wouldResolve++;
-                return stats;
-            }
-            resolve(state.actor, state.endpoint);
-            stateStore.save(device.deviceId, report.hash, false, state.actor, state.host, state.endpoint, state.appNames);
-            stats.resolved++;
+            if (existing != null && !sameKey) toClose.add(new String[]{state.actor, existing.getEndpoint()});
+            toRaise.add(f);
+            keep.add(new AppAlert(key, hash, endpoint));
         }
+
+        // what is left of the open alerts has no finding in this list
+        int fixed = 0;
+        for (AppAlert alert : open.values()) {
+            String key = alert.getAppKey();
+            // an empty app list is never taken as "all fixed", and neither is the very version of the alert that is still there with no verdict
+            boolean unchecked = report.appsChecked > 0 && apps.containsKey(key) && !vulnerableKeys.contains(key) && !verdicts.clean.contains(key);
+            if (vulnerableKeys.contains(key) || report.appsChecked == 0 || unchecked) {
+                keep.add(alert);
+                if (unchecked) stats.unchecked++;
+                continue;
+            }
+            toClose.add(new String[]{state.actor, alert.getEndpoint()});
+            fixed++;
+        }
+
+        // the one event of the version before alerts were per app is replaced by the alerts, or closed once its apps are fixed
+        boolean closePerDeviceEvent = false;
+        if (state != null && state.hasPerDeviceEvent()) {
+            if (!report.findings.isEmpty()) closePerDeviceEvent = true;
+            else if (report.appsChecked > 0 && !perDeviceEventStillUnchecked(state, apps, verdicts)) closePerDeviceEvent = true;
+            else stats.unchecked++;
+            if (closePerDeviceEvent) toClose.add(new String[]{state.actor, state.endpoint});
+        }
+
+        if (toRaise.isEmpty() && toClose.isEmpty()) return stats;
+        if (eventsBlocked) {
+            // nothing is stored while events are blocked, so a device is logged again only when what it would report changes
+            if (BLOCKED_REPORTED.size() > 100_000) BLOCKED_REPORTED.clear();
+            if (!toRaise.isEmpty() && !report.hash.equals(BLOCKED_REPORTED.put(device.deviceId, report.hash))) stats.wouldEmit += toRaise.size();
+            stats.wouldResolve += fixed + (closePerDeviceEvent ? 1 : 0);
+            return stats;
+        }
+        for (AppFinding f : toRaise) {
+            emit(buildEvent(device.deviceId, device.label, appEndpointOf(device.label, device.deviceId, f.name, f.version), device.actor, f, Context.now()));
+            stats.emitted++;
+        }
+        for (String[] close : toClose) resolve(close[0], close[1]);
+        stateStore.save(device.deviceId, device.actor, host, keep);
+        stats.resolved += fixed + (closePerDeviceEvent ? 1 : 0);
         return stats;
     }
 
     private static final Map<String, String> BLOCKED_REPORTED = new ConcurrentHashMap<>();
 
-    // The app versions of the device that have no verdict yet, as {name, version}.
+    // The AI apps among the device's, keyed like the verdicts.
+    private Map<String, String[]> aiOnly(Map<String, String[]> all) {
+        Map<String, String[]> ai = new LinkedHashMap<>();
+        for (String[] app : aiApps(all.values())) ai.put(InstalledAppVulnerability.buildKey(app[0], app[1]), app);
+        return ai;
+    }
+
+    // Which of the apps are AI-based, as {name, version, bundleId}: the default AI app list plus the names added to the shared collection; tests override it.
+    List<String[]> aiApps(Collection<String[]> apps) {
+        return AiAppFilter.aiApps(apps);
+    }
+
+    // The app versions of the device that need a lookup, as {name, version}: no verdict yet, a vulnerable one stored without severities, or a stale one.
     private static List<String[]> uncheckedApps(Map<String, String[]> apps, Verdicts verdicts) {
         List<String[]> unchecked = new ArrayList<>();
         for (Map.Entry<String, String[]> app : apps.entrySet()) {
-            if (!verdicts.vulnerable.containsKey(app.getKey()) && !verdicts.clean.contains(app.getKey())) unchecked.add(app.getValue());
+            boolean noVerdict = !verdicts.vulnerable.containsKey(app.getKey()) && !verdicts.clean.contains(app.getKey());
+            if (noVerdict || verdicts.withoutSeverity.contains(app.getKey()) || verdicts.stale.contains(app.getKey())) unchecked.add(app.getValue());
         }
         return unchecked;
     }
@@ -337,19 +391,29 @@ public class EndpointVulnReporter {
         if (!unchecked.isEmpty() && AppVulnerabilityChecker.enabled()) AppVulnerabilityChecker.SHARED.enqueue(accountId, unchecked);
     }
 
-    private static List<String> namesOf(DeviceReport report) {
-        Set<String> names = new LinkedHashSet<>();
-        for (AppFinding f : report.findings) names.add(f.name);
-        return new ArrayList<>(names).subList(0, Math.min(MAX_APPS_IN_STATE, names.size()));
-    }
-
     // the device id is part of the endpoint so two devices with the same name and user never share an event
     static String endpointOf(String label, String deviceId) {
         String id = pathSafe(deviceId, MAX_LABEL_LENGTH);
         return ENDPOINT_PREFIX + (label.equals(id) ? id : label + "/" + id);
     }
 
-    private static boolean stillUnchecked(State state, Map<String, String[]> apps, Verdicts verdicts) {
+    // one endpoint per app version on a device, so the backend keeps one row for each
+    static String appEndpointOf(String label, String deviceId, String name, String version) {
+        return endpointOf(label, deviceId) + "/" + appSlug(name, version);
+    }
+
+    // readable, and ended by a hash of the exact name and version so two apps whose names clean up to the same text never share an alert
+    static String appSlug(String name, String version) {
+        String readable = pathSafe(name + " " + version, MAX_SLUG_LENGTH).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._]+", "-").replaceAll("^-+|-+$", "");
+        return readable + "-" + sha256(name + "#" + version).substring(0, 8);
+    }
+
+    private static String keyOf(AppFinding f) {
+        return InstalledAppVulnerability.buildKey(f.name, f.version);
+    }
+
+    // the version before alerts were per app held one event for the device: it is still unchecked while an app it was raised for is there at a version nobody has checked
+    private static boolean perDeviceEventStillUnchecked(State state, Map<String, String[]> apps, Verdicts verdicts) {
         if (state.appNames == null || state.appNames.isEmpty()) return false;
         for (Map.Entry<String, String[]> app : apps.entrySet()) {
             if (state.appNames.contains(app.getValue()[0]) && !verdicts.clean.contains(app.getKey())) return true;
@@ -391,18 +455,26 @@ public class EndpointVulnReporter {
 
     // What the shared collection says about a device's apps by "name#version": vulnerable with CVE ids, checked and clean, or absent (unchecked).
     static final class Verdicts {
-        final Map<String, List<String>> vulnerable = new HashMap<>();
+        final Map<String, List<CveFinding>> vulnerable = new HashMap<>();
         final Set<String> clean = new HashSet<>();
+        // vulnerable verdicts stored before severities were kept
+        final Set<String> withoutSeverity = new HashSet<>();
+        // verdicts old enough, or made an older way, that the public databases may have changed their mind; they still count until their lookup lands
+        final Set<String> stale = new HashSet<>();
     }
 
     private static Verdicts findVerdicts(Collection<String> keys) {
         Verdicts verdicts = new Verdicts();
+        int now = Context.now();
         List<String> all = new ArrayList<>(keys);
         for (int i = 0; i < all.size(); i += LOOKUP_BATCH) {
             List<String> chunk = all.subList(i, Math.min(i + LOOKUP_BATCH, all.size()));
             for (InstalledAppVulnerability doc : InstalledAppVulnerabilityDao.instance.findAll(Filters.in(InstalledAppVulnerabilityDao.ID, chunk))) {
-                if (doc.isMisconfiguredApp() && doc.getVulnIds() != null && !doc.getVulnIds().isEmpty()) verdicts.vulnerable.put(doc.getId(), doc.getVulnIds());
-                else verdicts.clean.add(doc.getId());
+                if (doc.isMisconfiguredApp() && doc.getVulnIds() != null && !doc.getVulnIds().isEmpty()) {
+                    verdicts.vulnerable.put(doc.getId(), CveSeverity.findingsOf(doc));
+                    if (doc.needsSeverities()) verdicts.withoutSeverity.add(doc.getId());
+                } else verdicts.clean.add(doc.getId());
+                if (doc.isStale(now)) verdicts.stale.add(doc.getId());
             }
         }
         return verdicts;
@@ -412,7 +484,7 @@ public class EndpointVulnReporter {
         Map<String, String[]> apps = new LinkedHashMap<>();
         for (Map<String, Object> raw : installedApps) {
             String name = sanitize(raw.get("name")), version = sanitize(raw.get("version"));
-            if (!name.isEmpty() && !version.isEmpty()) apps.putIfAbsent(name + "#" + version, new String[]{name, version});
+            if (!name.isEmpty() && !version.isEmpty()) apps.putIfAbsent(name + "#" + version, new String[]{name, version, sanitize(raw.get("bundleId"))});
         }
         return apps;
     }
@@ -440,34 +512,54 @@ public class EndpointVulnReporter {
         return capped(value, max).replaceAll("[/\\\\?#]", "-");
     }
 
-    // The device's vulnerable apps: those whose key is flagged in the collection.
-    static DeviceReport buildReport(Map<String, String[]> apps, Map<String, List<String>> vulnerable) {
+    // The device's vulnerable AI apps: those whose key is flagged in the collection. totalApps is every app the device listed, AI or not.
+    static DeviceReport buildReport(int totalApps, Map<String, String[]> apps, Map<String, List<CveFinding>> vulnerable) {
         DeviceReport report = new DeviceReport();
         Set<String> cveIds = new LinkedHashSet<>();
-        report.appsChecked = apps.size();
+        report.appsChecked = totalApps;
         for (Map.Entry<String, String[]> app : apps.entrySet()) {
-            List<String> ids = vulnerable.get(app.getKey());
-            if (ids == null) continue;
+            List<CveFinding> cves = vulnerable.get(app.getKey());
+            if (cves == null) continue;
             AppFinding finding = new AppFinding();
             finding.name = app.getValue()[0];
             finding.version = app.getValue()[1];
-            finding.cveIds = new ArrayList<>(ids);
-            Collections.sort(finding.cveIds);
+            finding.bundleId = app.getValue().length > 2 ? app.getValue()[2] : "";
+            finding.cves = new ArrayList<>(cves);
+            finding.cves.sort(CveSeverity.WORST_FIRST);
+            finding.cveIds = new ArrayList<>();
+            for (CveFinding cve : finding.cves) finding.cveIds.add(cve.getId());
+            finding.severity = CveSeverity.worst(finding.cves);
             cveIds.addAll(finding.cveIds);
             report.findings.add(finding);
         }
-        report.findings.sort(Comparator.comparingInt((AppFinding f) -> f.cveIds.size()).reversed().thenComparing(f -> f.name));
+        report.findings.sort(Comparator.comparingInt((AppFinding f) -> CveSeverity.rank(f.severity)).reversed()
+                .thenComparing(Comparator.comparingInt((AppFinding f) -> f.cveIds.size()).reversed()).thenComparing(f -> f.name));
         report.cveCount = cveIds.size();
+        report.severity = report.findings.isEmpty() ? CveSeverity.UNKNOWN : report.findings.get(0).severity;
         report.hash = hashOf(report.findings);
         return report;
     }
 
+    // An alert's severity is its app's worst CVE; when no CVE is rated it stays at the fixed default.
+    static String eventSeverity(AppFinding finding) {
+        return finding.severity == null || CveSeverity.UNKNOWN.equals(finding.severity) ? EVENT_SEVERITY : finding.severity;
+    }
+
     private static String hashOf(List<AppFinding> findings) {
         List<String> lines = new ArrayList<>();
-        for (AppFinding f : findings) lines.add(f.name + "#" + f.version + ":" + String.join(",", f.cveIds));
+        for (AppFinding f : findings) {
+            List<String> rated = new ArrayList<>();
+            for (CveFinding cve : f.cves) rated.add(cve.getId() + "=" + cve.getSeverity());
+            Collections.sort(rated);
+            lines.add(f.name + "#" + f.version + ":" + String.join(",", rated));
+        }
         Collections.sort(lines);
+        return sha256(String.join("\n", lines));
+    }
+
+    private static String sha256(String text) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(String.join("\n", lines).getBytes(StandardCharsets.UTF_8));
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
             StringBuilder hex = new StringBuilder();
             for (byte b : digest) hex.append(String.format("%02x", b));
             return hex.toString();
@@ -476,31 +568,34 @@ public class EndpointVulnReporter {
         }
     }
 
-    // The record_malicious_event body for one device; endpoint and host are fixed per device so the backend keeps one row.
-    static Map<String, Object> buildEvent(String deviceId, String deviceLabel, String endpoint, String actor, DeviceReport report, int now) {
-        List<Map<String, Object>> apps = new ArrayList<>();
-        for (AppFinding f : report.findings.subList(0, Math.min(MAX_APPS_IN_EVENT, report.findings.size()))) {
-            List<Map<String, Object>> cves = new ArrayList<>();
-            for (String id : f.cveIds.subList(0, Math.min(MAX_CVES_PER_APP_IN_EVENT, f.cveIds.size()))) {
-                cves.add(Collections.singletonMap("id", id));
-            }
-            Map<String, Object> app = new LinkedHashMap<>();
-            app.put("name", f.name);
-            app.put("version", f.version);
-            app.put("cveCount", f.cveIds.size());
-            app.put("cves", cves);
-            apps.add(app);
+    // The record_malicious_event body for one vulnerable app on a device; endpoint and host are fixed per app and device so the backend keeps one row.
+    static Map<String, Object> buildEvent(String deviceId, String deviceLabel, String endpoint, String actor, AppFinding f, int now) {
+        List<Map<String, Object>> cves = new ArrayList<>();
+        for (CveFinding cve : f.cves.subList(0, Math.min(MAX_CVES_PER_APP_IN_EVENT, f.cves.size()))) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("id", cve.getId());
+            entry.put("severity", cve.getSeverity());
+            entry.put("score", cve.getScore());
+            cves.add(entry);
         }
+        Map<String, Object> app = new LinkedHashMap<>();
+        app.put("name", f.name);
+        app.put("version", f.version);
+        app.put("bundleId", f.bundleId);
+        app.put("severity", f.severity);
+        app.put("cveCount", f.cveIds.size());
+        app.put("severityCounts", CveSeverity.countBySeverity(f.cves));
+        app.put("cves", cves);
 
         Map<String, Object> request = new LinkedHashMap<>();
-        request.put("evidence", evidence(report));
+        request.put("evidence", evidence(f));
         request.put("device", deviceLabel);
-        request.put("apps", apps);
+        request.put("apps", Collections.singletonList(app));
 
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("severity", EVENT_SEVERITY);
-        response.put("appCount", report.findings.size());
-        response.put("cveCount", report.cveCount);
+        response.put("severity", eventSeverity(f));
+        response.put("appCount", 1);
+        response.put("cveCount", f.cveIds.size());
         response.put("detected_at", String.valueOf(now));
 
         Map<String, Object> envelope = new LinkedHashMap<>();
@@ -523,9 +618,9 @@ public class EndpointVulnReporter {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("policyName", CATEGORY);
         metadata.put("ruleViolated", SUB_CATEGORY);
-        metadata.put("reason", report.findings.size() + " installed app(s) with " + report.cveCount + " known CVE(s)");
-        metadata.put("overview", overview(report));
-        metadata.put("remediation", "Update each listed application to its latest vendor release, or remove it if it is no longer needed. This event closes by itself once the vulnerable versions are gone.");
+        metadata.put("reason", f.name + " " + f.version + " has " + f.cveIds.size() + " known CVE(s)");
+        metadata.put("overview", overview(f));
+        metadata.put("remediation", "Update this application to its latest vendor release, or remove it if it is no longer needed. This alert closes by itself once the vulnerable version is gone.");
 
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("filterId", FILTER_ID);
@@ -540,36 +635,32 @@ public class EndpointVulnReporter {
         event.put("eventType", "EVENT_TYPE_SINGLE");
         event.put("category", CATEGORY);
         event.put("subCategory", SUB_CATEGORY);
-        event.put("severity", EVENT_SEVERITY);
+        event.put("severity", eventSeverity(f));
         event.put("type", "Rule-Based");
         event.put("metadata", metadata);
         event.put("successfulExploit", false);
         event.put("host", deviceLabel + HOST_SUFFIX);
         event.put("contextSource", CONTEXT_SOURCE);
-        event.put("refId", "vulnapps|" + deviceId + "|" + report.hash.substring(0, 16));
+        event.put("refId", "vulnapps|" + deviceId + "|" + appSlug(f.name, f.version) + "|" + hashOf(Collections.singletonList(f)).substring(0, 16));
         // the activity table's Evidence column reads this field, not the request payload
-        event.put("evidenceLine", evidence(report));
+        event.put("evidenceLine", evidence(f));
         return event;
     }
 
-    private static String evidence(DeviceReport report) {
-        List<String> parts = new ArrayList<>();
-        for (AppFinding f : report.findings.subList(0, Math.min(3, report.findings.size()))) {
-            parts.add(f.name + " " + f.version + " (" + f.cveIds.size() + " CVEs)");
-        }
-        String text = String.join(", ", parts);
-        return report.findings.size() > 3 ? text + " +" + (report.findings.size() - 3) + " more" : text;
+    private static String evidence(AppFinding f) {
+        return f.name + " " + f.version + " (" + f.cveIds.size() + " CVEs" + (CveSeverity.UNKNOWN.equals(f.severity) ? "" : ", worst " + f.severity.toLowerCase()) + ")";
     }
 
-    private static String overview(DeviceReport report) {
-        StringBuilder sb = new StringBuilder("Known vulnerabilities were found in " + report.findings.size()
-                + " installed application(s) on this device (" + report.cveCount + " CVEs).\n\n");
-        for (AppFinding f : report.findings.subList(0, Math.min(MAX_APPS_IN_OVERVIEW, report.findings.size()))) {
-            sb.append("- ").append(f.name).append(" ").append(f.version).append(": ").append(f.cveIds.size()).append(" CVEs\n");
+    // " (2 critical, 1 high)" for the levels that have CVEs; nothing when none is rated.
+    private static String breakdown(List<CveFinding> cves) {
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<String, Integer> level : CveSeverity.countBySeverity(cves).entrySet()) {
+            if (level.getValue() > 0 && !CveSeverity.UNKNOWN.equals(level.getKey())) parts.add(level.getValue() + " " + level.getKey().toLowerCase());
         }
-        if (report.findings.size() > MAX_APPS_IN_OVERVIEW) {
-            sb.append("- and ").append(report.findings.size() - MAX_APPS_IN_OVERVIEW).append(" more\n");
-        }
-        return sb.toString();
+        return parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")";
+    }
+
+    private static String overview(AppFinding f) {
+        return f.name + " " + f.version + " is installed on this device and has " + f.cveIds.size() + " known CVEs" + breakdown(f.cves) + ".\n";
     }
 }
