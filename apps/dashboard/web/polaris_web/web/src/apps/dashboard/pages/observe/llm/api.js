@@ -24,6 +24,35 @@ export default {
         }).then(r => r?.sessions ?? []);
     },
 
+    // One session row by its identifier, shaped like a sessions-table row so SessionFlyout can open
+    // it. Null when the session has no activity in the window (callers say so; never a blank flyout).
+    fetchSessionById(sessionId, startTime, endTime) {
+        return request({
+            url: "/api/fetchLLMSessions",
+            method: "post",
+            data: { startTime, endTime, sessionsLimit: 1, sessionIds: [sessionId] },
+        }).then(r => {
+            const row = (r?.sessions ?? []).find(x => x.sessionIdentifier === sessionId);
+            return row ? enrichRow(row) : null;
+        });
+    },
+
+    // A user's summarised traces, newest first. Returns { entries, nextCursor }; rejects on a
+    // read failure so "could not load" is never shown as "no activity".
+    fetchUserActivity({ username, deviceId, startTime, endTime, limit, cursor }) {
+        return request({
+            url: "/api/fetchUserActivity",
+            method: "post",
+            data: {
+                userName: username,
+                deviceId: deviceId || "",
+                startTime, endTime,
+                limit: limit || 20,
+                cursor: cursor || "",
+            },
+        }).then(r => ({ entries: r?.entries ?? [], nextCursor: r?.nextCursor || null }));
+    },
+
     // Cursor-paginated sessions (composite agg) — used by the sessions table.
     // Returns { sessions, nextAfterKey, total }.
     fetchSessionsPaged({ startTime, endTime, limit, afterKey, filters, searchString }) {

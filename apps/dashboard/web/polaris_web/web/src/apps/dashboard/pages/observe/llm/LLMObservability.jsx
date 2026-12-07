@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import { Box, Card, Divider, HorizontalGrid, HorizontalStack, LegacyTabs, Modal, Text, VerticalStack } from "@shopify/polaris";
+import { Box, Card, Divider, HorizontalGrid, HorizontalStack, LegacyTabs, Text, VerticalStack } from "@shopify/polaris";
 import { produce } from "immer";
 
 import DateRangeFilter from "../../../components/layouts/DateRangeFilter";
@@ -21,7 +21,7 @@ import MessagesView from "./MessagesView";
 import { ARGUS_SPAN_COL_DEFS } from "./columns";
 import SessionFlyout from "./SessionFlyout";
 import ArgusTraceFlyout from "./ArgusTraceFlyout";
-import { NO_ACCESS_MESSAGE } from "./LLMCellRenderers";
+import usePromptRevealGate from "./usePromptRevealGate";
 import { fetchGuardrailPolicyNamesCached } from "../../guardrails/topicGuardrailUtils";
 import { CATEGORY_ENDPOINT_SECURITY, CATEGORY_AGENTIC_SECURITY } from "../../../../main/labelHelper";
 
@@ -70,7 +70,7 @@ export default function LLMObservability() {
     const [argusTabIdx, setArgusTabIdx] = useState(ARGUS_TAB_SPANS);
     // Prompt content is admin-only; admins confirm per row that opening it is recorded in audit data.
     const isAdmin = func.isUserAdmin();
-    const [pendingReveal, setPendingReveal] = useState(null);
+    const { requestReveal, revealModal } = usePromptRevealGate();
     const [argusStats, setArgusStats] = useState(null);
     // Aggregated stats from the dedicated endpoint (accurate, not 500-capped)
     const [sessionStats, setSessionStats] = useState(null);
@@ -84,9 +84,8 @@ export default function LLMObservability() {
     useEffect(() => {
         if (!initialTraceId) return;
         setDashboardCategory(CATEGORY_AGENTIC_SECURITY);
-        if (!func.isUserAdmin()) { func.setToast(true, true, NO_ACCESS_MESSAGE); return; }
-        setPendingReveal({ open: () => setSelectedTrace({ traceId: initialTraceId }), traceId: initialTraceId });
-    }, [initialTraceId, setDashboardCategory]);
+        requestReveal(() => setSelectedTrace({ traceId: initialTraceId }));
+    }, [initialTraceId, setDashboardCategory, requestReveal]);
 
     useEffect(() => {
         fetchGuardrailPolicyNamesCached();
@@ -120,22 +119,9 @@ export default function LLMObservability() {
         return () => { cancelled = true; };
     }, [epochs, isArgus]);
 
-    const openSession = useCallback((row) => {
-        if (!isAdmin) { func.setToast(true, true, NO_ACCESS_MESSAGE); return; }
-        setPendingReveal({ open: () => setSelectedSession(row), sessionId: row?.sessionIdentifier });
-    }, [isAdmin]);
+    const openSession = useCallback((row) => requestReveal(() => setSelectedSession(row)), [requestReveal]);
 
-    const openTrace = useCallback((row) => {
-        if (!isAdmin) { func.setToast(true, true, NO_ACCESS_MESSAGE); return; }
-        setPendingReveal({ open: () => setSelectedTrace(row), traceId: row?.traceId, sessionId: row?.sessionIdentifier });
-    }, [isAdmin]);
-
-    // Opening the flyout fetches the content, and that fetch is what gets recorded in audit data.
-    const confirmReveal = useCallback(() => {
-        if (!pendingReveal) return;
-        pendingReveal.open();
-        setPendingReveal(null);
-    }, [pendingReveal]);
+    const openTrace = useCallback((row) => requestReveal(() => setSelectedTrace(row)), [requestReveal]);
 
     // ─── Atlas graph data (sessions) ─────────────────────────────────────────
 
@@ -413,20 +399,7 @@ export default function LLMObservability() {
                 currDateRange={currDateRange}
                 onClose={() => setSelectedSession(null)}
             />
-            <Modal
-                open={!!pendingReveal}
-                onClose={() => setPendingReveal(null)}
-                title="Show prompt content?"
-                primaryAction={{ content: "Show content", onAction: confirmReveal }}
-                secondaryActions={[{ content: "Cancel", onAction: () => setPendingReveal(null) }]}
-            >
-                <Modal.Section>
-                    <Text variant="bodyMd">
-                        Prompts and responses can contain sensitive data. Your email, IP address and the time of
-                        this access will be recorded in audit data.
-                    </Text>
-                </Modal.Section>
-            </Modal>
+            {revealModal}
         </>
     );
 }

@@ -1323,6 +1323,17 @@ const settingRequests = {
             }
         })
     },
+    // Per-app summaries of one user, each with the traces it cites.
+    fetchUserSummaries(username, deviceId) {
+        return request({
+            url: '/api/fetchUserSummaries',
+            method: 'post',
+            data: {
+                username,
+                deviceId: deviceId || ''
+            }
+        })
+    },
     addMcpRegistryIntegration(registries) {
         return request({
             url: '/api/addMcpRegistryIntegration',

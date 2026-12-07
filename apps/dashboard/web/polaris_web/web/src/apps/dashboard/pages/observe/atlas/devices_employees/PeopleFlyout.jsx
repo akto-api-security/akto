@@ -14,14 +14,24 @@ import AskBar from "../../../../components/shared/AskBar";
 import LocalStore from "../../../../../main/LocalStorageStore";
 import { openViolationInGuardrailViolations, openViolationInThreatActivity } from "../../agentic/agenticObserveApi";
 import { RiskFactorRow } from "../../agentic/RiskFactorRow";
-import { AgenticsTab, UserAnalysisSection, ViolationsTab, computeRiskFactors } from "../../agentic/DeviceFlyout";
+import { AgenticsTab, ViolationsTab, computeRiskFactors } from "../../agentic/DeviceFlyout";
 import { ATLAS_CHAT_SCOPE, ATLAS_DEVICE_QUESTIONS, ATLAS_EMPLOYEE_QUESTIONS, DEVICE_CHAT_SCOPE } from "./constants";
 import { FOOTPRINT_LEGEND, HEALTH_BADGE_STATUS, HEALTH_LABELS, HIGH_RISK_THRESHOLD, MODE_LABELS, formatNumber, osLabel } from "./peopleConstants";
 import { ATLAS_VIOLATION_COLUMNS } from "./ViolationColumns";
 import transform from "./transform";
 import observeFunc from "../../transform";
+import SessionFlyout from "../../llm/SessionFlyout";
+import llmApi from "../../llm/api";
+import usePromptRevealGate from "../../llm/usePromptRevealGate";
+import UserSummarySection from "./UserSummarySection";
+import RecentActivityTab from "./RecentActivityTab";
+import { sessionWindow } from "./recentActivityUtils";
 
 const FLYOUT_WIDTH = 760;
+
+// Mirrors the Traces nav item, which is shown only when the account has trace logs. Cosmetic: the
+// APIs enforce access on the server.
+const hasTraceLogs = () => window?.STIGG_FEATURE_WISE_ALLOWED?.AGENT_TRAFFIC_LOGS?.isGranted === true;
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const lastSeen = (epoch) => (epoch ? func.prettifyEpoch(epoch) : "Never");
@@ -213,6 +223,9 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
     const [status, setStatus] = useState("loading");
     const [selectedTab, setSelectedTab] = useState(0);
     const [violationsTotal, setViolationsTotal] = useState(null);
+    // A cited trace or activity item opens its session over this flyout: { session, traceId, dateRange }.
+    const [overlay, setOverlay] = useState(null);
+    const { requestReveal, revealModal } = usePromptRevealGate();
     const isDevice = target?.kind === "device";
     const violationWindow = useMemo(() => {
         if (!target) return {};
@@ -227,6 +240,7 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
         setDetail(null);
         setSelectedTab(0);
         setViolationsTotal(null);
+        setOverlay(null);
         settingRequests.fetchAtlasPersonDetail({ deviceScope, atlasKind: target.kind, atlasId: target.id })
             .then((response) => {
                 if (ignore) return;
@@ -241,10 +255,37 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
 
     useEffect(() => {
         if (!target) return undefined;
-        const closeOnEscape = (event) => { if (event.key === "Escape") onClose(); };
+        // Escape closes the session overlay first, then this flyout.
+        const closeOnEscape = (event) => {
+            if (event.key !== "Escape") return;
+            if (overlay) setOverlay(null);
+            else onClose();
+        };
         window.addEventListener("keydown", closeOnEscape);
         return () => window.removeEventListener("keydown", closeOnEscape);
-    }, [target, onClose]);
+    }, [target, onClose, overlay]);
+
+    // Opening a trace fetches prompt content, so it goes through the same confirm-and-audit step as
+    // the Traces page. The session is loaded around the trace's own time; no match is said out loud.
+    const openTrace = useCallback((item) => {
+        requestReveal(async () => {
+            const { since, until } = sessionWindow(item.timestampMs || item.latestTs);
+            try {
+                const session = await llmApi.fetchSessionById(item.sessionIdentifier, since, until);
+                if (!session) {
+                    func.setToast(true, true, "This session has no activity in the loaded time window.");
+                    return;
+                }
+                setOverlay({
+                    session,
+                    traceId: item.traceId,
+                    dateRange: { period: { since: new Date(since * 1000).toISOString(), until: new Date(until * 1000).toISOString() } },
+                });
+            } catch (error) {
+                func.setToast(true, true, "Could not load this session");
+            }
+        });
+    }, [requestReveal]);
 
     const ready = status === "ready" && detail;
     // The window of the table's "Violations (7d)" numbers (the snapshot's own), used by every tab so the counts match.
@@ -259,8 +300,10 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
         : `${(detail.teams || []).join(", ") || "No team"} · ${detail.inferenceHooksOnly ? "Inference hooks only" : plural(detail.deviceCount, "device")}`;
     const displayName = ready ? (detail.label || detail.name || detail.username || target.id) : target.id;
     const questions = (isDevice ? ATLAS_DEVICE_QUESTIONS : ATLAS_EMPLOYEE_QUESTIONS).map((question) => question.replace("{name}", displayName));
+    const summaryUsername = ready ? (isDevice ? detail.owner : detail.username) : undefined;
     const tabs = !ready ? [] : [
         { id: "overview", content: "Overview" },
+        ...(summaryUsername && hasTraceLogs() ? [{ id: "activity", content: "Recent activity" }] : []),
         { id: "assets", content: "Agentic Assets" },
         { id: "violations", content: `Violations (${formatNumber(violationsTotal ?? detail.violationCount)})` },
     ];
@@ -268,6 +311,7 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
     const riskFactors = ready ? riskFactorsOf(detail, isDevice) : [];
 
     return (
+        <>
         <AgenticFlyoutShell
             show
             width={FLYOUT_WIDTH}
@@ -319,12 +363,21 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
                             <Footprint key={`footprint:${target.kind}:${target.id}`} kind={target.kind} detail={detail} />
                             <RiskAnalysis factors={riskFactors} onOpenViolations={() => setSelectedTab(tabs.findIndex((tab) => tab.id === "violations"))} />
                             <DetailGrid items={isDevice ? deviceDetails(detail) : employeeDetails(detail)} labelWidth="160px" />
-                            <UserAnalysisSection
-                                key={`analysis:${target.kind}:${target.id}`}
-                                username={isDevice ? detail.owner : detail.username}
+                            <UserSummarySection
+                                key={`summary:${target.kind}:${target.id}`}
+                                username={summaryUsername}
+                                onOpenTrace={openTrace}
                             />
                         </VerticalStack>
                     </Box>
+                )}
+                {ready && activeTab === "activity" && (
+                    <RecentActivityTab
+                        key={`activity:${target.kind}:${target.id}`}
+                        username={summaryUsername}
+                        canSeeText={func.isUserAdmin()}
+                        onOpenTrace={openTrace}
+                    />
                 )}
                 {ready && activeTab === "assets" && isDevice && (deviceId && (detail.toolCount > 0 || detail.skillCount > 0) ? <AgenticsTab deviceId={deviceId} startTimestamp={startTimestamp} endTimestamp={endTimestamp} /> : <Box padding="4"><Text as="p" color="subdued">No agentic assets discovered.</Text></Box>)}
                 {ready && activeTab === "assets" && !isDevice && <EmployeeAssets key={target.id} options={transform.assetDeviceOptions(detail)} startTimestamp={startTimestamp} endTimestamp={endTimestamp} />}
@@ -343,6 +396,17 @@ function PeopleFlyout({ target, deviceScope, onClose, onOpen, onUpdated, queuedI
                 )}
             </Box>
         </AgenticFlyoutShell>
+        {/* Rendered after the shell so it stacks above it (same z-index, later in the DOM). */}
+        {overlay && (
+            <SessionFlyout
+                session={overlay.session}
+                currDateRange={overlay.dateRange}
+                initialTraceId={overlay.traceId}
+                onClose={() => setOverlay(null)}
+            />
+        )}
+        {revealModal}
+        </>
     );
 }
 

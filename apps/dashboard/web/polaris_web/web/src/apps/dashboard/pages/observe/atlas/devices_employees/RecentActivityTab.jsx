@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Badge, Box, Button, Divider, HorizontalStack, Icon, Text, VerticalStack } from "@shopify/polaris";
+import { LockMinor } from "@shopify/polaris-icons";
+import SpinnerCentered from "../../../../components/progress/SpinnerCentered";
+import AssetIcon from "../../agentic/AssetIcon";
+import api from "../../llm/api";
+import { ACTIVITY_PAGE_SIZE, activityWindow, entryTitle, groupActivity } from "./recentActivityUtils";
+
+const timeOf = (ms) => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
+function Topics({ topics }) {
+    if (!topics?.length) return null;
+    return (
+        <HorizontalStack gap="1" wrap>
+            {topics.slice(0, 4).map((t) => (
+                <Badge key={`${t.topic}/${t.subTopic}`} size="small">{t.subTopic ? `${t.topic} · ${t.subTopic}` : t.topic}</Badge>
+            ))}
+        </HorizontalStack>
+    );
+}
+
+function EntryText({ entry, canSeeText }) {
+    const title = entryTitle(entry);
+    if (!canSeeText || (title === null && !entry.summary)) {
+        // Prompt-derived text is only sent to admins; say so rather than showing an invented title.
+        return (
+            <HorizontalStack gap="2" blockAlign="center" wrap={false}>
+                <Icon source={LockMinor} color="subdued" />
+                <Text variant="bodySm" color="subdued">Conversation details are visible to admins only.</Text>
+            </HorizontalStack>
+        );
+    }
+    return (
+        <VerticalStack gap="1">
+            <Text variant="bodyMd" fontWeight="semibold" as="p">{title}</Text>
+            {entry.summary && <Text variant="bodySm" color="subdued" as="p">{entry.summary}</Text>}
+        </VerticalStack>
+    );
+}
+
+function Conversation({ conversation, canSeeText, onOpen }) {
+    const [expanded, setExpanded] = useState(false);
+    const { head, earlier } = conversation;
+    const rows = expanded ? [head, ...earlier] : [head];
+    return (
+        <VerticalStack gap="2">
+            {rows.map((entry) => (
+                <HorizontalStack key={entry.traceId} gap="3" blockAlign="start" wrap={false}>
+                    <Box minWidth="64px"><Text variant="bodySm" color="subdued">{timeOf(entry.latestTs)}</Text></Box>
+                    <Box width="100%">
+                        <VerticalStack gap="1">
+                            <Button plain monochrome removeUnderline textAlign="left" onClick={() => onOpen(entry)}>
+                                <EntryText entry={entry} canSeeText={canSeeText} />
+                            </Button>
+                            <HorizontalStack gap="2" blockAlign="center" wrap>
+                                <AssetIcon type="Application" assetTagValue={entry.serviceId} size={16} />
+                                <Text variant="bodySm" color="subdued">{entry.serviceId}</Text>
+                                <Topics topics={entry.topics} />
+                            </HorizontalStack>
+                        </VerticalStack>
+                    </Box>
+                </HorizontalStack>
+            ))}
+            {earlier.length > 0 && (
+                <Box paddingInlineStart="16">
+                    <Button plain onClick={() => setExpanded((v) => !v)}>
+                        {expanded ? "Show fewer turns" : `+${earlier.length} more turn${earlier.length === 1 ? "" : "s"}`}
+                    </Button>
+                </Box>
+            )}
+        </VerticalStack>
+    );
+}
+
+// A person's conversations, newest first, grouped by day. Each item opens its trace through
+// `onOpenTrace(entry)`. Three states stay distinct: loading, failed (with Retry; never shown as
+// "no activity") and genuinely empty. A failed "Load more" keeps what is already on screen.
+export default function RecentActivityTab({ username, canSeeText, onOpenTrace }) {
+    const [entries, setEntries] = useState([]);
+    const [cursor, setCursor] = useState(null);
+    const [status, setStatus] = useState("loading");   // loading | ready | error
+    const [moreStatus, setMoreStatus] = useState("idle"); // idle | loading | error
+    // Fixed once per user so every page of one listing shares one window and cursors stay valid.
+    const windowRef = useRef(activityWindow());
+    const request = useRef(0);
+
+    const fetchPage = useCallback((after) => {
+        const id = ++request.current;
+        return api.fetchUserActivity({ username, ...windowRef.current, limit: ACTIVITY_PAGE_SIZE, cursor: after })
+            .then((page) => (id === request.current ? page : null));
+    }, [username]);
+
+    const loadFirst = useCallback(() => {
+        windowRef.current = activityWindow();
+        setStatus("loading");
+        setEntries([]);
+        setCursor(null);
+        fetchPage(null)
+            .then((page) => {
+                if (!page) return;
+                setEntries(page.entries);
+                setCursor(page.nextCursor);
+                setStatus("ready");
+            })
+            .catch(() => { if (request.current) setStatus("error"); });
+    }, [fetchPage]);
+
+    useEffect(() => { loadFirst(); }, [loadFirst]);
+
+    const loadMore = useCallback(() => {
+        setMoreStatus("loading");
+        fetchPage(cursor)
+            .then((page) => {
+                if (!page) return;
+                // De-duplicate by trace id as a belt-and-braces guard against any overlap between pages.
+                setEntries((prev) => {
+                    const seen = new Set(prev.map((e) => e.traceId));
+                    return [...prev, ...page.entries.filter((e) => !seen.has(e.traceId))];
+                });
+                setCursor(page.nextCursor);
+                setMoreStatus("idle");
+            })
+            .catch(() => setMoreStatus("error"));
+    }, [fetchPage, cursor]);
+
+    const days = useMemo(() => groupActivity(entries), [entries]);
+
+    if (status === "loading") return <SpinnerCentered height="200px" />;
+    if (status === "error") {
+        return (
+            <Box padding="4">
+                <HorizontalStack gap="2" blockAlign="center">
+                    <Text as="p" color="subdued">Recent activity unavailable.</Text>
+                    <Button plain onClick={loadFirst}>Retry</Button>
+                </HorizontalStack>
+            </Box>
+        );
+    }
+    if (entries.length === 0) {
+        return <Box padding="4"><Text as="p" color="subdued">No summarised conversations in the last 7 days.</Text></Box>;
+    }
+
+    return (
+        <Box padding="4">
+            <VerticalStack gap="5">
+                {days.map((day) => (
+                    <VerticalStack gap="3" key={day.key}>
+                        <Text variant="headingSm" as="h3">{day.label}</Text>
+                        <Divider />
+                        {day.conversations.map((c) => (
+                            <Conversation key={c.head.traceId} conversation={c} canSeeText={canSeeText} onOpen={onOpenTrace} />
+                        ))}
+                    </VerticalStack>
+                ))}
+                {cursor && (
+                    <HorizontalStack gap="2" blockAlign="center">
+                        <Button onClick={loadMore} loading={moreStatus === "loading"}>Load more</Button>
+                        {moreStatus === "error" && <Text variant="bodySm" color="critical">Could not load more. Try again.</Text>}
+                    </HorizontalStack>
+                )}
+            </VerticalStack>
+        </Box>
+    );
+}

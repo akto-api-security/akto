@@ -108,3 +108,23 @@ export function formatSparklineLabels(timestamps) {
         return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
     });
 }
+
+// A trace newer than this may simply not have been summarised yet (the cron runs about every
+// 10 minutes), so "none" reads as pending rather than missing.
+export const SUMMARY_PENDING_WINDOW_MS = 20 * 60 * 1000;
+
+// What to show for a trace row's summary. `traceSummaryStatus` comes from fetchLLMMessages:
+//   ready | none | restricted | unavailable, and absent for rows with no traceId.
+// "unavailable" (the lookup failed) is kept apart from "missing" so a failure never reads as "none".
+export function traceSummaryState(row, nowMs = Date.now()) {
+    const status = row?.traceSummaryStatus;
+    if (!status) return { kind: "absent" };
+    if (status === "ready") {
+        const summary = row.traceSummary || "";
+        return { kind: "ready", title: row.traceTitle || summary.slice(0, 60), summary };
+    }
+    if (status === "restricted") return { kind: "restricted" };
+    if (status === "unavailable") return { kind: "unavailable" };
+    const latest = Number(row.latestTimestamp) || 0;
+    return { kind: latest && nowMs - latest < SUMMARY_PENDING_WINDOW_MS ? "pending" : "none" };
+}

@@ -1,15 +1,44 @@
 import { useEffect, useMemo, useState } from "react";
-import { Box, Divider, HorizontalStack, Scrollable, Spinner, Text, Tooltip, VerticalStack } from "@shopify/polaris";
+import { Box, Divider, HorizontalStack, Icon, Scrollable, Spinner, Text, Tooltip, VerticalStack } from "@shopify/polaris";
+import { LockMinor } from "@shopify/polaris-icons";
 import DetailGrid from "../agentic/DetailGrid";
 import SpanSection from "./LLMSpanSection";
 import api from "./api";
-import { enrichRow } from "./utils";
+import { enrichRow, traceSummaryState } from "./utils";
+import { SUMMARY_STATE_TEXT } from "./LLMCellRenderers";
 import { formatDurationMs, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
 
 // Shared with the SpanSection list below the waterfall — a bar and its detail card for the
 // same span must resolve to the same id so a bar click can scroll straight to it.
 function spanSectionId(span, index) {
     return `span-detail-${span.spanId || index}`;
+}
+
+// ─── Trace summary ────────────────────────────────────────────────────────────
+// The LLM title and summary arrive on the trace row the view was opened from. A trace opened
+// without a row (no traceSummaryStatus) shows nothing rather than a misleading "no summary".
+
+function TraceSummaryBlock({ trace }) {
+    const state = traceSummaryState(trace);
+    if (state.kind === "absent") return null;
+    return (
+        <VerticalStack gap="1">
+            <Text variant="headingXs" color="subdued">Summary</Text>
+            {state.kind === "ready" ? (
+                <>
+                    <Text variant="headingSm" as="p">{state.title}</Text>
+                    <Text variant="bodyMd" as="p">{state.summary}</Text>
+                </>
+            ) : state.kind === "restricted" ? (
+                <HorizontalStack gap="2" blockAlign="center" wrap={false}>
+                    <Icon source={LockMinor} color="subdued" />
+                    <Text variant="bodySm" color="subdued">Only admins can see trace summaries.</Text>
+                </HorizontalStack>
+            ) : (
+                <Text variant="bodySm" color="subdued">{SUMMARY_STATE_TEXT[state.kind]}</Text>
+            )}
+        </VerticalStack>
+    );
 }
 
 // ─── Waterfall ────────────────────────────────────────────────────────────────
@@ -219,6 +248,7 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
         <Scrollable style={{ flex: 1 }}>
             <Box padding="3">
                 <VerticalStack gap="5">
+                    <TraceSummaryBlock trace={trace} />
                     <DetailGrid items={metaItems} columns={3} />
                     <Divider />
 

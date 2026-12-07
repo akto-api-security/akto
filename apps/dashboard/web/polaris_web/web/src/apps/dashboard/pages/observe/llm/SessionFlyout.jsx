@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Box, Divider, HorizontalGrid, HorizontalStack, Scrollable, Tabs, Text, VerticalStack } from "@shopify/polaris";
+import func from "@/util/func";
 import TopicsGuardrailList from "../../guardrails/components/TopicsGuardrailList";
 import InfoTooltipIcon from "@/apps/dashboard/components/shared/InfoTooltipIcon";
 import AgenticFlyoutShell from "../agentic/AgenticFlyoutShell";
@@ -128,7 +129,7 @@ function OverviewContent({ session, traceCount, guardrailViolationCount }) {
 // If empty (old records without traceId) → renders TraceDetailView directly,
 // which loads spans via searchPrompts scoped to the sessionIdentifier.
 
-const TRACE_COL_DEFS = getTraceColumnDefs({ showSession: false });
+const TRACE_COL_DEFS = getTraceColumnDefs({ showSession: false, showSummary: true });
 
 function SessionTracesContent({ rows, spanRows, loading, hasMessages, session, currDateRange, onTraceClick }) {
     const handleRowClick = useCallback(p => p.data && onTraceClick?.(p.data), [onTraceClick]);
@@ -163,7 +164,10 @@ function SessionTracesContent({ rows, spanRows, loading, hasMessages, session, c
 
 // ─── SessionFlyout ────────────────────────────────────────────────────────────
 
-export default function SessionFlyout({ session, currDateRange, onClose }) {
+// initialTraceId: opens that trace's detail as soon as the session's traces load (deep link from a
+// user summary or Recent activity). If the trace is not in the loaded window the flyout stays on
+// the Traces tab and says so, instead of silently showing the wrong thing.
+export default function SessionFlyout({ session, currDateRange, onClose, initialTraceId }) {
     const [activeTab, setActiveTab]     = useState(TAB_OVERVIEW);
     const [topNav, setTopNav]           = useState(null);
     const [traceRows, setTraceRows]       = useState([]);
@@ -210,6 +214,14 @@ export default function SessionFlyout({ session, currDateRange, onClose }) {
             .catch(() => { if (!cancelled) { setHasMessages(false); setTraceLoading(false); } });
         return () => { cancelled = true; };
     }, [session?.sessionIdentifier, currDateRange]);
+
+    useEffect(() => {
+        if (!initialTraceId || hasMessages === null || traceLoading) return;
+        setActiveTab(TAB_TRACES);
+        const trace = traceRows.find(r => r.traceId === initialTraceId);
+        if (trace) setTopNav({ label: trace._promptText ? truncate(trace._promptText, 28) : "Trace detail", trace });
+        else func.setToast(true, true, "That trace is outside the loaded time window.");
+    }, [initialTraceId, hasMessages, traceLoading, traceRows]);
 
     const chatMetadata = useMemo(() => {
         if (!session) return null;
