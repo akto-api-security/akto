@@ -188,6 +188,15 @@ export default function SessionFlyout({ session, currDateRange, onClose, initial
     }, [session?.sessionIdentifier, initialTraceId]);
 
     useEffect(() => {
+        if (!initialTraceId) return;
+        const row = traceRows.find(r => r.traceId === initialTraceId);
+        if (!row) return;
+        setTopNav(current => (current?.trace?.traceId === initialTraceId
+            ? { label: row._promptText ? truncate(row._promptText, 28) : "Trace detail", trace: row }
+            : current));
+    }, [traceRows, initialTraceId]);
+
+    useEffect(() => {
         if (!session?.sessionIdentifier || !currDateRange) return;
         let cancelled = false;
         setTraceLoading(true);

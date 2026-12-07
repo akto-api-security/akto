@@ -21,7 +21,7 @@ export default function TraceGuardrailEvents({ traceId, padded = false }) {
         <HorizontalStack gap="2" blockAlign="center" wrap>
             <Text variant="bodySm" color="subdued" fontWeight="semibold">GUARDRAIL HIT</Text>
             <Text variant="bodySm">{latestEvent.filterId}</Text>
-            <Button size="slim" onClick={() => openGuardrailEvent(latestEvent)}>Open guardrails</Button>
+            <Button plain onClick={() => openGuardrailEvent(latestEvent)}>Open guardrails</Button>
         </HorizontalStack>
     );
 

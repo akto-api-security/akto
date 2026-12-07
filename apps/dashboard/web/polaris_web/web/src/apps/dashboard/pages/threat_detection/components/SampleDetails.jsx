@@ -2,7 +2,7 @@ import { Badge, Box, Button, ChoiceList, Divider, HorizontalStack, Modal, Text, 
 import FlyLayout from "../../../components/layouts/FlyLayout";
 import SampleDataList from "../../../components/shared/SampleDataList";
 import SampleData from "../../../components/shared/SampleData";
-import { EvidenceBlock, HumanApprovalActions, isHumanApprovalPending as isPendingHumanResponse } from "@/apps/dashboard/pages/guardrails/violations/ViolationFlyoutSections";
+import { EvidenceBlock, HumanApprovalActions, OpenTraceButton, isHumanApprovalPending as isPendingHumanResponse } from "@/apps/dashboard/pages/guardrails/violations/ViolationFlyoutSections";
 import NearbyMessages from "./NearbyMessages";
 import LayoutWithTabs from "../../../components/layouts/LayoutWithTabs";
 import func from "@/util/func";
@@ -1299,6 +1299,7 @@ Reference URL: ${window.location.href}`.trim();
                         </HorizontalStack>
                     </Box>
                     <HorizontalStack gap={"2"} wrap={false}>
+                        <OpenTraceButton traceId={props.moreInfoData?.traceId} />
                         {!isHumanApprovalEvent && (
                         <Popover
                             active={actionPopoverActive}

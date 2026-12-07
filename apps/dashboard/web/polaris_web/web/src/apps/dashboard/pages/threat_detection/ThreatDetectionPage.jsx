@@ -479,6 +479,7 @@ function ThreatDetectionPage() {
             remediation: data.remediation || '',
             humanResponse: data.humanResponse || '',
             evidenceLineFull: data.evidenceLineFull || '',
+            traceId: data.traceId || '',
         });
 
         setShowDetails(true);
@@ -494,6 +495,7 @@ function ThreatDetectionPage() {
                 templateId: data.filterId,
                 severity: data.severity || '',
                 sessionId: data.sessionId || '',
+                traceId: data.traceId || '',
                 ruleViolated: data.ruleViolated || '-',
                 complianceMap: data.complianceMapData || {},
                 metadata: data.metadata || '',
@@ -702,6 +704,7 @@ function ThreatDetectionPage() {
               // so deep-linked opens show the actual event severity, not the template default.
               severity: rowContext?.severity || queryParams.severity || '',
               sessionId: rowContext?.sessionId || '',
+              traceId: rowContext?.traceId || '',
               ruleViolated: rowContext?.ruleViolated || queryParams.ruleViolated || '-',
               metadata: rowContext?.metadata || '',
               behaviour: rowContext?.behaviourRaw || extractBehaviour(rowContext?.metadata) || '',

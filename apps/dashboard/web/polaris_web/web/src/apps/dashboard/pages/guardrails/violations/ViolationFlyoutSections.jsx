@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import {
     Avatar,
     Badge,
@@ -23,6 +24,7 @@ import MarkdownViewer from "@/apps/dashboard/components/shared/MarkdownViewer";
 import { HighlightedText } from "@/apps/dashboard/components/shared/MarkdownComponents";
 import ConversationHistory from "@/apps/dashboard/pages/testing/TestRunResultPage/components/ConversationHistory";
 import func from "@/util/func";
+import { usePermissions } from "@/util/permissions";
 import { getDashboardCategory, categoryToShortName, isEndpointSecurityCategory } from "@/apps/main/labelHelper";
 import { getGuardrailRuleInfo } from "@/apps/dashboard/pages/threat_detection/constants/guardrailRuleDefinitions";
 import { getOwaspThreatsForRule } from "@/apps/dashboard/pages/guardrails/components/owaspConfig";
@@ -585,4 +587,17 @@ export function RemediationSection({ markdown }) {
         );
     }
     return <MarkdownViewer markdown={markdown} />;
+}
+
+const TRACES_PATH = "/dashboard/observe/llm-observability";
+
+export function OpenTraceButton({ traceId }) {
+    const { canOpen } = usePermissions();
+    const navigate = useNavigate();
+    if (!traceId || !isEndpointSecurityCategory() || !canOpen(TRACES_PATH) || window.STIGG_FEATURE_WISE_ALLOWED?.AGENT_TRAFFIC_LOGS?.isGranted !== true) return null;
+    return (
+        <Button size="slim" onClick={() => navigate(`${TRACES_PATH}?${new URLSearchParams({ traceId, contextSource: "ENDPOINT" })}`)}>
+            Open trace
+        </Button>
+    );
 }
