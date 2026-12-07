@@ -49,7 +49,11 @@ export default {
             method: 'post',
             data: {}
         })
-        return resp?.guardrailPolicyDrafts || []
+        return {
+            drafts: resp?.guardrailPolicyDrafts || [],
+            draftsTotal: resp?.draftsTotal ?? (resp?.guardrailPolicyDrafts || []).length,
+            draftsTruncated: !!resp?.draftsTruncated,
+        }
     },
 
     async deleteGuardrailPolicies(policyIds) {

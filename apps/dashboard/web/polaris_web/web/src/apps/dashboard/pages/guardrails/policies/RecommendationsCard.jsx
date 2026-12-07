@@ -43,6 +43,7 @@ export default function RecommendationsCard({
   refreshedAt,
   loading,
   granted,
+  unavailable = false,
   onPreview,
 }) {
   const navigate = useNavigate();
@@ -83,6 +84,10 @@ export default function RecommendationsCard({
       {loading ? (
         <Text variant="bodyMd" color="subdued" alignment="center" as="p">
           Loading recommendations…
+        </Text>
+      ) : unavailable ? (
+        <Text variant="bodyMd" color="subdued" alignment="center" as="p">
+          Recommendations are temporarily unavailable.
         </Text>
       ) : openInsights.length === 0 ? (
         <Text variant="bodyMd" color="subdued" alignment="center" as="p">

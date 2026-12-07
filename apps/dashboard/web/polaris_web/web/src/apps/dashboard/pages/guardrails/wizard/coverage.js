@@ -111,7 +111,10 @@ export function coveredOwaspIdsFromPolicy(policy) {
   }
   if (anomalyOn) add('anomaly');
   if (usageOn) ids.add('ASI08');
-  if (serverScoped) add('server');
+  // Scope alone is not protection — only count server threats when something is actually on.
+  const anyProtection = promptOn || contextOn || topicsOn || harmfulOn || piiOn || codeOn
+    || toolsOn || anomalyOn || usageOn;
+  if (serverScoped && anyProtection) add('server');
 
   return ids;
 }

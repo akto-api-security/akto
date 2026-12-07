@@ -18,6 +18,7 @@ export default function PolicyKpiCards({
   topPolicy,
   unprotected,
   metricsAvailable,
+  collectionsAvailable = false,
 }) {
   const pct = totalCount > 0 ? Math.round((activeCount / totalCount) * 100) : 0;
   const unprotectedCount = unprotected?.count ?? 0;
@@ -55,12 +56,14 @@ export default function PolicyKpiCards({
         <Text
           variant="heading2xl"
           as="p"
-          color={unprotectedCount > 0 ? "critical" : undefined}
+          color={collectionsAvailable && unprotectedCount > 0 ? "critical" : undefined}
         >
-          {unprotectedCount} {unprotectedLabel}
+          {collectionsAvailable ? `${unprotectedCount} ${unprotectedLabel}` : "—"}
         </Text>
         <Text variant="bodySm" color="subdued">
-          {unprotectedCount > 0 ? (
+          {!collectionsAvailable ? (
+            "Agent inventory unavailable"
+          ) : unprotectedCount > 0 ? (
             <>
               No active policy targets them yet ·{" "}
               <Link to="/dashboard/observe/agentic-assets">View</Link>

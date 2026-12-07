@@ -24,7 +24,7 @@ export const BLUEPRINTS = [
 ];
 export const DEFAULT_BLOCKED_MESSAGE = "Sorry, the model cannot answer this question. This has been blocked by {policy_name}.";
 export const SEVERITY_HELP = {
-    LOW: 'Logged for review; no paging.',
-    MEDIUM: 'Shown on dashboards and in the daily digest.',
-    HIGH: 'Pages on-call through your alert integrations.',
+    LOW: 'Lowest priority label for this policy.',
+    MEDIUM: 'Standard priority label for this policy.',
+    HIGH: 'Highest priority label for this policy.',
 };

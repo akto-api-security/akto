@@ -154,6 +154,8 @@ export default function useGuardrailPolicyForm({
     const prevFingerprintRef = useRef(null);
     const draftIdRef = useRef(draftId);
     draftIdRef.current = draftId;
+    // Serialises autosaves so a cancelled effect cannot throw away a newly minted draft id.
+    const autosaveInFlightRef = useRef(null);
 
     // Playground state
     const [playgroundInput, setPlaygroundInput] = useState("");
@@ -1097,6 +1099,14 @@ export default function useGuardrailPolicyForm({
     const handleSave = async (options = {}) => {
         setLoading(true);
         try {
+            // Wait for any in-flight autosave so it cannot recreate a draft after publish deletes it.
+            if (autosaveInFlightRef.current) {
+                try {
+                    await autosaveInFlightRef.current;
+                } catch (_) {
+                    // Autosave failure must not block publish.
+                }
+            }
             const guardrailData = buildGuardrailData(options);
             await onSave(guardrailData);
             handleClose();
@@ -1133,26 +1143,46 @@ export default function useGuardrailPolicyForm({
         if (suppressAutosaveRef.current) return;
 
         let cancelled = false;
-        const timer = setTimeout(async () => {
-            setAutosaveStatus('saving');
-            try {
-                const guardrailData = buildGuardrailData({ active: false });
-                const resp = await guardrailApi.saveGuardrailPolicyDraft({
-                    policy: buildGuardrailPolicyRequestObject({ ...guardrailData, active: false }),
-                    hexId: draftIdRef.current || null,
-                });
-                if (cancelled) return;
-                const savedId = resp?.hexId;
-                if (savedId) {
-                    setDraftId(savedId);
-                    draftIdRef.current = savedId;
+        const timer = setTimeout(() => {
+            const run = async () => {
+                setAutosaveStatus('saving');
+                try {
+                    // Chain behind any in-flight save so the first response's id is always stored
+                    // before the next request decides whether to send hexId: null.
+                    if (autosaveInFlightRef.current) {
+                        try {
+                            await autosaveInFlightRef.current;
+                        } catch (_) {
+                            // Continue with whatever id we have.
+                        }
+                    }
+                    if (cancelled) return;
+                    const guardrailData = buildGuardrailData({ active: false });
+                    const resp = await guardrailApi.saveGuardrailPolicyDraft({
+                        policy: buildGuardrailPolicyRequestObject({ ...guardrailData, active: false }),
+                        hexId: draftIdRef.current || null,
+                    });
+                    const savedId = resp?.hexId;
+                    // Keep the id even if this effect was cancelled — otherwise the next save inserts a duplicate.
+                    if (savedId) {
+                        draftIdRef.current = savedId;
+                        setDraftId(savedId);
+                    }
+                    if (cancelled) return;
+                    setAutosaveStatus('saved');
+                } catch (error) {
+                    if (cancelled) return;
+                    console.error("Error autosaving guardrail draft:", error);
+                    setAutosaveStatus('error');
                 }
-                setAutosaveStatus('saved');
-            } catch (error) {
-                if (cancelled) return;
-                console.error("Error autosaving guardrail draft:", error);
-                setAutosaveStatus('error');
-            }
+            };
+            const promise = run();
+            autosaveInFlightRef.current = promise;
+            promise.finally(() => {
+                if (autosaveInFlightRef.current === promise) {
+                    autosaveInFlightRef.current = null;
+                }
+            });
         }, 1500);
 
         return () => {

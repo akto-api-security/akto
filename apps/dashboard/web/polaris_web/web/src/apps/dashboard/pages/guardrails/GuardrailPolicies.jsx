@@ -69,6 +69,9 @@ function GuardrailPolicies() {
     const [isDraft, setIsDraft] = useState(false);
     const [initialDraftId, setInitialDraftId] = useState(null);
     const [draftData, setDraftData] = useState([]);
+    const [draftsUnavailable, setDraftsUnavailable] = useState(false);
+    const [draftsTruncated, setDraftsTruncated] = useState(false);
+    const [insightsUnavailable, setInsightsUnavailable] = useState(false);
     const [createInitialStep, setCreateInitialStep] = useState(1);
     const [presetsPopoverActive, setPresetsPopoverActive] = useState(false);
     const [pendingPolicyName, setPendingPolicyName] = useState(null);
@@ -170,6 +173,7 @@ function GuardrailPolicies() {
     useEffect(() => {
         if (!insights.granted) {
             setInsightRows([]);
+            setInsightsUnavailable(false);
             return;
         }
         let cancelled = false;
@@ -181,9 +185,11 @@ function GuardrailPolicies() {
         }).then((list) => {
             if (cancelled) return;
             setInsightRows(Array.isArray(list) ? list : []);
+            setInsightsUnavailable(false);
             setInsightsRefreshedAt(Math.floor(Date.now() / 1000));
         }).catch(() => {
-            if (!cancelled) setInsightRows([]);
+            // Keep the previous rows — a 422/500 must not read as "no recommendations".
+            if (!cancelled) setInsightsUnavailable(true);
         }).finally(() => {
             if (!cancelled) setInsightsLoading(false);
         });
@@ -233,9 +239,12 @@ function GuardrailPolicies() {
     const fetchGuardrailPolicies = async () => {
         setLoading(true);
         try {
-            const [policies, drafts] = await Promise.all([
+            const [policies, draftsResult] = await Promise.all([
                 api.fetchAllGuardrailPolicies(),
-                api.fetchGuardrailPolicyDrafts().catch(() => []),
+                api.fetchGuardrailPolicyDrafts().then(
+                    (result) => ({ ok: true, result }),
+                    () => ({ ok: false, result: null })
+                ),
             ]);
             if (policies) {
                 let formattedPolicies = policies.map(policy => ({
@@ -258,18 +267,26 @@ function GuardrailPolicies() {
                 }
                 setPolicyData(formattedPolicies);
             }
-            setDraftData((drafts || []).map((draft) => ({
-                id: draft.hexId,
-                policy: draft.name?.trim() || "Untitled draft",
-                status: "Draft",
-                severity: draft.severity || SEVERITY.MEDIUM.value,
-                createdTs: func.prettifyEpoch(draft.createdTimestamp),
-                updatedTs: func.prettifyEpoch(draft.updatedTimestamp),
-                createdBy: draft.createdBy || "-",
-                updatedBy: draft.updatedBy || "-",
-                isDraft: true,
-                originalData: { ...draft, isDraft: true, active: false },
-            })));
+            if (draftsResult.ok) {
+                const drafts = draftsResult.result?.drafts || [];
+                setDraftsUnavailable(false);
+                setDraftsTruncated(!!draftsResult.result?.draftsTruncated);
+                setDraftData(drafts.map((draft) => ({
+                    id: draft.hexId,
+                    policy: draft.name?.trim() || "Untitled draft",
+                    status: "Draft",
+                    severity: draft.severity || SEVERITY.MEDIUM.value,
+                    createdTs: func.prettifyEpoch(draft.createdTimestamp),
+                    updatedTs: func.prettifyEpoch(draft.updatedTimestamp),
+                    createdBy: draft.createdBy || "-",
+                    updatedBy: draft.updatedBy || "-",
+                    isDraft: true,
+                    originalData: { ...draft, isDraft: true, active: false },
+                })));
+            } else {
+                // Keep previous draftData — a 404/422/500 must not wipe drafts the user was looking at.
+                setDraftsUnavailable(true);
+            }
         } catch (error) {
             func.setToast(true, true, "Failed to load guardrail policies");
         } finally {
@@ -503,6 +520,8 @@ function GuardrailPolicies() {
             }
         } catch (error) {
             func.setToast(true, true, isEditMode ? "Failed to update guardrail" : "Failed to create guardrail");
+            // Rethrow so useGuardrailPolicyForm.handleSave does not close the wizard on failure.
+            throw error;
         } finally {
             setLoading(false);
         }
@@ -644,9 +663,18 @@ function GuardrailPolicies() {
         </Banner>
     ) : null;
 
+    const draftsBanner = draftsUnavailable || draftsTruncated ? (
+        <Banner key="drafts-status" status={draftsUnavailable ? "warning" : "info"}>
+            {draftsUnavailable
+                ? "Drafts are temporarily unavailable. Showing the last list that loaded."
+                : "Showing the 200 most recent drafts."}
+        </Banner>
+    ) : null;
+
     const components = oldLayout
         ? [
             insightBanner,
+            draftsBanner,
             <PoliciesLegacyTable
                 key="policies-legacy-table"
                 rows={tablePolicyData}
@@ -661,6 +689,7 @@ function GuardrailPolicies() {
         ]
         : [
             insightBanner,
+            draftsBanner,
             <PolicyKpiCards
                 key="kpi-cards"
                 activeCount={activeCount}
@@ -670,6 +699,7 @@ function GuardrailPolicies() {
                 topPolicy={topPolicy}
                 unprotected={unprotected}
                 metricsAvailable={metricsAvailable}
+                collectionsAvailable={(allCollections || []).length > 0}
             />,
             <HorizontalGrid key="mid-grid" columns={{ xs: 1, md: 2 }} gap="4">
                 <ThreatCoverageCard coverage={coverage} />
@@ -678,6 +708,7 @@ function GuardrailPolicies() {
                     refreshedAt={insightsRefreshedAt}
                     loading={insightsLoading}
                     granted={insights.granted}
+                    unavailable={insightsUnavailable}
                     onPreview={(id) => insights.openInsight?.(id)}
                 />
             </HorizontalGrid>,

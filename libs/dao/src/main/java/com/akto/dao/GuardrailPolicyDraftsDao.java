@@ -3,15 +3,21 @@ package com.akto.dao;
 import com.akto.dto.GuardrailPolicies;
 import com.akto.dao.context.Context;
 import com.mongodb.BasicDBObject;
+import com.mongodb.client.model.IndexOptions;
+import com.mongodb.client.model.Indexes;
 import org.bson.conversions.Bson;
 
+import java.util.Date;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 public class GuardrailPolicyDraftsDao extends AccountsContextDao<GuardrailPolicies> {
     public static final String COLLECTION_NAME = "guardrail_policy_drafts";
     public static final GuardrailPolicyDraftsDao instance = new GuardrailPolicyDraftsDao();
 
-    private static final int MAX_FETCH = 200;
+    public static final int MAX_FETCH = 200;
+    public static final int TTL_DAYS = 30;
+    public static final String EXPIRE_AT_TTL_INDEX = "expireAt_ttl";
 
     @Override
     public String getCollName() {
@@ -21,6 +27,11 @@ public class GuardrailPolicyDraftsDao extends AccountsContextDao<GuardrailPolici
     @Override
     public Class<GuardrailPolicies> getClassT() {
         return GuardrailPolicies.class;
+    }
+
+    /** Absolute expiry used by the TTL index (Mongo only honours BSON Date). */
+    public static Date expireAtFromNow() {
+        return new Date(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(TTL_DAYS));
     }
 
     public void createIndicesIfAbsent() {
@@ -41,6 +52,17 @@ public class GuardrailPolicyDraftsDao extends AccountsContextDao<GuardrailPolici
 
         fieldNames = new String[]{"contextSource", "updatedTimestamp"};
         MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, false);
+
+        MCollection.createIndexIfAbsent(
+            getDBName(),
+            getCollName(),
+            Indexes.ascending(GuardrailPolicies.EXPIRE_AT),
+            new IndexOptions().name(EXPIRE_AT_TTL_INDEX).expireAfter(0L, TimeUnit.SECONDS)
+        );
+    }
+
+    public long countMatchingContext() {
+        return instance.getMCollection().countDocuments(GuardrailPoliciesDao.contextSourceFilter());
     }
 
     public List<GuardrailPolicies> findAllSortedByUpdatedTimestamp() {
