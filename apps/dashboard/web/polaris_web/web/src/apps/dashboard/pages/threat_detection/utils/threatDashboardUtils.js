@@ -221,8 +221,8 @@ export const openGuardrailActivityPage = (filters = {}) =>
 export const GUARDRAIL_VIOLATIONS_PATH = "/dashboard/guardrails/violations";
 
 export const openGuardrailActivityForTrace = (traceId) => {
-    LocalStore.getState().setGuardrailViolationsNewLayout(true);
-    window.open(`${window.location.origin}${GUARDRAIL_VIOLATIONS_PATH}?${new URLSearchParams({ traceId })}`, "_blank");
+    const path = LocalStore.getState().guardrailViolationsNewLayout ? GUARDRAIL_VIOLATIONS_PATH : THREAT_ACTIVITY_PATH;
+    window.open(`${window.location.origin}${path}?${new URLSearchParams({ traceId })}`, "_blank");
 };
 
 // In-app link to Guardrail Activity, for a same-tab navigate.

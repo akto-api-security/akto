@@ -377,9 +377,10 @@ function ThreatDetectionPage() {
     const hadDashboardFilterLinkRef = useRef(Boolean(searchParams.get("filters") || searchParams.get("eventStatus") || searchParams.get("tool")));
     useEffect(() => {
         if (showNewLayoutToggle && newLayout && !hadDashboardFilterLinkRef.current) {
-            navigate("/dashboard/guardrails/violations", { replace: true });
+            const traceId = searchParams.get("traceId");
+            navigate(traceId ? `/dashboard/guardrails/violations?${new URLSearchParams({ traceId })}` : "/dashboard/guardrails/violations", { replace: true });
         }
-    }, [navigate, showNewLayoutToggle, newLayout]);
+    }, [navigate, showNewLayoutToggle, newLayout, searchParams]);
 
     const handleLayoutToggle = useCallback(() => {
         setGuardrailViolationsNewLayout(true);

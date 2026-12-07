@@ -1004,9 +1004,9 @@ function Violations() {
 
     useEffect(() => {
         if (!newLayout) {
-            navigate(legacyPath, { replace: true });
+            navigate(traceIdFilter ? `${legacyPath}?${new URLSearchParams({ traceId: traceIdFilter })}` : legacyPath, { replace: true });
         }
-    }, [navigate, legacyPath, newLayout]);
+    }, [navigate, legacyPath, newLayout, traceIdFilter]);
 
     const handleLayoutToggle = useCallback((checked) => {
         setGuardrailViolationsNewLayout(checked);
