@@ -30,6 +30,7 @@ import OwaspTag from "@/apps/dashboard/pages/guardrails/components/OwaspTag";
 import { selectContextTurns, useContextWindow } from "@/apps/dashboard/pages/threat_detection/components/NearbyMessages";
 import { promptTextFromPayload } from "./violationsData";
 import ComplianceTags from "@/apps/dashboard/pages/guardrails/components/ComplianceTags";
+import VulnerableAppsCveSections from "./vulnerableApps/VulnerableAppsCveSections";
 
 export function HumanResponseBadge({ response }) {
     const key = String(response || "PENDING").toUpperCase();
@@ -281,7 +282,12 @@ export function OverviewSection({ row, detail }) {
                 <DetailGrid items={gridItems} columns={3} />
             </Box>
 
-            {detail?.overview && (
+            {detail?.vulnerableApps ? (
+                <>
+                    <Divider />
+                    <VulnerableAppsCveSections apps={detail.vulnerableApps} />
+                </>
+            ) : detail?.overview && (
                 <>
                     <Divider />
                     <MarkdownViewer markdown={detail.overview} />
