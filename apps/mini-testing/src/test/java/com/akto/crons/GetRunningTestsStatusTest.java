@@ -40,8 +40,9 @@ public class GetRunningTestsStatusTest {
     }
 
     @Test
-    public void stoppedOrFailedRunIsNotRunning() {
+    public void stoppedFailedOrCompletedRunIsNotRunning() {
         assertFalse(runningWhenCached(TestingRun.State.STOPPED));
         assertFalse(runningWhenCached(TestingRun.State.FAILED));
+        assertFalse(runningWhenCached(TestingRun.State.COMPLETED));
     }
 }
