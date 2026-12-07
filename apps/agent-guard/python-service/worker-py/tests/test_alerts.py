@@ -196,6 +196,17 @@ async def test_tripwire_result_is_put_as_one_json_blob_named_by_time(monkeypatch
     assert json.loads(put["content"]) == {"tripwire": {"attack_score": 0.9}}
 
 
+async def test_toxicity_records_go_under_their_own_prefix(monkeypatch):
+    # Tripwire's training reads the prompt-injection records as benign prompts; toxicity ones must not land there.
+    monkeypatch.setattr(alerts.settings, "TRIPWIRE_RESULTS_BLOB_URL", _SAS_URL)
+    _fake_blob_client(monkeypatch)
+    await alerts.store_tripwire_result({"scanner": "Toxicity"})
+    await alerts.store_tripwire_result({"scanner": "PromptInjection"})
+    tox, attack = (put["url"].partition("?")[0] for put in _BlobClient.sent)
+    assert tox.startswith("https://acct.blob.core.windows.net/tripwire/toxicity/2")
+    assert attack.startswith("https://acct.blob.core.windows.net/tripwire/2")
+
+
 async def test_uploads_share_one_client_and_replace_it_once_closed(monkeypatch):
     monkeypatch.setattr(alerts.settings, "TRIPWIRE_RESULTS_BLOB_URL", _SAS_URL)
     _fake_blob_client(monkeypatch)

@@ -105,7 +105,6 @@ public class UsersCollectionsList {
             if (organization == null ||
                     organization.getFeatureWiseAllowed() == null ||
                     organization.getFeatureWiseAllowed().isEmpty()) {
-                logger.info("UsersCollectionsList org details not available");
                 collectionList = null;
             // feature accessible
             } else if (organization != null &&
@@ -113,7 +112,6 @@ public class UsersCollectionsList {
                     !organization.getFeatureWiseAllowed().isEmpty() &&
                     organization.getFeatureWiseAllowed().containsKey(RBAC_FEATURE) &&
                     organization.getFeatureWiseAllowed().get(RBAC_FEATURE).getIsGranted()) {
-                logger.info("UsersCollectionsList rbac feature found");
                 collectionList = RBACDao.instance.getUserCollectionsById(userId, accountId);
             // feature not accessible
             } else {

@@ -85,6 +85,8 @@ import {TableContextProvider} from "@/apps/dashboard/components/tables/TableCont
 import VulnerabilityReport from "../dashboard/pages/testing/vulnerability_report/VulnerabilityReport";
 import ThreatDetectionPage from "../dashboard/pages/threat_detection/ThreatDetectionPage";
 import ThreatReport from "../dashboard/pages/threat_detection/threat_report/ThreatReport";
+import ArgusWeeklyReport from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReport";
+import ArgusWeeklyReportView from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReportView";
 
 import {PollingProvider} from "./PollingProvider";
 import Help from "../dashboard/pages/settings/help_and_support/Help";
@@ -92,6 +94,8 @@ import AdvancedTrafficFilters from "../dashboard/pages/settings/traffic-conditio
 import ProxyPatterns from "../dashboard/pages/settings/proxy_patterns/ProxyPatterns";
 import FileInspection from "../dashboard/pages/settings/file_inspection/FileInspection";
 import GoogleSamlSso from "../dashboard/pages/settings/integrations/sso/GoogleSamlSso";
+import OneLoginSso from "../dashboard/pages/settings/integrations/sso/OneLoginSso";
+import OneLoginOidcSso from "../dashboard/pages/settings/integrations/sso/OneLoginOidcSso";
 import SignUpWithSSO from "../signup/components/SignUpWithSSO";
 
 import TeamsWebhooks from "../dashboard/pages/settings/integrations/teamsWebhooks/TeamsWebhooks";
@@ -201,6 +205,11 @@ const router = createBrowserRouter([
                     {
                         path: "agentic-posture/agent/:collectionId",
                         element: <AgenticPostureAgentDetail/>,
+                    },
+                    {
+                        // The weekly report email's pages for last week, with a PDF download
+                        path: "agentic-posture/weekly-report",
+                        element: <ArgusWeeklyReportView/>,
                     },
                     {
                         path: "view",
@@ -647,6 +656,14 @@ const router = createBrowserRouter([
                         element: <GoogleSamlSso/>
                     },
                     {
+                        path: "integrations/onelogin_sso",
+                        element: <OneLoginSso/>
+                    },
+                    {
+                        path: "integrations/onelogin_oidc_sso",
+                        element: <OneLoginOidcSso/>
+                    },
+                    {
                         path: "integrations/github_app",
                         element: <GithubAppIntegration/>
                     },
@@ -814,6 +831,11 @@ const router = createBrowserRouter([
             {
                 path: "threat-detection/report/:reportId",
                 element: <ThreatReport/>
+            },
+            {
+                // Argus weekly report (printed to PDF for the weekly email); not linked from the UI.
+                path: "argus/report/weekly",
+                element: <ArgusWeeklyReport/>
             },
             {
                 path: "mcp-oauth/consent",

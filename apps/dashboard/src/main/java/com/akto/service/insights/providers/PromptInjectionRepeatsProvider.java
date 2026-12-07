@@ -127,7 +127,7 @@ public class PromptInjectionRepeatsProvider extends AbstractInsightProvider {
         // its comment): a skill's own safety-scan verdict isn't a live-traffic injection attempt, and
         // on a real account it can outnumber genuine attempts by 70:1, drowning any real repeat
         // pattern under near-unique per-skill evidence text that structurally never repeats.
-        List<DashboardMaliciousEvent> rawEvents = bundle.fetchViolationEvents(scope, EVENT_PAGE_LIMIT, null, "exclude");
+        List<DashboardMaliciousEvent> rawEvents = bundle.fetchMinimalViolationEvents(scope, EVENT_PAGE_LIMIT, null, "exclude");
         if (rawEvents == null) rawEvents = new ArrayList<>();
         boolean rawSweepCapped = rawEvents.size() == EVENT_PAGE_LIMIT;
         List<DashboardMaliciousEvent> events = rawEvents.stream()

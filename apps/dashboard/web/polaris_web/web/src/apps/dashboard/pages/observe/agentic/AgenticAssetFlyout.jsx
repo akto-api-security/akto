@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { Badge, Box, Divider, HorizontalStack, Button, Spinner, Tabs, Text } from "@shopify/polaris";
 import AllowedAction from "@/apps/dashboard/components/shared/AllowedAction";
 import DetailPanelHeader from "@/apps/dashboard/components/shared/DetailPanelHeader";
@@ -145,6 +145,7 @@ export default function AgenticAssetFlyout({
     // an exact-hostName join that can undercount and reads 0 both for "none" and "not loaded yet", so
     // it is never shown in the tab label — the label stays bare until this is verified.
     const [violationsTotal, setViolationsTotal] = useState(null);
+    const tabsRef = useRef([]);
 
     // hostNames/collectionIds/skillCount/mcpServers/mcpServerCollectionIds/devices no longer come
     // with the grid row (see AgenticObserveAction.GroupSummary.toSummaryResponse()'s and
@@ -206,6 +207,12 @@ export default function AgenticAssetFlyout({
         setTopNavPicker(null);
     }, []);
 
+    // Opens one of the flyout's tabs by id; the Overview's figures and risk factors use it to lead to their data.
+    const openTabById = useCallback((id) => {
+        const index = tabsRef.current.findIndex((tab) => tab.id === id);
+        if (index >= 0) handleTabSelect(index);
+    }, [handleTabSelect]);
+
     const handleNavChange = useCallback((items, picker = null) => {
         setTopNav(items);
         setTopNavPicker(picker || null);
@@ -229,6 +236,7 @@ export default function AgenticAssetFlyout({
             { id: "devices",    content: `Devices (${asset.endpointsCount || 0})` },
         ];
     }, [asset, violationsTotal]);
+    tabsRef.current = tabs;
 
 
     const handleApproval = useCallback(async (action) => {
@@ -306,7 +314,7 @@ export default function AgenticAssetFlyout({
                     <Box padding="8"><Spinner accessibilityLabel="Loading asset details" size="large" /></Box>
                 ) : (
                     <>
-                        {selectedTab === 0 && <AssetOverview asset={asset} enrichMaps={enrichMaps} startTimestamp={startTimestamp} endTimestamp={endTimestamp} />}
+                        {selectedTab === 0 && <AssetOverview asset={asset} enrichMaps={enrichMaps} startTimestamp={startTimestamp} endTimestamp={endTimestamp} onOpenTab={openTabById} />}
                         {selectedTab === 1 && (
                             <Box padding="2" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
                                 <AgenticComponentsTab asset={asset} onNavChange={handleNavChange} onNavigateToAsset={onNavigateToAsset} />

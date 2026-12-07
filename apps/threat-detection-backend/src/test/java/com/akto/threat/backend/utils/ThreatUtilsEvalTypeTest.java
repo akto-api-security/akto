@@ -59,12 +59,28 @@ public class ThreatUtilsEvalTypeTest {
     assertEquals(Collections.singletonList(new Document("evalType", "SKILL")), ThreatUtils.evalTypeConditions("only", null));
     assertEquals(Collections.singletonList(new Document("evalType", "CONFIG")), ThreatUtils.evalTypeConditions(null, "only"));
     assertEquals(
-        Collections.singletonList(new Document("evalType", new Document("$nin", Arrays.asList("SKILL", "CONFIG")))),
+        Collections.singletonList(new Document("evalType", new Document("$nin", Arrays.asList("SKILL", "CONFIG", "APP_VULN")))),
         ThreatUtils.evalTypeConditions("exclude", "exclude"));
     assertEquals(
         Collections.singletonList(new Document("evalType", new Document("$nin", Collections.singletonList("SKILL")))),
         ThreatUtils.evalTypeConditions("exclude", null));
     assertTrue(ThreatUtils.evalTypeConditions(null, null).isEmpty());
+  }
+
+  @Test
+  void vulnerableAppsEndpointsAreTheirOwnTypeOnlyWhenAnchoredAtStart() {
+    assertEquals("APP_VULN", ThreatUtils.evalType("ENDPOINT", "/vulnerable-apps/dev-1"));
+    assertNull(ThreatUtils.evalType("ENDPOINT", "/x/vulnerable-apps/dev-1"));
+    assertNull(ThreatUtils.evalType("AGENTIC", "/vulnerable-apps/dev-1"));
+  }
+
+  @Test
+  void vulnerableAppsModeNarrowsToItsOwnTypeAndConfigExcludeLeavesItOutOfActive() {
+    assertEquals(Collections.singletonList(new Document("evalType", "APP_VULN")), ThreatUtils.evalTypeConditions(null, "vulnApps"));
+    assertEquals(Collections.singletonList(new Document("evalType", "APP_VULN")), ThreatUtils.evalTypeConditions(null, "VULNAPPS"));
+    assertEquals(
+        Collections.singletonList(new Document("evalType", new Document("$nin", Arrays.asList("CONFIG", "APP_VULN")))),
+        ThreatUtils.evalTypeConditions(null, "exclude"));
   }
 
   @Test

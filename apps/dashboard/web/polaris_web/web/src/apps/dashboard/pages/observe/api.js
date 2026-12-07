@@ -2,6 +2,25 @@ import request from "../../../../util/request"
 
 
 export default {
+    exportSensitiveParamsCsv(sortKey, sortOrder, filters, filterOperators, startTimestamp, endTimestamp, isRequest, queryValue) {
+        return request({
+            url: '/api/exportSensitiveParamsCsv',
+            method: 'post',
+            data: {
+                sortKey,
+                sortOrder,
+                filters,
+                filterOperators,
+                startTimestamp,
+                endTimestamp,
+                sensitive: true,
+                request: isRequest,
+                searchString: queryValue
+            },
+            responseType: 'blob',
+            timeout: 600000
+        })
+    },
     async fetchChanges(sortKey, sortOrder, skip, limit, filters, filterOperators, startTimestamp, endTimestamp, sensitive, isRequest, queryValue) {
         const resp = await request({
             url: '/api/fetchChanges',
@@ -1504,13 +1523,13 @@ export default {
     // Server-side paginated (ATLAS NHI Governance Identities page): pass skip/limit/sortKey/sortOrder/
     // queryValue/status ("Expired"/"Disabled"/omit-for-"All") to get one page. Returns {identities, total}.
     // Also used (with a small limit) to feed IdentityOverviewGraph's topology graph.
-    async fetchAllNhiIdentities(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, status } = {}) {
+    async fetchAllNhiIdentities(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory } = {}) {
         const resp = await request({
             url: '/api/fetchAllNhiIdentities',
             method: 'post',
-            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, status }
+            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory }
         })
-        return { identities: resp?.identities || [], total: resp?.total || 0 }
+        return { identities: resp?.identities || [], total: resp?.total || 0, violationCounts: resp?.violationCounts || {} }
     },
 
     // Counts-only (ATLAS NHI Governance Identities page): feeds the summary cards and tab badges
@@ -1529,6 +1548,14 @@ export default {
             expired: resp?.statExpired || 0,
             disabled: resp?.statDisabled || 0,
             withViolations: resp?.statWithViolations || 0,
+            byType: resp?.statByType || [],
+            byUsedFor: resp?.statByUsedFor || [],
+            lifecycle: resp?.statLifecycle || {},
+            ownerCategories: resp?.statOwnerCategories || {},
+            topAgents: resp?.statTopAgents || [],
+            expiringSoonCount: resp?.statExpiringSoon || 0,
+            expiringSoon: resp?.expiringSoon || [],
+            violationsBySeverity: resp?.statViolationsBySeverity || [],
         }
     },
 

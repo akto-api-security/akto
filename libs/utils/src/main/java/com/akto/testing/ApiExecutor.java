@@ -616,6 +616,14 @@ public class ApiExecutor {
         return "file"; // Default filename
     }
 
+    // smart testing sends its requests itself: the run's advanced settings (e.g. an added header) are applied with this
+    public static void applyAdvancedSettings(OriginalHttpRequest request, TestingRunConfig testingRunConfig) {
+        if (request != null && testingRunConfig != null && testingRunConfig.getConfigsAdvancedSettings() != null
+                && !testingRunConfig.getConfigsAdvancedSettings().isEmpty()) {
+            calculateFinalRequestFromAdvancedSettings(request, testingRunConfig.getConfigsAdvancedSettings());
+        }
+    }
+
     private static void calculateFinalRequestFromAdvancedSettings(OriginalHttpRequest originalHttpRequest, List<TestConfigsAdvancedSettings> advancedSettings){
         Map<String,List<ConditionsType>> headerConditions = new HashMap<>();
         Map<String,List<ConditionsType>> payloadConditions = new HashMap<>();

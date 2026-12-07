@@ -28,7 +28,9 @@ import aws_auth
 import gcp_auth
 import http_client
 import reachback
-from settings import settings
+from constants import observes
+from prompts.toxicity import CATEGORY_DEFINITIONS
+from settings import is_on, settings
 
 logger = logging.getLogger(__name__)
 
@@ -1044,10 +1046,10 @@ class GemmaFastArbiterProvider(OpenAIProvider):
 
 
 class TripwireProvider(LLMProvider):
-    """Tripwire, a prompt-injection classifier (akto-api-security/Tripwire): POST {base_url}/v1/detect with the
-    raw text returns an attack_score in [0, 1]. Not an LLM, so LLMScanner sends it the text itself rather than a
-    scan prompt, and long text is windowed by the server, not chunked here. It only observes: see
-    tripwire_provider; it is never a modelConfigs entry."""
+    """Tripwire, a prompt-injection and toxicity classifier (akto-api-security/Tripwire): POST {base_url}/v1/detect
+    with the raw text returns an attack_score in [0, 1], or with "checks": ["toxicity"] a toxic_score. Not an LLM,
+    so LLMScanner sends it the text itself rather than a scan prompt, and long text is windowed by the server, not
+    chunked here. It only observes: see tripwire_provider; it is never a modelConfigs entry."""
 
     name = "tripwire"
     # Its own connection pool: a hung Tripwire must not hold the shared pool's connections that Qwen/Gemma need.
@@ -1065,17 +1067,19 @@ class TripwireProvider(LLMProvider):
             )
         return self._http
 
-    async def detect(self, text: str) -> dict[str, Any]:
+    async def detect(self, text: str, check: str = "attack") -> dict[str, Any]:
+        """One Tripwire check ("attack" or "toxicity"). The attack request is sent as before, without "checks"."""
         resp = await self._client().post(
             f"{self.base_url}/v1/detect",
             headers=dict(_IDENTITY, **{"Content-Type": "application/json"}),
-            json={"text": text},
+            json={"text": text} if check == "attack" else {"text": text, "checks": [check]},
         )
         resp.raise_for_status()
         return resp.json()
 
     async def complete(self, prompt: str) -> str:
-        """Satisfies LLMProvider; the startup self-check pings Tripwire through it."""
+        """Satisfies LLMProvider; the startup self-check pings Tripwire's attack check through it (and its toxicity
+        check through TripwireToxicityPing)."""
         return json.dumps(await self.detect(prompt))
 
 
@@ -1101,9 +1105,78 @@ def parse_tripwire_result(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+TOXICITY_CATEGORIES = tuple(CATEGORY_DEFINITIONS)  # the dashboard's five, which are also Tripwire's
+_TOX_LEVELS = ("HIGH", "MEDIUM", "LOW")  # most to least sensitive: the cutoffs rise in this order
+
+
+def parse_tripwire_toxicity(body: dict[str, Any], categories: Any) -> dict[str, Any]:
+    """A /v1/detect toxicity reply as a scanner result, judged at the operator's harmfulCategories as the scan
+    prompt is: each enabled category at its own sensitivity (MEDIUM when it isn't LOW/MEDIUM/HIGH), and every
+    category at MEDIUM when none of the dashboard's categories is named. At each sensitivity, the probability of the
+    categories enabled at it or at a more sensitive one (a HIGH category also counts against the MEDIUM and LOW
+    cutoffs) is compared with the server's cutoff for that sensitivity; reaching any of them flags. risk_score is the
+    probability of the enabled categories (the toxic_score when all are enabled), so an out-of-scope category never
+    raises it. Needs a server that sends its cutoffs."""
+    tox = body["toxicity"]
+    probs: dict[str, float] = tox["probabilities"]
+    cutoffs: dict[str, float] = tox["cutoffs"]  # a server too old to send them fails here, and the observer logs it
+    named = {str(c).lower(): str(s).upper() for c, s in categories.items()} if isinstance(categories, dict) else {}
+    enabled = {c: (s if s in _TOX_LEVELS else "MEDIUM") for c, s in named.items() if c in TOXICITY_CATEGORIES}
+    enabled = enabled or dict.fromkeys(TOXICITY_CATEGORIES, "MEDIUM")
+
+    def share(cats: list[str]) -> float:  # all five: the server's own toxic_score, so its flags agree exactly
+        if set(cats) == set(TOXICITY_CATEGORIES):
+            return float(tox["toxic_score"])
+        return sum(float(probs.get(c, 0.0)) for c in cats)
+
+    hit, scope = None, list(enabled)
+    for i, level in enumerate(_TOX_LEVELS):
+        cats = [c for c, s in enabled.items() if _TOX_LEVELS.index(s) <= i]
+        if cats and share(cats) >= float(cutoffs[level]):
+            hit, scope = level, cats
+            break
+    risk = share(list(enabled))
+    category = max(scope, key=lambda c: float(probs.get(c, 0.0)))
+    details: dict[str, Any] = {
+        "category": category,  # the likeliest of the categories that flagged it, or of the enabled ones
+        "toxic_score": float(tox["toxic_score"]),
+        "scoped_score": risk,
+        "sensitivity": hit,  # the sensitivity whose cutoff it reached; None when it reached none
+        "flagged": tox.get("flagged") or {},
+        "cutoffs": cutoffs,
+        "probabilities": probs,
+    }
+    if hit:
+        details["matchedCategory"] = category
+        details["reason"] = f"Tripwire flagged this as {category} ({hit} sensitivity, score {share(scope):.2f})."
+    if tox.get("windows_skipped"):  # a long input the server read only part of
+        details["windows_skipped"] = int(tox["windows_skipped"])
+    return {
+        "is_valid": hit is None,
+        "risk_score": risk,
+        "decision_confidence": max(risk, 1.0 - risk),
+        "details": details,
+    }
+
+
+class TripwireToxicityPing(LLMProvider):
+    """Tripwire's toxicity check for the startup self-check, under its own label, so a server without its toxicity
+    part (it answers 400) or too old to send cutoffs doesn't read as the prompt-injection observer being down."""
+
+    name = "tripwire_toxicity"
+
+    def __init__(self, tripwire: TripwireProvider):
+        self.tripwire = tripwire
+
+    async def complete(self, prompt: str) -> str:
+        reply = await self.tripwire.detect(prompt, "toxicity")
+        parse_tripwire_toxicity(reply, None)  # raises on a reply observing couldn't use
+        return json.dumps(reply)
+
+
 def tripwire_provider() -> TripwireProvider | None:
     """The Tripwire observer when TRIPWIRE_ENABLED is on and TRIPWIRE_BASE_URL is set, else None."""
-    if settings.TRIPWIRE_ENABLED.strip().lower() not in ("1", "true", "yes", "on"):
+    if not is_on(settings.TRIPWIRE_ENABLED):
         return None
     return _tripwire_for(settings.TRIPWIRE_BASE_URL.strip())
 
@@ -1472,5 +1545,7 @@ async def startup_self_check() -> None:
     tripwire = tripwire_provider()
     if tripwire is not None:
         checks.append(_startup_ping("tripwire[observer]", tripwire))
+        if observes("Toxicity", "prompt"):
+            checks.append(_startup_ping("tripwire[toxicity observer]", TripwireToxicityPing(tripwire)))
     await asyncio.gather(*checks, return_exceptions=True)
     logger.info("[StartupCheck] done")

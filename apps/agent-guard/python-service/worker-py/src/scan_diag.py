@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import cascade_backpressure
+from settings import is_on
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ def quiet_http_client_logs() -> None:
 
 
 def enabled() -> bool:
-    return os.environ.get("AGW_SCAN_DIAGNOSTICS", "").strip().lower() in ("1", "true", "yes", "on")
+    return is_on(os.environ.get("AGW_SCAN_DIAGNOSTICS"))
 
 
 def log_startup_banner() -> None:

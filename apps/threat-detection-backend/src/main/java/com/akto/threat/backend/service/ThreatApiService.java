@@ -10,11 +10,13 @@ import com.akto.threat.backend.cache.DashboardFilterCache;
 import com.akto.threat.backend.dao.MaliciousEventDao;
 import com.akto.threat.backend.utils.ThreatUtils;
 import com.akto.log.LoggerMaker;
+import com.akto.util.AgenticEventType;
 import com.mongodb.MongoExecutionTimeoutException;
 import com.mongodb.client.MongoCursor;
 
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -25,6 +27,7 @@ import org.bson.Document;
 
 public class ThreatApiService {
 
+  private static final LoggerMaker logger = new LoggerMaker(ThreatApiService.class, LoggerMaker.LogDb.THREAT_DETECTION);
   private final MaliciousEventDao maliciousEventDao;
   private static final DashboardFilterCache<ThreatCategoryWiseCountResponse> subCategoryCountCache = new DashboardFilterCache<>();
 
@@ -131,27 +134,66 @@ public class ThreatApiService {
 
   public ThreatCategoryWiseCountResponse getSubCategoryWiseCount(
     String accountId, ThreatCategoryWiseCountRequest req, String contextSource) {
-
-    // Skip cache when latestAttackList is present — results are filter-specific
-    if (!req.getLatestAttackList().isEmpty()) {
-      return computeSubCategoryWiseCount(accountId, req, contextSource);
-    }
-
-    String statusKey = (req.getStatus() != null && !req.getStatus().isEmpty()) ? req.getStatus() : "ALL";
-    String cacheKey = "subCategoryCount|get_subcategory_wise_count|" + accountId + "|" + contextSource
-        + "|" + DashboardFilterCache.bucketDay(req.getStartTs())
-        + "|" + DashboardFilterCache.bucketDay(req.getEndTs())
-        + "|" + statusKey
-        + (req.hasHostScope() ? "|" + req.getHostScope().toString() : "");
-
-    return subCategoryCountCache.get(cacheKey,
+    return cachedCount("subCategoryCount|get_subcategory_wise_count", accountId, req, contextSource, "",
         () -> computeSubCategoryWiseCount(accountId, req, contextSource));
   }
 
-  private ThreatCategoryWiseCountResponse computeSubCategoryWiseCount(
+  public ThreatCategoryWiseCountResponse getTypeWiseCount(
     String accountId, ThreatCategoryWiseCountRequest req, String contextSource) {
+    return getTypeWiseCount(accountId, req, contextSource, null, null);
+  }
 
-    List<Document> pipeline = new ArrayList<>();
+  /**
+   * Events in the window by their type (AgenticEventType: Tool, Skill, Resource, Prompt, Config), derived from the endpoint the
+   * same way as the Violations table's Type column and the agenticTypes filter. Same request as the subcategory count; the
+   * response carries the type in `category` and an empty `subCategory`. skillEvalMode/configEvalMode ("only" | "exclude", Atlas
+   * only) narrow the events like the Violations tabs and the severity count do, so a slice never counts rows its click-through
+   * cannot show.
+   */
+  public ThreatCategoryWiseCountResponse getTypeWiseCount(
+    String accountId, ThreatCategoryWiseCountRequest req, String contextSource, String skillEvalMode, String configEvalMode) {
+    return cachedCount("typeCount|get_type_wise_count", accountId, req, contextSource,
+        "|skill=" + (skillEvalMode == null ? "" : skillEvalMode) + "|config=" + (configEvalMode == null ? "" : configEvalMode),
+        () -> computeTypeWiseCount(accountId, req, contextSource, skillEvalMode, configEvalMode));
+  }
+
+  // Both counts are cached the same way: per account, context, status, host scope and day-bucketed window.
+  private ThreatCategoryWiseCountResponse cachedCount(String keyPrefix, String accountId, ThreatCategoryWiseCountRequest req,
+      String contextSource, String extraKey, java.util.concurrent.Callable<ThreatCategoryWiseCountResponse> compute) {
+    // Skip cache when latestAttackList is present — results are filter-specific
+    if (!req.getLatestAttackList().isEmpty()) {
+      try {
+        return compute.call();
+      } catch (RuntimeException e) {
+        throw e;
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
+    String statusKey = (req.getStatus() != null && !req.getStatus().isEmpty()) ? req.getStatus() : "ALL";
+    String cacheKey = keyPrefix + "|" + accountId + "|" + contextSource
+        + "|" + DashboardFilterCache.bucketDay(req.getStartTs())
+        + "|" + DashboardFilterCache.bucketDay(req.getEndTs())
+        + "|" + statusKey
+        + extraKey
+        + (req.hasHostScope() ? "|" + req.getHostScope().toString() : "");
+
+    return subCategoryCountCache.get(cacheKey, compute);
+  }
+
+  // The events a category/type count covers: the window, status, context and host scope, with misconfiguration re-detections collapsed.
+  private static final class CountScope {
+    final List<Document> pipeline = new ArrayList<>();
+    Document hint;
+  }
+
+  private CountScope countScope(String accountId, ThreatCategoryWiseCountRequest req, String contextSource) {
+    return countScope(accountId, req, contextSource, Collections.emptyList());
+  }
+
+  private CountScope countScope(String accountId, ThreatCategoryWiseCountRequest req, String contextSource, List<Document> evaluationModeConditions) {
+    CountScope scope = new CountScope();
     Document match = new Document();
 
     if(!req.getLatestAttackList().isEmpty()) {
@@ -173,13 +215,24 @@ public class ThreatApiService {
       match.putAll(contextFilter);
     }
     match.putAll(ThreatUtils.excludeSkillEndpointFilter(contextSource));
-    Document hint = req.hasHostScope() ? null : ThreatUtils.coverIndexHint(accountId, match);
+    if (!evaluationModeConditions.isEmpty()) {
+      match.append("$and", evaluationModeConditions);
+    }
+    scope.hint = req.hasHostScope() ? null : ThreatUtils.coverIndexHint(accountId, match);
 
-    pipeline.add(new Document("$match", match));
-    ThreatUtils.addHostScope(pipeline, req.hasHostScope() ? ThreatUtils.hostScopeMatch(req.getHostScope()) : null);
+    scope.pipeline.add(new Document("$match", match));
+    ThreatUtils.addHostScope(scope.pipeline, req.hasHostScope() ? ThreatUtils.hostScopeMatch(req.getHostScope()) : null);
 
     // 3. Collapse misconfiguration re-detections.
-    pipeline.addAll(ThreatUtils.configScanDedupeStages(pipeline, contextSource));
+    scope.pipeline.addAll(ThreatUtils.configScanDedupeStages(scope.pipeline, contextSource));
+    return scope;
+  }
+
+  private ThreatCategoryWiseCountResponse computeSubCategoryWiseCount(
+    String accountId, ThreatCategoryWiseCountRequest req, String contextSource) {
+
+    CountScope scope = countScope(accountId, req, contextSource);
+    List<Document> pipeline = scope.pipeline;
 
     // 4. Group by category and subCategory
     pipeline.add(new Document("$group",
@@ -194,7 +247,7 @@ public class ThreatApiService {
     List<ThreatCategoryWiseCountResponse.SubCategoryCount> categoryWiseCounts = new ArrayList<>();
 
     // 5. Execute aggregation with controlled batch size
-    try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, pipeline), hint).batchSize(1000).cursor()) {
+    try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, pipeline), scope.hint).batchSize(1000).cursor()) {
       while (cursor.hasNext()) {
         Document doc = cursor.next();
         Document agg = (Document) doc.get("_id");
@@ -211,6 +264,37 @@ public class ThreatApiService {
     return ThreatCategoryWiseCountResponse.newBuilder()
         .addAllCategoryWiseCounts(categoryWiseCounts)
         .build();
+  }
+
+  private ThreatCategoryWiseCountResponse computeTypeWiseCount(
+    String accountId, ThreatCategoryWiseCountRequest req, String contextSource, String skillEvalMode, String configEvalMode) {
+
+    long startedAt = System.currentTimeMillis();
+    CountScope scope = countScope(accountId, req, contextSource,
+        ThreatUtils.evaluationModeConditions(contextSource, skillEvalMode, configEvalMode));
+    // Group by endpoint inside the database (a covered, index-keys-only scan), then type the few distinct endpoints here:
+    // far cheaper than evaluating the type rules on every event.
+    scope.pipeline.add(new Document("$group", new Document("_id", "$latestApiEndpoint").append("count", new Document("$sum", 1))));
+
+    Map<String, Integer> countByType = new HashMap<>();
+    int endpoints = 0;
+    try (MongoCursor<Document> cursor = ThreatUtils.withHint(maliciousEventDao.aggregateRaw(accountId, scope.pipeline), scope.hint).batchSize(1000).cursor()) {
+      while (cursor.hasNext()) {
+        Document doc = cursor.next();
+        endpoints++;
+        countByType.merge(AgenticEventType.of(doc.getString("_id")), doc.getInteger("count", 0), Integer::sum);
+      }
+    }
+
+    ThreatCategoryWiseCountResponse.Builder response = ThreatCategoryWiseCountResponse.newBuilder();
+    countByType.entrySet().stream()
+        .sorted((a, b) -> b.getValue() - a.getValue())
+        .forEach(entry -> response.addCategoryWiseCounts(
+            ThreatCategoryWiseCountResponse.SubCategoryCount.newBuilder()
+                .setCategory(entry.getKey()).setSubCategory("").setCount(entry.getValue()).build()));
+    logger.infoAndAddToDb("get_type_wise_count account=" + accountId + " context=" + contextSource + " endpoints=" + endpoints
+        + " types=" + countByType.size() + " hinted=" + (scope.hint != null) + " durationMs=" + (System.currentTimeMillis() - startedAt));
+    return response.build();
   }
 
   public ThreatSeverityWiseCountResponse getSeverityWiseCount(

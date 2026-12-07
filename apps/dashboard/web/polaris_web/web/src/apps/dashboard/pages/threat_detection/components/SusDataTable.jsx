@@ -317,7 +317,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   const guardrailApprovedByPolicy = SessionStore((state) => state.guardrailApprovedByPolicy);
   const setGuardrailApprovedByPolicy = SessionStore((state) => state.setGuardrailApprovedByPolicy);
   const needsGuardrailCompliance = label === LABELS.GUARDRAIL || isAgenticSecurityCategory() || isEndpointSecurityCategory();
-  const tabIndexMap = { active: 0, under_review: 1, ignored: 2, needs_approval: 3, human_approval: 3, training: 4, skills_evaluations: 4, misconfigured_settings: 5 };
+  const tabIndexMap = { active: 0, under_review: 1, ignored: 2, needs_approval: 3, human_approval: 3, training: 4, vulnerable_apps: 4, skills_evaluations: 5, misconfigured_settings: 6 };
   const resolvedInitialTab = initialTab || 'active';
   const [currentTab, setCurrentTab] = useState(resolvedInitialTab);
   const [selected, setSelected] = useState(tabIndexMap[resolvedInitialTab] || 0)
@@ -554,6 +554,17 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       index: 4
     });
   }
+  // "Vulnerable Apps" — one event per device whose installed apps carry known CVEs (latestApiEndpoint "/vulnerable-apps/..."), filtered server-side with the "vulnApps" mode. Endpoint (Atlas) only, right after Needs Approval.
+  const vulnAppsExtraTabs = [];
+  if (isEndpointSecurityCategory()) {
+    vulnAppsExtraTabs.push({
+      content: 'Vulnerable Apps',
+      badge: 'Beta',
+      onAction: () => { setCurrentTab('vulnerable_apps'); },
+      id: 'vulnerable_apps',
+      index: baseTabs.length + guardrailExtraTabs.length
+    });
+  }
   // "Skills Evaluations" — events with filterId == "skill_evaluation", filtered server-side.
   // Endpoint (Atlas) only. Positioned after the guardrail extra tabs.
   const skillsExtraTabs = [];
@@ -563,7 +574,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       badge: 'Beta',
       onAction: () => { setCurrentTab('skills_evaluations'); },
       id: 'skills_evaluations',
-      index: baseTabs.length + guardrailExtraTabs.length
+      index: baseTabs.length + guardrailExtraTabs.length + vulnAppsExtraTabs.length
     });
   }
   // "Misconfigured Settings" — events whose latestApiEndpoint contains "/config/" (config-scanner
@@ -576,10 +587,10 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       badge: 'Beta',
       onAction: () => { setCurrentTab('misconfigured_settings'); },
       id: 'misconfigured_settings',
-      index: baseTabs.length + guardrailExtraTabs.length + skillsExtraTabs.length
+      index: baseTabs.length + guardrailExtraTabs.length + vulnAppsExtraTabs.length + skillsExtraTabs.length
     });
   }
-  const tableTabs = [...baseTabs, ...guardrailExtraTabs, ...skillsExtraTabs, ...configExtraTabs]
+  const tableTabs = [...baseTabs, ...guardrailExtraTabs, ...vulnAppsExtraTabs, ...skillsExtraTabs, ...configExtraTabs]
 
   const handleSelectedTab = (selectedIndex) => {
     setLoading(true)
@@ -941,7 +952,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       actions.push(createAction(label, type, validationType, warning));
     });
 
-    if (isEndpointSecurityCategory() && (currentTab === 'skills_evaluations' || currentTab === 'misconfigured_settings')) {
+    if (isEndpointSecurityCategory() && (currentTab === 'skills_evaluations' || currentTab === 'misconfigured_settings' || currentTab === 'vulnerable_apps')) {
       actions.push(createAction('Mark for Review', 'markForReview'));
       actions.push(createAction('Ignore', 'ignore', 'ignore', true));
     }
@@ -974,13 +985,14 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
     const isHumanApproval = currentTab === 'human_approval';
     const isSkillsEvaluations = currentTab === 'skills_evaluations';
     const isMisconfiguredSettings = currentTab === 'misconfigured_settings';
+    const isVulnerableApps = currentTab === 'vulnerable_apps';
     // Needs Approval is a client-side view (fetch a big page, filter after mapping). Skills
-    // Evaluations / Misconfigured Settings are SERVER-paginated. Human Approval is also
+    // Evaluations / Misconfigured Settings / Vulnerable Apps are SERVER-paginated. Human Approval is also
     // server-paginated, isolated by status=HUMAN_APPROVAL (same pattern as Training Data).
     const isClientSideView = isNeedsApproval;
     const effectiveStatus = isHumanApproval
       ? 'HUMAN_APPROVAL'
-      : ((isNeedsApproval || isSkillsEvaluations || isMisconfiguredSettings) ? 'ACTIVE' : currentTab.toUpperCase());
+      : ((isNeedsApproval || isSkillsEvaluations || isMisconfiguredSettings || isVulnerableApps) ? 'ACTIVE' : currentTab.toUpperCase());
     const effectiveSkip = isClientSideView ? 0 : skip;
     const effectiveLimit = isClientSideView ? 200 : limit;
     // Skills Evaluations / Misconfigured Settings: excluded on plain Active, not once severity/host/actor is filtered.
@@ -989,7 +1001,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       ? (isSkillsEvaluations ? 'only' : (currentTab === 'active' && !hasAuxiliaryFilter ? 'exclude' : undefined))
       : undefined;
     const configEvaluationMode = isEndpointSecurityCategory()
-      ? (isMisconfiguredSettings ? 'only' : (currentTab === 'active' && !hasAuxiliaryFilter ? 'exclude' : undefined))
+      ? (isVulnerableApps ? 'vulnApps' : isMisconfiguredSettings ? 'only' : (currentTab === 'active' && !hasAuxiliaryFilter ? 'exclude' : undefined))
       : undefined;
     let sourceIpsFilter = [],
       apiCollectionIdsFilter = [],

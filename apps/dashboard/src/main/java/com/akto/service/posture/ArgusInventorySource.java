@@ -21,6 +21,7 @@ import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Sorts;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
+import org.apache.commons.lang3.StringUtils;
 import org.bson.conversions.Bson;
 
 import java.util.ArrayList;
@@ -57,16 +58,20 @@ public class ArgusInventorySource {
     }
 
     public Snapshot load(InsightContext ctx) {
-        String key = ctx.getAccountId() + "_" + ctx.getUserId() + "_" + ctx.getContextSource();
+        return load(ctx, null);
+    }
+
+    /** The rows of one environment bucket of the Posture page; blank or "all" is every environment. */
+    public Snapshot load(InsightContext ctx, String environment) {
+        String key = ctx.getAccountId() + "_" + ctx.getUserId() + "_" + ctx.getContextSource() + "_" + ArgusPostureUtils.environmentKey(environment);
         Snapshot cached = CACHE.get(key);
         if (cached != null) return cached;
         int now = Context.now();
         InsightDataBundle bundle = insightService.getOrLoadBundle(ctx);
-        List<ApiCollection> assets = ArgusDiscoveryService.assetsIn(bundle.collections);
+        List<ApiCollection> assets = ArgusDiscoveryService.assetsIn(bundle.collections, environment);
         List<Integer> ids = new ArrayList<>();
         for (ApiCollection asset : assets) ids.add(asset.getId());
-        Map<Integer, Integer> lastSeen = ApiInfoDao.instance.getLastTrafficSeenForCollections(ids);
-        Snapshot snapshot = new Snapshot(compose(assets, bundle, lastSeen, readTools(ids), now), now);
+        Snapshot snapshot = new Snapshot(compose(assets, bundle, readTools(ids), ArgusInventoryDetails.read(ids, now), now), now);
         CACHE.put(key, snapshot);
         return snapshot;
     }
@@ -82,8 +87,8 @@ public class ArgusInventorySource {
     }
 
     /** One row per asset. This is the only place the facts on a row are set; ArgusInventoryRow says what each means. */
-    static List<ArgusInventoryRow> compose(List<ApiCollection> assets, InsightDataBundle bundle, Map<Integer, Integer> lastSeen,
-                                           Map<Integer, List<ApiInfo>> toolsOf, int now) {
+    static List<ArgusInventoryRow> compose(List<ApiCollection> assets, InsightDataBundle bundle, Map<Integer, List<ApiInfo>> toolsOf,
+                                           ArgusInventoryDetails details, int now) {
         // The Overview's rules for unreviewed, sensitive and shadow AI.
         Predicate<ApiCollection> unreviewedRule = ArgusDiscoveryService.unreviewedIn(bundle);
         Predicate<ApiCollection> sensitiveRule = ArgusDiscoveryService.sensitiveIn(bundle);
@@ -94,7 +99,7 @@ public class ArgusInventorySource {
         for (ApiCollection asset : assets) {
             int id = asset.getId();
             String type = AgenticObserveUtil.getTypeFromCollection(asset);
-            int seenTs = lastSeen.getOrDefault(id, 0);
+            int seenTs = details.getLastSeen().getOrDefault(id, 0);
             Map<String, Object> subScores = asset.getPostureSubScores();
 
             List<ApiInfo> toolInfos = toolsOf.getOrDefault(id, Collections.emptyList());
@@ -133,6 +138,20 @@ public class ArgusInventorySource {
                     .shadow(AGENT_TYPES.contains(type) && ArgusDiscoveryService.isShadow(asset, unreviewedRule, sensitiveRule))
                     .dormant(asset.getStartTs() < staleBefore && seenTs < staleBefore)
                     .newThisWeek(asset.getStartTs() >= now - ArgusDiscoveryService.WEEK_SECONDS)
+                    .observedOnly(ArgusDiscoveryService.observedOnly(asset))
+                    .personal(InsightUtil.isPersonalAccount(asset))
+                    .description(StringUtils.defaultString(asset.getDescription()))
+                    .outOfTestingScope(asset.getIsOutOfTestingScope())
+                    .accessType(StringUtils.defaultString(asset.getAccessType()))
+                    .tags(asset.getTagsList() == null ? Collections.emptyList() : asset.getTagsList())
+                    .sensitiveTypes(details.getSensitive().getOrDefault(id, Collections.emptyList()))
+                    .issues(details.getIssues().getOrDefault(id, Collections.emptyMap()))
+                    .endpoints(details.getEndpoints().getOrDefault(id, 0))
+                    .testedEndpoints(details.getTested().getOrDefault(id, 0))
+                    .coverageKnown(details.hasCoverage(id))
+                    .lastTestedTs(details.getLastTested().getOrDefault(id, 0))
+                    .newTools(details.getNewTools().getOrDefault(id, 0))
+                    .newPrivilegedTools(details.getNewPrivileged().getOrDefault(id, 0))
                     .build());
         }
         return rows;
@@ -179,5 +198,10 @@ public class ArgusInventorySource {
         quiet.put("total", total);
         quiet.put("items", items);
         return quiet;
+    }
+
+    public static void invalidateAccount(int accountId) {
+        String prefix = accountId + "_";
+        CACHE.removeKeysIf(key -> key.startsWith(prefix));
     }
 }
