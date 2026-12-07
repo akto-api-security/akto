@@ -4896,6 +4896,10 @@ public class InitializerListener implements ServletContextListener {
             @Override
             public void accept(Account a) {
                 int accountId = a.getId();
+                // Measure every account with a clean thread: a context left on this thread would scope
+                // collection reads (RBAC / context filter) and under-count billed usage.
+                Context.contextSource.remove();
+                Context.userId.remove();
                 UsageMetric endpointUsage = UsageMetricHandler.calcAndSyncAccountUsage(accountId);
                 if (endpointUsage == null) {
                     // Not recorded this run (already logged by the handler); comparing would alert on a fake 0.
@@ -4919,13 +4923,29 @@ public class InitializerListener implements ServletContextListener {
     }
 
     public static long fetchEndpointCountOnDashboard(CONTEXT_SOURCE contextSource) {
-        Context.contextSource.set(contextSource);
-        Context.userId.set(-1);
-        InventoryAction inventoryAction = new InventoryAction();
-        inventoryAction.setStartTimestamp(0);
-        inventoryAction.setEndTimestamp(0);
-        inventoryAction.fetchEndpointsCount();
-        return inventoryAction.getNewCount();
+        CONTEXT_SOURCE prevContextSource = Context.contextSource.get();
+        Integer prevUserId = Context.userId.get();
+        try {
+            Context.contextSource.set(contextSource);
+            Context.userId.set(-1);
+            InventoryAction inventoryAction = new InventoryAction();
+            inventoryAction.setStartTimestamp(0);
+            inventoryAction.setEndTimestamp(0);
+            inventoryAction.fetchEndpointsCount();
+            return inventoryAction.getNewCount();
+        } finally {
+            // Restore the caller's context so it doesn't leak into the next account's usage measurement.
+            if (prevContextSource == null) {
+                Context.contextSource.remove();
+            } else {
+                Context.contextSource.set(prevContextSource);
+            }
+            if (prevUserId == null) {
+                Context.userId.remove();
+            } else {
+                Context.userId.set(prevUserId);
+            }
+        }
     }
 
     protected static void sendToSlack(Organization organization, int accountId, int billingCount, int dashboardCount) {
