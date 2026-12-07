@@ -5,10 +5,10 @@ FROM eclipse-temurin:17-jre-noble
 # so no apt install/upgrade is needed. (libpcap-dev from the old image was unused cruft —
 # db-abstractor has no pcap dependency.)
 
-# Jetty 12, EE8 (javax.servlet) environment. 12.0.37 >= 12.0.33 fixes the jetty-http
+# Jetty 12, EE8 (javax.servlet) environment. 12.0.39 >= 12.0.33 fixes the jetty-http
 # request-smuggling CVE (GHSA-355h-qmc2-wpwf) with no fix in the Jetty 9.4 line, and the
 # jetty-security digest-auth issue (GHSA-2fvj-hgj9-j2gr).
-ENV JETTY_VERSION=12.0.37
+ENV JETTY_VERSION=12.0.39
 ENV JETTY_HOME=/opt/jetty-home
 ENV JETTY_BASE=/opt/jetty
 
