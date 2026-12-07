@@ -376,9 +376,9 @@ const TRACES_PATH = "/dashboard/observe/llm-observability";
 function OpenTraceButton({ traceId }) {
     const { canOpen } = usePermissions();
     const navigate = useNavigate();
-    if (!traceId || !canOpen(TRACES_PATH) || window.STIGG_FEATURE_WISE_ALLOWED?.AGENT_TRAFFIC_LOGS?.isGranted !== true) return null;
+    if (!traceId || !isEndpointSecurityCategory() || !canOpen(TRACES_PATH) || window.STIGG_FEATURE_WISE_ALLOWED?.AGENT_TRAFFIC_LOGS?.isGranted !== true) return null;
     return (
-        <Button size="slim" onClick={() => navigate(`${TRACES_PATH}?${new URLSearchParams(isEndpointSecurityCategory() ? { atlasTraceId: traceId } : { traceId })}`)}>
+        <Button size="slim" onClick={() => navigate(`${TRACES_PATH}?${new URLSearchParams({ traceId, contextSource: "ENDPOINT" })}`)}>
             Open trace
         </Button>
     );

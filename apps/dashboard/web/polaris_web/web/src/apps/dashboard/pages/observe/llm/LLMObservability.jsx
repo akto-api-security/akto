@@ -82,32 +82,32 @@ export default function LLMObservability() {
     // so opening one from anywhere else must force the category over, same technique urlFilters
     // above uses for the Atlas/username-topic-subTopic case, just pointed the other way.
     const [initialTraceId] = useState(() => new URLSearchParams(window.location.search).get("traceId"));
+    const [isEndpointTraceLink] = useState(() => new URLSearchParams(window.location.search).get("contextSource") === "ENDPOINT");
     useEffect(() => {
-        if (!initialTraceId) return;
+        if (!initialTraceId || isEndpointTraceLink) return;
         setDashboardCategory(CATEGORY_AGENTIC_SECURITY);
         if (!func.isUserAdmin()) { func.setToast(true, true, NO_ACCESS_MESSAGE); return; }
         setPendingReveal({ open: () => setSelectedTrace({ traceId: initialTraceId }), traceId: initialTraceId });
-    }, [initialTraceId, setDashboardCategory]);
+    }, [initialTraceId, isEndpointTraceLink, setDashboardCategory]);
 
-    const [initialAtlasTraceId] = useState(() => new URLSearchParams(window.location.search).get("atlasTraceId"));
     useEffect(() => {
-        if (!initialAtlasTraceId) return undefined;
+        if (!initialTraceId || !isEndpointTraceLink) return undefined;
         setDashboardCategory(CATEGORY_ENDPOINT_SECURITY);
         if (!func.isUserAdmin()) { func.setToast(true, true, NO_ACCESS_MESSAGE); return undefined; }
         let cancelled = false;
-        api.fetchTraceDetail(initialAtlasTraceId).then(spans => {
+        api.fetchTraceDetail(initialTraceId).then(spans => {
             if (cancelled) return;
             const span = (spans || []).find(s => s.sessionIdentifier);
             if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
             const session = { sessionIdentifier: span.sessionIdentifier, userName: span.userName, serviceId: span.serviceId, deviceId: span.deviceId };
             setPendingReveal({
-                open: () => { setDeepLinkedTrace({ traceId: initialAtlasTraceId, sessionIdentifier: session.sessionIdentifier }); setSelectedSession(session); },
-                traceId: initialAtlasTraceId,
+                open: () => { setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier }); setSelectedSession(session); },
+                traceId: initialTraceId,
                 sessionId: span.sessionIdentifier,
             });
         }).catch(() => { if (!cancelled) func.setToast(true, true, "Could not load this trace."); });
         return () => { cancelled = true; };
-    }, [initialAtlasTraceId, setDashboardCategory]);
+    }, [initialTraceId, isEndpointTraceLink, setDashboardCategory]);
 
     useEffect(() => {
         fetchGuardrailPolicyNamesCached();

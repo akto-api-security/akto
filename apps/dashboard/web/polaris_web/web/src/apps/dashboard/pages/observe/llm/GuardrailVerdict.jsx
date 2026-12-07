@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Badge, Box, Button, HorizontalStack, Text, VerticalStack } from "@shopify/polaris";
 import func from "@/util/func";
 import { fetchTraceGuardrailEvents, openGuardrailEvent } from "../agentic/agenticObserveApi";
+import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 import { getBehaviourTone } from "../../threat_detection/utils/formatUtils";
 import { openGuardrailActivityPage } from "../../threat_detection/utils/threatDashboardUtils";
 import { truncate } from "./constants";
@@ -108,7 +109,7 @@ function openTraceGuardrailEvent(traceId, span) {
 function GuardrailActivityLink({ span, traceId }) {
     const [loading, setLoading] = useState(false);
     if (!span?.guardrailViolated) return null;
-    const linkedTraceId = span.traceId || traceId;
+    const linkedTraceId = isEndpointSecurityCategory() ? (span.traceId || traceId) : null;
     if (linkedTraceId) {
         return (
             <Button

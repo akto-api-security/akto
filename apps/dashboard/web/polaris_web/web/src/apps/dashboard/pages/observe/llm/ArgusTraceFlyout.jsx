@@ -9,7 +9,6 @@ import ChatMessage from "../../testing/TestRunResultPage/components/ChatMessage"
 import { formatCompact, parsePromptText, parseResponseText, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
 import api from "./api";
 import { GuardrailBanner, hasGuardrailVerdict, verdictStatus, verdictTone } from "./GuardrailVerdict";
-import TraceGuardrailEvents from "./TraceGuardrailEvents";
 
 // Ask Akto chat is temporarily hidden here; flip to re-enable.
 const SHOW_ASK_AKTO_CHAT = false;
@@ -182,8 +181,6 @@ export default function ArgusTraceFlyout({ trace, onClose }) {
                             ))}
                         </HorizontalStack>
 
-                        <TraceGuardrailEvents traceId={trace?.traceId} />
-
                         {/* Guardrail results saved on this trace */}
                         {evaluatedSpans.length > 0 && (
                             <HorizontalStack gap="2" blockAlign="center" wrap>
@@ -218,7 +215,7 @@ export default function ArgusTraceFlyout({ trace, onClose }) {
                                     >
                                         {tone && (
                                             <Box background={tone.bg} padding="2" borderRadius="2">
-                                                <GuardrailBanner span={turn.span} traceId={trace?.traceId} />
+                                                <GuardrailBanner span={turn.span} />
                                             </Box>
                                         )}
                                         <Box padding="3">
