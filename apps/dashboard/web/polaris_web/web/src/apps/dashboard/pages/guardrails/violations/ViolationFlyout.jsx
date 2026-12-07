@@ -46,6 +46,7 @@ import {
     FileSection,
     HumanApprovalActions,
     HumanResponseBadge,
+    OpenTraceButton,
     OverviewSection,
     PromptResponseSection,
     RemediationSection,
@@ -413,6 +414,7 @@ function FlyoutHeader({ row, onClose, onStatusUpdate, onHumanApproval }) {
                         {isHumanApprovalEvent && !pending && (
                             <HumanResponseBadge response={humanResponse} />
                         )}
+                        <OpenTraceButton traceId={row.traceId} />
                         <Button plain icon={MobileCancelMajor} onClick={onClose} accessibilityLabel="Close" />
                     </HorizontalStack>
                 </HorizontalStack>

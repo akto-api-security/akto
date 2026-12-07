@@ -639,6 +639,7 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
         // refId/eventType: same fields SusDataTable uses to deep-link into fetchMaliciousRequest -
         // lets the flyout fetch the full captured request/response when row.payload is empty.
         refId: event.refId,
+        traceId: event.traceId || "",
         eventType: event.eventType,
         host: rawHost,
         behaviourRaw: rawBehaviour,
@@ -991,6 +992,7 @@ function Violations() {
     const navigate = useNavigate();
     const location = useLocation();
     const insights = useInsightsEntryPoint();
+    const [traceIdFilter] = useState(() => new URLSearchParams(location.search).get("traceId") || "");
 
     const newLayout = LocalStore((state) => state.guardrailViolationsNewLayout);
     const setGuardrailViolationsNewLayout = LocalStore((state) => state.setGuardrailViolationsNewLayout);
@@ -1003,9 +1005,9 @@ function Violations() {
 
     useEffect(() => {
         if (!newLayout) {
-            navigate(legacyPath, { replace: true });
+            navigate(traceIdFilter ? `${legacyPath}?${new URLSearchParams({ traceId: traceIdFilter })}` : legacyPath, { replace: true });
         }
-    }, [navigate, legacyPath, newLayout]);
+    }, [navigate, legacyPath, newLayout, traceIdFilter]);
 
     const handleLayoutToggle = useCallback((checked) => {
         setGuardrailViolationsNewLayout(checked);
@@ -1583,8 +1585,8 @@ function Violations() {
             [],             // urls
             [],             // types
             sort,
-            startTimestamp,
-            endTimestamp,
+            traceIdFilter ? undefined : startTimestamp,
+            traceIdFilter ? undefined : endTimestamp,
             policyFilter.length > 0 ? policyFilter : [],  // latestAttack (filters by filterId/subCategory)
             pageSize,
             statusFilter,   // statusFilter — defaults to "ACTIVE", can be changed via Status column filter
@@ -1605,6 +1607,7 @@ function Violations() {
                 // The pie's selection wins over the Type column's own filter; both are the same agenticTypes filter on the server.
                 agenticTypes: activeTypeFilter ? [activeTypeFilter] : (typeFilterEnabled() && !isSkillsEvaluationsTab && !isMisconfiguredTab && !isVulnerableAppsTab ? filters?.type : undefined),
                 behaviours: atlasFilters ? filters?.action : undefined,
+                traceId: traceIdFilter || undefined,
                 ...caseFilterRequestParams(currentTab, filters),
             },
         ).then(result => {
@@ -1626,7 +1629,7 @@ function Violations() {
             }
             return { value: transformed, total, rawEvents };
         });
-    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeFilter, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities]);
+    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeFilter, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities, traceIdFilter]);
 
     const onServerFetch = useCallback((args) => {
         lastServerFetchArgsRef.current = args;

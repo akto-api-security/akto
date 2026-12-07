@@ -163,7 +163,7 @@ function SessionTracesContent({ rows, spanRows, loading, hasMessages, session, c
 
 // ─── SessionFlyout ────────────────────────────────────────────────────────────
 
-export default function SessionFlyout({ session, currDateRange, onClose }) {
+export default function SessionFlyout({ session, currDateRange, onClose, initialTraceId }) {
     const [activeTab, setActiveTab]     = useState(TAB_OVERVIEW);
     const [topNav, setTopNav]           = useState(null);
     const [traceRows, setTraceRows]       = useState([]);
@@ -178,6 +178,21 @@ export default function SessionFlyout({ session, currDateRange, onClose }) {
         setSpanRows([]);
         setHasMessages(null);
     }, [session?.sessionIdentifier]);
+
+    useEffect(() => {
+        if (session?.sessionIdentifier && initialTraceId) {
+            setTopNav({ label: "Trace detail", trace: { traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier } });
+        }
+    }, [session?.sessionIdentifier, initialTraceId]);
+
+    useEffect(() => {
+        if (!initialTraceId) return;
+        const row = traceRows.find(r => r.traceId === initialTraceId);
+        if (!row) return;
+        setTopNav(current => (current?.trace?.traceId === initialTraceId
+            ? { label: row._promptText ? truncate(row._promptText, 28) : "Trace detail", trace: row }
+            : current));
+    }, [traceRows, initialTraceId]);
 
     useEffect(() => {
         if (!session?.sessionIdentifier || !currDateRange) return;
