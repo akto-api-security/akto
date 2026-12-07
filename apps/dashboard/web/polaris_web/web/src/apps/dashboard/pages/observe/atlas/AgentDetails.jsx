@@ -173,11 +173,6 @@ const mcpServersHeaders = [
     createSimpleHeader("Last Updated", "lastSeenFormatted")
 ];
 
-// Vulnerability scanning for installed apps is still being validated (NVD-backed CPE matching can
-// misidentify apps sharing a name with an unrelated product) — restricted to this account until it's
-// ready for general rollout.
-const VULN_STATUS_ENABLED_ACCOUNT_ID = 1785654409;
-
 const installedAppsHeaders = [
     createSimpleHeader("App Name", "name"),
     createSimpleHeader("Version", "version"),
@@ -235,7 +230,6 @@ function AgentDetails({
     const navigate = useNavigate();
     const { canCall } = usePermissions();
     const copyRef = useRef(null);
-    const isVulnStatusEnabled = window?.ACTIVE_ACCOUNT === VULN_STATUS_ENABLED_ACCOUNT_ID;
 
     const [loading, setLoading] = useState(false);
     const [tabLoading, setTabLoading] = useState(false);
@@ -456,7 +450,6 @@ function AgentDetails({
                 break;
             }
             case 'installed-apps': {
-                if (!isVulnStatusEnabled) break;
                 // the apps table renders from selectedAgent at once; only the Vulnerabilities and Status cells wait for this fetch
                 const appsToCheck = (selectedAgent.installedApps || [])
                     .map(app => ({ name: sanitizeAppText(app.name), version: app.version ? sanitizeAppText(app.version) : '' }))
@@ -494,7 +487,7 @@ function AgentDetails({
             default:
                 break;
         }
-    }, [selectedAgent, fetchPage, isVulnStatusEnabled]);
+    }, [selectedAgent, fetchPage]);
 
     const mcpServersTableData = useMemo(() =>
         mcpServers.map(server => ({
@@ -791,8 +784,8 @@ function AgentDetails({
                     data={installedAppsTableData}
                     callFromOutside={appVulnRefreshKey}
                     resourceName={{ singular: "app", plural: "apps" }}
-                    headers={isVulnStatusEnabled ? installedAppsHeadersWithVulnStatus : installedAppsHeaders}
-                    headings={isVulnStatusEnabled ? installedAppsHeadersWithVulnStatus : installedAppsHeaders}
+                    headers={installedAppsHeadersWithVulnStatus}
+                    headings={installedAppsHeadersWithVulnStatus}
                     useNewRow={true}
                     condensedHeight={true}
                     hideQueryField={true}
