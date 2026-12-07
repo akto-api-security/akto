@@ -238,7 +238,9 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
                         <HorizontalStack align="center"><Spinner size="small" /></HorizontalStack>
                     ) : spans.length ? (
                         <VerticalStack gap="3">
-                            {isEndpointSecurityCategory() && <TraceGuardrailEvents traceId={trace?.traceId} />}
+                            {isEndpointSecurityCategory() && !spans.some(s => s.guardrailViolated) && (
+                                <TraceGuardrailEvents traceId={trace?.traceId} />
+                            )}
                             {spans.map((span, i) => (
                                 <SpanSection key={span.spanId || i} span={span} index={i} id={spanSectionId(span, i)} />
                             ))}

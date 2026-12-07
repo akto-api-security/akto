@@ -4,6 +4,7 @@ import { getBehaviourTone } from "../../threat_detection/utils/formatUtils";
 import { openGuardrailActivityPage } from "../../threat_detection/utils/threatDashboardUtils";
 import { truncate } from "./constants";
 import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
+import { fetchTraceGuardrailEvents, openGuardrailEvent } from "../agentic/agenticObserveApi";
 
 // Guardrail result saved on a trace span when the traffic was ingested (Gateway.recordGuardrailVerdict).
 // Shows whether a policy was hit, which policy and rule, what was done about it and why, so an
@@ -83,8 +84,21 @@ const EVENT_SEARCH_WINDOW = 15 * 60;
 // Opens Guardrail Activity on the event behind this verdict. A guardrail event is filtered by its
 // policy name, which is the same value saved on the span, so filtering by policy over a short window
 // around the span lands on the matching row.
+function openLatestTraceEvent(traceId) {
+    fetchTraceGuardrailEvents(traceId)
+        .then(events => {
+            if (events[0]) openGuardrailEvent(events[0]);
+            else func.setToast(true, true, "No guardrail event is linked to this trace.");
+        })
+        .catch(() => func.setToast(true, true, "Could not load the guardrail event for this trace."));
+}
+
 function GuardrailActivityLink({ span }) {
-    if (isEndpointSecurityCategory() || !span?.guardrailViolated || !span.guardrailPolicy || !span.timestamp) return null;
+    if (isEndpointSecurityCategory()) {
+        if (!span?.guardrailViolated || !span.traceId) return null;
+        return <Button plain onClick={() => openLatestTraceEvent(span.traceId)}>View guardrail activity</Button>;
+    }
+    if (!span?.guardrailViolated || !span.guardrailPolicy || !span.timestamp) return null;
     const seconds = Math.floor(span.timestamp / 1000);
     return (
         <Button
