@@ -5,7 +5,7 @@ import SpanSection from "./LLMSpanSection";
 import api from "./api";
 import { enrichRow } from "./utils";
 import { formatDurationMs, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
-import { withEventVerdicts } from "./GuardrailVerdict";
+import { TraceGuardrailEventsLink, withEventVerdicts } from "./GuardrailVerdict";
 import { fetchTraceGuardrailEvents } from "../agentic/agenticObserveApi";
 import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 
@@ -234,6 +234,7 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
             <Box padding="3">
                 <VerticalStack gap="5">
                     <DetailGrid items={metaItems} columns={3} />
+                    <TraceGuardrailEventsLink traceId={trace?.traceId} spans={spans} events={traceEvents} />
                     <Divider />
 
                     {!loading && spans.length > 0 && (

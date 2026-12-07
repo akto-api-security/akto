@@ -109,20 +109,44 @@ function eventVerdict(event, traceId) {
     };
 }
 
+function eventSpanIndex(spans, tools, event) {
+    const tool = eventToolName(event);
+    const candidates = spans.map((_, i) => i).filter(i => (tool
+        ? tools[i] && normalizeTool(tools[i]) === normalizeTool(tool)
+        : !tools[i]));
+    return candidates.length === 1 ? candidates[0] : -1;
+}
+
 export function withEventVerdicts(spans, events) {
     if (!spans?.length || !events?.length) return spans;
     const tools = spans.map(span => spanToolName(span));
     const assigned = new Map();
     for (const event of events) {
-        const tool = eventToolName(event);
-        const candidates = spans.map((_, i) => i).filter(i => (tool
-            ? tools[i] && normalizeTool(tools[i]) === normalizeTool(tool)
-            : !tools[i]));
-        if (candidates.length !== 1) continue;
-        const index = candidates[0];
+        const index = eventSpanIndex(spans, tools, event);
+        if (index < 0) continue;
         if (!spans[index].guardrailViolated && !assigned.has(index)) assigned.set(index, event);
     }
-    return spans.map((span, i) => (assigned.has(i) ? { ...span, ...eventVerdict(assigned.get(i), span.traceId) } : span));
+    return spans.map((span, i) => (assigned.has(i)
+        ? { ...span, ...eventVerdict(assigned.get(i), assigned.get(i).traceId || span.traceId) }
+        : span));
+}
+
+function hasUnplacedEvent(spans, events) {
+    if (!events?.length) return false;
+    const tools = (spans || []).map(span => spanToolName(span));
+    return events.some(event => eventSpanIndex(spans || [], tools, event) < 0);
+}
+
+export function TraceGuardrailEventsLink({ traceId, spans, events }) {
+    if (!traceId || !hasUnplacedEvent(spans, events)) return null;
+    return (
+        <HorizontalStack gap="2" blockAlign="center">
+            <Text variant="bodySm" color="subdued">
+                {events.length} guardrail {events.length === 1 ? "event" : "events"} in this trace
+            </Text>
+            <Button plain onClick={() => openGuardrailActivityForTrace(traceId)}>View in Guardrail Activity</Button>
+        </HorizontalStack>
+    );
 }
 
 // Opens Guardrail Activity on the event behind this verdict. A guardrail event is filtered by its
