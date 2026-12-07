@@ -95,7 +95,7 @@ function eventToolName(event) {
     return match ? decodeURIComponent(match[1]) : null;
 }
 
-export function eventVerdict(event, traceId) {
+function eventVerdict(event, traceId) {
     const rule = extractRuleViolated(event.metadata);
     return {
         traceId,
@@ -109,24 +109,19 @@ export function eventVerdict(event, traceId) {
 }
 
 export function withEventVerdicts(spans, events) {
-    if (!spans?.length || !events?.length) return { spans, unplaced: events || [] };
+    if (!spans?.length || !events?.length) return spans;
     const tools = spans.map(span => spanToolName(span));
     const assigned = new Map();
-    const unplaced = [];
     for (const event of events) {
         const tool = eventToolName(event);
         const candidates = spans.map((_, i) => i).filter(i => (tool
             ? tools[i] && normalizeTool(tools[i]) === normalizeTool(tool)
             : !tools[i]));
-        if (candidates.length !== 1) {
-            unplaced.push(event);
-            continue;
-        }
+        if (candidates.length !== 1) continue;
         const index = candidates[0];
         if (!spans[index].guardrailViolated && !assigned.has(index)) assigned.set(index, event);
     }
-    const placed = spans.map((span, i) => (assigned.has(i) ? { ...span, ...eventVerdict(assigned.get(i), span.traceId) } : span));
-    return { spans: placed, unplaced };
+    return spans.map((span, i) => (assigned.has(i) ? { ...span, ...eventVerdict(assigned.get(i), span.traceId) } : span));
 }
 
 // Opens Guardrail Activity on the event behind this verdict. A guardrail event is filtered by its
