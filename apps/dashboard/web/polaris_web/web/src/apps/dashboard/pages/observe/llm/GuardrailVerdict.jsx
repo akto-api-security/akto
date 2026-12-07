@@ -1,7 +1,8 @@
 import { Badge, Box, Button, HorizontalStack, Text, VerticalStack } from "@shopify/polaris";
 import func from "@/util/func";
 import { extractBehaviour, extractRuleViolated, getBehaviourTone, parseStoredReason } from "../../threat_detection/utils/formatUtils";
-import { openGuardrailActivityPage } from "../../threat_detection/utils/threatDashboardUtils";
+import { openGuardrailActivityForTrace, openGuardrailActivityPage } from "../../threat_detection/utils/threatDashboardUtils";
+import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 import { truncate } from "./constants";
 
 // Guardrail result saved on a trace span when the traffic was ingested (Gateway.recordGuardrailVerdict).
@@ -128,6 +129,9 @@ export function withEventVerdicts(spans, events) {
 // policy name, which is the same value saved on the span, so filtering by policy over a short window
 // around the span lands on the matching row.
 function GuardrailActivityLink({ span }) {
+    if (span?.guardrailViolated && span.traceId && isEndpointSecurityCategory()) {
+        return <Button plain onClick={() => openGuardrailActivityForTrace(span.traceId)}>View in Guardrail Activity</Button>;
+    }
     if (!span?.guardrailViolated || !span.guardrailPolicy || !span.timestamp) return null;
     const seconds = Math.floor(span.timestamp / 1000);
     return (
