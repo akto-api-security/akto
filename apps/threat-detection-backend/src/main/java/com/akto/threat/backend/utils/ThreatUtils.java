@@ -890,6 +890,20 @@ public class ThreatUtils {
         }
     }
 
+    public static final String ATLAS_OVERVIEW_INDEX = "idx_atlas_overview_v1";
+
+    public static Document indexKeys(MongoCollection<?> collection, String indexName) {
+        try (MongoCursor<Document> cursor = collection.listIndexes().iterator()) {
+            while (cursor.hasNext()) {
+                Document index = cursor.next();
+                if (indexName.equals(index.getString("name"))) {
+                    return index.get("key", Document.class);
+                }
+            }
+        }
+        return null;
+    }
+
     public static void ensureTraceIdIndex(String accountId, MaliciousEventDao maliciousEventDao) {
         if (TRACE_ID_INDEX_ACCOUNTS.contains(accountId)) {
             return;

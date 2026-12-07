@@ -660,12 +660,26 @@ public class MaliciousEventService {
     List<Document> matchStages = new ArrayList<>();
     matchStages.add(new Document("$match", query));
     matchStages.add(new Document("$unset", excludedFields));
+    Document behaviourHint = !byTraceId && !filter.getBehavioursList().isEmpty() && !dedupeLatestPerHostActorEndpoint
+        && activityRows == null && !sortBySeverity && !sortByRiskScore
+        ? behaviourIndexHint(accountId, contextSource) : null;
     if (byTraceId) {
       Document traceIdHint = traceIdIndexHint(accountId);
       total = maliciousEventDao.countDocuments(accountId, query, regexMaxTimeMs, traceIdHint);
       cursor = maliciousEventDao.getCollection(accountId)
           .find(query)
           .hint(traceIdHint)
+          .maxTime(regexMaxTimeMs, TimeUnit.MILLISECONDS)
+          .projection(Projections.exclude(excludedFields))
+          .sort(new Document("detectedAt", sort.getOrDefault("detectedAt", -1)))
+          .skip(skip)
+          .limit(limit)
+          .cursor();
+    } else if (behaviourHint != null) {
+      total = maliciousEventDao.countDocuments(accountId, query, regexMaxTimeMs, behaviourHint);
+      cursor = maliciousEventDao.getCollection(accountId)
+          .find(query)
+          .hint(behaviourHint)
           .maxTime(regexMaxTimeMs, TimeUnit.MILLISECONDS)
           .projection(Projections.exclude(excludedFields))
           .sort(new Document("detectedAt", sort.getOrDefault("detectedAt", -1)))
@@ -1144,17 +1158,30 @@ public class MaliciousEventService {
     if (behaviours == null || behaviours.isEmpty()) {
       return null;
     }
-    List<Document> anyOf = new ArrayList<>();
+    List<String> values = new ArrayList<>();
     for (String b : behaviours) {
       if ("flag".equalsIgnoreCase(b)) {
         // The UI shows a warn, or an event with no behaviour, as Flagged.
-        anyOf.add(new Document("metadata", Pattern.compile("behaviour\"?\\s*:\\s*\"(warn|flag)\"")));
-        anyOf.add(new Document("metadata", new Document("$not", Pattern.compile("behaviour"))));
+        values.addAll(Arrays.asList("warn", "flag", ""));
       } else {
-        anyOf.add(new Document("metadata", Pattern.compile("behaviour\"?\\s*:\\s*\"" + Pattern.quote(b.toLowerCase()) + "\"")));
+        values.add(b.toLowerCase());
       }
     }
-    return new Document("$or", anyOf);
+    return new Document(OVERVIEW_BEHAVIOUR, new Document("$in", values));
+  }
+
+  private static final String OVERVIEW_BEHAVIOUR = "overviewBehaviour";
+
+  private Document behaviourIndexHint(String accountId, String contextSource) {
+    if (!"ENDPOINT".equals(ThreatUtils.buildSimpleContextFilterNew(contextSource, accountId).get("contextSource"))) {
+      return null;
+    }
+    try {
+      return ThreatUtils.indexKeys(maliciousEventDao.getCollection(accountId), ThreatUtils.ATLAS_OVERVIEW_INDEX);
+    } catch (Exception e) {
+      logger.error("Could not read indexes for account " + accountId + ": " + e.getMessage());
+      return null;
+    }
   }
 
   // Owners to match; UNASSIGNED_OWNER stands for "no owner" (field missing, null or empty).
