@@ -266,5 +266,21 @@ public class ClaudeAdapterTest {
 
         assertNull(frame.step);
         assertEquals(1, frame.toolCalls.size());
+        assertEquals(0, frame.userTurns);
+    }
+
+    @Test
+    public void toolCallFrameCountsTurnsFromFullHistory() {
+        Map<String, Object> toolUse = block("tool_use", "tool_name", "Bash");
+        toolUse.put("input", Collections.singletonMap("command", "ls"));
+
+        ParsedRequest frame = adapter.parse(frame("tool_call",
+                message("user", "first"),
+                message("assistant", "reply"),
+                message("user", "list files"),
+                message("assistant", Collections.singletonList(toolUse))));
+
+        assertEquals(2, frame.userTurns);
+        assertEquals(1, frame.toolCalls.size());
     }
 }
