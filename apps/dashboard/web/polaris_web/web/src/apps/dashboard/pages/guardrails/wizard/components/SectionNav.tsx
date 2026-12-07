@@ -1,4 +1,4 @@
-import { Badge } from '@shopify/polaris';
+import { Badge, HorizontalStack, ProgressBar, Text, VerticalStack } from '@shopify/polaris';
 import { NavGroup, NavItemState } from '../navGroups';
 
 interface SectionNavProps {
@@ -24,23 +24,24 @@ export default function SectionNav({
 }: SectionNavProps) {
   return (
     <nav aria-label="Policy sections">
-      <div className="gw-progress-card">
-        <div className="gw-progress-row">
-          <strong>Setup progress</strong>
-          <span>{progressLabel}</span>
-        </div>
-        <div className="gw-progress-track">
-          <div
-            className={`gw-progress-fill ${progressComplete ? 'is-complete' : ''}`}
-            style={{ width: `${progressPct}%` }}
+      <VerticalStack gap="5">
+        <div className="gw-progress-card">
+          <HorizontalStack align="space-between" blockAlign="center">
+            <Text as="span" variant="bodySm" fontWeight="semibold">Setup progress</Text>
+            <Text as="span" variant="bodySm" color="subdued">{progressLabel}</Text>
+          </HorizontalStack>
+          <ProgressBar
+            progress={progressPct}
+            size="small"
+            color={progressComplete ? 'success' : 'primary'}
           />
         </div>
-      </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginTop: 18 }}>
         {groups.map((group) => (
           <div key={group.title} className="gw-nav-group">
-            <div className="gw-nav-group-title">{group.title}</div>
+            <Text as="p" variant="bodySm" color="subdued" fontWeight="semibold">
+              {group.title}
+            </Text>
             {group.items.map((item) => {
               const isCurrent = item.state === 'current';
               const className = [
@@ -68,23 +69,29 @@ export default function SectionNav({
                   aria-current={isCurrent ? 'step' : undefined}
                 >
                   <span className={`step-indicator ${indicatorClass}`}>{markFor(item.state)}</span>
-                  <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                    <span className={`gw-nav-label ${isCurrent ? 'is-current' : ''}`}>
-                      {item.label}
-                      {item.beta ? (
-                        <span style={{ marginLeft: 6, display: 'inline-flex', verticalAlign: 'middle' }}>
-                          <Badge status="info">Beta</Badge>
-                        </span>
-                      ) : null}
-                    </span>
-                    {item.sub ? <span className="gw-nav-sub">{item.sub}</span> : null}
-                  </span>
+                  <VerticalStack gap="0">
+                    <HorizontalStack gap="1" blockAlign="center" wrap={false}>
+                      <Text
+                        as="span"
+                        variant="bodyMd"
+                        fontWeight={isCurrent ? 'semibold' : 'regular'}
+                      >
+                        {item.label}
+                      </Text>
+                      {item.beta ? <Badge status="info">Beta</Badge> : null}
+                    </HorizontalStack>
+                    {item.sub ? (
+                      <Text as="span" variant="bodySm" color="subdued" truncate>
+                        {item.sub}
+                      </Text>
+                    ) : null}
+                  </VerticalStack>
                 </button>
               );
             })}
           </div>
         ))}
-      </div>
+      </VerticalStack>
     </nav>
   );
 }

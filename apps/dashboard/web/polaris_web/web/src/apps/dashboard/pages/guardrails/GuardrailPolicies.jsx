@@ -1,8 +1,13 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { useLocation, useNavigate, useSearchParams, Link } from "react-router-dom";
-import { Popover, ActionList, Scrollable, Avatar, Box, Banner } from '@shopify/polaris';
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Popover, ActionList, Scrollable, Avatar, Box, Banner, Button, HorizontalStack, HorizontalGrid } from '@shopify/polaris';
 import { CancelMinor, ViewMinor, ChecklistMajor } from '@shopify/polaris-icons';
 import CreatePolicyWizard from "./wizard/CreatePolicyWizard";
+import CreateGuardrailPage from "./components/CreateGuardrailPage";
+import {
+    readOldLayoutPreference,
+    writeOldLayoutPreference,
+} from "./wizard/createLayoutPreference";
 import BackfillReplayModal from "./components/BackfillReplayModal";
 import InsightsFlyout from "@/apps/dashboard/pages/observe/agentic/insights/InsightsFlyout";
 import InsightsEntryButton from "@/apps/dashboard/pages/observe/agentic/insights/InsightsEntryButton";
@@ -56,29 +61,11 @@ const sortPinnedSystemPolicies = (systemRows) =>
     return tsB - tsA;
   });
 
-function ActivityReportIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="M4 19V5" />
-      <path d="M4 19h16" />
-      <path d="m8 15 4-4 3 3 5-6" />
-    </svg>
-  );
-}
-
-function PlusIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-      <path d="M12 5v14" />
-      <path d="M5 12h14" />
-    </svg>
-  );
-}
-
 function GuardrailPolicies() {
     const canManagePolicies = func.canManageGuardrailPolicies();
     const { canCall } = usePermissions();
     const [showCreateModal, setShowCreateModal] = useState(false);
+    const [oldLayout, setOldLayout] = useState(readOldLayoutPreference);
     const [policyData, setPolicyData] = useState([]);
     const [loading, setLoading] = useState(true);
     const [editingPolicy, setEditingPolicy] = useState(null);
@@ -323,7 +310,25 @@ function GuardrailPolicies() {
             if (row?.misconfigured) return;
             const name = row.policy;
             if (!name) return;
-            map[name] = (map[name] || 0) + (Number(row.count) || 0);
+            const count = Number(row.count) || 0;
+            const trend = Array.isArray(row.trend) ? row.trend.map((n) => Number(n) || 0) : [];
+            const existing = map[name];
+            if (!existing) {
+                map[name] = { count, trend };
+                return;
+            }
+            existing.count += count;
+            if (trend.length === 0) return;
+            if (existing.trend.length === 0) {
+                existing.trend = trend;
+                return;
+            }
+            const len = Math.max(existing.trend.length, trend.length);
+            const merged = new Array(len).fill(0);
+            for (let i = 0; i < len; i++) {
+                merged[i] = (existing.trend[i] || 0) + (trend[i] || 0);
+            }
+            existing.trend = merged;
         });
         return map;
     }, [violationsByPolicy]);
@@ -331,8 +336,8 @@ function GuardrailPolicies() {
     const topPolicy = useMemo(() => {
         const entries = Object.entries(triggersByPolicy);
         if (entries.length === 0) return null;
-        entries.sort((a, b) => b[1] - a[1]);
-        return { name: entries[0][0], count: entries[0][1] };
+        entries.sort((a, b) => b[1].count - a[1].count);
+        return { name: entries[0][0], count: entries[0][1].count };
     }, [triggersByPolicy]);
 
     const activeCount = rawPolicies.filter((p) => p.active).length;
@@ -509,23 +514,43 @@ function GuardrailPolicies() {
     };
 
     if (showCreateModal) {
+        const handleCloseCreate = () => {
+            if (openedViaDeepLink) {
+                navigate(-1);
+                return;
+            }
+            setShowCreateModal(false);
+            setEditingPolicy(null);
+            setIsEditMode(false);
+            setIsPreset(false);
+            setIsDraft(false);
+            setInitialDraftId(null);
+            setCreateInitialStep(1);
+            func.updateQueryParams(searchParams, setSearchParams, "policy", "");
+            fetchGuardrailPolicies();
+        };
+        const handleOldLayoutChange = (checked) => {
+            setOldLayout(checked);
+            writeOldLayoutPreference(checked);
+        };
+        const showOldPage = oldLayout && !isDraft;
+        if (showOldPage) {
+            return (
+                <CreateGuardrailPage
+                    onClose={handleCloseCreate}
+                    onSave={handleCreateGuardrail}
+                    editingPolicy={editingPolicy}
+                    isEditMode={isEditMode}
+                    isPreset={isPreset}
+                    initialStep={createInitialStep}
+                    oldLayout={oldLayout}
+                    onOldLayoutChange={handleOldLayoutChange}
+                />
+            );
+        }
         return (
             <CreatePolicyWizard
-                onClose={() => {
-                    if (openedViaDeepLink) {
-                        navigate(-1);
-                        return;
-                    }
-                    setShowCreateModal(false);
-                    setEditingPolicy(null);
-                    setIsEditMode(false);
-                    setIsPreset(false);
-                    setIsDraft(false);
-                    setInitialDraftId(null);
-                    setCreateInitialStep(1);
-                    func.updateQueryParams(searchParams, setSearchParams, "policy", "");
-                    fetchGuardrailPolicies();
-                }}
+                onClose={handleCloseCreate}
                 onSave={handleCreateGuardrail}
                 editingPolicy={editingPolicy}
                 isEditMode={isEditMode}
@@ -533,6 +558,8 @@ function GuardrailPolicies() {
                 isDraft={isDraft}
                 initialDraftId={initialDraftId}
                 initialStep={createInitialStep}
+                oldLayout={oldLayout}
+                onOldLayoutChange={isDraft ? undefined : handleOldLayoutChange}
             />
         );
     }
@@ -541,32 +568,24 @@ function GuardrailPolicies() {
         return <SpinnerCentered />;
     }
 
-    const headerActions = (
-        <div className="gp-list-actions">
-            <Link
-                className="gp-btn"
-                to={isEndpointSecurityCategory()
-                    ? "/dashboard/guardrails/violations"
-                    : "/dashboard/guardrails/activity"}
-            >
-                <ActivityReportIcon />
-                Activity report
-            </Link>
+    const activityReportUrl = isEndpointSecurityCategory()
+        ? "/dashboard/guardrails/violations"
+        : "/dashboard/guardrails/activity";
+
+    const secondaryActions = (
+        <HorizontalStack gap="2" blockAlign="center">
+            <Button onClick={() => navigate(activityReportUrl)}>Activity report</Button>
             {canManagePolicies ? (
                 <Popover
                     active={presetsPopoverActive}
                     activator={
                         <AllowedAction allowed={canCall('api/createGuardrailPolicy')}>
-                            <button
-                                type="button"
-                                className="gp-btn"
+                            <Button
+                                disclosure
                                 onClick={() => setPresetsPopoverActive(!presetsPopoverActive)}
                             >
                                 Presets
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                                    <path d="m6 9 6 6 6-6" />
-                                </svg>
-                            </button>
+                            </Button>
                         </AllowedAction>
                     }
                     onClose={() => setPresetsPopoverActive(false)}
@@ -593,84 +612,72 @@ function GuardrailPolicies() {
                     </Popover.Pane>
                 </Popover>
             ) : null}
-            {canManagePolicies ? (
-                <AllowedAction allowed={canCall('api/createGuardrailPolicy')}>
-                    <button type="button" className="gp-btn gp-btn-primary" onClick={openCreate}>
-                        <PlusIcon />
-                        Create guardrail
-                    </button>
-                </AllowedAction>
-            ) : null}
             <InsightsEntryButton granted={insights.granted} onClick={insights.handleOpen} label="Atlas Insights" />
-        </div>
+        </HorizontalStack>
     );
 
     const components = [
-        <div key="policies-list" className="gp-list">
-            <div className="gp-list-header">
-                <div className="gp-list-header-copy">
-                    <div className="gp-list-crumb">Guardrails / Policies</div>
-                    <h1 className="gp-list-title">{mapLabel("Guardrail Policies", getDashboardCategory())}</h1>
-                    <p className="gp-list-subtitle">{subtitle}</p>
-                </div>
-                {headerActions}
-            </div>
-
-            {initialSelectedResourceIds?.length > 0 ? (
-                <Banner
-                    status="info"
-                    onDismiss={clearInsightScopedView}
-                    action={{ content: "View all policies", onAction: clearInsightScopedView }}
-                >
-                    {`Showing ${initialSelectedResourceIds.length} polic${initialSelectedResourceIds.length === 1 ? "y" : "ies"} from an insight.`}
-                </Banner>
-            ) : null}
-
-            <PolicyKpiCards
-                activeCount={activeCount}
-                totalCount={rawPolicies.length}
-                blocked7d={blocked7d}
-                alerted7d={alerted7d}
-                topPolicy={topPolicy}
-                unprotected={unprotected}
-                metricsAvailable={metricsAvailable}
+        initialSelectedResourceIds?.length > 0 ? (
+            <Banner
+                key="insight-scope"
+                status="info"
+                onDismiss={clearInsightScopedView}
+                action={{ content: "View all policies", onAction: clearInsightScopedView }}
+            >
+                {`Showing ${initialSelectedResourceIds.length} polic${initialSelectedResourceIds.length === 1 ? "y" : "ies"} from an insight.`}
+            </Banner>
+        ) : null,
+        <PolicyKpiCards
+            key="kpi-cards"
+            activeCount={activeCount}
+            totalCount={rawPolicies.length}
+            blocked7d={blocked7d}
+            alerted7d={alerted7d}
+            topPolicy={topPolicy}
+            unprotected={unprotected}
+            metricsAvailable={metricsAvailable}
+        />,
+        <HorizontalGrid key="mid-grid" columns={{ xs: 1, md: 2 }} gap="4">
+            <ThreatCoverageCard coverage={coverage} />
+            <RecommendationsCard
+                insights={insightRows}
+                refreshedAt={insightsRefreshedAt}
+                loading={insightsLoading}
+                granted={insights.granted}
+                onPreview={(id) => insights.openInsight?.(id)}
             />
-
-            <div className="gp-mid-grid">
-                <ThreatCoverageCard coverage={coverage} />
-                <RecommendationsCard
-                    insights={insightRows}
-                    refreshedAt={insightsRefreshedAt}
-                    loading={insightsLoading}
-                    granted={insights.granted}
-                    onPreview={(id) => insights.openInsight?.(id)}
-                />
-            </div>
-
-            <PoliciesTable
-                rows={tablePolicyData}
-                allCollections={allCollections}
-                triggersByPolicy={triggersByPolicy}
-                coverage={coverage}
-                loading={loading || Boolean(pendingPolicyName)}
-                selectedIds={selectedIds}
-                onSelectedIdsChange={setSelectedIds}
-                onRowClick={rowClicked}
-                onToggleStatus={handleToggleStatus}
-                getActionsList={getActionsList}
-                canManagePolicies={canManagePolicies}
-                onCreate={openCreate}
-                onBulkBackfill={handleBulkBackfill}
-                onBulkDelete={handleBulkDelete}
-                agentFilterOptions={agentFilterOptions}
-            />
-        </div>
+        </HorizontalGrid>,
+        <PoliciesTable
+            key="policies-table"
+            rows={tablePolicyData}
+            allCollections={allCollections}
+            triggersByPolicy={triggersByPolicy}
+            coverage={coverage}
+            loading={loading || Boolean(pendingPolicyName)}
+            selectedIds={selectedIds}
+            onSelectedIdsChange={setSelectedIds}
+            onRowClick={rowClicked}
+            onToggleStatus={handleToggleStatus}
+            getActionsList={getActionsList}
+            canManagePolicies={canManagePolicies}
+            onCreate={openCreate}
+            onBulkBackfill={handleBulkBackfill}
+            onBulkDelete={handleBulkDelete}
+            agentFilterOptions={agentFilterOptions}
+        />,
     ];
 
     return <>
         <PageWithMultipleCards
-            title=""
+            title={mapLabel("Guardrail Policies", getDashboardCategory())}
+            subtitle={subtitle}
             isFirstPage={true}
+            primaryAction={canManagePolicies ? {
+                content: "Create guardrail",
+                onAction: openCreate,
+                requires: 'api/createGuardrailPolicy',
+            } : undefined}
+            secondaryActions={secondaryActions}
             components={components}
         />
         {insights.granted && (

@@ -1,5 +1,18 @@
 import React, { useMemo, useState, useEffect, useCallback } from "react";
-import { Popover, ActionList } from "@shopify/polaris";
+import {
+  ActionList,
+  Badge,
+  Box,
+  Button,
+  Card,
+  Checkbox,
+  HorizontalStack,
+  Icon,
+  Popover,
+  Text,
+  TextField,
+} from "@shopify/polaris";
+import { HorizontalDotsMinor, SearchMinor } from "@shopify/polaris-icons";
 import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 import {
   determineCategoryFromPolicy,
@@ -15,25 +28,9 @@ import {
 } from "./policyCoverage";
 import { GUARDRAIL_BEHAVIOUR, normalizeBehaviourValue } from "../utils";
 
-const TABS = [
-  { id: "all", label: "All" },
-  { id: "active", label: "Active" },
-  { id: "inactive", label: "Inactive" },
-  { id: "attention", label: "Needs attention" },
-];
-
-function SearchIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <circle cx="11" cy="11" r="7" />
-      <path d="m20 20-3.5-3.5" />
-    </svg>
-  );
-}
-
 function ServersIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#77738A" strokeWidth="2" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
       <rect x="3" y="4" width="18" height="7" rx="2" />
       <rect x="3" y="13" width="18" height="7" rx="2" />
     </svg>
@@ -42,7 +39,7 @@ function ServersIcon() {
 
 function UsersIcon() {
   return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#77738A" strokeWidth="2" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
       <circle cx="12" cy="8" r="4" />
       <path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" />
     </svg>
@@ -57,19 +54,100 @@ function SparkleIcon() {
   );
 }
 
-function MoreIcon() {
+function formatTriggers(n) {
+  if (n == null) return "—";
+  return Number(n).toLocaleString();
+}
+
+function severityBadgeStatus(severity) {
+  const s = String(severity || "").toUpperCase();
+  if (s === "CRITICAL" || s === "HIGH") return "critical";
+  if (s === "MEDIUM") return "attention";
+  return undefined;
+}
+
+function behaviourBadgeStatus(tone) {
+  if (tone === "alert") return "attention";
+  if (tone === "approval") return "info";
+  return undefined;
+}
+
+function Sparkline({ values = [], caution = false }) {
+  if (!Array.isArray(values) || values.length === 0) return null;
+  const max = Math.max(...values, 0);
+  const w = 64;
+  const h = 24;
+  const pad = 3;
+  const n = values.length;
+  let points;
+  if (max <= 0) {
+    points = `2,20 ${w - 2},20`;
+  } else {
+    points = values
+      .map((v, i) => {
+        const x = n === 1 ? w / 2 : 2 + (i / (n - 1)) * (w - 4);
+        const y = h - pad - (v / max) * (h - pad * 2);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+  }
+  const stroke = max <= 0
+    ? "var(--p-color-border)"
+    : caution
+      ? "var(--p-color-text-caution)"
+      : "var(--p-color-border-magic)";
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <circle cx="5" cy="12" r="1.8" />
-      <circle cx="12" cy="12" r="1.8" />
-      <circle cx="19" cy="12" r="1.8" />
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+      <polyline
+        points={points}
+        fill="none"
+        stroke={stroke}
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 
-function formatTriggers(n) {
-  if (n == null) return "—";
-  return Number(n).toLocaleString();
+function FilterMenu({ label, value, options, onChange }) {
+  const [active, setActive] = useState(false);
+  const selected = options.find((o) => o.value === value);
+  const buttonLabel = value && selected ? `${label}: ${selected.label}` : label;
+  const items = [
+    {
+      content: "All",
+      active: !value,
+      onAction: () => {
+        onChange("");
+        setActive(false);
+      },
+    },
+    ...options.map((o) => ({
+      content: o.label,
+      active: value === o.value,
+      onAction: () => {
+        onChange(o.value);
+        setActive(false);
+      },
+    })),
+  ];
+  return (
+    <div className="gp-filter">
+      <Popover
+        active={active}
+        preferredAlignment="left"
+        activator={
+          <Button disclosure onClick={() => setActive((v) => !v)}>
+            {buttonLabel}
+          </Button>
+        }
+        onClose={() => setActive(false)}
+      >
+        <ActionList items={items} />
+      </Popover>
+    </div>
+  );
 }
 
 function RowMenu({ item, getActionsList }) {
@@ -89,22 +167,39 @@ function RowMenu({ item, getActionsList }) {
       active={active}
       preferredAlignment="right"
       activator={
-        <button
-          type="button"
-          className="gp-menu-btn"
-          aria-label={`More actions for ${item.originalData?.name || "policy"}`}
+        <Button
+          plain
+          icon={HorizontalDotsMinor}
+          accessibilityLabel={`More actions for ${item.originalData?.name || "policy"}`}
           onClick={(e) => {
             e.stopPropagation();
             setActive((v) => !v);
           }}
-        >
-          <MoreIcon />
-        </button>
+        />
       }
       onClose={() => setActive(false)}
     >
       <ActionList items={items} />
     </Popover>
+  );
+}
+
+function IoBadge({ on, children }) {
+  if (on) return <Badge status="info">{children}</Badge>;
+  return (
+    <span className="gp-io-off">
+      <Badge>{children}</Badge>
+    </span>
+  );
+}
+
+function ActionBadge({ tone, label }) {
+  const status = behaviourBadgeStatus(tone);
+  if (status) return <Badge status={status}>{label}</Badge>;
+  return (
+    <span className="gp-magic">
+      <Badge>{label}</Badge>
+    </span>
   );
 }
 
@@ -136,9 +231,15 @@ export default function PoliciesTable({
     return rows.map((row) => {
       const policy = row.originalData || {};
       const isDraft = !!(row.isDraft || policy.isDraft);
-      const triggers = isDraft
+      const triggerEntry = isDraft
         ? null
         : (triggersByPolicy[policy.name] ?? triggersByPolicy[policy.hexId] ?? null);
+      const triggers = triggerEntry == null
+        ? null
+        : (typeof triggerEntry === "object" ? triggerEntry.count : triggerEntry);
+      const trend = triggerEntry && typeof triggerEntry === "object" && Array.isArray(triggerEntry.trend)
+        ? triggerEntry.trend
+        : null;
       const needsAttention = policyNeedsAttention(policy, triggers || 0);
       const gapIds = gapIdsClosedByPolicy(policy, coverage);
       const behaviour = normalizeBehaviourValue(policy.behaviour);
@@ -163,6 +264,7 @@ export default function PoliciesTable({
         ...row,
         isDraft,
         triggers,
+        trend,
         needsAttention,
         hint,
         category: determineCategoryFromPolicy(policy),
@@ -190,12 +292,12 @@ export default function PoliciesTable({
     enriched.forEach((r) => {
       if (r.createdBy && r.createdBy !== "-") set.add(r.createdBy);
     });
-    return [...set].sort();
+    return [...set].sort().map((c) => ({ label: c, value: c }));
   }, [enriched]);
 
   const categoryOptions = useMemo(() => {
     const set = new Set(enriched.map((r) => r.category).filter(Boolean));
-    return [...set].sort();
+    return [...set].sort().map((c) => ({ label: c, value: c }));
   }, [enriched]);
 
   const filtered = useMemo(() => {
@@ -242,7 +344,6 @@ export default function PoliciesTable({
   }, [selectedIds, onSelectedIdsChange]);
 
   useEffect(() => {
-    // Keep selection only for rows that still exist
     const ids = new Set(rows.map((r) => r.id));
     const next = selectedIds.filter((id) => ids.has(id));
     if (next.length !== selectedIds.length) onSelectedIdsChange(next);
@@ -250,138 +351,149 @@ export default function PoliciesTable({
 
   const showAgentFilter = !isEndpointSecurityCategory() && agentFilterOptions.length > 0;
 
+  const tabs = useMemo(() => ([
+    { id: "all", label: "All", count: counts.all },
+    { id: "active", label: "Active", count: counts.active },
+    { id: "inactive", label: "Inactive", count: counts.inactive },
+    { id: "attention", label: "Needs attention", count: counts.attention, critical: true },
+  ]), [counts]);
+
   return (
-    <section aria-label="Policies" className="gp-table-panel">
-      <div className="gp-table-toolbar">
-        <div className="gp-tabs" role="tablist" aria-label="Filter policies">
-          {TABS.map((t) => {
-            const count =
-              t.id === "all" ? counts.all
-                : t.id === "active" ? counts.active
-                  : t.id === "inactive" ? counts.inactive
-                    : counts.attention;
-            return (
+    <Card padding="0">
+      <Box padding="4" borderBlockEndWidth="1" borderColor="border-subdued">
+        <HorizontalStack align="space-between" blockAlign="center" wrap gap="3">
+          <div className="gp-tabs" role="tablist" aria-label="Filter policies">
+            {tabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 role="tab"
                 aria-selected={tab === t.id}
-                className={`gp-tab${tab === t.id ? " active" : ""}`}
+                className={`gp-tab${tab === t.id ? " selected" : ""}`}
                 onClick={() => setTab(t.id)}
               >
-                {t.label}
-                <span className={`gp-tab-count${t.id === "attention" ? " attention" : ""}`}>
-                  {count}
-                </span>
+                <Text as="span" variant="bodyMd" fontWeight={tab === t.id ? "semibold" : "regular"}>
+                  {t.label}
+                </Text>
+                <span className={`gp-tab-count${t.critical ? " critical" : ""}`}>{t.count}</span>
               </button>
-            );
-          })}
-        </div>
-
-        <div className="gp-toolbar-right">
-          <label className="gp-search">
-            <SearchIcon />
-            <span className="Polaris-VisuallyHidden">Search policies</span>
-            <input
-              type="search"
-              placeholder="Search policies"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+            ))}
+          </div>
+          <HorizontalStack gap="2" wrap blockAlign="center">
+            <div className="gp-toolbar-search">
+              <TextField
+                label="Search policies"
+                labelHidden
+                value={search}
+                onChange={setSearch}
+                placeholder="Search policies"
+                autoComplete="off"
+                clearButton
+                onClearButtonClick={() => setSearch("")}
+                prefix={<Icon source={SearchMinor} />}
+              />
+            </div>
+            <FilterMenu
+              label="Severity"
+              value={severityFilter}
+              options={[
+                { label: "Critical", value: "CRITICAL" },
+                { label: "High", value: "HIGH" },
+                { label: "Medium", value: "MEDIUM" },
+                { label: "Low", value: "LOW" },
+              ]}
+              onChange={setSeverityFilter}
             />
-          </label>
-          <select
-            className="gp-filter-select"
-            value={severityFilter}
-            onChange={(e) => setSeverityFilter(e.target.value)}
-            aria-label="Severity"
-          >
-            <option value="">Severity</option>
-            <option value="CRITICAL">Critical</option>
-            <option value="HIGH">High</option>
-            <option value="MEDIUM">Medium</option>
-            <option value="LOW">Low</option>
-          </select>
-          <select
-            className="gp-filter-select"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-            aria-label="Category"
-          >
-            <option value="">Category</option>
-            {categoryOptions.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-          <select
-            className="gp-filter-select"
-            value={createdByFilter}
-            onChange={(e) => setCreatedByFilter(e.target.value)}
-            aria-label="Created by"
-          >
-            <option value="">Created by</option>
-            {createdByOptions.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-          {showAgentFilter ? (
-            <select
-              className="gp-filter-select"
-              value={agentFilter}
-              onChange={(e) => setAgentFilter(e.target.value)}
-              aria-label="Agent"
-            >
-              <option value="">Agent</option>
-              {agentFilterOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
-              ))}
-            </select>
-          ) : null}
-        </div>
-      </div>
+            <FilterMenu
+              label="Category"
+              value={categoryFilter}
+              options={categoryOptions}
+              onChange={setCategoryFilter}
+            />
+            <FilterMenu
+              label="Created by"
+              value={createdByFilter}
+              options={createdByOptions}
+              onChange={setCreatedByFilter}
+            />
+            {showAgentFilter ? (
+              <FilterMenu
+                label="Agent"
+                value={agentFilter}
+                options={agentFilterOptions.map((opt) => ({ label: opt.label, value: opt.value }))}
+                onChange={setAgentFilter}
+              />
+            ) : null}
+          </HorizontalStack>
+        </HorizontalStack>
+      </Box>
 
       {selectedIds.length > 0 ? (
-        <div className="gp-bulk-bar">
-          <span>{selectedIds.length} selected</span>
-          {onBulkBackfill ? (
-            <button type="button" onClick={() => onBulkBackfill(selectedIds)}>
-              Backfill history
-            </button>
-          ) : null}
-          {canManagePolicies && onBulkDelete ? (
-            <button type="button" onClick={() => onBulkDelete(selectedIds)}>
-              Delete
-            </button>
-          ) : null}
-          <button type="button" onClick={() => onSelectedIdsChange([])}>Clear</button>
-        </div>
+        <Box padding="3" background="bg-surface-secondary" borderBlockEndWidth="1" borderColor="border-subdued">
+          <HorizontalStack gap="2" blockAlign="center" wrap>
+            <Text variant="bodyMd" as="span">{selectedIds.length} selected</Text>
+            {onBulkBackfill ? (
+              <Button size="slim" onClick={() => onBulkBackfill(selectedIds)}>
+                Backfill history
+              </Button>
+            ) : null}
+            {canManagePolicies && onBulkDelete ? (
+              <Button size="slim" onClick={() => onBulkDelete(selectedIds)}>
+                Delete
+              </Button>
+            ) : null}
+            <Button size="slim" onClick={() => onSelectedIdsChange([])}>Clear</Button>
+          </HorizontalStack>
+        </Box>
       ) : null}
 
       <div className="gp-table-scroll">
         <div className="gp-table" role="table" aria-label="Guardrail policies">
           <div className="gp-table-row header" role="row">
             <span role="columnheader">
-              <input
-                type="checkbox"
-                aria-label="Select all policies"
+              <Checkbox
+                label="Select all policies"
+                labelHidden
                 checked={allVisibleSelected}
                 onChange={toggleAll}
-                style={{ width: 16, height: 16, margin: 0 }}
               />
             </span>
-            <span role="columnheader">Policy</span>
-            <span role="columnheader">Coverage</span>
-            <span role="columnheader">Applies on</span>
-            <span role="columnheader">Action</span>
-            <span role="columnheader">Triggers · 7d</span>
-            <span role="columnheader">Updated</span>
-            <span role="columnheader">Status</span>
+            <span role="columnheader">
+              <Text as="span" variant="bodySm" fontWeight="semibold" color="subdued">Policy</Text>
+            </span>
+            <span role="columnheader">
+              <Text as="span" variant="bodySm" fontWeight="semibold" color="subdued">Coverage</Text>
+            </span>
+            <span role="columnheader">
+              <Text as="span" variant="bodySm" fontWeight="semibold" color="subdued">Applies on</Text>
+            </span>
+            <span role="columnheader">
+              <Text as="span" variant="bodySm" fontWeight="semibold" color="subdued">Action</Text>
+            </span>
+            <span role="columnheader">
+              <Text as="span" variant="bodySm" fontWeight="semibold" color="subdued">Triggers · 7d</Text>
+            </span>
+            <span role="columnheader">
+              <Text as="span" variant="bodySm" fontWeight="semibold" color="subdued">Updated</Text>
+            </span>
+            <span role="columnheader">
+              <Text as="span" variant="bodySm" fontWeight="semibold" color="subdued">Status</Text>
+            </span>
             <span role="columnheader"><span className="Polaris-VisuallyHidden">Actions</span></span>
           </div>
 
           {loading ? (
-            <div className="gp-empty">Loading guardrail policies…</div>
+            <Box padding="5">
+              <Text variant="bodyMd" color="subdued" alignment="center" as="p">
+                Loading guardrail policies…
+              </Text>
+            </Box>
           ) : filtered.length === 0 ? (
-            <div className="gp-empty">No guardrail policy found</div>
+            <Box padding="5">
+              <Text variant="bodyMd" color="subdued" alignment="center" as="p">
+                No guardrail policy found
+              </Text>
+            </Box>
           ) : (
             filtered.map((row) => {
               const policy = row.originalData || {};
@@ -394,63 +506,84 @@ export default function PoliciesTable({
                   onClick={() => onRowClick?.(row)}
                 >
                   <span role="cell" onClick={(e) => e.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${displayName}`}
+                    <Checkbox
+                      label={`Select ${displayName}`}
+                      labelHidden
                       checked={selectedIds.includes(row.id)}
                       onChange={() => toggleOne(row.id)}
-                      style={{ width: 16, height: 16, margin: 0 }}
                     />
                   </span>
                   <div role="cell" className="gp-policy-cell">
-                    <div className="gp-policy-top">
-                      <span className={`gp-sev-pill ${row.severityKey.toLowerCase()}`}>
-                        {row.severityKey}
-                      </span>
-                      <span className="gp-policy-name">{displayName}</span>
-                      {row.isDraft ? <span className="gp-draft-chip">Draft</span> : null}
-                      {row.isDefault ? <span className="gp-default-chip">Akto default</span> : null}
-                    </div>
-                    <div className="gp-policy-cat">
+                    <HorizontalStack gap="2" blockAlign="center" wrap>
+                      <Badge status={severityBadgeStatus(row.severityKey)}>{row.severityKey}</Badge>
+                      <Text variant="bodyMd" fontWeight="semibold" as="span">{displayName}</Text>
+                      {row.isDraft ? (
+                        <span className="gp-magic">
+                          <Badge>Draft</Badge>
+                        </span>
+                      ) : null}
+                      {row.isDefault ? <Badge size="small">Akto default</Badge> : null}
+                    </HorizontalStack>
+                    <Text variant="bodySm" color="subdued" as="p">
                       {row.category}
                       {row.detailLine ? ` · ${row.detailLine}` : ""}
-                    </div>
+                    </Text>
                     {row.hint ? (
-                      <div className={`gp-inline-hint${row.hint.type === "warn" ? " warn" : ""}`}>
+                      <div className="gp-hint gp-magic">
                         <SparkleIcon />
-                        {row.hint.text}
+                        <Text variant="bodySm" fontWeight="medium" as="span">
+                          {row.hint.text}
+                        </Text>
                       </div>
                     ) : null}
                   </div>
                   <div role="cell" className="gp-coverage-cell">
-                    <span className="gp-coverage-line">
+                    <HorizontalStack gap="1" blockAlign="center">
                       <ServersIcon />
-                      {row.assetsLabel}
-                    </span>
+                      <Text variant="bodySm" as="span">{row.assetsLabel}</Text>
+                    </HorizontalStack>
                     {row.usersLabel ? (
-                      <span className="gp-coverage-line">
+                      <HorizontalStack gap="1" blockAlign="center">
                         <UsersIcon />
-                        {row.usersLabel}
-                      </span>
+                        <Text variant="bodySm" as="span">{row.usersLabel}</Text>
+                      </HorizontalStack>
                     ) : null}
                   </div>
-                  <div role="cell" className="gp-applies">
-                    <span className={`gp-apply-chip${policy.applyOnRequest ? "" : " off"}`}>Req</span>
-                    <span className={`gp-apply-chip${policy.applyOnResponse ? "" : " off"}`}>Resp</span>
+                  <div role="cell">
+                    <HorizontalStack gap="1">
+                      <IoBadge on={!!policy.applyOnRequest}>Req</IoBadge>
+                      <IoBadge on={!!policy.applyOnResponse}>Resp</IoBadge>
+                    </HorizontalStack>
                   </div>
                   <div role="cell">
-                    <span className={`gp-action-pill ${row.behaviourTone}`}>{row.behaviourLabel}</span>
+                    <ActionBadge tone={row.behaviourTone} label={row.behaviourLabel} />
                   </div>
-                  <div role="cell">
-                    <span className="gp-triggers">{formatTriggers(row.triggers)}</span>
+                  <div role="cell" className="gp-triggers-cell">
+                    {row.triggers == null && !row.trend ? (
+                      <Text variant="bodyMd" fontWeight="semibold" as="span">—</Text>
+                    ) : (
+                      <>
+                        <Text variant="bodyMd" fontWeight="semibold" as="span">
+                          {formatTriggers(row.triggers)}
+                        </Text>
+                        {row.trend ? (
+                          <Sparkline
+                            values={row.trend}
+                            caution={row.behaviourTone === "alert"}
+                          />
+                        ) : null}
+                      </>
+                    )}
                   </div>
                   <div role="cell" className="gp-updated">
-                    <span>{row.updatedTs}</span>
-                    <span className="gp-updated-by">{row.updatedBy}</span>
+                    <Text variant="bodySm" as="span">{row.updatedTs}</Text>
+                    <Text variant="bodySm" color="subdued" as="span">{row.updatedBy}</Text>
                   </div>
                   <div role="cell" onClick={(e) => e.stopPropagation()}>
                     {row.isDraft ? (
-                      <span className="gp-draft-status">Draft</span>
+                      <span className="gp-magic">
+                        <Text variant="bodySm" fontWeight="semibold" as="span">Draft</Text>
+                      </span>
                     ) : (
                       <button
                         type="button"
@@ -475,16 +608,18 @@ export default function PoliciesTable({
         </div>
       </div>
 
-      <div className="gp-table-footer">
-        <span>
-          Showing {filtered.length} of {enriched.length} polic{enriched.length === 1 ? "y" : "ies"}
-        </span>
-        {canManagePolicies && onCreate ? (
-          <button type="button" className="gp-footer-link" onClick={onCreate}>
-            + Create from a recommended blueprint
-          </button>
-        ) : null}
-      </div>
-    </section>
+      <Box padding="4" borderBlockStartWidth="1" borderColor="border-subdued">
+        <HorizontalStack align="space-between" blockAlign="center" wrap>
+          <Text variant="bodySm" color="subdued" as="span">
+            Showing {filtered.length} of {enriched.length} polic{enriched.length === 1 ? "y" : "ies"}
+          </Text>
+          {canManagePolicies && onCreate ? (
+            <Button plain onClick={onCreate}>
+              + Create from a recommended blueprint
+            </Button>
+          ) : null}
+        </HorizontalStack>
+      </Box>
+    </Card>
   );
 }

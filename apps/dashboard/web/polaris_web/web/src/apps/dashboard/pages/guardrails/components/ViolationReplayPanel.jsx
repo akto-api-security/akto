@@ -7,6 +7,7 @@ import {
     Box,
     Button,
     Badge,
+    Card,
     Tooltip,
     ButtonGroup
 } from "@shopify/polaris";
@@ -221,7 +222,7 @@ const ViolationReplayPanel = ({ policyName, hexId, buildPolicy, policyState, see
             <HorizontalStack align="space-between" blockAlign="center">
                 <HorizontalStack gap="1" blockAlign="center">
                     {variant === "card" ? (
-                        <h2 className="gw-aside-heading">{title}</h2>
+                        <Text as="h2" variant="headingSm">{title}</Text>
                     ) : (
                         <Text variant="headingMd" as="h3" fontWeight="semibold">{title}</Text>
                     )}
@@ -264,33 +265,33 @@ const ViolationReplayPanel = ({ policyName, hexId, buildPolicy, policyState, see
                     {variant === "card" ? (
                         <div className="gw-impact-tiles">
                             <div className="gw-impact-tile is-primary">
-                                <div className="gw-impact-tile-label">
+                                <Text as="p" variant="bodySm" color="subdued">
                                     {isNewPolicy ? "Would block" : "Your changes"}
-                                </div>
-                                <div className="gw-impact-tile-value">{modified}</div>
-                                <div className="gw-impact-tile-meta">
+                                </Text>
+                                <Text as="p" variant="heading2xl">{modified}</Text>
+                                <Text as="p" variant="bodySm" color="subdued">
                                     {!running && compared > 0
                                         ? `of ${compared} compared`
                                         : running
                                             ? "Running…"
                                             : "—"}
-                                </div>
+                                </Text>
                             </div>
                             {!isNewPolicy ? (
                                 <div className="gw-impact-tile">
-                                    <div className="gw-impact-tile-label">Saved policy</div>
-                                    <div className="gw-impact-tile-value">{current}</div>
-                                    <div className="gw-impact-tile-meta">
+                                    <Text as="p" variant="bodySm" color="subdued">Saved policy</Text>
+                                    <Text as="p" variant="heading2xl">{current}</Text>
+                                    <Text as="p" variant="bodySm" color="subdued">
                                         {!running && compared > 0
                                             ? (delta === 0 ? "no change" : `${delta > 0 ? "+" : ""}${delta}`)
                                             : "—"}
-                                    </div>
+                                    </Text>
                                 </div>
                             ) : (
                                 <div className="gw-impact-tile">
-                                    <div className="gw-impact-tile-label">Sample</div>
-                                    <div className="gw-impact-tile-value">{compared || "—"}</div>
-                                    <div className="gw-impact-tile-meta">Last 30 days</div>
+                                    <Text as="p" variant="bodySm" color="subdued">Sample</Text>
+                                    <Text as="p" variant="heading2xl">{compared || "—"}</Text>
+                                    <Text as="p" variant="bodySm" color="subdued">Last 30 days</Text>
                                 </div>
                             )}
                         </div>
@@ -357,8 +358,10 @@ const ViolationReplayPanel = ({ policyName, hexId, buildPolicy, policyState, see
 
     return (
         variant === "card" ? (
-            <div className="gw-impact-card">
-                {body}
+            <Card padding="0">
+                <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="4">
+                    {body}
+                </Box>
                 <PolicyDiffModal
                     open={detailsOpen}
                     onClose={() => setDetailsOpen(false)}
@@ -368,7 +371,7 @@ const ViolationReplayPanel = ({ policyName, hexId, buildPolicy, policyState, see
                     result={result}
                     rows={rows}
                 />
-            </div>
+            </Card>
         ) : (
             <Box padding="5" borderBlockEndWidth="1" borderColor="border-subdued">
                 {body}

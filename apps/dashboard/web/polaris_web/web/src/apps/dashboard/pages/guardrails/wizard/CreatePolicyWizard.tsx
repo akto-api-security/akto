@@ -29,7 +29,6 @@ import {
   strengthFromDraft,
 } from './coverage';
 import { transformPolicyForBackend } from '../utils';
-import { useNewSectionLayout } from './sectionLayoutRollout';
 import { hasNewSection, renderSection } from './sections/renderSection';
 
 interface CreatePolicyWizardProps {
@@ -41,6 +40,8 @@ interface CreatePolicyWizardProps {
   isDraft?: boolean;
   initialDraftId?: string | null;
   initialStep?: number;
+  oldLayout?: boolean;
+  onOldLayoutChange?: (checked: boolean) => void;
 }
 
 export default function CreatePolicyWizard({
@@ -52,6 +53,8 @@ export default function CreatePolicyWizard({
   isDraft = false,
   initialDraftId = null,
   initialStep = 1,
+  oldLayout = false,
+  onOldLayoutChange,
 }: CreatePolicyWizardProps) {
   const form = useGuardrailPolicyForm({
     onClose,
@@ -63,7 +66,6 @@ export default function CreatePolicyWizard({
     initialDraftId,
     initialStep,
   });
-  const newSectionLayout = useNewSectionLayout();
 
   const [existingPolicies, setExistingPolicies] = useState<any[]>([]);
 
@@ -321,7 +323,7 @@ export default function CreatePolicyWizard({
         />
       </Box>
     );
-  } else if (form.currentStep === ContentPolicyConfig.number && newSectionLayout) {
+  } else if (form.currentStep === ContentPolicyConfig.number) {
     main = (
       <Box padding="5">
         <ProtectionsStep
@@ -362,7 +364,7 @@ export default function CreatePolicyWizard({
         />
       </Box>
     );
-  } else if (newSectionLayout && hasNewSection(form.currentStep)) {
+  } else if (hasNewSection(form.currentStep)) {
     main = (
       <Box padding="5">
         {renderSection(form.currentStep, form)}
@@ -370,7 +372,7 @@ export default function CreatePolicyWizard({
     );
     footer = stepFooter;
   } else {
-    // Old checkbox layout (including Content & policy for accounts outside the rollout).
+    // Steps without a toggle-card section yet (Tools, Blocked hosts, Exceptions).
     main = (
       <Box padding="5">
         <VerticalStack gap="4">
@@ -477,6 +479,8 @@ export default function CreatePolicyWizard({
       aside={aside}
       footer={footer}
       onClose={form.handleClose}
+      oldLayout={oldLayout}
+      onOldLayoutChange={onOldLayoutChange}
     />
   );
 }

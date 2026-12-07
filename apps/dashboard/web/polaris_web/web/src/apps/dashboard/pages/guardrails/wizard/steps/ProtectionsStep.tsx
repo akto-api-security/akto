@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { Button, Checkbox, HorizontalStack } from '@shopify/polaris';
+import {
+  Banner,
+  Button,
+  Checkbox,
+  HorizontalStack,
+  Tag,
+  Text,
+  TextField,
+  VerticalStack,
+} from '@shopify/polaris';
 import { ArrowLeftMinor, ArrowRightMinor } from '@shopify/polaris-icons';
 import ToggleCard from '../components/ToggleCard';
 import SegmentedControl from '../components/SegmentedControl';
@@ -114,7 +123,7 @@ export default function ProtectionsStep({
   const unselectedBlocks = GENERAL_BLOCKS.filter((b) => !selectedDefaultBlockKeys.has(b.key));
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <VerticalStack gap="5">
       <SectionHeader
         kicker="Protections"
         title="Content & policy guardrails"
@@ -130,8 +139,8 @@ export default function ProtectionsStep({
         badge="ASI01"
         recommended
       >
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, paddingTop: 4 }}>
-          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--gw-text-secondary)', width: 84 }}>Sensitivity</span>
+        <HorizontalStack gap="4" blockAlign="center" wrap>
+          <Text as="span" variant="bodySm" fontWeight="semibold" color="subdued">Sensitivity</Text>
           <div style={{ width: 300 }}>
             <SegmentedControl
               compact
@@ -145,8 +154,10 @@ export default function ProtectionsStep({
               ]}
             />
           </div>
-          <span style={{ fontSize: 12, color: 'var(--gw-muted)' }}>{SENSITIVITY_HELP[level] || SENSITIVITY_HELP.high}</span>
-        </div>
+          <Text as="span" variant="bodySm" color="subdued">
+            {SENSITIVITY_HELP[level] || SENSITIVITY_HELP.high}
+          </Text>
+        </HorizontalStack>
       </ToggleCard>
 
       <ToggleCard
@@ -158,16 +169,9 @@ export default function ProtectionsStep({
         recommended
       >
         {!existingCoverAsi06 && existingPolicyCount > 0 ? (
-          <div className="gw-callout is-warning">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" style={{ flex: 'none', marginTop: 1 }}>
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 8v5" />
-              <path d="M12 16.5v.5" />
-            </svg>
-            <span>
-              None of your {existingPolicyCount} existing policies cover ASI06 today. Turning this on closes that gap.
-            </span>
-          </div>
+          <Banner status="warning">
+            None of your {existingPolicyCount} existing policies cover ASI06 today. Turning this on closes that gap.
+          </Banner>
         ) : null}
       </ToggleCard>
 
@@ -184,78 +188,56 @@ export default function ProtectionsStep({
         description="Refuse requests or responses about topics this assistant must not discuss. Up to 30 topics."
         badge="ASI09"
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <VerticalStack gap="3">
+          <HorizontalStack gap="2" wrap>
             {selectedBlocks.map((block) => (
-              <span key={block.key} className="gw-topic-chip">
+              <Tag key={block.key} onRemove={() => toggleGeneralBlock(block.key, false)}>
                 {block.label}
-                <button
-                  type="button"
-                  aria-label={`Remove ${block.label}`}
-                  onClick={() => toggleGeneralBlock(block.key, false)}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden="true">
-                    <path d="M6 6l12 12" />
-                    <path d="M18 6 6 18" />
-                  </svg>
-                </button>
-              </span>
+              </Tag>
             ))}
             {deniedTopics.map((topic, index) => (
-              <span key={`custom-${topic.topic}-${index}`} className="gw-topic-chip">
+              <Tag key={`custom-${topic.topic}-${index}`} onRemove={() => removeCustomTopic(index)}>
                 {topic.topic}
-                <button
-                  type="button"
-                  aria-label={`Remove ${topic.topic}`}
-                  onClick={() => removeCustomTopic(index)}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden="true">
-                    <path d="M6 6l12 12" />
-                    <path d="M18 6 6 18" />
-                  </svg>
-                </button>
-              </span>
+              </Tag>
             ))}
-            <label className="gw-topic-add">
-              <span className="gw-sr-only">Add a denied topic</span>
-              <input
-                type="text"
-                placeholder="+ Add a topic"
-                value={topicDraft}
-                maxLength={100}
-                onChange={(e) => setTopicDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addCustomTopic();
-                  }
-                }}
-              />
-            </label>
-          </div>
+          </HorizontalStack>
+
+          <TextField
+            label="Add a denied topic"
+            labelHidden
+            value={topicDraft}
+            onChange={setTopicDraft}
+            placeholder="+ Add a topic"
+            autoComplete="off"
+            maxLength={100}
+            connectedRight={
+              <Button onClick={addCustomTopic} disabled={!topicDraft.trim()}>
+                Add
+              </Button>
+            }
+          />
 
           {unselectedBlocks.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <VerticalStack gap="2">
               {Object.values(GENERAL_BLOCK_GROUPS)
                 .filter((group) => unselectedBlocks.some((b) => b.group === group))
                 .map((group) => (
-                  <div key={group} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--gw-muted)' }}>
-                    <span style={{ fontWeight: 600, color: 'var(--gw-accent-deep)' }}>{group}:</span>
+                  <HorizontalStack key={group} gap="2" wrap blockAlign="center">
+                    <Text as="span" variant="bodySm" fontWeight="semibold" color="subdued">{group}:</Text>
                     {unselectedBlocks.filter((b) => b.group === group).map((block) => (
-                      <button
+                      <Button
                         key={block.key}
-                        type="button"
-                        className="gw-suggest-chip"
+                        size="slim"
                         onClick={() => toggleGeneralBlock(block.key, true)}
                       >
                         + {block.label}
-                      </button>
+                      </Button>
                     ))}
-                  </div>
+                  </HorizontalStack>
                 ))}
-            </div>
+            </VerticalStack>
           ) : null}
-        </div>
+        </VerticalStack>
       </ToggleCard>
 
       <ToggleCard
@@ -279,15 +261,15 @@ export default function ProtectionsStep({
             const on = harmfulCategoriesSettings[key] !== 'none' && !!harmfulCategoriesSettings[key];
             return (
               <div key={key} className="gw-harm-row">
-                <span style={{ fontSize: 13, fontWeight: 500 }}>{HARM_LABELS[key]}</span>
-                <button
-                  type="button"
-                  className={`gw-threshold-btn ${on ? 'high' : 'off'}`}
-                  aria-label={`${HARM_LABELS[key]} threshold: ${on ? 'Block' : 'Off'}. Change`}
+                <Text as="span" variant="bodyMd">{HARM_LABELS[key]}</Text>
+                <Button
+                  size="slim"
+                  pressed={on}
                   onClick={() => cycleHarm(key)}
+                  accessibilityLabel={`${HARM_LABELS[key]} threshold: ${on ? 'Block' : 'Off'}. Change`}
                 >
                   {on ? 'Block' : 'Off'}
-                </button>
+                </Button>
               </div>
             );
           })}
@@ -310,6 +292,6 @@ export default function ProtectionsStep({
           </Button>
         </HorizontalStack>
       </HorizontalStack>
-    </div>
+    </VerticalStack>
   );
 }

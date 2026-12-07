@@ -1,4 +1,12 @@
 import { ReactNode } from 'react';
+import {
+  Badge,
+  Box,
+  Card,
+  HorizontalStack,
+  Text,
+  VerticalStack,
+} from '@shopify/polaris';
 
 interface ToggleCardProps {
   enabled: boolean;
@@ -30,41 +38,44 @@ export default function ToggleCard({
   const badges = Array.isArray(badge) ? badge : (badge ? [badge] : []);
 
   return (
-    <section className={`gw-toggle-card ${enabled ? '' : 'is-off'} ${disabled ? 'is-disabled' : ''} ${className}`.trim()}>
-      <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label={ariaLabel || title}
-          className={`gw-switch ${enabled ? 'is-on' : ''} ${disabled ? 'is-disabled' : ''}`.trim()}
-          onClick={() => {
-            if (!disabled) onToggle(!enabled);
-          }}
-          disabled={disabled}
-        >
-          <span className="gw-switch-knob" />
-        </button>
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-            <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 600 }}>{title}</h3>
-            {badges.map((b) => (
-              <span key={b} className="gw-owasp-chip" style={{ padding: '2px 7px', borderRadius: 5 }}>{b}</span>
-            ))}
-            {recommended ? (
-              <span className="gw-rec-pill is-accent" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px' }}>
-                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />
-                </svg>
-                Recommended
-              </span>
+    <div className={`gw-toggle-card-wrap ${enabled ? '' : 'is-off'} ${disabled ? 'is-disabled' : ''} ${className}`.trim()}>
+      <Card padding="0">
+        <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="4">
+          <VerticalStack gap="3">
+            <HorizontalStack gap="3" blockAlign="start" wrap={false}>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                aria-label={ariaLabel || title}
+                className={`gw-switch ${enabled ? 'is-on' : ''} ${disabled ? 'is-disabled' : ''}`.trim()}
+                onClick={() => {
+                  if (!disabled) onToggle(!enabled);
+                }}
+                disabled={disabled}
+              >
+                <span className="gw-switch-knob" />
+              </button>
+              <Box minWidth="0" width="100%">
+                <VerticalStack gap="1">
+                  <HorizontalStack gap="2" blockAlign="center" wrap>
+                    <Text as="h3" variant="headingSm">{title}</Text>
+                    {badges.map((b) => (
+                      <Badge key={b}>{b}</Badge>
+                    ))}
+                    {recommended ? <Badge status="success">Recommended</Badge> : null}
+                    {titleAddon}
+                  </HorizontalStack>
+                  <Text as="p" variant="bodyMd" color="subdued">{description}</Text>
+                </VerticalStack>
+              </Box>
+            </HorizontalStack>
+            {enabled && children ? (
+              <VerticalStack gap="3">{children}</VerticalStack>
             ) : null}
-            {titleAddon}
-          </div>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--gw-muted)' }}>{description}</p>
-        </div>
-      </div>
-      {enabled && children ? <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>{children}</div> : null}
-    </section>
+          </VerticalStack>
+        </Box>
+      </Card>
+    </div>
   );
 }

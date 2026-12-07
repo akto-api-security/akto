@@ -1,3 +1,5 @@
+import { Box, Card, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
+
 interface Check {
   id: string;
   status: 'ok' | 'warn';
@@ -13,19 +15,23 @@ export default function PreflightCard({ checks }: PreflightCardProps) {
   if (!checks.length) return null;
 
   return (
-    <div className="gw-preflight">
-      <h2 className="gw-aside-heading">Pre-flight checks</h2>
-      {checks.map((check) => (
-        <div key={check.id} className="gw-preflight-row">
-          <span className={`gw-preflight-mark ${check.status === 'ok' ? 'is-ok' : 'is-warn'}`}>
-            {check.status === 'ok' ? '✓' : '!'}
-          </span>
-          <div className="gw-preflight-body">
-            <span className="gw-preflight-title">{check.title}</span>
-            <span className="gw-preflight-detail">{check.detail}</span>
-          </div>
-        </div>
-      ))}
-    </div>
+    <Card padding="0">
+      <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="4">
+        <VerticalStack gap="3">
+          <Text as="h2" variant="headingSm">Pre-flight checks</Text>
+          {checks.map((check) => (
+            <HorizontalStack key={check.id} gap="2" blockAlign="start" wrap={false}>
+              <span className={`gw-preflight-mark ${check.status === 'ok' ? 'is-ok' : 'is-warn'}`}>
+                {check.status === 'ok' ? '✓' : '!'}
+              </span>
+              <VerticalStack gap="0">
+                <Text as="span" variant="bodyMd" fontWeight="semibold">{check.title}</Text>
+                <Text as="span" variant="bodySm" color="subdued">{check.detail}</Text>
+              </VerticalStack>
+            </HorizontalStack>
+          ))}
+        </VerticalStack>
+      </Box>
+    </Card>
   );
 }

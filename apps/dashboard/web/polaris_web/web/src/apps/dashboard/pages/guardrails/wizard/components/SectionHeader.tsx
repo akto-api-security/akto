@@ -1,3 +1,4 @@
+import { Badge, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
 import { STEP_CONFIG } from '../../components/owaspConfig';
 
 interface SectionHeaderProps {
@@ -23,21 +24,21 @@ export default function SectionHeader({
     ?? [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {kicker ? <div className="gw-step-kicker">{kicker}</div> : null}
-      <h2 className="gw-step-title">{title}</h2>
+    <VerticalStack gap="2">
+      {kicker ? (
+        <Text as="p" variant="bodySm" color="subdued">{kicker}</Text>
+      ) : null}
+      <Text as="h2" variant="headingLg">{title}</Text>
       {description ? (
-        <p className="gw-step-desc" style={{ margin: 0 }}>{description}</p>
+        <Text as="p" variant="bodyMd" color="subdued">{description}</Text>
       ) : null}
       {threats.length > 0 ? (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <HorizontalStack gap="1" wrap>
           {threats.map((t) => (
-            <span key={t.id} className="gw-owasp-chip">
-              OWASP {t.id} · {t.name}
-            </span>
+            <Badge key={t.id}>OWASP {t.id} · {t.name}</Badge>
           ))}
-        </div>
+        </HorizontalStack>
       ) : null}
-    </div>
+    </VerticalStack>
   );
 }

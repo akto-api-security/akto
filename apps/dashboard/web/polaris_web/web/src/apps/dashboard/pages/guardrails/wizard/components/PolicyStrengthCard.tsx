@@ -1,3 +1,5 @@
+import { Badge, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
+
 interface Tip {
   section: string;
   label: string;
@@ -20,6 +22,13 @@ function CheckIcon() {
   );
 }
 
+function strengthBadgeStatus(label: string) {
+  const value = String(label || '').toLowerCase();
+  if (value.includes('strong')) return 'success';
+  if (value.includes('weak')) return 'critical';
+  return 'attention';
+}
+
 export default function PolicyStrengthCard({
   score,
   label,
@@ -32,39 +41,41 @@ export default function PolicyStrengthCard({
 
   return (
     <div className="gw-strength-card">
-      <div className="gw-strength-header">
-        <span className="gw-strength-title">Policy strength</span>
-        <span className="gw-strength-badge">{label}</span>
-      </div>
-      <div className="gw-strength-score">
-        <span className="gw-strength-score-num">{score}</span>
-        <span className="gw-strength-score-den">/ 100</span>
-      </div>
-      <div className="gw-strength-bars" aria-hidden="true">
-        {Array.from({ length: segments }).map((_, i) => (
-          <span
-            key={i}
-            className={`gw-strength-bar${i < lit ? ' is-lit' : ''}${i < lit && i >= Math.floor(lit * 0.6) ? ' is-mid' : ''}`}
-          />
-        ))}
-      </div>
-      {checklist.length > 0 ? (
-        <div className="gw-strength-list">
-          {checklist.map((line) => (
-            <div key={line} className="gw-strength-item">
-              <CheckIcon />
-              {line}
-            </div>
+      <VerticalStack gap="3">
+        <HorizontalStack align="space-between" blockAlign="center">
+          <Text as="h2" variant="headingSm" color="text-inverse">Policy strength</Text>
+          <Badge status={strengthBadgeStatus(label)}>{label}</Badge>
+        </HorizontalStack>
+        <HorizontalStack gap="1" blockAlign="baseline">
+          <Text as="span" variant="heading2xl" color="text-inverse">{score}</Text>
+          <Text as="span" variant="bodySm" color="text-inverse">/ 100</Text>
+        </HorizontalStack>
+        <div className="gw-strength-bars" aria-hidden="true">
+          {Array.from({ length: segments }).map((_, i) => (
+            <span
+              key={i}
+              className={`gw-strength-bar${i < lit ? ' is-lit' : ''}${i < lit && i >= Math.floor(lit * 0.6) ? ' is-mid' : ''}`}
+            />
           ))}
         </div>
-      ) : (
-        <div className="gw-strength-empty">No protections on yet</div>
-      )}
-      {tip ? (
-        <div className="gw-strength-tip">
-          Tip: add <strong>{tip.section}</strong> to cover {tip.label}
-        </div>
-      ) : null}
+        {checklist.length > 0 ? (
+          <VerticalStack gap="1">
+            {checklist.map((line) => (
+              <HorizontalStack key={line} gap="2" blockAlign="center" wrap={false}>
+                <CheckIcon />
+                <Text as="span" variant="bodySm" color="text-inverse">{line}</Text>
+              </HorizontalStack>
+            ))}
+          </VerticalStack>
+        ) : (
+          <Text as="p" variant="bodySm" color="text-inverse">No protections on yet</Text>
+        )}
+        {tip ? (
+          <Text as="p" variant="bodySm" color="text-inverse">
+            {`Tip: add ${tip.section} to cover ${tip.label}`}
+          </Text>
+        ) : null}
+      </VerticalStack>
     </div>
   );
 }

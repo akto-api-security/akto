@@ -1,5 +1,5 @@
 import { ReactNode, useEffect } from 'react';
-import { HorizontalStack, Icon } from '@shopify/polaris';
+import { Button, Checkbox, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
 import { CancelMajor } from '@shopify/polaris-icons';
 import SectionNav from './SectionNav';
 import { NavGroup } from '../navGroups';
@@ -18,6 +18,8 @@ interface WizardShellProps {
   aside: ReactNode;
   footer?: ReactNode;
   onClose?: () => void;
+  oldLayout?: boolean;
+  onOldLayoutChange?: (checked: boolean) => void;
 }
 
 function ShieldIcon() {
@@ -40,6 +42,8 @@ export default function WizardShell({
   aside,
   footer,
   onClose,
+  oldLayout = false,
+  onOldLayoutChange,
 }: WizardShellProps) {
   useEffect(() => {
     document.body.classList.add('guardrail-page-open');
@@ -53,14 +57,28 @@ export default function WizardShell({
           <span className="gw-header-icon">
             <ShieldIcon />
           </span>
-          <div>
-            <h1 className="gw-header-title">{title}</h1>
-            {subtitle ? <div className="gw-header-sub">{subtitle}</div> : null}
-          </div>
+          <VerticalStack gap="0">
+            <Text as="h1" variant="headingMd" fontWeight="semibold">{title}</Text>
+            {subtitle ? (
+              <Text as="p" variant="bodySm" color="subdued">{subtitle}</Text>
+            ) : null}
+          </VerticalStack>
         </HorizontalStack>
-        <button type="button" className="gw-close-btn" aria-label="Close" onClick={onClose}>
-          <Icon source={CancelMajor} />
-        </button>
+        <HorizontalStack gap="4" blockAlign="center">
+          {onOldLayoutChange ? (
+            <Checkbox
+              label="Old layout"
+              checked={!!oldLayout}
+              onChange={onOldLayoutChange}
+            />
+          ) : null}
+          <Button
+            plain
+            icon={CancelMajor}
+            accessibilityLabel="Close"
+            onClick={onClose}
+          />
+        </HorizontalStack>
       </div>
 
       <div className="guardrail-page-container">
