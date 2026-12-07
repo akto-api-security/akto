@@ -1,0 +1,50 @@
+# Trace summaries, user summaries and Recent activity
+
+## Purpose
+
+`UserAnalysisCron` already classifies agent query spans into topics. This feature adds, on top of that:
+
+- an LLM **title + summary per trace**, shown in the SessionFlyout Traces table and the trace detail;
+- **per-app user summaries** that cite the traces they are based on (PeopleFlyout, Overview tab);
+- a **Recent activity** tab in PeopleFlyout: a timestamped, day-grouped history of conversations.
+
+Clicking a cited trace or an activity item opens `SessionFlyout` over `PeopleFlyout`, on that trace.
+
+## Data flow
+
+```mermaid
+flowchart LR
+  ES[(ES agent query index)] -->|scrollQueryData| CRON[UserAnalysisCron]
+  CRON --> TSS[TraceSummaryStage] -->|bulk upsert by traceId| TSM[(trace_summaries)]
+  TSS --> USS[UserSummaryStage] -->|upsertAggregates + summaryRefs| UAD[(user_analysis_data)]
+  ES -->|fetchMessages| ACT[LLMObservabilityAction]
+  TSM -->|join, $in on _id| ACT
+  UAD -->|fetchUserSummaries| PF[PeopleFlyout]
+  TSM -->|fetchUserActivity| PF
+```
+
+## Decisions
+
+- **Storage:** a per-account `trace_summaries` collection, `_id = traceId`. The ingestion-owned ES index is never written to, and ADX works unchanged.
+- **Retention:** 90 days, through a TTL index on `expiresAt`, which must be a BSON Date (a long epoch never expires).
+- **Read path:** `fetchLLMMessages` and `fetchLLMTraceDetail` join summaries in on the server with one indexed `$in` on `_id`. A failed join marks the rows `unavailable`; the request still succeeds.
+- **User summary:** optional `summaryRefs` (newest 20) and `summaryUpdatedAt` on `UserAnalysisData`, written by one atomic `$push $each $sort $slice` inside `upsertAggregates`.
+- **Rollup:** one LLM call per (app, device) pair with new activity. The model cites trace labels `R1..Rn`; the server maps labels to ids and drops unknown labels.
+- **Authz:** prompt-derived text (title, summary) is admin-only, like `searchPrompts`. Non-admins get time, app, topics and ids.
+- **Kill switch:** the cron stages run only when `AGENT_TRAFFIC_LOGS` access is granted for the account. The UI gate mirrors the Traces nav item and is cosmetic.
+- **Budget:** per account per tick, at most 200 traces, 50 rollup pairs and a 3-minute wall budget. Work that does not fit is counted and refreshed on the next activity.
+
+## Gotchas
+
+- Spans without a `traceId` never get a summary.
+- Username matching uses `userNameLower`, because the stored `userName` is case-sensitive.
+- Refs are deduplicated by traceId when read, not when written.
+- `getFeatureAccessSaas` returns no access on non-metered deployments.
+- Failed summaries are not retried: records are already marked `topicProcessed` by the topic pass.
+- The legacy one-line `aiSummary` keeps its old visibility.
+
+## Open work
+
+- Backfill of past traces.
+- Argus (agentic) traces in the activity view.
+- A per-session LLM title (today the newest trace's title is used).
