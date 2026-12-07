@@ -74,6 +74,42 @@ public class AiAppFilterTest extends MongoBasedTest {
     }
 
     @Test
+    public void aiApps_connectorAppsAsMacAndWindowsNameThem_count() {
+        List<String[]> ai = AiAppFilter.aiApps(apps(
+                "Claude", "1.0", "com.anthropic.claudefordesktop", "Cursor", "1.2", "com.todesktop.230313mzl4w4u92", "Windsurf", "1.0", "com.exafunction.windsurf",
+                "Codex", "1.0", "com.openai.codex", "ChatGPT", "1.0", "com.openai.chat", "Kiro", "1.0", "dev.kiro.desktop", "Ollama", "0.5", "com.electron.ollama",
+                "Cursor (User)", "1.2", "", "Windsurf (User)", "1.0", "", "Ollama version 0.5.7", "0.5.7", "", "LM Studio 0.3.5", "0.3.5", "", "Antigravity", "1.0", "", "Copilot", "1.0", ""));
+
+        assertEquals(13, ai.size());
+    }
+
+    @Test
+    public void aiApps_browsersAndEditors_areNotAi() {
+        List<String[]> ai = AiAppFilter.aiApps(apps(
+                "Google Chrome", "130", "com.google.Chrome", "Firefox", "130", "org.mozilla.firefox", "Safari", "18", "com.apple.Safari", "Brave Browser", "1.7", "com.brave.Browser",
+                "Microsoft Edge", "130", "com.microsoft.edgemac", "ChatGPT Atlas", "1.0", "com.openai.atlas", "Comet", "1.0", "ai.perplexity.comet",
+                "Visual Studio Code", "1.95", "com.microsoft.VSCode", "Microsoft Visual Studio Code (User)", "1.95", "", "IntelliJ IDEA", "2024", "com.jetbrains.intellij",
+                "Gemini 2", "2.0", "com.macpaw.site.Gemini2", "Copilot", "3.0", "com.copilot.production"));
+
+        assertTrue(ai.isEmpty());
+    }
+
+    // a real Mac's inventory, read from /Applications the way the Endpoint Shield agent does
+    @Test
+    public void aiApps_realMacInventory_flagsOnlyTheAiApps() {
+        List<String[]> ai = AiAppFilter.aiApps(apps(
+                "Antigravity", "2.2.1", "com.google.antigravity", "Arc", "1.166.0", "company.thebrowser.Browser", "ChatGPT Atlas", "1.2025.344.9", "com.openai.atlas",
+                "Claude", "5.11492.5", "com.anthropic.claudefordesktop", "Copilot", "23.9.431024003", "com.microsoft.copilot-mac", "Cursor", "3.30.14", "com.todesktop.230313mzl4w4u92",
+                "Docker", "4.40.0", "com.docker.docker", "Firefox", "161.0", "org.mozilla.firefox", "Google Chrome", "158.0.8127.108", "com.google.Chrome",
+                "Safari", "26.5.2", "com.apple.Safari", "Slack", "4.51.180", "com.tinyspeck.slackmacgap", "Postman", "12.26.1", "com.postmanlabs.mac",
+                "Windows App", "11.3.5", "com.microsoft.rdc.macos", "zoom.us", "7.1.9", "us.zoom.xos"));
+
+        List<String> names = new ArrayList<>();
+        for (String[] app : ai) names.add(app[0]);
+        assertEquals(java.util.Arrays.asList("Antigravity", "Claude", "Copilot", "Cursor"), names);
+    }
+
+    @Test
     public void aiApps_noAppsAtAll_isEmpty() {
         assertTrue(AiAppFilter.aiApps(new ArrayList<>()).isEmpty());
     }

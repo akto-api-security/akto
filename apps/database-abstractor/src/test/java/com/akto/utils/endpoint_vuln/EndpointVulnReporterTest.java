@@ -42,6 +42,8 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         final List<String> asked = new ArrayList<>(); // "name#version" of the apps whose CVEs were asked for
         // the names that count as AI apps; null means every app does
         java.util.Set<String> aiNames;
+        // true uses the real AI app list instead of aiNames
+        boolean realAiFilter;
         boolean failSends, failResolves;
 
         FakeReporter() {
@@ -50,6 +52,7 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
 
         @Override
         List<String[]> aiApps(java.util.Collection<String[]> apps) {
+            if (realAiFilter) return super.aiApps(apps);
             List<String[]> ai = new ArrayList<>();
             for (String[] app : apps) if (aiNames == null || aiNames.contains(app[0])) ai.add(app);
             return ai;
@@ -739,6 +742,39 @@ public class EndpointVulnReporterTest extends MongoBasedTest {
         assertEquals(0, stats.emitted);
         assertTrue(reporter.emitted.isEmpty());
         assertTrue(reporter.asked.isEmpty());
+    }
+
+    // the real AI app list and the real reporter together: every app of a device is seen, but only AI apps raise alerts, however vulnerable the others are
+    @Test
+    public void process_withTheRealAiList_onlyAiAppsRaiseAlerts() throws Exception {
+        reporter.realAiFilter = true;
+        flagRated("Cursor#1.2.0", "CVE-7:HIGH:7.5");
+        flagRated("Ollama#0.1.20", "CVE-8:CRITICAL:9.8");
+
+        // Google Chrome 15.0 and Python are vulnerable in setUp, and are not AI apps
+        Stats stats = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0", "Python 3.12.8 (64-bit)", "3.12.8150.0", "Cursor", "1.2.0", "Ollama", "0.1.20", "Slack", "4.1", "Safari", "26.5"), false);
+
+        assertEquals(6, stats.appsDistinct);
+        assertEquals(2, stats.aiApps);
+        assertEquals(2, stats.emitted);
+        List<String> evidence = new ArrayList<>();
+        for (Map<String, Object> event : reporter.emitted) evidence.add(String.valueOf(event.get("evidenceLine")));
+        assertEquals(Arrays.asList("Ollama 0.1.20 (1 CVEs, worst critical)", "Cursor 1.2.0 (1 CVEs, worst high)"), evidence);
+        assertEquals(2, state("d1").getAppAlerts().size());
+    }
+
+    @Test
+    public void process_appThatStopsBeingAi_hasItsAlertClosed() throws Exception {
+        reporter.aiNames = new java.util.HashSet<>(Arrays.asList("Google Chrome"));
+        run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false);
+        assertTrue(state("d1").isVulnerable());
+
+        // the list no longer counts the app, as when a browser is taken off it
+        reporter.aiNames = new java.util.HashSet<>();
+        Stats stats = run(device("d1", "dev-1", "alice@x.com", "Google Chrome", "15.0"), false);
+
+        assertEquals(1, stats.resolved);
+        assertFalse(state("d1").isVulnerable());
     }
 
     @Test

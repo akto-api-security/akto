@@ -32,6 +32,8 @@ public class NvdClientTest {
     @Test
     public void queryFindings_appWithNoNvdProductInTheCatalog_isNotGuessedFromItsNameAndNvdIsNotAsked() throws Exception {
         assertTrue(NvdClient.queryFindings("Trae", "1.0").isEmpty());
+        assertTrue(NvdClient.queryFindings("Jan", "0.5.0").isEmpty());
+        assertTrue(NvdClient.queryFindings("Copilot", "23.9.431024003").isEmpty());
         assertTrue(NvdClient.queryFindings("Google Chrome", "115.0").isEmpty());
         assertTrue(NvdClient.queryFindings("   ", "1.0").isEmpty());
     }
