@@ -16,6 +16,7 @@ import com.akto.threat_utils.CloudflareWafUtils;
 import com.mongodb.BasicDBList;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Updates;
 import org.bson.conversions.Bson;
 
@@ -149,10 +150,13 @@ public class CloudflareWafAction extends UserAction {
     public String fetchCloudflareWafIntegration() {
         int accountId = Context.accountId.get();
 
-        cloudflareWafConfig = (Config.CloudflareWafConfig) ConfigsDao.instance.findOne(Filters.and(
+        Bson filters = Filters.and(
                 Filters.eq(Config.CloudflareWafConfig.ACCOUNT_ID, accountId),
                 Filters.eq(Config.CloudflareWafConfig._CONFIG_ID, Config.ConfigType.CLOUDFLARE_WAF.name())
-        ));
+        );
+        // Never return the API key to the client
+        Bson projection = Projections.exclude(Config.CloudflareWafConfig.API_KEY);
+        cloudflareWafConfig = (Config.CloudflareWafConfig) ConfigsDao.instance.findOne(filters, projection);
         return SUCCESS.toUpperCase();
     }
 
