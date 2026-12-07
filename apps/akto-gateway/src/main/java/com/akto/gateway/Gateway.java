@@ -22,6 +22,7 @@ public class Gateway {
     // Optional request payload to validate instead of requestPayload, e.g. only the newest user
     // turn of a long conversation. requestPayload is still what gets ingested.
     public static final String GUARDRAILS_REQUEST_PAYLOAD = "guardrailsRequestPayload";
+    public static final String GUARDRAILS_RESPONSE_PAYLOAD = "guardrailsResponsePayload";
     // Optional comma-separated policy names the guardrails service narrows its policies to.
     public static final String GUARDRAILS_POLICY_NAME = "policyName";
     // The request side's result alone, next to the merged guardrailsResult, for callers that judge
@@ -248,7 +249,12 @@ public class Gateway {
         putIfNotNull(validateRequest, requestData, "requestHeaders");
         putIfNotNull(validateRequest, requestData, "responseHeaders");
         putIfNotNull(validateRequest, requestData, "method");
-        putIfNotNull(validateRequest, requestData, "responsePayload");
+        Object verdictResponse = requestData.get(GUARDRAILS_RESPONSE_PAYLOAD);
+        if (verdictResponse != null) {
+            validateRequest.put("responsePayload", verdictResponse);
+        } else {
+            putIfNotNull(validateRequest, requestData, "responsePayload");
+        }
         putIfNotNull(validateRequest, requestData, "ip");
         putIfNotNull(validateRequest, requestData, "destIp");
         putIfNotNull(validateRequest, requestData, "time");

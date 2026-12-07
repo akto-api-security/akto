@@ -198,6 +198,7 @@ public class InitializerListener implements ServletContextListener {
     private static Map<String, String> piiFileMap;
     Crons crons = new Crons();
     TestingAlertsCron testingAlertsCron = new TestingAlertsCron();
+    WeeklyReportCron weeklyReportCron = new WeeklyReportCron();
     EndpointInfoViewCron endpointStatViewCron = new EndpointInfoViewCron();
 
     public static String getDomain() {
@@ -2669,6 +2670,11 @@ public class InitializerListener implements ServletContextListener {
                     alertsForTestingNonFunctional();
                 }
 
+                // Weekly report emails; not on on-prem yet (needs puppeteer-replay and SendGrid there)
+                if (!DashboardMode.isOnPremDeployment()) {
+                    weeklyReportCron.setUpScheduler();
+                }
+
                 // setUpAktoMixpanelEndpointsScheduler();
                 //fetchGithubZip();
                 if(isSaas){
@@ -4993,7 +4999,7 @@ public class InitializerListener implements ServletContextListener {
         }, 0, 4, TimeUnit.HOURS);
     }
 
-    private static String getDashboardBaseUrl() {
+    public static String getDashboardBaseUrl() {
         String dashboardUrl = Constants.DEFAULT_AKTO_DASHBOARD_URL;
         if (DashboardMode.isOnPremDeployment()) {
             com.akto.dto.Config.AktoHostUrlConfig aktoUrlConfig = (com.akto.dto.Config.AktoHostUrlConfig) ConfigsDao.instance.findOne(

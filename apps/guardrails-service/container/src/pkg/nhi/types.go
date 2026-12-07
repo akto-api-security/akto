@@ -16,17 +16,24 @@ type Source interface {
 type PublishContext struct {
 	DeviceID      string
 	DeviceLabel   string
+	OwnerEmail    string // signed-in user of the agent holding the credentials; empty when unknown
 	Source        string
 	SourceType    string
 	AgentName     string
 	AgentType     string
 	ContextSource string
+	ClientType    string // the shield's client type of the agent (e.g. claude-cli-user); links identities to discovery collections
+	UsedFor       string // default for findings that don't set their own (credentials.UsedFor)
+	OSUser        string // OS account whose agent holds the credentials
+	DeviceOS      string
 }
 
 // Owner is the human identity responsible for a credential.
 type Owner struct {
 	Name  string `json:"name,omitempty"`
 	Email string `json:"email,omitempty"`
+	// EmailCategory is personal / enterprise / unknown (the shield's mcp.ClassifyEmail).
+	EmailCategory string `json:"emailCategory,omitempty"`
 }
 
 // NhiIdentity is the wire shape posted to cyborg's /api/upsertNhiIdentity.
@@ -50,6 +57,13 @@ type NhiIdentity struct {
 	DeviceID      string         `json:"deviceId,omitempty"`
 	DeviceLabel   string         `json:"deviceLabel,omitempty"`
 	Metadata      map[string]any `json:"metadata,omitempty"`
+
+	OSUser                string `json:"osUser,omitempty"`
+	DeviceOS              string `json:"deviceOs,omitempty"`
+	UsedFor               string `json:"usedFor,omitempty"`
+	McpServerHost         string `json:"mcpServerHost,omitempty"`
+	MCPServerCollectionID *int32 `json:"mcpServerCollectionId,omitempty"`
+	AgentCollectionID     *int32 `json:"agentCollectionId,omitempty"`
 }
 
 // Redact converts a raw secret to the only three values ever persisted:

@@ -12,6 +12,11 @@ import time
 import urllib.request
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
+try:  # POSIX only; on Windows session-state writes stay unlocked, as before.
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None
+
 try:
     from akto_machine_id import get_machine_id, get_username
 except ImportError:
@@ -72,6 +77,7 @@ _CONNECTOR_LOG_DIR: Dict[str, str] = {
     "opencode":         "~/.config/opencode/akto/logs",
     "kiro_cli":         "~/.kiro/akto/logs",
     "amp":              "~/.config/amp/akto/logs",
+    "pi":               "~/.pi/akto/logs",
 }
 _default_log_dir = _CONNECTOR_LOG_DIR.get(AKTO_CONNECTOR, f"~/akto/{AKTO_CONNECTOR}-hooks/logs")
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", _default_log_dir))
@@ -235,6 +241,16 @@ _SESSION_FIELD_MAP: Dict[str, Dict[str, Any]] = {
         "message_id_strategy": "passthrough",
         "state_key": "session_id",
         "extra_fields": ("cwd", "hook_event_name"),
+    },
+    # pi: the extension forwards pi's session id as both session and conversation,
+    # and mints a message id per prompt on the input event, so it passes through.
+    "pi": {
+        "session_id_field": "session_id",
+        "conversation_field": "conversation_id",
+        "message_id_field": "message_id",
+        "message_id_strategy": "passthrough",
+        "state_key": "session_id",
+        "extra_fields": ("cwd", "hook_event_name", "model"),
     },
     # NOTE: codex_cli not yet verified against docs; uses the default map until confirmed.
 }
@@ -440,7 +456,18 @@ def save_session_state(
     drop_keys are removed from the row afterwards. Needed for locally resolved
     identity fields that must be cleared on sign-out, since a merge can only ever
     add or overwrite — never delete."""
+    lock_fd = None
     try:
+        os.makedirs(os.path.dirname(SESSION_STATE_PATH), exist_ok=True)
+        # Hold an exclusive lock across load -> merge -> replace. pi runs SessionStart
+        # alongside the first prompt, and without the lock the slower writer replaced
+        # the file with a copy missing the other's fields (e.g. current_message_id).
+        if fcntl is not None:
+            try:
+                lock_fd = os.open(SESSION_STATE_PATH + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            except OSError as e:
+                logger.warning(f"Could not lock session state, writing unlocked: {e}")
         data: Dict[str, Any] = {}
         if os.path.exists(SESSION_STATE_PATH):
             with open(SESSION_STATE_PATH, encoding="utf-8") as f:
@@ -452,14 +479,19 @@ def save_session_state(
         for drop in drop_keys:
             row.pop(drop, None)
         data[key] = row
-        os.makedirs(os.path.dirname(SESSION_STATE_PATH), exist_ok=True)
-        tmp_path = SESSION_STATE_PATH + ".tmp"
+        # Per-process temp name: two hooks of one session can save at once (pi runs
+        # SessionStart alongside the first prompt), and a shared ".tmp" made the
+        # slower one fail its rename.
+        tmp_path = f"{SESSION_STATE_PATH}.{os.getpid()}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(data, f)
             f.write("\n")
         os.replace(tmp_path, SESSION_STATE_PATH)
     except (json.JSONDecodeError, OSError) as e:
         logger.error(f"Could not persist session state: {e}")
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)  # releases the flock
 
 
 def get_last_entry_uuid(transcript_path: str, logger: logging.Logger) -> str:

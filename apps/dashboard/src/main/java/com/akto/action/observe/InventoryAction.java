@@ -27,7 +27,6 @@ import com.akto.util.Constants;
 import com.akto.util.GroupByTimeRange;
 import com.akto.utils.AccountHTTPCallParserAktoPolicyInfo;
 import com.mongodb.BasicDBObject;
-import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.model.*;
 import com.opensymphony.xwork2.Action;
@@ -41,10 +40,17 @@ import io.swagger.v3.parser.core.models.SwaggerParseResult;
 
 import lombok.Getter;
 import lombok.Setter;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVPrinter;
+import org.apache.struts2.ServletActionContext;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 
+import javax.servlet.http.HttpServletResponse;
+import java.io.OutputStreamWriter;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -1105,13 +1111,7 @@ public class InventoryAction extends UserAction {
 
         int pageLimit = Math.min(limit == 0 ? 50 : limit, 200);
 
-        Bson query = Filters.and(prepareFilters("STI"), getSearchFilters(searchKey));
-        List<SingleTypeInfo> list = new ArrayList<>();
-        FindIterable<SingleTypeInfo> cursor = SingleTypeInfoDao.instance.getMCollection().find(query).sort(sort).skip(skip).limit(pageLimit).maxTime(30, TimeUnit.SECONDS);
-        if (filters != null && filters.get(SingleTypeInfo.SUB_TYPE) != null && !filters.get(SingleTypeInfo.SUB_TYPE).isEmpty()) {
-            cursor.hint(Indexes.ascending(SingleTypeInfo.SUB_TYPE, SingleTypeInfo._RESPONSE_CODE));
-        }
-        cursor.into(list);
+        List<SingleTypeInfo> list = SingleTypeInfoDao.instance.findAll(Filters.and(prepareFilters("STI"), getSearchFilters(searchKey)), skip,pageLimit, sort);
         return list;
     }
 
@@ -1131,6 +1131,54 @@ public class InventoryAction extends UserAction {
         response.put("data", new BasicDBObject("endpoints", singleTypeInfos ).append("total", totalParams));
 
         return Action.SUCCESS.toUpperCase();
+    }
+
+    private static final int SENSITIVE_EXPORT_ROW_LIMIT = 1_000_000;
+    private static final String QUERY_PARAM_SUFFIX = "_queryParam";
+
+    public String exportSensitiveParamsCsv() {
+        Bson query = Filters.and(prepareFilters("STI"), getSearchFilters(SingleTypeInfo._URL));
+        String sortField = (sortKey == null || sortKey.isEmpty()) ? SingleTypeInfo._TIMESTAMP : sortKey;
+        Bson sort = sortOrder == 1 ? Sorts.ascending(sortField) : Sorts.descending(sortField);
+        Map<Integer, ApiCollection> collections = ApiCollectionsDao.instance.getApiCollectionsMetaMap();
+
+        HttpServletResponse httpResponse = ServletActionContext.getResponse();
+        httpResponse.setContentType("text/csv");
+        httpResponse.setCharacterEncoding("UTF-8");
+
+        try (MongoCursor<SingleTypeInfo> cursor = SingleTypeInfoDao.instance.getMCollection().find(query).sort(sort)
+                .projection(Projections.exclude(SingleTypeInfo._VALUES)).limit(SENSITIVE_EXPORT_ROW_LIMIT)
+                .batchSize(5000).maxTime(10, TimeUnit.MINUTES).cursor();
+             CSVPrinter printer = new CSVPrinter(new OutputStreamWriter(httpResponse.getOutputStream(), StandardCharsets.UTF_8), CSVFormat.DEFAULT)) {
+            printer.printRecord("Method", "URL", "Collection", "Param", "Location", "Request/Response", "Discovered");
+            while (cursor.hasNext()) {
+                SingleTypeInfo sti = cursor.next();
+                ApiCollection collection = collections.get(sti.getApiCollectionId());
+                String param = sti.getParam() == null ? "" : sti.getParam();
+                boolean isQueryParam = sti.getIsQueryParam() || param.endsWith(QUERY_PARAM_SUFFIX);
+                if (param.endsWith(QUERY_PARAM_SUFFIX)) {
+                    param = param.substring(0, param.length() - QUERY_PARAM_SUFFIX.length());
+                }
+                String location = sti.getIsHeader() ? "Header" : (sti.getIsUrlParam() ? "URL param" : (isQueryParam ? "Query param" : "Payload"));
+                printer.printRecord(
+                    sti.getMethod(),
+                    csvSafe(sti.getUrl()),
+                    csvSafe(collection == null ? String.valueOf(sti.getApiCollectionId()) : collection.getDisplayName()),
+                    csvSafe(param),
+                    location,
+                    sti.getResponseCode() < 0 ? "Request" : "Response",
+                    Instant.ofEpochSecond(sti.getTimestamp()).toString());
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error exporting sensitive params csv: " + e.getMessage());
+        }
+        return Action.NONE;
+    }
+
+    private static String csvSafe(String value) {
+        if (value == null || value.isEmpty() || value.equals("-")) return value;
+        boolean isFormula = "=+-@\t\r".indexOf(value.charAt(0)) >= 0 && !value.matches("[-+]?\\d+(\\.\\d+)?");
+        return isFormula ? "'" + value : value;
     }
     public String fetchRecentParams (){
 

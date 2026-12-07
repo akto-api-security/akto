@@ -1,0 +1,136 @@
+/* Argus weekly report: Letter pages (816 x 1056 px = 8.5 x 11 in at 96 dpi). */
+@page { size: letter; margin: 0; }
+
+.awr-scroll {
+    height: 100vh;
+    overflow: auto;
+    background: #EDEBF3;
+    padding: 24px 0;
+    box-sizing: border-box;
+    color: #17151F;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+.awr-page {
+    width: 816px;
+    height: 1056px;
+    margin: 0 auto 24px;
+    box-sizing: border-box;
+    padding: 48px 64px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    background: #FFFFFF;
+    box-shadow: 0 1px 4px rgba(23, 21, 31, 0.12);
+    overflow: hidden;
+}
+/* Page 2 carries two tables: tighter spacing keeps its footer where page 1's is. */
+.awr-page-dense { gap: 16px; }
+
+@media print {
+    .awr-scroll { height: auto; overflow: visible; background: #FFFFFF; padding: 0; }
+    /* 1px under a Letter page: at exactly 1056px, rounding spills onto a blank extra page. */
+    .awr-page { margin: 0; box-shadow: none; height: 1055px; }
+    .awr-page + .awr-page { page-break-before: always; break-before: page; }
+    .awr-debug { display: none; }
+}
+
+.awr-col { display: flex; flex-direction: column; }
+.awr-gap-2 { gap: 2px; } .awr-gap-4 { gap: 4px; } .awr-gap-6 { gap: 6px; } .awr-gap-8 { gap: 8px; }
+.awr-gap-10 { gap: 10px; } .awr-gap-12 { gap: 12px; }
+.awr-pt-4 { padding-top: 4px; }
+.awr-right { text-align: right; }
+.awr-muted { color: #5D5A6B; }
+.awr-ink { color: #17151F; }
+.awr-strong { font-weight: 600; }
+.awr-strong-500 { font-weight: 500; }
+.awr-tiny { font-size: 11px; } .awr-small { font-size: 12px; } .awr-13 { font-size: 13px; }
+.awr-14 { font-size: 14px; } .awr-16 { font-size: 16px; }
+.awr-lh { line-height: 1.5; }
+.awr-loading { text-align: center; padding-top: 40vh; }
+
+.awr-header { display: flex; flex-direction: column; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid #E4E2EC; }
+.awr-header-big { gap: 20px; padding-bottom: 0; border-bottom: none; }
+.awr-header-big .awr-title-row { padding-bottom: 18px; border-bottom: 1px solid #E4E2EC; }
+.awr-brand-row { display: flex; justify-content: space-between; align-items: center; }
+.awr-brand { display: flex; align-items: center; gap: 10px; }
+.awr-logo { width: 26px; height: 26px; display: block; }
+.awr-wordmark { font-weight: 700; font-size: 21px; letter-spacing: -0.02em; }
+.awr-divider { width: 1px; height: 18px; background: #E4E2EC; }
+.awr-product { font-size: 14px; font-weight: 600; color: #5B3FD6; }
+.awr-title-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
+.awr-baseline { align-items: baseline; }
+.awr-no-border { padding-bottom: 0 !important; border-bottom: none !important; }
+.awr-prepared { font-size: 13px; font-weight: 600; color: #5D5A6B; }
+.awr-h1 { margin: 0; font-size: 32px; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; max-width: 440px; }
+.awr-h1-small { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; }
+.awr-h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.awr-p { margin: 0; font-size: 14px; line-height: 1.6; }
+
+.awr-score-row { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; }
+.awr-score-card { background: #F6F4FB; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px; }
+.awr-score-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.awr-score-head > span { white-space: nowrap; }
+.awr-score-head .awr-pill { padding: 2px 7px; font-size: 11px; }
+.awr-score-line { display: flex; align-items: baseline; gap: 4px; }
+.awr-score-value { font-size: 52px; font-weight: 600; line-height: 1; color: #5B3FD6; }
+.awr-tone-critical { color: #A1231A; }
+.awr-tone-success { color: #0F766E; }
+.awr-tone-neutral { color: #17151F; }
+
+.awr-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.awr-kpi { border: 1px solid #E4E2EC; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.awr-kpi-label { font-size: 12px; line-height: 1.35; color: #5D5A6B; min-height: 32px; }
+.awr-kpi-value { font-size: 30px; font-weight: 600; line-height: 1; }
+
+.awr-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.awr-sev-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.awr-sev-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.awr-sev { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 8px; }
+.awr-sev-compact { flex-direction: column; align-items: flex-start; gap: 2px; }
+.awr-sev-label { font-size: 13px; font-weight: 600; }
+.awr-sev-count { font-size: 24px; font-weight: 600; }
+.awr-sev-critical { background: #FDE8E7; color: #A1231A; }
+.awr-sev-high { background: #FDEBD8; color: #9A4A06; }
+.awr-sev-medium { background: #FBF3CF; color: #735C00; }
+.awr-sev-low { background: #EDEEF2; color: #4A4D5A; }
+.awr-trend-labels { display: flex; font-size: 11px; color: #5D5A6B; }
+.awr-trend-labels span { flex: 1; text-align: center; }
+
+.awr-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.awr-list li { display: flex; gap: 12px; align-items: flex-start; }
+.awr-num { flex: none; width: 22px; height: 22px; border-radius: 999px; background: #F6F4FB; color: #5B3FD6; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.awr-li-text { font-size: 14px; line-height: 1.5; padding-top: 1px; }
+
+.awr-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.awr-table th { text-align: left; padding: 8px 10px; font-size: 12px; font-weight: 600; color: #5D5A6B; border-bottom: 1px solid #CFCBDA; }
+.awr-table td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #E4E2EC; vertical-align: top; }
+.awr-table .awr-right { text-align: right; }
+.awr-clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.awr-nowrap { white-space: nowrap; }
+.awr-table .awr-w-finding { max-width: 250px; }
+.awr-table .awr-w-agent { max-width: 190px; }
+.awr-pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+
+.awr-action-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.awr-action { border: 1px solid #E4E2EC; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.awr-action-num { font-size: 12px; font-weight: 700; color: #5B3FD6; }
+.awr-action-title { font-size: 14px; font-weight: 600; line-height: 1.35; }
+
+.awr-contact { background: #F6F4FB; border-radius: 12px; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+.awr-btn { flex: none; padding: 10px 16px; border-radius: 8px; background: #5B3FD6; color: #FFFFFF !important; font-size: 13px; font-weight: 600; text-decoration: none; }
+.awr-btn-secondary { padding: 9px 15px; border-radius: 8px; border: 1px solid #CFCBDA; background: #FFFFFF; color: #17151F !important; font-size: 13px; font-weight: 600; text-decoration: none; }
+.awr-buttons { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+
+.awr-warning { background: #FEF6E4; border: 1px solid #EBC98A; border-radius: 12px; padding: 20px 22px; display: flex; gap: 16px; align-items: flex-start; }
+.awr-warning-icon { flex: none; width: 40px; height: 40px; border-radius: 10px; background: #FDEBD0; display: flex; align-items: center; justify-content: center; }
+.awr-warning-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: #5C2E04; }
+
+.awr-footer { margin-top: auto; padding-top: 14px; border-top: 1px solid #E4E2EC; display: flex; justify-content: space-between; font-size: 12px; color: #5D5A6B; }
+
+.awr-debug { width: 816px; margin: 0 auto 24px; box-sizing: border-box; padding: 24px 32px; background: #FFFFFF; border: 2px dashed #5B3FD6; display: flex; flex-direction: column; gap: 12px; font-size: 12px; }
+.awr-debug-errors { background: #FDE8E7; color: #A1231A; padding: 10px 12px; border-radius: 8px; }
+.awr-debug pre { max-height: 480px; overflow: auto; background: #F6F4FB; padding: 12px; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+
+/* The same pages inside the dashboard (ArgusWeeklyReportView): no full-height scroller of its own. */
+.awr-scroll.awr-embedded { height: auto; overflow-x: auto; overflow-y: visible; padding: 24px 16px; border-radius: 8px; }

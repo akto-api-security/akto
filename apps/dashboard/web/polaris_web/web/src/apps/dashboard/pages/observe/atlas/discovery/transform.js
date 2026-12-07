@@ -172,3 +172,52 @@ export function toCsvLines(rows) {
     return [CSV_COLUMNS.map(([header]) => csvCell(header)).join(",")]
         .concat(rows.map((row) => CSV_COLUMNS.map(([, read]) => csvCell(read(row))).join(",")));
 }
+
+const isoOrNull = (epoch) => (epoch > 0 ? new Date(epoch * 1000).toISOString() : null);
+const categoryOf = (category) => CATEGORY_LABELS[category] || category;
+const chatTool = (row) => ({
+    name: row.name, category: categoryOf(row.category), type: row.clientType, status: row.status, riskScore: row.riskScore, devices: row.devices, employees: row.employees,
+});
+
+// Ask Atlas context from the overview's loaded cards.
+export function overviewChatData(data) {
+    if (!data) return null;
+    const lastWeek = (data.newToolsTrend || []).slice(-1)[0];
+    return {
+        tiles: (data.tiles?.categories || []).map((tile) => ({
+            category: categoryOf(tile.id), tools: tile.count, needingDecision: tile.unapproved, malicious: tile.malicious, employeesOnPersonalAccounts: tile.personalAccounts,
+        })),
+        toolsByStatus: data.statusCounts,
+        newToolsThisWeek: lastWeek && { ...lastWeek, periodStart: isoOrNull(lastWeek.periodStart) },
+        // First page only; a count of the rest, not a total.
+        needsDecision: data.decisions && {
+            listed: data.decisions.rows.map((row) => ({ ...chatTool(row), isNew: row.isNew, why: row.why })),
+            moreNotListed: Math.max(0, data.decisions.total - data.decisions.rows.length),
+        },
+        unavailableSources: data.unavailableSources,
+    };
+}
+
+// Ask Atlas context from the flyout's loaded data.
+export function toolChatData(detail, capabilities, withCapabilities) {
+    if (!detail) return null;
+    const out = {
+        ...chatTool(detail),
+        publisher: detail.vendorName,
+        devicesWithPersonalAccounts: detail.personalDevices,
+        signals: signalsOf(detail).map((signal) => signal.label),
+        firstSeen: isoOrNull(detail.firstSeen),
+        lastSeen: isoOrNull(detail.lastSeen),
+        lastUsedBy: (detail.users || []).map((user) => ({ username: user.username, team: user.team, lastUsed: isoOrNull(user.lastUsed) })),
+    };
+    if (detail.connectionsKind) {
+        out[detail.connectionsKind === "agents" ? "usedByAgents" : "connectedMcpServers"] = (detail.connections || []).map(({ name, devices, status }) => ({ name, devices, status }));
+    }
+    if (withCapabilities) {
+        out.tools = capabilities.failed ? "unavailable" : {
+            total: capabilities.total,
+            listed: capabilities.tools.map((tool) => ({ name: tool.name, privileged: !!tool.hasPrivilegedAccess, malicious: !!tool.isMalicious })),
+        };
+    }
+    return out;
+}
