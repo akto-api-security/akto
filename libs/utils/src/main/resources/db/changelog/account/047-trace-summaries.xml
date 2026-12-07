@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <!--
+        LLM-generated trace titles and summaries (TraceSummaryDao). One document per traceId.
+        expiresAt is a BSON Date so the TTL index actually fires (a long epoch field never expires).
+        The user index serves the per-user Recent activity timeline. Mirrors
+        TraceSummaryDao.createIndicesIfAbsent exactly (same keys, same names), so this is a no-op on
+        deployments where that runtime call already built them.
+    -->
+
+    <changeSet id="047-account-create-trace-summaries" author="akto">
+        <mongodb:createCollection collectionName="trace_summaries"/>
+        <rollback>
+            <mongodb:dropCollection collectionName="trace_summaries"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="047-account-trace-summaries-ttl-index" author="akto">
+        <mongodb:createIndex collectionName="trace_summaries">
+            <mongodb:keys>{ "expiresAt": 1 }</mongodb:keys>
+            <mongodb:options>{ "name": "expiresAt_ttl", "expireAfterSeconds": 0 }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="trace_summaries">
+                <mongodb:keys>{ "expiresAt": 1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="047-account-trace-summaries-user-latest-index" author="akto">
+        <mongodb:createIndex collectionName="trace_summaries">
+            <mongodb:keys>{ "userNameLower": 1, "latestTs": -1, "_id": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "userNameLower_latestTs_id" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="trace_summaries">
+                <mongodb:keys>{ "userNameLower": 1, "latestTs": -1, "_id": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

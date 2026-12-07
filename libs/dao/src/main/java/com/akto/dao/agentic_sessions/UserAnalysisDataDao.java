@@ -4,10 +4,20 @@ import com.akto.dao.AccountsContextDao;
 import com.akto.dao.MCollection;
 import com.akto.dto.agentic_sessions.UserAnalysisData;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
+import com.mongodb.client.model.PushOptions;
+import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
+import org.bson.Document;
 import org.bson.conversions.Bson;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class UserAnalysisDataDao extends AccountsContextDao<UserAnalysisData> {
 
@@ -20,11 +30,37 @@ public class UserAnalysisDataDao extends AccountsContextDao<UserAnalysisData> {
         MCollection.createIndexIfAbsent(getDBName(), getCollName(),
             new String[]{UserAnalysisData.USER_NAME}, false);
     }
+
+    /** Max (app, device) keys one findAiSummaries call accepts; the cron's per-tick cap. */
+    public static final int MAX_KEYS_PER_LOOKUP = 50;
+    public static final int MAX_SUMMARY_DOCS_PER_USER = 10;
+
+    private static final Bson SUMMARY_READ_PROJECTION = Projections.include(
+        UserAnalysisData.USER_NAME, UserAnalysisData.AI_SUMMARY, UserAnalysisData.SUMMARY_REFS,
+        UserAnalysisData.SUMMARY_UPDATED_AT, UserAnalysisData.LAST_UPDATED_AT,
+        UserAnalysisData.TOPIC_HIERARCHY, UserAnalysisData.TOTAL_INPUT_TOKENS, UserAnalysisData.TOTAL_OUTPUT_TOKENS);
+
     public void upsertAggregates(String serviceId, String deviceId, String userName,
                                   Map<String, Map<String, Integer>> topicHierarchyDeltas,
                                   long inputTokensDelta, long outputTokensDelta,
                                   Map<String, Object> harmfulMerge,
                                   String aiSummary,
+                                  long now) {
+        upsertAggregates(serviceId, deviceId, userName, topicHierarchyDeltas, inputTokensDelta,
+            outputTokensDelta, harmfulMerge, aiSummary, null, now);
+    }
+
+    /**
+     * newRefs: traces the summary was based on. Merged into summaryRefs by one atomic
+     * push-sort-slice, so the document keeps its newest MAX_SUMMARY_REFS refs without a
+     * read-modify-write. Null or empty leaves the stored refs untouched.
+     */
+    public void upsertAggregates(String serviceId, String deviceId, String userName,
+                                  Map<String, Map<String, Integer>> topicHierarchyDeltas,
+                                  long inputTokensDelta, long outputTokensDelta,
+                                  Map<String, Object> harmfulMerge,
+                                  String aiSummary,
+                                  List<UserAnalysisData.SummaryRef> newRefs,
                                   long now) {
         Bson filter = Filters.and(
             Filters.eq(UserAnalysisData.ID_SERVICE_ID, serviceId),
@@ -43,7 +79,16 @@ public class UserAnalysisDataDao extends AccountsContextDao<UserAnalysisData> {
         // Only overwrite the summary when we have a freshly generated one; null means
         // no AI classification ran this tick (all-cache-hit), so preserve existing value.
         if (aiSummary != null) {
-            update = Updates.combine(update, Updates.set(UserAnalysisData.AI_SUMMARY, aiSummary));
+            update = Updates.combine(update,
+                Updates.set(UserAnalysisData.AI_SUMMARY, aiSummary),
+                Updates.set(UserAnalysisData.SUMMARY_UPDATED_AT, now));
+        }
+
+        if (newRefs != null && !newRefs.isEmpty()) {
+            PushOptions newestFirst = new PushOptions()
+                .sortDocument(new Document(UserAnalysisData.SummaryRef.TIMESTAMP_MS, -1))
+                .slice(UserAnalysisData.MAX_SUMMARY_REFS);
+            update = Updates.combine(update, Updates.pushEach(UserAnalysisData.SUMMARY_REFS, newRefs, newestFirst));
         }
 
         if (topicHierarchyDeltas != null) {
@@ -69,6 +114,54 @@ public class UserAnalysisDataDao extends AccountsContextDao<UserAnalysisData> {
         }
 
         instance.updateOne(filter, update);
+    }
+
+    /**
+     * The (app, device) documents of one user, most recently active first, with only the fields the
+     * summary views read. Matches the name as given and lower-cased, because the cron stores the
+     * name exactly as the traffic source cased it while callers often hold a normalised one.
+     */
+    public List<UserAnalysisData> findSummariesForUser(String username, String deviceId, int limit) {
+        if (username == null || username.isEmpty()) return new ArrayList<>();
+        Set<String> names = new LinkedHashSet<>();
+        names.add(username);
+        names.add(username.toLowerCase());
+
+        List<Bson> filters = new ArrayList<>();
+        filters.add(Filters.in(UserAnalysisData.USER_NAME, names));
+        if (deviceId != null && !deviceId.isEmpty()) filters.add(Filters.eq(UserAnalysisData.ID_DEVICE_ID, deviceId));
+
+        int pageSize = Math.max(1, Math.min(limit, MAX_SUMMARY_DOCS_PER_USER));
+        return findAll(Filters.and(filters), 0, pageSize,
+            Sorts.descending(UserAnalysisData.LAST_UPDATED_AT), SUMMARY_READ_PROJECTION);
+    }
+
+    /**
+     * Current aiSummary for each (app, device) key, keyed by {@link #keyOf}. Keys with no document
+     * or no summary are absent. Matches on the dotted _id paths, not on the embedded _id document,
+     * so it does not depend on the field order the document was written with.
+     */
+    public Map<String, String> findAiSummaries(Collection<UserAnalysisData.UserAnalysisDataKey> keys) {
+        Map<String, String> out = new HashMap<>();
+        if (keys == null || keys.isEmpty()) return out;
+        if (keys.size() > MAX_KEYS_PER_LOOKUP) {
+            throw new IllegalArgumentException("findAiSummaries takes at most " + MAX_KEYS_PER_LOOKUP + " keys, got " + keys.size());
+        }
+        List<Bson> perKey = new ArrayList<>();
+        for (UserAnalysisData.UserAnalysisDataKey k : keys) {
+            perKey.add(Filters.and(
+                Filters.eq(UserAnalysisData.ID_SERVICE_ID, k.getServiceId()),
+                Filters.eq(UserAnalysisData.ID_DEVICE_ID, k.getDeviceId())));
+        }
+        for (UserAnalysisData doc : findAll(Filters.or(perKey), Projections.include(UserAnalysisData.AI_SUMMARY))) {
+            if (doc.getId() == null || doc.getAiSummary() == null || doc.getAiSummary().isEmpty()) continue;
+            out.put(keyOf(doc.getId().getServiceId(), doc.getId().getDeviceId()), doc.getAiSummary());
+        }
+        return out;
+    }
+
+    public static String keyOf(String serviceId, String deviceId) {
+        return serviceId + '\0' + deviceId;
     }
 
     // Argus (AGENTIC) observability no longer reads this DAO at all — UserAnalysisDataDao's own

@@ -1,6 +1,7 @@
 package com.akto;
 
 import com.akto.dao.*;
+import com.akto.dao.agentic_sessions.TraceSummaryDao;
 import com.akto.dao.agentic_sessions.UserAnalysisDataDao;
 import com.akto.dao.insights.InsightNarrativeCacheDao;
 import com.akto.dao.redteam_learnings.AgentRedteamObservationDao;
@@ -616,6 +617,7 @@ public class DaoInit {
         IpReputationScoreDao.instance.createIndicesIfAbsent();
         ApiCollectionIconsDao.instance.createIndicesIfAbsent();
         UserAnalysisDataDao.instance.createIndicesIfAbsent();
+        TraceSummaryDao.instance.createIndicesIfAbsent();
         InsightNarrativeCacheDao.instance.createIndicesIfAbsent();
         AgentRedteamObservationDao.instance.createIndicesIfAbsent();
         AgentRedteamProfileDao.instance.createIndicesIfAbsent();
