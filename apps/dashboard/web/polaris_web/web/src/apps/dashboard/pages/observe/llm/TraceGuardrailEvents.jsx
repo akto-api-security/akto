@@ -1,49 +1,27 @@
 import { useEffect, useState } from "react";
-import { ActionList, Box, Button, HorizontalStack, Popover, Text } from "@shopify/polaris";
-import func from "@/util/func";
+import { Box, Button, HorizontalStack, Text } from "@shopify/polaris";
 import { fetchTraceGuardrailEvents, openGuardrailEvent } from "../agentic/agenticObserveApi";
 
 export default function TraceGuardrailEvents({ traceId, padded = false }) {
-    const [events, setEvents] = useState([]);
-    const [listOpen, setListOpen] = useState(false);
+    const [latestEvent, setLatestEvent] = useState(null);
 
     useEffect(() => {
-        setEvents([]);
-        setListOpen(false);
+        setLatestEvent(null);
         if (!traceId) return undefined;
         let cancelled = false;
         fetchTraceGuardrailEvents(traceId)
-            .then(list => { if (!cancelled) setEvents(list); })
-            .catch(() => { if (!cancelled) setEvents([]); });
+            .then(events => { if (!cancelled) setLatestEvent(events[0] || null); })
+            .catch(() => { if (!cancelled) setLatestEvent(null); });
         return () => { cancelled = true; };
     }, [traceId]);
 
-    if (events.length === 0) return null;
+    if (!latestEvent) return null;
 
     const row = (
         <HorizontalStack gap="2" blockAlign="center" wrap>
-            <Text variant="bodySm" color="subdued" fontWeight="semibold">GUARDRAIL EVENTS</Text>
-            {events.length === 1 ? (
-                <Button size="slim" onClick={() => openGuardrailEvent(events[0])}>Open guardrails</Button>
-            ) : (
-                <Popover
-                    active={listOpen}
-                    onClose={() => setListOpen(false)}
-                    activator={
-                        <Button size="slim" disclosure onClick={() => setListOpen(open => !open)}>
-                            {`Open guardrails (${events.length})`}
-                        </Button>
-                    }
-                >
-                    <ActionList
-                        items={events.map(event => ({
-                            content: event.filterId,
-                            helpText: `${event.url || "-"} · ${func.epochToDateTime(event.timestamp)}`,
-                            onAction: () => openGuardrailEvent(event),
-                        }))}
-                    />
-                </Popover>
-            )}
+            <Text variant="bodySm" color="subdued" fontWeight="semibold">GUARDRAIL HIT</Text>
+            <Text variant="bodySm">{latestEvent.filterId}</Text>
+            <Button size="slim" onClick={() => openGuardrailEvent(latestEvent)}>Open guardrails</Button>
         </HorizontalStack>
     );
 
