@@ -6,6 +6,7 @@ import org.junit.Test;
 
 import java.lang.reflect.Field;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 
@@ -32,9 +33,9 @@ public class ThreatCategoryMappingTest {
     }
 
     private static void resetSingleton() throws Exception {
-        Field f = HyperscanThreatMatcher.class.getDeclaredField("INSTANCE");
+        Field f = HyperscanThreatMatcher.class.getDeclaredField("INSTANCE_REF");
         f.setAccessible(true);
-        f.set(null, null);
+        ((AtomicReference<?>) f.get(null)).set(null);
     }
 
     // =====================================================================

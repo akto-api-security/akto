@@ -73,7 +73,7 @@ public class ThreatDetectorTest {
         Map<String, List<String>> headers = new HashMap<>();
         String payload = "";
         HttpRequestParams reqParams = new HttpRequestParams();
-        reqParams.resetValues("POST", "/index.php?page=../../etc/passwd", "HTTP/1.1", headers, payload, 0);
+        reqParams.resetValues("POST", "/index.php?page=../../etc/shadow", "HTTP/1.1", headers, payload, 0);
         HttpResponseParams params = new HttpResponseParams();
         params.setRequestParams(reqParams);
         assertTrue(threatDetector.isLFiThreat(params));
@@ -82,7 +82,7 @@ public class ThreatDetectorTest {
     @Test
     public void testIsLfiThreat_headers() {
         Map<String, List<String>> headers = new HashMap<>();
-        headers.put("Referer", Arrays.asList("../../etc/passwd"));
+        headers.put("Referer", Arrays.asList("../../etc/shadow"));
         String payload = "";
         HttpRequestParams reqParams = new HttpRequestParams();
         reqParams.resetValues("POST", "/home", "HTTP/1.1", headers, payload, 0);
@@ -94,7 +94,7 @@ public class ThreatDetectorTest {
     @Test
     public void testIsLfiThreat_payload() {
         Map<String, List<String>> headers = new HashMap<>();
-        String payload = "file=../../etc/passwd";
+        String payload = "file=../../etc/shadow";
         HttpRequestParams reqParams = new HttpRequestParams();
         reqParams.resetValues("POST", "/home", "HTTP/1.1", headers, payload, 0);
         HttpResponseParams params = new HttpResponseParams();
