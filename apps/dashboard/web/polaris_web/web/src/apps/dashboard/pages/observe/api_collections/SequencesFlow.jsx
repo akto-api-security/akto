@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { EdgeText, getBezierPath } from 'react-flow-renderer';
-import { Banner, Box, Text, VerticalStack } from '@shopify/polaris';
+import { Banner, Box, Button, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
 import api from '../api';
 import FlowGraphLayout from './FlowGraphLayout';
 import { createCustomNode } from './FlowGraphComponents';
@@ -17,6 +17,7 @@ const FAN_GAP = 600;
 const LABEL_OFFSET = 110;
 // Starting APIs and fan entries are shown six at a time
 const PAGE = 6;
+const SECTION_LABEL_HEIGHT = 36;
 
 const SequencesNode = createCustomNode('#ccc', '1px', '#555', '0 1px 3px rgba(0,0,0,0.1)', true);
 
@@ -80,23 +81,35 @@ const share = (weight, total) => {
 };
 
 // Starting APIs in the left column; the clicked path continues from the selected one, and the
-// last clicked API's next steps fan out to the right, busiest on top
-function explorerGraph(starts, startsShown, steps, fan, fanShown, highlightKey) {
+// last clicked API's next steps fan out to the right, busiest on top. A searched API that is not in the
+// visible column is pinned above it, so the column keeps its original order
+function explorerGraph({ starts, startsShown, pinned, steps, fan, fanShown, highlightKey }) {
   const nodes = [];
   const edges = [];
   const visibleStarts = starts.slice(0, startsShown);
+  const isSelected = (key) => steps.length === 1 && steps[0].key === key;
+  const showPin = pinned && !visibleStarts.some((row) => row.key === pinned);
+  const pinY = SECTION_LABEL_HEIGHT;
+  const columnY = showPin ? pinY + ROW_HEIGHT + SECTION_LABEL_HEIGHT : 0;
+  if (showPin) {
+    nodes.push({ id: 'pin-label', type: 'textLabel', position: { x: 0, y: 0 }, selectable: false, data: { text: 'Searched', align: 'left' } });
+    nodes.push({ id: 'pin', type: 'sequencesNode', position: { x: 0, y: pinY }, data: { ...parseKey(pinned), key: pinned, action: 'start', isSelected: isSelected(pinned) } });
+    nodes.push({ id: 'starts-label', type: 'textLabel', position: { x: 0, y: columnY - SECTION_LABEL_HEIGHT }, selectable: false, data: { text: 'Top starting APIs', align: 'left' } });
+  }
   visibleStarts.forEach((row, index) => {
-    const y = index * ROW_HEIGHT;
-    nodes.push({ id: `s${index}`, type: 'sequencesNode', position: { x: 0, y }, data: { ...parseKey(row.key), key: row.key, action: 'start', isSelected: steps.length === 1 && steps[0].key === row.key } });
+    nodes.push({ id: `s${index}`, type: 'sequencesNode', position: { x: 0, y: columnY + index * ROW_HEIGHT }, data: { ...parseKey(row.key), key: row.key, action: 'start', isSelected: isSelected(row.key) } });
   });
   if (starts.length > startsShown) {
-    nodes.push({ id: 'more-starts', type: 'textLabel', position: { x: 0, y: visibleStarts.length * ROW_HEIGHT + 12 }, selectable: false, data: { text: `+ ${Math.min(PAGE, starts.length - startsShown)} more starting APIs`, align: 'left', action: 'more-starts' } });
+    nodes.push({ id: 'more-starts', type: 'textLabel', position: { x: 0, y: columnY + visibleStarts.length * ROW_HEIGHT + 12 }, selectable: false, data: { text: `+ ${Math.min(PAGE, starts.length - startsShown)} more starting APIs`, align: 'left', action: 'more-starts' } });
   }
-  const startIndex = steps.length ? visibleStarts.findIndex((row) => row.key === steps[0].key) : -1;
-  if (startIndex < 0) return { nodes, edges, bounds: null };
+  if (!steps.length) return { nodes, edges, bounds: null };
+  const startIndex = visibleStarts.findIndex((row) => row.key === steps[0].key);
+  const fromPin = showPin && steps[0].key === pinned;
+  if (!fromPin && startIndex < 0) return { nodes, edges, bounds: null };
 
-  const pathY = startIndex * ROW_HEIGHT;
-  const nodeId = (depth) => (depth === 0 ? `s${startIndex}` : `p${depth}`);
+  const pathY = fromPin ? pinY : columnY + startIndex * ROW_HEIGHT;
+  const rootId = fromPin ? 'pin' : `s${startIndex}`;
+  const nodeId = (depth) => (depth === 0 ? rootId : `p${depth}`);
   steps.slice(1).forEach((step, offset) => {
     const depth = offset + 1;
     nodes.push({ id: `p${depth}`, type: 'sequencesNode', position: { x: depth * PATH_STEP, y: pathY }, data: { ...parseKey(step.key), key: step.key, depth, action: 'back', isSelected: depth === steps.length - 1 } });
@@ -131,7 +144,7 @@ function explorerGraph(starts, startsShown, steps, fan, fanShown, highlightKey) 
   const fanBottom = top + (rows.length + extras.length) * ROW_HEIGHT;
   const left = lastX;
   const minY = steps.length === 1 ? Math.min(0, top) : Math.min(pathY, top);
-  const maxY = steps.length === 1 ? Math.max(fanBottom, (visibleStarts.length + 1) * ROW_HEIGHT) : Math.max(pathY + NODE_HEIGHT, fanBottom);
+  const maxY = steps.length === 1 ? Math.max(fanBottom, columnY + (visibleStarts.length + 1) * ROW_HEIGHT) : Math.max(pathY + NODE_HEIGHT, fanBottom);
   const bounds = { x: left - 40, y: minY - 40, width: x + NODE_WIDTH - left + 80, height: maxY - minY + 80 };
   return { nodes, edges, bounds };
 }
@@ -153,6 +166,8 @@ function SequencesFlow({ apiCollectionId, focusFrom, focusTo }) {
   const [fan, setFan] = useState(null);
   const [fanShown, setFanShown] = useState(PAGE);
   const [focus, setFocus] = useState(null);
+  const [pinned, setPinned] = useState(null);
+  const [searchText, setSearchText] = useState('');
   const fanCache = useRef(new Map());
   const flowInstance = useRef(null);
 
@@ -202,8 +217,10 @@ function SequencesFlow({ apiCollectionId, focusFrom, focusTo }) {
       const startRows = toFan(await api.fetchSessionSteps(collectionId, [])).rows;
       const fromRow = focusFrom ? startRows.find((row) => matchesReason(row.key, focusFrom)) : null;
       const toRow = fromRow && focusTo ? startRows.find((row) => matchesReason(row.key, focusTo)) : null;
-      setStarts(fromRow ? [fromRow, ...startRows.filter((row) => row !== fromRow)] : startRows);
+      setStarts(startRows);
       setStartsShown(PAGE);
+      setPinned(fromRow ? fromRow.key : null);
+      setSearchText(fromRow ? describe(fromRow.key) : '');
       setSteps([]);
       setFan(null);
       if (fromRow && focusTo) {
@@ -222,13 +239,21 @@ function SequencesFlow({ apiCollectionId, focusFrom, focusTo }) {
     }
   }, [collectionId, focusFrom, focusTo, loadFan, goTo]);
 
-  // A searched API moves to the top of the starting column, so its path and fan are drawn from there
+  // A searched API is selected where it is in the column, or pinned above it when not shown there
   const selectStart = useCallback((key) => {
-    const row = starts.find((start) => start.key === key);
-    if (!row) return;
-    setStarts([row, ...starts.filter((start) => start !== row)]);
-    setStartsShown(PAGE);
+    if (!starts.some((start) => start.key === key)) return;
+    setPinned(key);
+    setSearchText(describe(key));
     goTo([{ key }]);
+  }, [starts, goTo]);
+
+  // Back to the graph as first opened: no search, original column, busiest API fanned out
+  const reset = useCallback(() => {
+    setPinned(null);
+    setFocus(null);
+    setSearchText('');
+    setStartsShown(PAGE);
+    if (starts.length) goTo([{ key: starts[0].key }]);
   }, [starts, goTo]);
 
   const searchOptions = useMemo(() => starts.map((row) => ({ label: describe(row.key), value: row.key })), [starts]);
@@ -248,8 +273,9 @@ function SequencesFlow({ apiCollectionId, focusFrom, focusTo }) {
   }, [steps, goTo]);
 
   const focusShown = focus && steps.length === 1 && steps[0].key === focus.fromKey;
-  const graph = useMemo(() => explorerGraph(starts, startsShown, steps, fan, fanShown, focusShown ? focus.toKey : null),
-    [starts, startsShown, steps, fan, fanShown, focusShown, focus]);
+  const graph = useMemo(() => explorerGraph({ starts, startsShown, pinned, steps, fan, fanShown, highlightKey: focusShown ? focus.toKey : null }),
+    [starts, startsShown, pinned, steps, fan, fanShown, focusShown, focus]);
+  const canReset = Boolean(pinned || focus || steps.length > 1 || (steps.length && starts.length && steps[0].key !== starts[0].key));
 
   // Zoom after a click on the path or the fan, not when more starting APIs are listed
   const bounds = graph.bounds;
@@ -265,14 +291,18 @@ function SequencesFlow({ apiCollectionId, focusFrom, focusTo }) {
 
   const bannerContent = (
     <VerticalStack gap="4">
-      <Box maxWidth="560px">
-        <DropdownSearch
-          id="session-explorer-search"
-          placeholder={"Search " + mapLabel('API', getDashboardCategory()) + "s in this collection"}
-          optionsList={searchOptions}
-          setSelected={selectStart}
-        />
-      </Box>
+      <HorizontalStack gap="3" blockAlign="center">
+        <Box width="560px">
+          <DropdownSearch
+            id="session-explorer-search"
+            placeholder={"Search " + mapLabel('API', getDashboardCategory()) + "s in this collection"}
+            optionsList={searchOptions}
+            setSelected={selectStart}
+            value={searchText}
+          />
+        </Box>
+        {canReset ? <Button plain onClick={reset}>Reset</Button> : null}
+      </HorizontalStack>
       {focusShown ? (
         <Banner title="Why this step was unusual" status="critical">
           <Text variant="bodyMd">
