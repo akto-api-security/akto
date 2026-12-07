@@ -1,6 +1,7 @@
 import { ReactNode, useEffect } from 'react';
-import { Button, Checkbox, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
+import { Button, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
 import { CancelMajor } from '@shopify/polaris-icons';
+import NewLayoutTooltip from '@/apps/dashboard/pages/observe/agentic/NewLayoutTooltip';
 import SectionNav from './SectionNav';
 import { NavGroup } from '../navGroups';
 import '../wizard.css';
@@ -66,10 +67,10 @@ export default function WizardShell({
         </HorizontalStack>
         <HorizontalStack gap="4" blockAlign="center">
           {onOldLayoutChange ? (
-            <Checkbox
-              label="Old layout"
-              checked={!!oldLayout}
-              onChange={onOldLayoutChange}
+            <NewLayoutTooltip
+              invert
+              checked={!oldLayout}
+              onChange={(isNew) => onOldLayoutChange(!isNew)}
             />
           ) : null}
           <Button

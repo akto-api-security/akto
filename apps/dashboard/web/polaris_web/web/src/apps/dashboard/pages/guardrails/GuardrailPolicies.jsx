@@ -13,6 +13,7 @@ import InsightsFlyout from "@/apps/dashboard/pages/observe/agentic/insights/Insi
 import InsightsEntryButton from "@/apps/dashboard/pages/observe/agentic/insights/InsightsEntryButton";
 import useInsightsEntryPoint from "@/apps/dashboard/pages/observe/agentic/insights/useInsightsEntryPoint";
 import insightsApi from "@/apps/dashboard/pages/observe/agentic/insights/insightsApi";
+import NewLayoutTooltip from "@/apps/dashboard/pages/observe/agentic/NewLayoutTooltip";
 import { INSIGHT_GROUP } from "@/apps/dashboard/pages/observe/agentic/insights/insightsHelpers";
 import SpinnerCentered from "../../components/progress/SpinnerCentered";
 import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCards";
@@ -33,6 +34,7 @@ import PolicyKpiCards from "./policies/PolicyKpiCards";
 import ThreatCoverageCard from "./policies/ThreatCoverageCard";
 import RecommendationsCard from "./policies/RecommendationsCard";
 import PoliciesTable from "./policies/PoliciesTable";
+import PoliciesLegacyTable from "./policies/PoliciesLegacyTable";
 import {
     buildPolicySubtitle,
     computeOwaspCoverage,
@@ -513,6 +515,11 @@ function GuardrailPolicies() {
         }
     };
 
+    const handleOldLayoutChange = useCallback((checked) => {
+        setOldLayout(checked);
+        writeOldLayoutPreference(checked);
+    }, []);
+
     if (showCreateModal) {
         const handleCloseCreate = () => {
             if (openedViaDeepLink) {
@@ -528,10 +535,6 @@ function GuardrailPolicies() {
             setCreateInitialStep(1);
             func.updateQueryParams(searchParams, setSearchParams, "policy", "");
             fetchGuardrailPolicies();
-        };
-        const handleOldLayoutChange = (checked) => {
-            setOldLayout(checked);
-            writeOldLayoutPreference(checked);
         };
         const showOldPage = oldLayout && !isDraft;
         if (showOldPage) {
@@ -574,6 +577,13 @@ function GuardrailPolicies() {
 
     const secondaryActions = (
         <HorizontalStack gap="2" blockAlign="center">
+            {canManagePolicies ? (
+                <NewLayoutTooltip
+                    invert
+                    checked={!oldLayout}
+                    onChange={(isNew) => handleOldLayoutChange(!isNew)}
+                />
+            ) : null}
             <Button onClick={() => navigate(activityReportUrl)}>Activity report</Button>
             {canManagePolicies ? (
                 <Popover
@@ -616,56 +626,87 @@ function GuardrailPolicies() {
         </HorizontalStack>
     );
 
-    const components = [
-        initialSelectedResourceIds?.length > 0 ? (
-            <Banner
-                key="insight-scope"
-                status="info"
-                onDismiss={clearInsightScopedView}
-                action={{ content: "View all policies", onAction: clearInsightScopedView }}
-            >
-                {`Showing ${initialSelectedResourceIds.length} polic${initialSelectedResourceIds.length === 1 ? "y" : "ies"} from an insight.`}
-            </Banner>
-        ) : null,
-        <PolicyKpiCards
-            key="kpi-cards"
-            activeCount={activeCount}
-            totalCount={rawPolicies.length}
-            blocked7d={blocked7d}
-            alerted7d={alerted7d}
-            topPolicy={topPolicy}
-            unprotected={unprotected}
-            metricsAvailable={metricsAvailable}
-        />,
-        <HorizontalGrid key="mid-grid" columns={{ xs: 1, md: 2 }} gap="4">
-            <ThreatCoverageCard coverage={coverage} />
-            <RecommendationsCard
-                insights={insightRows}
-                refreshedAt={insightsRefreshedAt}
-                loading={insightsLoading}
-                granted={insights.granted}
-                onPreview={(id) => insights.openInsight?.(id)}
-            />
-        </HorizontalGrid>,
-        <PoliciesTable
-            key="policies-table"
-            rows={tablePolicyData}
-            allCollections={allCollections}
-            triggersByPolicy={triggersByPolicy}
-            coverage={coverage}
-            loading={loading || Boolean(pendingPolicyName)}
-            selectedIds={selectedIds}
-            onSelectedIdsChange={setSelectedIds}
-            onRowClick={rowClicked}
-            onToggleStatus={handleToggleStatus}
-            getActionsList={getActionsList}
-            canManagePolicies={canManagePolicies}
-            onCreate={openCreate}
-            onBulkBackfill={handleBulkBackfill}
-            onBulkDelete={handleBulkDelete}
-            agentFilterOptions={agentFilterOptions}
-        />,
-    ];
+    const promotedBulkActions = (selectedPolicies) =>
+        [
+            {
+                content: "Backfill history",
+                requires: "api/startPolicyBackfillReplay",
+                onAction: () => handleBulkBackfill(selectedPolicies),
+            },
+            canManagePolicies && {
+                content: `Delete ${selectedPolicies.length} polic${selectedPolicies.length > 1 ? "ies" : "y"}`,
+                requires: "api/deleteGuardrailPolicies",
+                onAction: () => handleBulkDelete(selectedPolicies),
+            },
+        ].filter(Boolean);
+
+    const insightBanner = initialSelectedResourceIds?.length > 0 ? (
+        <Banner
+            key="insight-scope"
+            status="info"
+            onDismiss={clearInsightScopedView}
+            action={{ content: "View all policies", onAction: clearInsightScopedView }}
+        >
+            {`Showing ${initialSelectedResourceIds.length} polic${initialSelectedResourceIds.length === 1 ? "y" : "ies"} from an insight.`}
+        </Banner>
+    ) : null;
+
+    const components = oldLayout
+        ? [
+            insightBanner,
+            <PoliciesLegacyTable
+                key="policies-legacy-table"
+                rows={tablePolicyData}
+                allCollections={allCollections}
+                agentFilterOptions={agentFilterOptions}
+                loading={loading || Boolean(pendingPolicyName)}
+                onRowClick={rowClicked}
+                getActionsList={getActionsList}
+                promotedBulkActions={promotedBulkActions}
+                initialSelectedResourceIds={initialSelectedResourceIds}
+            />,
+        ]
+        : [
+            insightBanner,
+            <PolicyKpiCards
+                key="kpi-cards"
+                activeCount={activeCount}
+                totalCount={rawPolicies.length}
+                blocked7d={blocked7d}
+                alerted7d={alerted7d}
+                topPolicy={topPolicy}
+                unprotected={unprotected}
+                metricsAvailable={metricsAvailable}
+            />,
+            <HorizontalGrid key="mid-grid" columns={{ xs: 1, md: 2 }} gap="4">
+                <ThreatCoverageCard coverage={coverage} />
+                <RecommendationsCard
+                    insights={insightRows}
+                    refreshedAt={insightsRefreshedAt}
+                    loading={insightsLoading}
+                    granted={insights.granted}
+                    onPreview={(id) => insights.openInsight?.(id)}
+                />
+            </HorizontalGrid>,
+            <PoliciesTable
+                key="policies-table"
+                rows={tablePolicyData}
+                allCollections={allCollections}
+                triggersByPolicy={triggersByPolicy}
+                coverage={coverage}
+                loading={loading || Boolean(pendingPolicyName)}
+                selectedIds={selectedIds}
+                onSelectedIdsChange={setSelectedIds}
+                onRowClick={rowClicked}
+                onToggleStatus={handleToggleStatus}
+                getActionsList={getActionsList}
+                canManagePolicies={canManagePolicies}
+                onCreate={openCreate}
+                onBulkBackfill={handleBulkBackfill}
+                onBulkDelete={handleBulkDelete}
+                agentFilterOptions={agentFilterOptions}
+            />,
+        ];
 
     return <>
         <PageWithMultipleCards

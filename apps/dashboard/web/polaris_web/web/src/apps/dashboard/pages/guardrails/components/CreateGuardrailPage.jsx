@@ -8,7 +8,6 @@ import {
     Icon,
     Button,
     Badge,
-    Checkbox,
     Spinner
 } from "@shopify/polaris";
 import {
@@ -18,6 +17,7 @@ import {
 import PersistStore from '../../../../main/PersistStore';
 import homeFunctions from '../../home/module';
 import AgenticSearchInput from '../../agentic/components/AgenticSearchInput';
+import NewLayoutTooltip from "@/apps/dashboard/pages/observe/agentic/NewLayoutTooltip";
 import ViolationReplayPanel from './ViolationReplayPanel';
 import guardrailApi from '../api';
 import { useAgenticUserOptions, orgUuidFromUserId } from './targeting/useAgenticUserOptions';
@@ -1631,10 +1631,10 @@ const CreateGuardrailPage = ({
                 </HorizontalStack>
                 <HorizontalStack gap="4" blockAlign="center">
                     {onOldLayoutChange ? (
-                        <Checkbox
-                            label="Old layout"
-                            checked={!!oldLayout}
-                            onChange={onOldLayoutChange}
+                        <NewLayoutTooltip
+                            invert
+                            checked={!oldLayout}
+                            onChange={(isNew) => onOldLayoutChange(!isNew)}
                         />
                     ) : null}
                     <button className="Polaris-Modal-CloseButton" onClick={handleClose}>
