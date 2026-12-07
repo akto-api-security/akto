@@ -1299,7 +1299,7 @@ Reference URL: ${window.location.href}`.trim();
                         </HorizontalStack>
                     </Box>
                     <HorizontalStack gap={"2"} wrap={false}>
-                        <OpenTraceButton traceId={props.moreInfoData?.traceId} payload={data?.[0]?.orig} />
+                        <OpenTraceButton traceId={props.moreInfoData?.traceId} />
                         {!isHumanApprovalEvent && (
                         <Popover
                             active={actionPopoverActive}
