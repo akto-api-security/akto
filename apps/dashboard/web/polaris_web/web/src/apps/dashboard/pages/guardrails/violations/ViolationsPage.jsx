@@ -638,6 +638,7 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
         // refId/eventType: same fields SusDataTable uses to deep-link into fetchMaliciousRequest -
         // lets the flyout fetch the full captured request/response when row.payload is empty.
         refId: event.refId,
+        traceId: event.traceId || "",
         eventType: event.eventType,
         host: rawHost,
         behaviourRaw: rawBehaviour,

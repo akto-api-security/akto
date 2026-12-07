@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { isEndpointSecurityCategory } from "@/apps/main/labelHelper";
 import {
     ActionList,
     Badge,
@@ -369,6 +371,19 @@ function ApproveServerButton({ row }) {
 
 // ─── Header ─────────────────────────────────────────────────────────────────────
 
+const TRACES_PATH = "/dashboard/observe/llm-observability";
+
+function OpenTraceButton({ traceId }) {
+    const { canOpen } = usePermissions();
+    const navigate = useNavigate();
+    if (!traceId || !canOpen(TRACES_PATH) || window.STIGG_FEATURE_WISE_ALLOWED?.AGENT_TRAFFIC_LOGS?.isGranted !== true) return null;
+    return (
+        <Button size="slim" onClick={() => navigate(`${TRACES_PATH}?${new URLSearchParams(isEndpointSecurityCategory() ? { atlasTraceId: traceId } : { traceId })}`)}>
+            Open trace
+        </Button>
+    );
+}
+
 function FlyoutHeader({ row, onClose, onStatusUpdate, onHumanApproval }) {
     const { canCall } = usePermissions();
     const isHumanApprovalEvent = String(row?._status || "").toUpperCase() === "HUMAN_APPROVAL";
@@ -413,6 +428,7 @@ function FlyoutHeader({ row, onClose, onStatusUpdate, onHumanApproval }) {
                         {isHumanApprovalEvent && !pending && (
                             <HumanResponseBadge response={humanResponse} />
                         )}
+                        <OpenTraceButton traceId={row.traceId} />
                         <Button plain icon={MobileCancelMajor} onClick={onClose} accessibilityLabel="Close" />
                     </HorizontalStack>
                 </HorizontalStack>

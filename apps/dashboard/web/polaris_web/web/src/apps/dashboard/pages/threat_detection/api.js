@@ -73,6 +73,13 @@ const threatDetectionRequests = {
             data: { refId, latestAttack: policies, skip: 0, limit: 1, sort: { detectedAt: -1 }, ungroupActivities: true },
         });
     },
+    fetchViolationsByTraceId(traceId) {
+        return request({
+            url: '/api/fetchSuspectSampleData',
+            method: 'post',
+            data: { traceId, latestAttack: [], skip: 0, limit: 50, sort: { detectedAt: -1 }, ungroupActivities: true },
+        });
+    },
     fetchFiltersThreatTable(startTimestamp, endTimestamp) {
         const data = {};
         if (startTimestamp !== undefined && startTimestamp !== null && startTimestamp > 0) {

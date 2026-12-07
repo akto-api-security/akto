@@ -11,6 +11,8 @@ import { buildAgenticObserveChatMetadata } from "../agentic/agenticObserveApi";
 import AgGridTable from "@/apps/dashboard/components/tables/AgGridTable";
 import SpinnerCentered from "../../../components/progress/SpinnerCentered";
 import TraceDetailView from "./LLMTraceDetail";
+import TraceGuardrailEvents from "./TraceGuardrailEvents";
+import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 import api from "./api";
 import { enrichRow } from "./utils";
 import { getTraceColumnDefs } from "./columns";
@@ -163,7 +165,7 @@ function SessionTracesContent({ rows, spanRows, loading, hasMessages, session, c
 
 // ─── SessionFlyout ────────────────────────────────────────────────────────────
 
-export default function SessionFlyout({ session, currDateRange, onClose }) {
+export default function SessionFlyout({ session, currDateRange, onClose, initialTraceId }) {
     const [activeTab, setActiveTab]     = useState(TAB_OVERVIEW);
     const [topNav, setTopNav]           = useState(null);
     const [traceRows, setTraceRows]       = useState([]);
@@ -178,6 +180,12 @@ export default function SessionFlyout({ session, currDateRange, onClose }) {
         setSpanRows([]);
         setHasMessages(null);
     }, [session?.sessionIdentifier]);
+
+    useEffect(() => {
+        if (session?.sessionIdentifier && initialTraceId) {
+            setTopNav({ label: "Trace detail", trace: { traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier } });
+        }
+    }, [session?.sessionIdentifier, initialTraceId]);
 
     useEffect(() => {
         if (!session?.sessionIdentifier || !currDateRange) return;
@@ -282,6 +290,9 @@ export default function SessionFlyout({ session, currDateRange, onClose }) {
                         }
                         onClose={onClose}
                     />
+                    {topNav && isEndpointSecurityCategory() && (
+                        <TraceGuardrailEvents traceId={topNav.trace?.traceId} padded />
+                    )}
                     {!topNav && (
                         <>
                             <Box paddingInlineStart="1" paddingInlineEnd="1">

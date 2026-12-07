@@ -199,6 +199,7 @@ public class MaliciousEventService {
         .setEventType(maliciousEventType)
         .setLatestApiIp(evt.getLatestApiIp())
         .setSessionId(sessionId)
+        .setTraceId(ThreatUtils.traceId(evt.getLatestApiPayload()))
         .setCountry(evt.getMetadata().getCountryCode())
         .setDestCountry(evt.getMetadata() != null && evt.getMetadata().getDestCountryCode() != null ? evt.getMetadata().getDestCountryCode() : "")
         .setCategory(evt.getCategory())
@@ -562,13 +563,13 @@ public class MaliciousEventService {
 
   public ListMaliciousRequestsResponse listMaliciousRequests(
       String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter) {
-    return listMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, null);
+    return listMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, null, null);
   }
 
   public ListMaliciousRequestsResponse listMaliciousRequests(
-      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter, String refId) {
+      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter, String refId, String traceId) {
     try {
-      return fetchMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, refId);
+      return fetchMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, refId, traceId);
     } catch (MongoExecutionTimeoutException e) {
       logger.error("list_malicious_requests exceeded " + ThreatUtils.REGEX_MAX_TIME_MS + "ms, returning an empty result: " + e.getMessage(), e);
       return ListMaliciousRequestsResponse.newBuilder().build();
@@ -576,7 +577,7 @@ public class MaliciousEventService {
   }
 
   private ListMaliciousRequestsResponse fetchMaliciousRequests(
-      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter, String refId) {
+      String accountId, ListMaliciousRequestsRequest request, String contextSource, String skillEvalMode, String configEvalMode, String humanResponseFilter, String refId, String traceId) {
 
     if(!shouldNotCreateIndexes.getOrDefault(accountId, false)) {
       createIndexIfAbsent(accountId);
@@ -594,6 +595,8 @@ public class MaliciousEventService {
 
     Document query = buildListFilterQuery(accountId, filter, contextSource);
     if (refId != null && !refId.isEmpty()) andDocument(query, new Document("refId", refId));
+    boolean byTraceId = traceId != null && !traceId.isEmpty();
+    if (byTraceId) andDocument(query, new Document(MaliciousEventDto.TRACE_ID, traceId));
     applyHumanResponseFilter(query, humanResponseFilter);
 
     // Skills Evaluations / Misconfigured Settings partitions (see ThreatUtils.evaluationModeConditions).
@@ -651,13 +654,25 @@ public class MaliciousEventService {
 
     long total;
     MongoCursor<MaliciousEventDto> cursor;
-    ActivityRows activityRows = groupActivities
+    ActivityRows activityRows = groupActivities && !byTraceId
         ? listActivityRows(accountId, query, sort, sortBySeverity, sortByRiskScore, riskScoreDir, excludedFields, skip, limit, regexMaxTimeMs)
         : null;
     List<Document> matchStages = new ArrayList<>();
     matchStages.add(new Document("$match", query));
     matchStages.add(new Document("$unset", excludedFields));
-    if (dedupeLatestPerHostActorEndpoint) {
+    if (byTraceId) {
+      Document traceIdHint = traceIdIndexHint(accountId);
+      total = maliciousEventDao.countDocuments(accountId, query, regexMaxTimeMs, traceIdHint);
+      cursor = maliciousEventDao.getCollection(accountId)
+          .find(query)
+          .hint(traceIdHint)
+          .maxTime(regexMaxTimeMs, TimeUnit.MILLISECONDS)
+          .projection(Projections.exclude(excludedFields))
+          .sort(new Document("detectedAt", sort.getOrDefault("detectedAt", -1)))
+          .skip(skip)
+          .limit(limit)
+          .cursor();
+    } else if (dedupeLatestPerHostActorEndpoint) {
       MongoCursor<Document> countCursor = maliciousEventDao.aggregateRaw(accountId, Arrays.asList(
           new Document("$match", query),
           new Document("$group", new Document("_id", dedupeGroupKey)),
@@ -766,7 +781,8 @@ public class MaliciousEventService {
                 .setSessionId(resolvedSessionId)
                 .setCaseOwner(evt.getCaseOwner() != null ? evt.getCaseOwner() : "")
                 .setBehaviour(behaviour)
-                .setFirstTriagedAt(evt.getFirstTriagedAt() != null ? evt.getFirstTriagedAt() : 0L);
+                .setFirstTriagedAt(evt.getFirstTriagedAt() != null ? evt.getFirstTriagedAt() : 0L)
+                .setTraceId(evt.getTraceId() != null ? evt.getTraceId() : "");
         if (evt.getGroupKey() != null && evt.getGroupCount() != null) {
           builder.setGroupCount(evt.getGroupCount())
               .setGroupFirstDetectedAt(evt.getGroupFirstDetectedAt() != null ? evt.getGroupFirstDetectedAt() : evt.getDetectedAt());
@@ -1270,6 +1286,16 @@ public class MaliciousEventService {
     }
     logger.info("backfillActivityGroupKeys accountId=" + accountId + " updated=" + updated);
     return updated;
+  }
+
+  private Document traceIdIndexHint(String accountId) {
+    try {
+      ThreatUtils.ensureTraceIdIndex(accountId, maliciousEventDao);
+      return ThreatUtils.TRACE_ID_INDEX_KEYS;
+    } catch (Exception e) {
+      logger.error("Could not ensure the traceId index for account " + accountId + ": " + e.getMessage());
+      return null;
+    }
   }
 
   public void createIndexIfAbsent(String accountId) {

@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Badge, Box, Button, HorizontalStack, Text, VerticalStack } from "@shopify/polaris";
 import func from "@/util/func";
+import { fetchTraceGuardrailEvents, openGuardrailEvent } from "../agentic/agenticObserveApi";
 import { getBehaviourTone } from "../../threat_detection/utils/formatUtils";
 import { openGuardrailActivityPage } from "../../threat_detection/utils/threatDashboardUtils";
 import { truncate } from "./constants";
@@ -79,24 +81,50 @@ export function verdictStatus(span) {
 // detected a moment after the traffic is recorded, so the two timestamps are close but not equal.
 const EVENT_SEARCH_WINDOW = 15 * 60;
 
-// Opens Guardrail Activity on the event behind this verdict. A guardrail event is filtered by its
-// policy name, which is the same value saved on the span, so filtering by policy over a short window
-// around the span lands on the matching row.
-function GuardrailActivityLink({ span }) {
-    if (!span?.guardrailViolated || !span.guardrailPolicy || !span.timestamp) return null;
+function openPolicyWindow(span) {
     const seconds = Math.floor(span.timestamp / 1000);
-    return (
-        <Button
-            plain
-            onClick={() => openGuardrailActivityPage({
-                latestAttack: span.guardrailPolicy,
-                startTimestamp: seconds - EVENT_SEARCH_WINDOW,
-                endTimestamp: seconds + EVENT_SEARCH_WINDOW,
-            })}
-        >
-            View in Guardrail Activity
-        </Button>
-    );
+    openGuardrailActivityPage({
+        latestAttack: span.guardrailPolicy,
+        startTimestamp: seconds - EVENT_SEARCH_WINDOW,
+        endTimestamp: seconds + EVENT_SEARCH_WINDOW,
+    });
+}
+
+const canOpenPolicyWindow = (span) => !!(span.guardrailPolicy && span.timestamp);
+
+function openTraceGuardrailEvent(traceId, span) {
+    return fetchTraceGuardrailEvents(traceId).then(events => {
+        const event = events.find(e => e.filterId === span.guardrailPolicy) || events[0];
+        if (event) {
+            openGuardrailEvent(event);
+        } else if (canOpenPolicyWindow(span)) {
+            openPolicyWindow(span);
+        } else {
+            func.setToast(true, true, "No guardrail event is linked to this trace.");
+        }
+    }).catch(() => func.setToast(true, true, "Could not load the guardrail event for this trace."));
+}
+
+function GuardrailActivityLink({ span, traceId }) {
+    const [loading, setLoading] = useState(false);
+    if (!span?.guardrailViolated) return null;
+    const linkedTraceId = span.traceId || traceId;
+    if (linkedTraceId) {
+        return (
+            <Button
+                plain
+                loading={loading}
+                onClick={() => {
+                    setLoading(true);
+                    openTraceGuardrailEvent(linkedTraceId, span).finally(() => setLoading(false));
+                }}
+            >
+                Open guardrails
+            </Button>
+        );
+    }
+    if (!canOpenPolicyWindow(span)) return null;
+    return <Button plain onClick={() => openPolicyWindow(span)}>View in Guardrail Activity</Button>;
 }
 
 /**
@@ -105,7 +133,7 @@ function GuardrailActivityLink({ span }) {
  * no line. The badge already names the behaviour, so the detail text is just policy and rule, and
  * the reason is cut short to keep the banner to a single line - the full text is in the span detail.
  */
-export function GuardrailBanner({ span }) {
+export function GuardrailBanner({ span, traceId }) {
     if (!hasGuardrailVerdict(span) || !span.guardrailViolated) return null;
     const { label, status } = classify(span);
     const detail = [span.guardrailPolicy, span.guardrailRule].filter(Boolean).join(" · ");
@@ -117,7 +145,7 @@ export function GuardrailBanner({ span }) {
             {span.guardrailReason && (
                 <Text variant="bodySm" color="subdued">{truncate(span.guardrailReason, 70)}</Text>
             )}
-            <GuardrailActivityLink span={span} />
+            <GuardrailActivityLink span={span} traceId={traceId} />
         </HorizontalStack>
     );
 }
@@ -137,7 +165,7 @@ function Field({ label, value }) {
 // Full box: policy, rule, behaviour, severity and reason. Shown only when there is something to
 // say, so clean spans do not get an empty box. The box colour comes from the same classify() as the
 // badge, so a warn reads as caution here exactly as it does in the turn banner.
-export default function GuardrailVerdict({ span }) {
+export default function GuardrailVerdict({ span, traceId }) {
     if (!hasGuardrailVerdict(span)) return null;
     const { label, status, box } = classify(span);
 
@@ -158,7 +186,7 @@ export default function GuardrailVerdict({ span }) {
                     <Text variant="bodySm" color="subdued" fontWeight="semibold">GUARDRAIL</Text>
                     <Badge status={status} size="small">{label}</Badge>
                     <SeverityBadge severity={span.guardrailSeverity} />
-                    <GuardrailActivityLink span={span} />
+                    <GuardrailActivityLink span={span} traceId={traceId} />
                 </HorizontalStack>
                 <Field label="Policy" value={span.guardrailPolicy} />
                 <Field label="Rule" value={span.guardrailRule} />
