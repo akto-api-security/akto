@@ -4,6 +4,7 @@ import TitleWithInfo from "../../../components/shared/TitleWithInfo"
 import api from "../api"
 import collectionApi from "./api"
 import { useEffect, useMemo, useState, isValidElement } from "react"
+import { createPortal } from "react-dom"
 import func from "@/util/func"
 import GithubSimpleTable from "../../../components/tables/GithubSimpleTable";
 import {useLocation, useNavigate, useParams } from "react-router-dom"
@@ -270,10 +271,10 @@ function makeUploadItem(fileFormat, tooltipText, label, onFileChanged, allowed =
 }
 
 function ApiEndpoints(props) {
-    const { endpointListFromConditions, sensitiveParamsForQuery, isQueryPage } = props
+    const { endpointListFromConditions, sensitiveParamsForQuery, isQueryPage, embedded, headerSlots } = props
     const params = useParams()
     const location = useLocation()
-    const apiCollectionId = params.apiCollectionId
+    const apiCollectionId = props.apiCollectionId ?? params.apiCollectionId
     const navigate = useNavigate()
     const { canCall } = usePermissions()
 
@@ -2062,7 +2063,7 @@ function ApiEndpoints(props) {
                     endpointsList={loading ? [] : endpointData["all"]}
                 />
             ] : showEmptyScreen && !(showSequencesFlow || showSwaggerDependenciesFlow || showSchemaView) ? [
-                <AgentDiscoverGraph key="agent-discover-graph" apiCollectionId={apiCollectionId} />,
+                embedded ? null : <AgentDiscoverGraph key="agent-discover-graph" apiCollectionId={apiCollectionId} />,
                 <EmptyScreensLayout key={"emptyScreen"}
                     iconSrc={"/public/file_plus.svg"}
                     headingText={getEmptyScreenText(collectionsObj).headingText}
@@ -2105,7 +2106,7 @@ function ApiEndpoints(props) {
             ] : [
                 // Hide "Test your Endpoints" banner for Endpoint Security
                 (!isEndpointSecurityCategory() && (coverageInfo[apiCollectionId] === 0 || !(coverageInfo.hasOwnProperty(apiCollectionId)))) ? <TestrunsBannerComponent key={"testrunsBanner"} onButtonClick={() => setRunTests(true)} isInventory={true}  disabled={collectionsObj?.isOutOfTestingScope || false}/> : null,
-                dummyAgenticGraph ? <AgentDiscoverGraphWithDummyData key="agent-discover-graph" apiCollectionId={apiCollectionId} /> : <AgentDiscoverGraph key="agent-discover-graph" apiCollectionId={apiCollectionId} />,
+                embedded ? null : dummyAgenticGraph ? <AgentDiscoverGraphWithDummyData key="agent-discover-graph" apiCollectionId={apiCollectionId} /> : <AgentDiscoverGraph key="agent-discover-graph" apiCollectionId={apiCollectionId} />,
                 <div className="apiEndpointsTable" key="table">
                     {apiEndpointTable}
                       {/* <Modal large open={isGptScreenActive} onClose={() => setIsGptScreenActive(false)} title="Akto GPT">
@@ -2206,6 +2207,45 @@ function ApiEndpoints(props) {
             })
     };
 
+    const descriptionComp = isEditingDescription ? (
+        <VerticalStack gap="1">
+            <InlineEditableText
+                textValue={editableDescription}
+                setTextValue={setEditableDescription}
+                handleSaveClick={handleSaveDescription}
+                setIsEditing={setIsEditingDescription}
+                placeholder={"Add a brief description"}
+                fitParentWidth={true}
+            />
+        </VerticalStack>
+    ) : (
+        !description ? (
+            <AllowedAction allowed={canCall('api/saveCollectionDescription')}>
+            <Button plain removeUnderline onClick={() => setIsEditingDescription(true)}>
+                Add description
+            </Button>
+            </AllowedAction>
+        ) : (
+            /*
+             Setting maxWidth to 100% to override the tooltipSpan class max-width of 63 vw and instead use the max-width of the parent HorizontalStack.
+            */
+            <Box maxWidth="100%" onClick={canCall('api/saveCollectionDescription') ? () => setIsEditingDescription(true) : undefined}>
+                <TooltipText tooltip={description} text={description} textProps={{ variant: 'bodyMd', fontWeight: "medium"}} maxLines={embedded ? 2 : undefined} />
+            </Box>
+        )
+    )
+
+    if (embedded) {
+        return (
+            <VerticalStack gap="4">
+                {components}
+                {headerSlots?.actions && !agenticView && createPortal(secondaryActionsComponent, headerSlots.actions)}
+                {headerSlots?.tags && createPortal(collectionTypeListComp, headerSlots.tags)}
+                {headerSlots?.description && createPortal(descriptionComp, headerSlots.description)}
+            </VerticalStack>
+        )
+    }
+
     return (
         <div>
             {isQueryPage ? (
@@ -2236,33 +2276,7 @@ function ApiEndpoints(props) {
                                         </>
                                     </HorizontalStack>
                                     <HorizontalStack gap={2}>
-                                        {isEditingDescription ? (
-                                            <VerticalStack gap="1">
-                                                <InlineEditableText
-                                                    textValue={editableDescription}
-                                                    setTextValue={setEditableDescription}
-                                                    handleSaveClick={handleSaveDescription}
-                                                    setIsEditing={setIsEditingDescription}
-                                                    placeholder={"Add a brief description"}
-                                                    fitParentWidth={true}
-                                                />
-                                            </VerticalStack>
-                                        ) : (
-                                            !description ? (
-                                                <AllowedAction allowed={canCall('api/saveCollectionDescription')}>
-                                                <Button plain removeUnderline onClick={() => setIsEditingDescription(true)}>
-                                                    Add description
-                                                </Button>
-                                                </AllowedAction>
-                                            ) : (
-                                                /*
-                                                 Setting maxWidth to 100% to override the tooltipSpan class max-width of 63 vw and instead use the max-width of the parent HorizontalStack.
-                                                */
-                                                <Box maxWidth="100%" onClick={canCall('api/saveCollectionDescription') ? () => setIsEditingDescription(true) : undefined}>
-                                                    <TooltipText tooltip={description} text={description} textProps={{ variant: 'bodyMd', fontWeight: "medium"}} />
-                                                </Box>
-                                            )
-                                        )}
+                                        {descriptionComp}
                                     </HorizontalStack>
                                 </VerticalStack>
                             </Box>

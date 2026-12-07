@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Banner, Box, Text, VerticalStack } from '@shopify/polaris'
 import PageWithMultipleCards from '../../../components/layouts/PageWithMultipleCards'
@@ -14,6 +14,7 @@ import ScoreBreakdownSection from './agentDetail/ScoreBreakdownSection'
 import RemediationSection from './agentDetail/RemediationSection'
 import GuardrailActivitySection from './agentDetail/GuardrailActivitySection'
 import AgentDiscoverGraph from '../../observe/api_collections/AgentDiscoverGraph'
+import ApiEndpoints from '../../observe/api_collections/ApiEndpoints'
 import AgentDiscoverGraphWithDummyData from '../../observe/api_collections/AgentDiscoveryGraphWithDummyData'
 import { dummyCollections } from '../../observe/api_collections/AgentDiscoveryDummyData'
 
@@ -39,6 +40,12 @@ function AgentDetail() {
     const finding = searchParams.get('finding')
     const [detail, setDetail] = useState(null)
     const [loading, setLoading] = useState(true)
+    const [backUrl] = useState(() => location.state?.backUrl)
+    const [slots, setSlots] = useState({})
+    const setSlot = (key, node) => setSlots((prev) => (prev[key] === node ? prev : { ...prev, [key]: node }))
+    const actionsSlotRef = useCallback((node) => setSlot('actions', node), [])
+    const tagsSlotRef = useCallback((node) => setSlot('tags', node), [])
+    const descriptionSlotRef = useCallback((node) => setSlot('description', node), [])
 
     useEffect(() => {
         let cancelled = false
@@ -91,6 +98,9 @@ function AgentDetail() {
                     redTeam={detail.redTeam}
                     guardrailActivity={detail.guardrailActivity}
                     tools={detail.tools}
+                    actionsSlotRef={actionsSlotRef}
+                    tagsSlotRef={tagsSlotRef}
+                    descriptionSlotRef={descriptionSlotRef}
                 />
             </Box>
 
@@ -120,13 +130,17 @@ function AgentDetail() {
             <Section id="guardrailActivity" title="Guardrail & malicious activity">
                 <GuardrailActivitySection activity={detail.guardrailActivity} />
             </Section>
+
+            <Section id="endpoints" title="Endpoints">
+                <ApiEndpoints embedded apiCollectionId={collectionId} headerSlots={slots} />
+            </Section>
         </VerticalStack>
     )
 
     return (
         <PageWithMultipleCards
             title={<Text variant="headingLg">{detail.header?.name}</Text>}
-            backUrl={location.state?.backUrl || (location.pathname.startsWith(`${INVENTORY_PATH}/`) ? ALL_ASSETS_URL : '/dashboard/agentic-posture')}
+            backUrl={backUrl || (location.pathname.startsWith(`${INVENTORY_PATH}/`) ? ALL_ASSETS_URL : '/dashboard/agentic-posture')}
             components={[<Box key="body">{pageBody}</Box>]}
         />
     )

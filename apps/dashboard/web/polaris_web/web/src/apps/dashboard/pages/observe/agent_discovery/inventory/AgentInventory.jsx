@@ -6,7 +6,7 @@ import SpinnerCentered from '../../../../components/progress/SpinnerCentered'
 import TitleWithInfo from '../../../../components/shared/TitleWithInfo'
 import InventoryTable from './InventoryTable'
 import { fetchInventory } from './inventoryApi'
-import { paramsOf, platformColors, plural, viewOf } from './inventoryUtils'
+import { inventoryAgentPath, paramsOf, platformColors, plural, viewOf } from './inventoryUtils'
 
 const NAMED_PLATFORMS = 3
 
@@ -33,7 +33,7 @@ function AgentInventory() {
     }, [filter.env])
 
     // The asset's back arrow returns to this exact view.
-    const openAsset = useCallback((id) => navigate(`/dashboard/observe/inventory/${id}`, { state: { backUrl: location.pathname + location.search } }), [navigate, location.pathname, location.search])
+    const openAsset = useCallback((id) => navigate(inventoryAgentPath(id), { state: { backUrl: location.pathname + location.search } }), [navigate, location.pathname, location.search])
     const colors = useMemo(() => (data ? platformColors(data.platforms) : {}), [data])
 
     let body
