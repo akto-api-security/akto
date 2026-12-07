@@ -1,6 +1,6 @@
 import { Badge, Box, Button, HorizontalStack, Text, VerticalStack } from "@shopify/polaris";
 import func from "@/util/func";
-import { getBehaviourTone } from "../../threat_detection/utils/formatUtils";
+import { extractBehaviour, extractRuleViolated, getBehaviourTone, parseStoredReason } from "../../threat_detection/utils/formatUtils";
 import { openGuardrailActivityPage } from "../../threat_detection/utils/threatDashboardUtils";
 import { truncate } from "./constants";
 import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
@@ -84,19 +84,69 @@ const EVENT_SEARCH_WINDOW = 15 * 60;
 // Opens Guardrail Activity on the event behind this verdict. A guardrail event is filtered by its
 // policy name, which is the same value saved on the span, so filtering by policy over a short window
 // around the span lands on the matching row.
-function openLatestTraceEvent(traceId) {
-    fetchTraceGuardrailEvents(traceId)
+function openSpanEvent(span) {
+    if (span._guardrailEvent) {
+        openGuardrailEvent(span._guardrailEvent);
+        return;
+    }
+    fetchTraceGuardrailEvents(span.traceId)
         .then(events => {
-            if (events[0]) openGuardrailEvent(events[0]);
+            const event = events.find(e => e.filterId === span.guardrailPolicy) || events[0];
+            if (event) openGuardrailEvent(event);
             else func.setToast(true, true, "No guardrail event is linked to this trace.");
         })
         .catch(() => func.setToast(true, true, "Could not load the guardrail event for this trace."));
 }
 
+const normalizeTool = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9._~-]+/g, "-");
+
+function spanToolName(span) {
+    try {
+        const obj = JSON.parse(span?.queryPayload || "");
+        return obj?.toolName || obj?.body?.toolName || (obj?.method === "tools/call" ? obj?.params?.name : null) || null;
+    } catch {
+        return null;
+    }
+}
+
+function eventToolName(event) {
+    const match = String(event?.url || "").match(/\/(?:tool|tool-call|tools\/call)\/([^/?]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+}
+
+export function withEventVerdicts(spans, events) {
+    if (!spans?.length || !events?.length) return spans;
+    const assigned = new Map();
+    const promptIndex = spans.findIndex(span => !spanToolName(span));
+    for (const event of events) {
+        const tool = eventToolName(event);
+        const index = tool
+            ? spans.findIndex((span, i) => !assigned.has(i) && normalizeTool(spanToolName(span)) === normalizeTool(tool))
+            : promptIndex;
+        if (index >= 0 && !assigned.has(index) && !spans[index].guardrailViolated) assigned.set(index, event);
+    }
+    if (assigned.size === 0) return spans;
+    return spans.map((span, i) => {
+        const event = assigned.get(i);
+        if (!event) return span;
+        const rule = extractRuleViolated(event.metadata);
+        return {
+            ...span,
+            guardrailViolated: true,
+            guardrailAction: event.behaviour || extractBehaviour(event.metadata) || "",
+            guardrailPolicy: event.filterId || "",
+            guardrailRule: rule === "-" ? "" : rule,
+            guardrailReason: parseStoredReason(event.metadata),
+            guardrailSeverity: event.severity || "",
+            _guardrailEvent: event,
+        };
+    });
+}
+
 function GuardrailActivityLink({ span }) {
     if (isEndpointSecurityCategory()) {
         if (!span?.guardrailViolated || !span.traceId) return null;
-        return <Button plain onClick={() => openLatestTraceEvent(span.traceId)}>View guardrail activity</Button>;
+        return <Button plain onClick={() => openSpanEvent(span)}>View guardrail activity</Button>;
     }
     if (!span?.guardrailViolated || !span.guardrailPolicy || !span.timestamp) return null;
     const seconds = Math.floor(span.timestamp / 1000);
