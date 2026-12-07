@@ -77,7 +77,7 @@ public class AuthFilter implements Filter {
 
     private static Jws<Claims> authenticateUsingEnvironmentPublicKey(String jwsString) throws Exception {
         PublicKey publicKey = getPublicKeyFromEnvironment();
-        return Jwts.parserBuilder()
+        return Jwts.parser()
                 .setSigningKey(publicKey)
                 .build()
                 .parseClaimsJws(jwsString);
