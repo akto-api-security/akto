@@ -223,9 +223,9 @@
                                 </mainClass>
                             </manifest>
                         </archive>
-                        <descriptors>
-                            <descriptor>src/assembly/jar-with-dependencies.xml</descriptor>
-                        </descriptors>
+                        <descriptorRefs>
+                            <descriptorRef>jar-with-dependencies</descriptorRef>
+                        </descriptorRefs>
                     </configuration>
                 </execution>
             </executions>
