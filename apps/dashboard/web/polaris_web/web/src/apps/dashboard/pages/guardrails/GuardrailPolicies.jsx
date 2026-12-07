@@ -41,6 +41,7 @@ import {
     countInventory,
     countUnprotectedAgents,
     isSystemPolicy,
+    sortPinnedSystemPolicies,
 } from "./policies/policyCoverage";
 import "./policies/policiesList.css";
 
@@ -54,14 +55,6 @@ const categoryOverride = shortNameToCategory[categoryShortName];
 if (categoryOverride) {
     PersistStore.getState().setDashboardCategory(categoryOverride);
 }
-
-const sortPinnedSystemPolicies = (systemRows) =>
-  [...systemRows].sort((a, b) => {
-    if (a.status !== b.status) return a.status === "Active" ? -1 : 1;
-    const tsA = a.originalData?.updatedTimestamp ?? a.originalData?.createdTimestamp ?? 0;
-    const tsB = b.originalData?.updatedTimestamp ?? b.originalData?.createdTimestamp ?? 0;
-    return tsB - tsA;
-  });
 
 function GuardrailPolicies() {
     const canManagePolicies = func.canManageGuardrailPolicies();

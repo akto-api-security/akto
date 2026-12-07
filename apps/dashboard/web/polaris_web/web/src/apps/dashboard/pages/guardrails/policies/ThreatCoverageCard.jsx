@@ -1,11 +1,10 @@
 import React, { useMemo } from "react";
 import {
-  Box,
-  Card,
   HorizontalStack,
   Text,
   VerticalStack,
 } from "@shopify/polaris";
+import PolicySurfaceCard from "./PolicySurfaceCard";
 
 const STATUS_LABEL = {
   covered: "Covered",
@@ -30,16 +29,10 @@ export default function ThreatCoverageCard({ coverage }) {
   }, [covered, partial, totalTiles]);
 
   return (
-    <Card padding="0">
-      <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="4">
-        <VerticalStack gap="4">
-          <VerticalStack gap="1">
-            <Text variant="headingMd" as="h2">Threat coverage</Text>
-            <Text variant="bodyMd" color="subdued" as="p">
-              Active policies mapped to the OWASP Top 10 for Agentic Applications
-            </Text>
-          </VerticalStack>
-
+    <PolicySurfaceCard
+      title="Threat coverage"
+      subtitle="Active policies mapped to the OWASP Top 10 for Agentic Applications"
+    >
           <HorizontalStack gap="6" wrap blockAlign="center">
             <div className="gp-score-ring">
               <svg width="132" height="132" viewBox="0 0 132 132" role="img" aria-label={`Coverage score ${score} out of 100`}>
@@ -113,8 +106,6 @@ export default function ThreatCoverageCard({ coverage }) {
               </div>
             ))}
           </div>
-        </VerticalStack>
-      </Box>
-    </Card>
+    </PolicySurfaceCard>
   );
 }

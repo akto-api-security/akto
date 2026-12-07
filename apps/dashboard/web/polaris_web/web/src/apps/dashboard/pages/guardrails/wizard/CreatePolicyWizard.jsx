@@ -6,6 +6,7 @@ import useGuardrailPolicyForm from '../components/useGuardrailPolicyForm';
 import { ContentPolicyConfig, LanguageSafetyConfig, PolicyDetailsConfig, ServerSettingsConfig, } from '../components/steps';
 import guardrailApi from '../api';
 import WizardShell from './components/WizardShell';
+import WizardStepFooter from './components/WizardStepFooter';
 import PolicyPlayground from './components/PolicyPlayground';
 import CoverageCard from './components/CoverageCard';
 import PreflightCard from './components/PreflightCard';
@@ -226,12 +227,11 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
         else
             form.handleNext();
     };
-    const stepFooter = (<HorizontalStack gap="2" align="space-between">
-      <Button icon={ArrowLeftMinor} onClick={form.handlePrevious} disabled={form.steps.findIndex((s) => s.number === form.currentStep) <= 0}>
+    const stepIndex = form.steps.findIndex((s) => s.number === form.currentStep);
+    const stepFooter = (<WizardStepFooter wrap={false} left={<Button icon={ArrowLeftMinor} onClick={form.handlePrevious} disabled={stepIndex <= 0}>
         Previous
-      </Button>
-      <HorizontalStack gap="2">
-        <Button icon={ArrowRightMinor} onClick={form.handleNext} disabled={form.steps.findIndex((s) => s.number === form.currentStep) >= form.steps.length - 1}>
+      </Button>} right={<>
+        <Button icon={ArrowRightMinor} onClick={form.handleNext} disabled={stepIndex >= form.steps.length - 1}>
           Next
         </Button>
         <AllowedAction allowed={form.canCall('api/createGuardrailPolicy')}>
@@ -239,8 +239,7 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
             {form.isEditMode ? 'Update policy' : 'Create policy'}
           </Button>
         </AllowedAction>
-      </HorizontalStack>
-    </HorizontalStack>);
+      </>}/>);
     let main = null;
     let footer = null;
     if (form.currentStep === PolicyDetailsConfig.number) {

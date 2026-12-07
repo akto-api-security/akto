@@ -1,6 +1,5 @@
 import React, { useMemo, useState, useEffect, useCallback } from "react";
 import {
-  ActionList,
   Badge,
   Box,
   Button,
@@ -8,11 +7,10 @@ import {
   Checkbox,
   HorizontalStack,
   Icon,
-  Popover,
   Text,
   TextField,
 } from "@shopify/polaris";
-import { HorizontalDotsMinor, SearchMinor } from "@shopify/polaris-icons";
+import { SearchMinor } from "@shopify/polaris-icons";
 import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 import {
   determineCategoryFromPolicy,
@@ -27,50 +25,12 @@ import {
   defaultSeverity,
 } from "./policyCoverage";
 import { GUARDRAIL_BEHAVIOUR, normalizeBehaviourValue } from "../utils";
+import { formatCount } from "../atlasOverview/atlasOverviewUtils";
+import { ServersIcon, UsersIcon, SparkleIcon } from "../components/icons/GuardrailIcons";
+import GuardrailSwitch from "../components/GuardrailSwitch";
+import { severityBadgeStatus, behaviourBadgeStatus } from "./policyBadges";
+import { FilterMenu, RowMenu } from "./TableMenus";
 
-function ServersIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="7" rx="2" />
-      <rect x="3" y="13" width="18" height="7" rx="2" />
-    </svg>
-  );
-}
-
-function UsersIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <circle cx="12" cy="8" r="4" />
-      <path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" />
-    </svg>
-  );
-}
-
-function SparkleIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />
-    </svg>
-  );
-}
-
-function formatTriggers(n) {
-  if (n == null) return "—";
-  return Number(n).toLocaleString();
-}
-
-function severityBadgeStatus(severity) {
-  const s = String(severity || "").toUpperCase();
-  if (s === "CRITICAL" || s === "HIGH") return "critical";
-  if (s === "MEDIUM") return "attention";
-  return undefined;
-}
-
-function behaviourBadgeStatus(tone) {
-  if (tone === "alert") return "attention";
-  if (tone === "approval") return "info";
-  return undefined;
-}
 
 function Sparkline({ values = [], caution = false }) {
   if (!Array.isArray(values) || values.length === 0) return null;
@@ -107,80 +67,6 @@ function Sparkline({ values = [], caution = false }) {
         strokeLinecap="round"
       />
     </svg>
-  );
-}
-
-function FilterMenu({ label, value, options, onChange }) {
-  const [active, setActive] = useState(false);
-  const selected = options.find((o) => o.value === value);
-  const buttonLabel = value && selected ? `${label}: ${selected.label}` : label;
-  const items = [
-    {
-      content: "All",
-      active: !value,
-      onAction: () => {
-        onChange("");
-        setActive(false);
-      },
-    },
-    ...options.map((o) => ({
-      content: o.label,
-      active: value === o.value,
-      onAction: () => {
-        onChange(o.value);
-        setActive(false);
-      },
-    })),
-  ];
-  return (
-    <div className="gp-filter">
-      <Popover
-        active={active}
-        preferredAlignment="left"
-        activator={
-          <Button disclosure onClick={() => setActive((v) => !v)}>
-            {buttonLabel}
-          </Button>
-        }
-        onClose={() => setActive(false)}
-      >
-        <ActionList items={items} />
-      </Popover>
-    </div>
-  );
-}
-
-function RowMenu({ item, getActionsList }) {
-  const [active, setActive] = useState(false);
-  const sections = getActionsList?.(item) || [];
-  const items = (sections[0]?.items || []).map((a) => ({
-    content: a.content,
-    destructive: a.destructive,
-    onAction: () => {
-      setActive(false);
-      a.onAction?.();
-    },
-  }));
-  if (items.length === 0) return null;
-  return (
-    <Popover
-      active={active}
-      preferredAlignment="right"
-      activator={
-        <Button
-          plain
-          icon={HorizontalDotsMinor}
-          accessibilityLabel={`More actions for ${item.originalData?.name || "policy"}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            setActive((v) => !v);
-          }}
-        />
-      }
-      onClose={() => setActive(false)}
-    >
-      <ActionList items={items} />
-    </Popover>
   );
 }
 
@@ -564,7 +450,7 @@ export default function PoliciesTable({
                     ) : (
                       <>
                         <Text variant="bodyMd" fontWeight="semibold" as="span">
-                          {formatTriggers(row.triggers)}
+                          {formatCount(row.triggers)}
                         </Text>
                         {row.trend ? (
                           <Sparkline
@@ -585,17 +471,13 @@ export default function PoliciesTable({
                         <Text variant="bodySm" fontWeight="semibold" as="span">Draft</Text>
                       </span>
                     ) : (
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={!!policy.active}
-                        aria-label={`${policy.active ? "Deactivate" : "Activate"} ${displayName}`}
-                        className={`gp-switch${policy.active ? " on" : ""}`}
+                      <GuardrailSwitch
+                        checked={!!policy.active}
                         disabled={!canManagePolicies}
-                        onClick={() => onToggleStatus?.(row)}
-                      >
-                        <span className="gp-switch-knob" />
-                      </button>
+                        ariaLabel={`${policy.active ? "Deactivate" : "Activate"} ${displayName}`}
+                        onChange={() => onToggleStatus?.(row)}
+                        tone="success"
+                      />
                     )}
                   </div>
                   <div role="cell" onClick={(e) => e.stopPropagation()}>

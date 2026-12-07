@@ -4,6 +4,7 @@ import AllowedAction from '../../../../components/shared/AllowedAction';
 import { isEndpointSecurityCategory } from '../../../../../main/labelHelper';
 import RadioCard, { RadioMark, CheckMark } from '../components/RadioCard';
 import SectionHeader from '../components/SectionHeader';
+import WizardStepFooter from '../components/WizardStepFooter';
 import { useRadioGroupKeys } from '../components/useRadioGroupKeys';
 import AgenticAssetPicker, { buildAssetCountItems } from '../../components/targeting/AgenticAssetPicker';
 import DeviceUserTargetingCard from '../../components/targeting/DeviceUserTargetingCard';
@@ -221,9 +222,7 @@ export default function ScopeStep({ onPrevious, onCreate, creating = false, canC
         </Box>
       </Card>
 
-      <HorizontalStack align="space-between" blockAlign="center" wrap>
-        <Button icon={ArrowLeftMinor} onClick={onPrevious}>Previous</Button>
-        <HorizontalStack gap="2" wrap>
+      <WizardStepFooter left={<Button icon={ArrowLeftMinor} onClick={onPrevious}>Previous</Button>} right={<>
           {!isEditMode ? (<AllowedAction allowed={canCreate}>
               <Button onClick={() => onCreate({ active: false })} loading={creating} disabled={!canCreate}>
                 Save as inactive
@@ -234,7 +233,6 @@ export default function ScopeStep({ onPrevious, onCreate, creating = false, canC
               {isEditMode ? 'Update policy' : 'Create policy'}
             </Button>
           </AllowedAction>
-        </HorizontalStack>
-      </HorizontalStack>
+        </>}/>
     </VerticalStack>);
 }

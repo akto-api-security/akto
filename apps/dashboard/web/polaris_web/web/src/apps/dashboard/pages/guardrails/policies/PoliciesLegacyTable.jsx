@@ -9,16 +9,19 @@ import {
 } from "@shopify/polaris";
 import GithubSimpleTable from "../../../components/tables/GithubSimpleTable";
 import { CellType } from "@/apps/dashboard/components/tables/rows/GithubRow";
-import { ALL_VALUES_SENTINEL } from "../../../components/shared/DropdownSearch";
 import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 import { ENTERPRISE_LICENSE_COMPLIANCE_ORIGIN } from "../components/enterpriseLicenseComplianceCatalog";
 import { applyAgentFilterToRows } from "../serverTargetingUtils";
 import {
+  defaultSeverity,
   determineCategoryFromPolicy,
+  getEffectiveRegexPatterns,
   getEffectiveServers,
+  getUserCoverageLabel,
   isSystemPolicy,
+  scopePart,
+  sortPinnedSystemPolicies,
 } from "./policyCoverage";
-import { SEVERITY } from "../utils";
 import func from "@/util/func";
 
 const resourceName = {
@@ -112,25 +115,6 @@ const sortOptions = [
   },
 ];
 
-const sortPinnedSystemPolicies = (systemRows) =>
-  [...systemRows].sort((a, b) => {
-    if (a.status !== b.status) return a.status === "Active" ? -1 : 1;
-    const tsA = a.originalData?.updatedTimestamp ?? a.originalData?.createdTimestamp ?? 0;
-    const tsB = b.originalData?.updatedTimestamp ?? b.originalData?.createdTimestamp ?? 0;
-    return tsB - tsA;
-  });
-
-function getEffectiveRegexPatterns(policy) {
-  if (policy?.regexPatternsV2?.length > 0) return policy.regexPatternsV2;
-  if (policy?.regexPatterns?.length > 0) {
-    return policy.regexPatterns.map((pattern) => ({
-      pattern,
-      behavior: "block",
-    }));
-  }
-  return [];
-}
-
 function generateStatusWithSummary(policy, allCollections) {
   if (!policy || policy.isDraft) {
     return (
@@ -219,19 +203,10 @@ function generateStatusWithSummary(policy, allCollections) {
     details.push({ label: "Target Servers", value: "All servers" });
   } else {
     const { mcp, agents, llms } = getEffectiveServers(policy, allCollections);
-    const isWildcardOnly = (arr) =>
-      arr.length === 1 &&
-      (arr[0] === ALL_VALUES_SENTINEL || arr[0]?.name === ALL_VALUES_SENTINEL);
-    const part = (negated, arr, singular, plural) => {
-      const count = arr.length;
-      if (negated) return count > 0 ? `All ${plural} except ${count}` : `All ${plural}`;
-      if (isWildcardOnly(arr)) return `All ${plural}`;
-      return count > 0 ? `${count} ${count > 1 ? plural : singular}` : null;
-    };
     const serverDetails = [
-      part(policy.negatedMcpServers, mcp, "MCP Server", "MCP Servers"),
-      part(policy.negatedAgentServers, agents, "Agent", "Agents"),
-      part(policy.negatedLlmServers, llms, "LLM", "LLMs"),
+      scopePart(policy.negatedMcpServers, mcp, "MCP Server", "MCP Servers"),
+      scopePart(policy.negatedAgentServers, agents, "Agent", "Agents"),
+      scopePart(policy.negatedLlmServers, llms, "LLM", "LLMs"),
     ].filter(Boolean);
     if (serverDetails.length > 0) {
       details.push({ label: "Target Servers", value: serverDetails.join(", ") });
@@ -239,37 +214,9 @@ function generateStatusWithSummary(policy, allCollections) {
   }
 
   if (isEndpointSecurityCategory()) {
-    const targetTags = policy.targetTags || {};
-    const targetDeviceIds = policy.targetDeviceIds || [];
-    const negatedTargetTags = policy.negatedTargetTags || {};
-    const negatedTargetDeviceIds = !!policy.negatedTargetDeviceIds;
-    const tagKeyCount = Object.keys(targetTags).filter(
-      (k) => (targetTags[k] || []).length > 0 || negatedTargetTags[k]
-    ).length;
-    if (tagKeyCount === 0 && targetDeviceIds.length === 0 && !negatedTargetDeviceIds) {
-      details.push({ label: "Target Users", value: "All users" });
-    } else {
-      const userParts = Object.entries(targetTags)
-        .filter(([key, values]) => (values || []).length > 0 || negatedTargetTags[key])
-        .map(([key, values]) => {
-          const label = `${key.charAt(0).toUpperCase()}${key.slice(1)}${values.length !== 1 ? "s" : ""}`;
-          return negatedTargetTags[key]
-            ? values.length > 0
-              ? `All ${label} except ${values.length}`
-              : `All ${label}`
-            : `${values.length} ${label}`;
-        });
-      if (targetDeviceIds.length > 0 || negatedTargetDeviceIds) {
-        const label = `User${targetDeviceIds.length !== 1 ? "s" : ""}`;
-        userParts.push(
-          negatedTargetDeviceIds
-            ? targetDeviceIds.length > 0
-              ? `All ${label} except ${targetDeviceIds.length}`
-              : `All ${label}`
-            : `${targetDeviceIds.length} ${label}`
-        );
-      }
-      details.push({ label: "Target Users", value: userParts.join(", ") });
+    const userLabel = getUserCoverageLabel(policy, { titleCaseDevices: true });
+    if (userLabel) {
+      details.push({ label: "Target Users", value: userLabel });
     }
   }
 
@@ -308,7 +255,7 @@ function generateStatusWithSummary(policy, allCollections) {
 function mapLegacyRow(row, allCollections) {
   const policy = row.originalData || {};
   const isDraft = !!(row.isDraft || policy.isDraft);
-  const severity = (row.severity || policy.severity || SEVERITY.MEDIUM.value).toUpperCase();
+  const severity = defaultSeverity({ severity: row.severity || policy.severity });
   const showSystemTag =
     func.isDemoAccount() && (row.createdBy || "").toLowerCase().includes("system");
   const name = policy.name?.trim() || (isDraft ? "Untitled draft" : "Untitled");

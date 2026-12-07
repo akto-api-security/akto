@@ -4,6 +4,7 @@ import { ArrowLeftMinor, ArrowRightMinor } from '@shopify/polaris-icons';
 import ToggleCard from '../components/ToggleCard';
 import SegmentedControl from '../components/SegmentedControl';
 import SectionHeader from '../components/SectionHeader';
+import WizardStepFooter from '../components/WizardStepFooter';
 import { GENERAL_BLOCKS, GENERAL_BLOCK_GROUPS } from '../../generalBlocks';
 const SENSITIVITY_HELP = {
     low: 'Fewer alerts; misses obfuscated attempts',
@@ -145,14 +146,11 @@ export default function ProtectionsStep({ onPrevious, onNext, onNextSection, nex
         <Checkbox label="Use the same harmful categories filters for responses" checked={!!harmfulCategoriesSettings.useForResponses} onChange={(checked) => setHarmfulCategoriesSettings({ ...harmfulCategoriesSettings, useForResponses: checked })}/>
       </ToggleCard>
 
-      <HorizontalStack align="space-between" blockAlign="center" wrap>
-        <Button icon={ArrowLeftMinor} onClick={onPrevious}>Previous</Button>
-        <HorizontalStack gap="2" wrap>
+      <WizardStepFooter left={<Button icon={ArrowLeftMinor} onClick={onPrevious}>Previous</Button>} right={<>
           {onNextSection ? (<Button onClick={onNextSection}>{nextSectionLabel}</Button>) : null}
           <Button primary icon={ArrowRightMinor} onClick={onNext}>
             Next: Scope &amp; review
           </Button>
-        </HorizontalStack>
-      </HorizontalStack>
+        </>}/>
     </VerticalStack>);
 }

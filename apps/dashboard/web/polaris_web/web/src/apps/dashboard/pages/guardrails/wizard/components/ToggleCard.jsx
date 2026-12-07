@@ -1,4 +1,5 @@
 import { Badge, Box, Card, HorizontalStack, Text, VerticalStack, } from '@shopify/polaris';
+import GuardrailSwitch from '../../components/GuardrailSwitch';
 export default function ToggleCard({ enabled, onToggle, title, description, ariaLabel, badge, recommended = false, titleAddon, children, className = '', disabled = false, }) {
     const badges = Array.isArray(badge) ? badge : (badge ? [badge] : []);
     return (<div className={`gw-toggle-card-wrap ${enabled ? '' : 'is-off'} ${disabled ? 'is-disabled' : ''} ${className}`.trim()}>
@@ -6,12 +7,7 @@ export default function ToggleCard({ enabled, onToggle, title, description, aria
         <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="4">
           <VerticalStack gap="3">
             <HorizontalStack gap="3" blockAlign="start" wrap={false}>
-              <button type="button" role="switch" aria-checked={enabled} aria-label={ariaLabel || title} className={`gw-switch ${enabled ? 'is-on' : ''} ${disabled ? 'is-disabled' : ''}`.trim()} onClick={() => {
-            if (!disabled)
-                onToggle(!enabled);
-        }} disabled={disabled}>
-                <span className="gw-switch-knob"/>
-              </button>
+              <GuardrailSwitch checked={enabled} onChange={onToggle} disabled={disabled} ariaLabel={ariaLabel || title} tone="accent"/>
               <Box minWidth="0" width="100%">
                 <VerticalStack gap="1">
                   <HorizontalStack gap="2" blockAlign="center" wrap>

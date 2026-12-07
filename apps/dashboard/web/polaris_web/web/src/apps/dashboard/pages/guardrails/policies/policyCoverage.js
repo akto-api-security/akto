@@ -44,15 +44,34 @@ export const getEffectiveServers = (policy, allCollections = []) => {
   };
 };
 
-const isWildcardOnly = (arr) =>
+export const isWildcardOnly = (arr) =>
   arr.length === 1 && (arr[0] === ALL_VALUES_SENTINEL || arr[0]?.name === ALL_VALUES_SENTINEL);
 
-const scopePart = (negated, arr, singular, plural) => {
+export const scopePart = (negated, arr, singular, plural) => {
   const count = arr.length;
   if (negated) return count > 0 ? `All ${plural} except ${count}` : `All ${plural}`;
   if (isWildcardOnly(arr)) return `All ${plural}`;
   return count > 0 ? `${count} ${count > 1 ? plural : singular}` : null;
 };
+
+export const getEffectiveRegexPatterns = (policy) => {
+  if (policy?.regexPatternsV2?.length > 0) return policy.regexPatternsV2;
+  if (policy?.regexPatterns?.length > 0) {
+    return policy.regexPatterns.map((pattern) => ({
+      pattern,
+      behavior: 'block',
+    }));
+  }
+  return [];
+};
+
+export const sortPinnedSystemPolicies = (systemRows) =>
+  [...systemRows].sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'Active' ? -1 : 1;
+    const tsA = a.originalData?.updatedTimestamp ?? a.originalData?.createdTimestamp ?? 0;
+    const tsB = b.originalData?.updatedTimestamp ?? b.originalData?.createdTimestamp ?? 0;
+    return tsB - tsA;
+  });
 
 export const getAssetCoverageLabel = (policy, allCollections = []) => {
   if (policy.applyToAllServers || policy.applyToAllServers == null) {
@@ -67,7 +86,7 @@ export const getAssetCoverageLabel = (policy, allCollections = []) => {
   return parts.length ? parts.join(', ') : 'No assets';
 };
 
-export const getUserCoverageLabel = (policy) => {
+export const getUserCoverageLabel = (policy, { titleCaseDevices = false } = {}) => {
   if (!isEndpointSecurityCategory()) return null;
   const targetTags = policy.targetTags || {};
   const targetDeviceIds = policy.targetDeviceIds || [];
@@ -90,7 +109,8 @@ export const getUserCoverageLabel = (policy) => {
         : `${values.length} ${label}`;
     });
   if (targetDeviceIds.length > 0 || negatedTargetDeviceIds) {
-    const label = `user${targetDeviceIds.length !== 1 ? 's' : ''}`;
+    const base = titleCaseDevices ? 'User' : 'user';
+    const label = `${base}${targetDeviceIds.length !== 1 ? 's' : ''}`;
     userParts.push(
       negatedTargetDeviceIds
         ? targetDeviceIds.length > 0

@@ -7,6 +7,8 @@ import SegmentedControl from '../components/SegmentedControl';
 import { AiBubble, UserBubble } from '../components/ChatBubble';
 import { useRadioGroupKeys } from '../components/useRadioGroupKeys';
 import { BLUEPRINTS, DEFAULT_BLOCKED_MESSAGE, SEVERITY_HELP } from '../blueprints';
+import { CheckIcon } from '../../components/icons/GuardrailIcons';
+import WizardStepFooter from '../components/WizardStepFooter';
 import { SEVERITY } from '../../utils';
 const INSERT_VARS = ['{policy_name}', '{event_id}', '{reason}'];
 export default function BlueprintStep({ name, setName, description, setDescription, blockedMessage, setBlockedMessage, severity, setSeverity, applyToResponses, setApplyToResponses, applyBlueprint, onCancel, onNext, onCreate, creating = false, canCreate = false, }) {
@@ -66,9 +68,7 @@ export default function BlueprintStep({ name, setName, description, setDescripti
                   <span className="gw-blueprint-icon" style={{ background: bp.color }}>{bp.initial}</span>
                   {bp.recommended && !selected ? (<Badge status="success">Recommended</Badge>) : null}
                   {selected ? (<span className="gw-blueprint-check" aria-hidden="true">
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                        <path d="m5 12 5 5 9-10"/>
-                      </svg>
+                      <CheckIcon size={13} strokeWidth={3} />
                     </span>) : null}
                 </HorizontalStack>
                 <Text as="span" variant="headingSm">{bp.title}</Text>
@@ -124,16 +124,13 @@ export default function BlueprintStep({ name, setName, description, setDescripti
         </Box>
       </Card>
 
-      <HorizontalStack align="space-between" blockAlign="center" wrap>
-        <Button onClick={onCancel}>Cancel</Button>
-        <HorizontalStack gap="3" blockAlign="center" wrap>
+      <WizardStepFooter rightGap="3" left={<Button onClick={onCancel}>Cancel</Button>} right={<>
           <Button onClick={onCreate} loading={creating} disabled={!canCreate}>
             Create policy
           </Button>
           <Button primary icon={ArrowRightMinor} onClick={onNext} disabled={!canProceed}>
             Next
           </Button>
-        </HorizontalStack>
-      </HorizontalStack>
+        </>}/>
     </VerticalStack>);
 }

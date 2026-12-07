@@ -1,9 +1,9 @@
 import { Badge } from '@shopify/polaris';
 import ToggleCard from '../components/ToggleCard';
-import SectionHeader from '../components/SectionHeader';
 import ControlInfoIcon from '../../components/ControlInfoIcon';
 import { ENTERPRISE_LICENSE_COMPLIANCE_CATEGORIES } from '../../components/enterpriseLicenseComplianceCatalog';
 import { ENTERPRISE_CATEGORY_EXAMPLES } from '../../guardrailDescriptions';
+import SectionLayout from './SectionLayout';
 export default function EnterpriseComplianceSection({ onTryPrompt, enterpriseLicenseComplianceCategories = [], setEnterpriseLicenseComplianceCategories, }) {
     const toggle = (key, checked) => {
         if (checked) {
@@ -13,9 +13,7 @@ export default function EnterpriseComplianceSection({ onTryPrompt, enterpriseLic
             setEnterpriseLicenseComplianceCategories(enterpriseLicenseComplianceCategories.filter((k) => k !== key));
         }
     };
-    return (<div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <SectionHeader kicker="Compliance" title="Enterprise license compliance guardrails" description="Block prompts and responses that would breach your LLM provider's acceptable-use policy, keeping your usage compliant so your enterprise license isn't put at risk."/>
-
+    return (<SectionLayout kicker="Compliance" title="Enterprise license compliance guardrails" description="Block prompts and responses that would breach your LLM provider's acceptable-use policy, keeping your usage compliant so your enterprise license isn't put at risk.">
       {ENTERPRISE_LICENSE_COMPLIANCE_CATEGORIES.map((c) => {
             const enabled = enterpriseLicenseComplianceCategories.includes(c.key);
             return (<ToggleCard key={c.key} enabled={enabled} onToggle={(on) => toggle(c.key, on)} title={c.label} description={c.helpText} titleAddon={(<>
@@ -26,5 +24,5 @@ export default function EnterpriseComplianceSection({ onTryPrompt, enterpriseLic
                     }}/>
               </>)}/>);
         })}
-    </div>);
+    </SectionLayout>);
 }

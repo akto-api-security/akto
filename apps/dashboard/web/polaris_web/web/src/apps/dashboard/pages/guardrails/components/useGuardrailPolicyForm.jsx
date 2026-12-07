@@ -137,6 +137,7 @@ export default function useGuardrailPolicyForm({
     isDraft = false,
     initialDraftId = null,
     initialStep = 1,
+    autosave = true,
 }) {
     const { canCall } = usePermissions();
     // Step management
@@ -1128,7 +1129,7 @@ export default function useGuardrailPolicyForm({
     // Debounced draft autosave for new policies (including reopened drafts).
     useEffect(() => {
         // Same write gate as create — draft save uses the same SENSITIVE_DATA WRITE role check.
-        if (isEditMode || !userTouched || !canCall('api/createGuardrailPolicy')) return;
+        if (!autosave || isEditMode || !userTouched || !canCall('api/createGuardrailPolicy')) return;
         if (suppressAutosaveRef.current) return;
 
         let cancelled = false;
@@ -1158,7 +1159,7 @@ export default function useGuardrailPolicyForm({
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [draftFingerprint, userTouched, isEditMode, canCall, buildGuardrailData]);
+    }, [autosave, draftFingerprint, userTouched, isEditMode, canCall, buildGuardrailData]);
 
     const handleStepClick = (stepNumber) => {
         setCurrentStep(stepNumber);
@@ -1713,6 +1714,7 @@ export default function useGuardrailPolicyForm({
         allStepsValid,
         handleNext,
         handlePrevious,
+        handleStepClick,
         handleClose,
         handleSave,
         loading,

@@ -1,17 +1,6 @@
 import { Badge, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
-function CheckIcon() {
-    return (<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7CE0A8" strokeWidth="2.6" aria-hidden="true">
-      <path d="m5 12 5 5 9-10"/>
-    </svg>);
-}
-function strengthBadgeStatus(label) {
-    const value = String(label || '').toLowerCase();
-    if (value.includes('strong'))
-        return 'success';
-    if (value.includes('weak'))
-        return 'critical';
-    return 'attention';
-}
+import { CheckIcon } from '../../components/icons/GuardrailIcons';
+import { strengthBadgeStatus } from '../../policies/policyBadges';
 export default function PolicyStrengthCard({ score, label, lit, total, checklist, tip, }) {
     const segments = Math.max(total, 1);
     return (<div className="gw-strength-card">
@@ -29,7 +18,7 @@ export default function PolicyStrengthCard({ score, label, lit, total, checklist
         </div>
         {checklist.length > 0 ? (<VerticalStack gap="1">
             {checklist.map((line) => (<HorizontalStack key={line} gap="2" blockAlign="center" wrap={false}>
-                <CheckIcon />
+                <CheckIcon stroke="#7CE0A8" />
                 <Text as="span" variant="bodySm" color="text-inverse">{line}</Text>
               </HorizontalStack>))}
           </VerticalStack>) : (<Text as="p" variant="bodySm" color="text-inverse">No protections on yet</Text>)}
