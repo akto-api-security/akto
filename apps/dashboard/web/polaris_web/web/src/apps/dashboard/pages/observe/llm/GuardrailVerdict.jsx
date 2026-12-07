@@ -3,8 +3,6 @@ import func from "@/util/func";
 import { extractBehaviour, extractRuleViolated, getBehaviourTone, parseStoredReason } from "../../threat_detection/utils/formatUtils";
 import { openGuardrailActivityPage } from "../../threat_detection/utils/threatDashboardUtils";
 import { truncate } from "./constants";
-import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
-import { fetchTraceGuardrailEvents, openGuardrailEvent } from "../agentic/agenticObserveApi";
 
 // Guardrail result saved on a trace span when the traffic was ingested (Gateway.recordGuardrailVerdict).
 // Shows whether a policy was hit, which policy and rule, what was done about it and why, so an
@@ -81,42 +79,6 @@ export function verdictStatus(span) {
 // detected a moment after the traffic is recorded, so the two timestamps are close but not equal.
 const EVENT_SEARCH_WINDOW = 15 * 60;
 
-// Opens Guardrail Activity on the event behind this verdict. A guardrail event is filtered by its
-// policy name, which is the same value saved on the span, so filtering by policy over a short window
-// around the span lands on the matching row.
-function openPolicyWindow(span) {
-    const seconds = Math.floor(span.timestamp / 1000);
-    openGuardrailActivityPage({
-        latestAttack: span.guardrailPolicy,
-        startTimestamp: seconds - EVENT_SEARCH_WINDOW,
-        endTimestamp: seconds + EVENT_SEARCH_WINDOW,
-    });
-}
-
-const canOpenPolicyWindow = (span) => !!(span?.guardrailPolicy && span?.timestamp);
-
-function openSpanEvent(span) {
-    if (span._guardrailEvent) {
-        openGuardrailEvent(span._guardrailEvent);
-        return;
-    }
-    const fallback = () => {
-        if (canOpenPolicyWindow(span)) openPolicyWindow(span);
-        else func.setToast(true, true, "No guardrail event is linked to this trace.");
-    };
-    if (!span.traceId) {
-        fallback();
-        return;
-    }
-    fetchTraceGuardrailEvents(span.traceId)
-        .then(events => {
-            const event = events.find(e => e.filterId === span.guardrailPolicy);
-            if (event) openGuardrailEvent(event);
-            else fallback();
-        })
-        .catch(fallback);
-}
-
 const normalizeTool = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9._~-]+/g, "-");
 
 function spanToolName(span) {
@@ -143,7 +105,6 @@ export function eventVerdict(event, traceId) {
         guardrailRule: rule === "-" ? "" : rule,
         guardrailReason: parseStoredReason(event.metadata),
         guardrailSeverity: event.severity || "",
-        _guardrailEvent: event,
     };
 }
 
@@ -168,13 +129,24 @@ export function withEventVerdicts(spans, events) {
     return { spans: placed, unplaced };
 }
 
+// Opens Guardrail Activity on the event behind this verdict. A guardrail event is filtered by its
+// policy name, which is the same value saved on the span, so filtering by policy over a short window
+// around the span lands on the matching row.
 function GuardrailActivityLink({ span }) {
-    if (!span?.guardrailViolated) return null;
-    if (isEndpointSecurityCategory() && (span._guardrailEvent || span.traceId)) {
-        return <Button plain onClick={() => openSpanEvent(span)}>View in Guardrail Activity</Button>;
-    }
-    if (!canOpenPolicyWindow(span)) return null;
-    return <Button plain onClick={() => openPolicyWindow(span)}>View in Guardrail Activity</Button>;
+    if (!span?.guardrailViolated || !span.guardrailPolicy || !span.timestamp) return null;
+    const seconds = Math.floor(span.timestamp / 1000);
+    return (
+        <Button
+            plain
+            onClick={() => openGuardrailActivityPage({
+                latestAttack: span.guardrailPolicy,
+                startTimestamp: seconds - EVENT_SEARCH_WINDOW,
+                endTimestamp: seconds + EVENT_SEARCH_WINDOW,
+            })}
+        >
+            View in Guardrail Activity
+        </Button>
+    );
 }
 
 /**

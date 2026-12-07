@@ -389,13 +389,6 @@ export const fetchTraceGuardrailEvents = (traceId) =>
     threatDetectionApi.fetchViolationsByTraceId(traceId)
         .then(response => (response?.maliciousEvents || []).filter(event => event.traceId === traceId));
 
-export function openGuardrailEvent(event) {
-    if (LocalStore.getState().guardrailViolationsNewLayout) {
-        openViolationInGuardrailViolations({ refId: event.refId, filterId: event.filterId });
-    } else {
-        openViolationInThreatActivity(event);
-    }
-}
 
 // ── Config violation scoping (Claude, Codex, Copilot) ────────────────────────
 

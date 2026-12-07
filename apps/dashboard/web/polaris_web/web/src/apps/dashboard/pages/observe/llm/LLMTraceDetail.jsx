@@ -155,7 +155,9 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
         return () => { cancelled = true; };
     }, [trace?.traceId]);
     const { spans: displaySpans, unplaced: unplacedEvents } = useMemo(() => withEventVerdicts(spans, traceEvents), [spans, traceEvents]);
-    const traceVerdict = unplacedEvents.length > 0 ? eventVerdict(unplacedEvents[0], trace?.traceId) : null;
+    const traceVerdict = unplacedEvents.length > 0
+        ? { ...eventVerdict(unplacedEvents[0], trace?.traceId), timestamp: (Number(unplacedEvents[0].timestamp) || 0) * 1000 }
+        : null;
     const [loading, setLoading] = useState(false);
 
     // Compute the search window once. Prefer the parent's date range (same window
