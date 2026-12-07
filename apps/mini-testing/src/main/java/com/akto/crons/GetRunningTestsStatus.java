@@ -57,9 +57,13 @@ public class GetRunningTestsStatus {
     }
 
     public boolean isTestRunning(ObjectId runId){
+        // This map is a copy of each summary's state, refreshed from the DB every 10s, so it can be stale.
+        // Only an explicit STOPPED or FAILED means "stop this run" (COMPLETED entries are removed from the map).
+        // SCHEDULED must not stop a run: a CI/API run is created as SCHEDULED, and when this pod picks it up
+        // right after finishing another run, the map can still say SCHEDULED for a few seconds even though
+        // the run is already RUNNING. Treating that as "stopped" made the pod queue 0 tests and stall.
+        // Nothing ever moves a summary back to SCHEDULED, so a SCHEDULED value here is always just stale.
         TestingRun.State state = currentRunningTestsMap.get(runId);
-        // SCHEDULED is not a stop: this map refreshes every 10s, so a queued run picked up
-        // within that window is still cached as SCHEDULED although it is already RUNNING.
         return state == null || state == TestingRun.State.RUNNING || state == TestingRun.State.SCHEDULED;
     }
     

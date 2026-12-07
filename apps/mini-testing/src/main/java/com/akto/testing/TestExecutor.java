@@ -114,8 +114,18 @@ public class TestExecutor {
         runMaxSec = maxRunTime;
     }
 
-    enum KafkaHandoff { STOPPED, NOTHING_QUEUED, KAFKA_FAILED, HANDED_OFF }
+    /** What happened when this run's tests were pushed to the Kafka work queue. */
+    enum KafkaHandoff {
+        STOPPED,        // the run was stopped or ran out of time while tests were being pushed
+        NOTHING_QUEUED, // no test went to Kafka (nothing to test, or every push failed and ran inline)
+        KAFKA_FAILED,   // tests were pushed but none were confirmed by Kafka
+        HANDED_OFF      // tests are in Kafka; the consumer will run them
+    }
 
+    /**
+     * Decides the hand-off outcome after the push loop. "0 queued" used to fall into the Kafka-failure
+     * branch (0 == 0), which reran everything in legacy mode and then still waited on an empty queue.
+     */
     static KafkaHandoff decideKafkaHandoff(boolean shouldContinue, int totalRecords, int unsentRecords) {
         if (!shouldContinue) {
             return KafkaHandoff.STOPPED;
@@ -618,7 +628,8 @@ public class TestExecutor {
                         Producer.deleteTestResultsTopic(summaryId.toHexString());
                         TestingStateStore.clear();
                     } else if (handoff == KafkaHandoff.NOTHING_QUEUED) {
-                        // Not a Kafka failure: leave CONSUMER_RUNNING false so the consumer is skipped
+                        // Nothing went to Kafka, so there is nothing for the consumer to wait for.
+                        // CONSUMER_RUNNING stays false in the state file, which makes ConsumerUtil.init skip.
                         loggerMaker.insertImportantTestingLog("No records were queued for summaryId=" + summaryId.toHexString() + "; skipping consumer.");
                     } else if (handoff == KafkaHandoff.KAFKA_FAILED) {
                         // Check producer status
@@ -1248,7 +1259,8 @@ public class TestExecutor {
                         + " | producerStatus: " + Producer.getProducerStatus());
                 }
                 executeLegacyTesting(apiInfoKey, summaryId, messages, testConfig, isApiInfoTested);
-                // ran inline, never reached Kafka: don't count it towards the consumer's expectedRecords
+                // This test ran right here instead of going through Kafka, so un-count it. Otherwise the
+                // consumer would wait for a record that never arrives (expectedRecords = totalRecords - unsent).
                 totalRecords.decrementAndGet();
                 throttleNumber.decrementAndGet();
             }
