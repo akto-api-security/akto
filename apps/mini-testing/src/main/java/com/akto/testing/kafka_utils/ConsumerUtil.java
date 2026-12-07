@@ -324,6 +324,17 @@ public class ConsumerUtil {
             loggerMaker.errorAndAddToDb("No testing state available, skipping consumer init.");
             return;
         }
+        if (!currentTestInfo.getBoolean(TestingStateStore.CONSUMER_RUNNING, false)) {
+            // The producer sets CONSUMER_RUNNING=true only after it actually puts tests in Kafka.
+            // If it is false, nothing was handed over (nothing to test, all tests ran inline, or the run
+            // fell back to legacy mode), so there is nothing to consume. Waiting here used to stall for
+            // 7 minutes and exit the process, leaving the run stuck as RUNNING. Clean up and return instead.
+            // Restart-resume is unaffected: it only resumes runs whose state has CONSUMER_RUNNING=true.
+            loggerMaker.infoAndAddToDb("No Kafka hand-off for summaryId=" + summaryIdForTest + ", skipping consumer.");
+            Producer.deleteTestResultsTopic(summaryIdForTest);
+            TestingStateStore.clear();
+            return;
+        }
 
         TestingConfigurations instance = TestingConfigurations.getInstance();
         int concurrency = instance.getMaxConcurrentRequest();
