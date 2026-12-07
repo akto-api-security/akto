@@ -9,6 +9,8 @@ import com.akto.dto.audit_logs.Operation;
 import com.akto.dto.audit_logs.Resource;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.service.user_analysis.TraceSummaryService;
+import com.akto.service.user_analysis.UserActivityService;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.utils.ArgusCollectionScope;
 import com.akto.utils.elasticsearch.AgentQueryRecord;
@@ -46,6 +48,7 @@ public class LLMObservabilityAction extends UserAction {
     @Setter private String       searchAfterJson;
     @Setter private String       sessionsAfterKey;
     @Setter private int          sessionsLimit    = 20;
+    @Setter private String       cursor;
 
     // Single-value fields kept for backward-compat (session drill-down in SessionsView)
     @Getter @Setter private String       sessionId;
@@ -64,6 +67,7 @@ public class LLMObservabilityAction extends UserAction {
 
     @Getter private String       nextAfterKey;
     @Getter private long         totalSessions    = 0;
+    @Getter private Map<String, Object> userActivity = new HashMap<>();
 
     @Getter private List<Map<String, Object>>  sessions      = new ArrayList<>();
     @Getter private List<Map<String, Object>>  messages      = new ArrayList<>();
@@ -136,6 +140,8 @@ public class LLMObservabilityAction extends UserAction {
 
             messages = client.fetchMessages(accountId, startMs(), endMs(),
                 buildMultiFilters(true), resolveContextAtlasFilter());
+            // One indexed lookup; never fails the request (rows are marked unavailable instead).
+            TraceSummaryService.instance.attach(messages, isUserRoleAdmin());
         } catch (Exception e) {
             logger.error("fetchMessages error: " + e.getMessage());
             messages = new ArrayList<>();
@@ -235,6 +241,61 @@ public class LLMObservabilityAction extends UserAction {
         }
         return SUCCESS.toUpperCase();
     }
+
+    // ── Recent activity: a user's summarised traces, newest first ─────────────
+
+    /**
+     * Backs the People flyout's Recent activity tab. A read failure is an error response, not an empty
+     * page: "no activity" and "could not load" must look different to the person reading it.
+     */
+    @Audit(description = "User viewed prompt-derived trace summaries in Recent activity",
+           resource = Resource.TRACES_CONTENT,
+           operation = Operation.READ,
+           metadataGenerators = {"getAuditUserName"})
+    public String fetchUserActivity() {
+        if (userName == null || userName.trim().isEmpty() || userName.length() > MAX_USERNAME_CHARS) {
+            addActionError("A username of up to " + MAX_USERNAME_CHARS + " characters is required");
+            return ERROR.toUpperCase();
+        }
+        long end = endTime > 0 ? endMs() : System.currentTimeMillis();
+        long start = startTime > 0 ? startMs() : end - UserActivityService.DEFAULT_WINDOW_MS;
+        if (start >= end || end - start > UserActivityService.MAX_WINDOW_MS) {
+            addActionError("The time window must be positive and at most 30 days");
+            return ERROR.toUpperCase();
+        }
+
+        // Users limited to specific collections (Argus): users and devices are not attributable to their collections
+        if (ArgusCollectionScope.isLimited(getSUser())) {
+            userActivity = emptyActivity();
+            return SUCCESS.toUpperCase();
+        }
+
+        try {
+            userActivity = UserActivityService.page(UserActivityService.DAO_FINDER, userName.trim(),
+                deviceId == null || deviceId.trim().isEmpty() ? null : deviceId.trim(),
+                resolveContextAtlasFilter(), start, end, cursor, limit, isUserRoleAdmin());
+        } catch (IllegalArgumentException e) {
+            addActionError(e.getMessage());
+            return ERROR.toUpperCase();
+        } catch (Exception e) {
+            logger.error("fetchUserActivity error: " + e.getMessage());
+            addActionError("Could not load recent activity");
+            return ERROR.toUpperCase();
+        }
+        return SUCCESS.toUpperCase();
+    }
+
+    private static Map<String, Object> emptyActivity() {
+        Map<String, Object> m = new HashMap<>();
+        m.put("entries", new ArrayList<>());
+        m.put("nextCursor", null);
+        return m;
+    }
+
+    /** Audit metadata: which user's activity was read. */
+    public String getAuditUserName() { return userName; }
+
+    private static final int MAX_USERNAME_CHARS = 256;
 
     // ── Filter choices (distinct values for column filters) ───────────────────
 

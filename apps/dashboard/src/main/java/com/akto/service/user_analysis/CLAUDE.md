@@ -27,7 +27,8 @@ flowchart LR
 
 - **Storage:** a per-account `trace_summaries` collection, `_id = traceId`. The ingestion-owned ES index is never written to, and ADX works unchanged.
 - **Retention:** 90 days, through a TTL index on `expiresAt`, which must be a BSON Date (a long epoch never expires).
-- **Read path:** `fetchLLMMessages` and `fetchLLMTraceDetail` join summaries in on the server with one indexed `$in` on `_id`. A failed join marks the rows `unavailable`; the request still succeeds.
+- **Read path:** `fetchLLMMessages` joins summaries in on the server with one indexed `$in` on `_id` (`TraceSummaryService.attach`). A failed join marks the rows `unavailable`; the request still succeeds. `fetchLLMTraceDetail` is not joined: the trace view takes the summary from the row it was opened from.
+- **APIs:** `api/fetchUserSummaries` (per-app summaries, `AI_AGENTS` read, not gated on the feature so the legacy summary still shows) and `api/fetchUserActivity` (`LOGS` read plus the `AGENT_TRAFFIC_LOGS` usage interceptor, `@Audit`, 30-day window, page of at most 50, opaque cursor). A read failure is a 422, never an empty page.
 - **User summary:** optional `summaryRefs` (newest 20) and `summaryUpdatedAt` on `UserAnalysisData`, written by one atomic `$push $each $sort $slice` inside `upsertAggregates`.
 - **Rollup:** one LLM call per (app, device) pair with new activity. The model cites trace labels `R1..Rn`; the server maps labels to ids and drops unknown labels.
 - **Authz:** prompt-derived text (title, summary) is admin-only, like `searchPrompts`. Non-admins get time, app, topics and ids.
@@ -41,10 +42,13 @@ flowchart LR
 - Refs are deduplicated by traceId when read, not when written.
 - `getFeatureAccessSaas` returns no access on non-metered deployments.
 - Failed summaries are not retried: records are already marked `topicProcessed` by the topic pass.
-- The legacy one-line `aiSummary` keeps its old visibility.
+- The legacy one-line `aiSummary` keeps its old visibility, and the rollup is written into the same field, so the rollup text has that visibility too. Only the cited traces' titles and summaries are admin-only.
+- With the kill switch on, only the cited rollup may replace `aiSummary`; the per-record classifier sentence is ignored.
+- A trace is skipped without an LLM call when its stored summary already covers its latest span.
 
 ## Open work
 
-- Backfill of past traces.
+- Backfill of past traces: out of scope here; to be run once per customer later.
+- Filtering token-less spans out of the ES scroll, which needs measured volumes first.
 - Argus (agentic) traces in the activity view.
 - A per-session LLM title (today the newest trace's title is used).
