@@ -11,8 +11,6 @@ import { buildAgenticObserveChatMetadata } from "../agentic/agenticObserveApi";
 import AgGridTable from "@/apps/dashboard/components/tables/AgGridTable";
 import SpinnerCentered from "../../../components/progress/SpinnerCentered";
 import TraceDetailView from "./LLMTraceDetail";
-import TraceGuardrailEvents from "./TraceGuardrailEvents";
-import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 import api from "./api";
 import { enrichRow } from "./utils";
 import { getTraceColumnDefs } from "./columns";
@@ -299,9 +297,6 @@ export default function SessionFlyout({ session, currDateRange, onClose, initial
                         }
                         onClose={onClose}
                     />
-                    {topNav && isEndpointSecurityCategory() && (
-                        <TraceGuardrailEvents traceId={topNav.trace?.traceId} padded />
-                    )}
                     {!topNav && (
                         <>
                             <Box paddingInlineStart="1" paddingInlineEnd="1">

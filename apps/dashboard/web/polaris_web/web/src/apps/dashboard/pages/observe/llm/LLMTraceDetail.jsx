@@ -5,6 +5,8 @@ import SpanSection from "./LLMSpanSection";
 import api from "./api";
 import { enrichRow } from "./utils";
 import { formatDurationMs, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
+import TraceGuardrailEvents from "./TraceGuardrailEvents";
+import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 
 // Shared with the SpanSection list below the waterfall — a bar and its detail card for the
 // same span must resolve to the same id so a bar click can scroll straight to it.
@@ -236,6 +238,7 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
                         <HorizontalStack align="center"><Spinner size="small" /></HorizontalStack>
                     ) : spans.length ? (
                         <VerticalStack gap="3">
+                            {isEndpointSecurityCategory() && <TraceGuardrailEvents traceId={trace?.traceId} />}
                             {spans.map((span, i) => (
                                 <SpanSection key={span.spanId || i} span={span} index={i} id={spanSectionId(span, i)} />
                             ))}
