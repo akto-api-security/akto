@@ -597,12 +597,34 @@ export function RemediationSection({ markdown }) {
 
 const TRACES_PATH = "/dashboard/observe/llm-observability";
 
-export function OpenTraceButton({ traceId }) {
+const INSTALLER_SESSION_HEADER = "x-akto-installer-akto_session_id";
+
+function parseObject(value) {
+    if (value && typeof value === "object") return value;
+    try {
+        const parsed = JSON.parse(value);
+        return parsed && typeof parsed === "object" ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+function sessionIdFromPayload(payload) {
+    const headers = parseObject(parseObject(payload)?.requestHeaders);
+    if (!headers) return "";
+    const key = Object.keys(headers).find(k => k.toLowerCase() === INSTALLER_SESSION_HEADER);
+    const value = key ? headers[key] : "";
+    return typeof value === "string" ? value : "";
+}
+
+export function OpenTraceButton({ traceId, payload }) {
     const { canOpen } = usePermissions();
     const navigate = useNavigate();
-    if (!traceId || !isEndpointSecurityCategory() || !canOpen(TRACES_PATH) || window.STIGG_FEATURE_WISE_ALLOWED?.AGENT_TRAFFIC_LOGS?.isGranted !== true) return null;
+    const sessionId = traceId ? "" : sessionIdFromPayload(payload);
+    if ((!traceId && !sessionId) || !isEndpointSecurityCategory() || !canOpen(TRACES_PATH) || window.STIGG_FEATURE_WISE_ALLOWED?.AGENT_TRAFFIC_LOGS?.isGranted !== true) return null;
+    const link = traceId ? { traceId, contextSource: "ENDPOINT" } : { sessionId, contextSource: "ENDPOINT" };
     return (
-        <Button size="slim" onClick={() => navigate(`${TRACES_PATH}?${new URLSearchParams({ traceId, contextSource: "ENDPOINT" })}`)}>
+        <Button size="slim" onClick={() => navigate(`${TRACES_PATH}?${new URLSearchParams(link)}`)}>
             Open trace
         </Button>
     );

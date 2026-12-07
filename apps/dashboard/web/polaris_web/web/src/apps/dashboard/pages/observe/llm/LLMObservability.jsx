@@ -90,24 +90,25 @@ export default function LLMObservability() {
         setPendingReveal({ open: () => setSelectedTrace({ traceId: initialTraceId }), traceId: initialTraceId });
     }, [initialTraceId, isEndpointTraceLink, setDashboardCategory]);
 
+    const [initialSessionId] = useState(() => new URLSearchParams(window.location.search).get("sessionId"));
     useEffect(() => {
-        if (!initialTraceId || !isEndpointTraceLink) return undefined;
+        if (!isEndpointTraceLink || (!initialTraceId && !initialSessionId)) return;
         setDashboardCategory(CATEGORY_ENDPOINT_SECURITY);
-        if (!func.isUserAdmin()) { func.setToast(true, true, NO_ACCESS_MESSAGE); return undefined; }
-        let cancelled = false;
-        api.fetchTraceDetail(initialTraceId).then(spans => {
-            if (cancelled) return;
-            const span = (spans || []).find(s => s.sessionIdentifier);
-            if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
-            const session = { sessionIdentifier: span.sessionIdentifier, userName: span.userName, serviceId: span.serviceId, deviceId: span.deviceId };
-            setPendingReveal({
-                open: () => { setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier }); setSelectedSession(session); },
-                traceId: initialTraceId,
-                sessionId: span.sessionIdentifier,
-            });
-        }).catch(() => { if (!cancelled) func.setToast(true, true, "Could not load this trace."); });
-        return () => { cancelled = true; };
-    }, [initialTraceId, isEndpointTraceLink, setDashboardCategory]);
+        if (!func.isUserAdmin()) { func.setToast(true, true, NO_ACCESS_MESSAGE); return; }
+        if (!initialTraceId) {
+            setPendingReveal({ open: () => setSelectedSession({ sessionIdentifier: initialSessionId }), sessionId: initialSessionId });
+            return;
+        }
+        setPendingReveal({
+            open: () => api.fetchTraceDetail(initialTraceId).then(spans => {
+                const span = (spans || []).find(s => s.sessionIdentifier);
+                if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
+                setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier: span.sessionIdentifier });
+                setSelectedSession({ sessionIdentifier: span.sessionIdentifier, userName: span.userName, serviceId: span.serviceId, deviceId: span.deviceId });
+            }).catch(() => func.setToast(true, true, "Could not load this trace.")),
+            traceId: initialTraceId,
+        });
+    }, [initialTraceId, initialSessionId, isEndpointTraceLink, setDashboardCategory]);
 
     useEffect(() => {
         fetchGuardrailPolicyNamesCached();
