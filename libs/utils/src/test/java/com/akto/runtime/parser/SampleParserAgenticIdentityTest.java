@@ -86,6 +86,16 @@ public class SampleParserAgenticIdentityTest {
         assertNull(sessionHeaderOf(p), "only AWS_BEDROCK opts into the bridge");
     }
 
+    /** Foundry opts into the same bridge: conversation id as tag, response id as x-request-id. */
+    @Test
+    public void testFoundrySessionAndTurnReachTheHeaders() throws Exception {
+        HttpResponseParams p = SampleParser.parseSampleMessage(message(
+            "{\"source\":\"AZURE_FOUNDRY\",\"bot-name\":\"a\",\"session-id\":\"conv_1\"}", REQUEST_ID_HEADER));
+
+        assertEquals("conv_1", sessionHeaderOf(p));
+        assertEquals("a299d3ed-b7d6-4d84-b8d4-35cca20d6e04", messageIdHeaderOf(p));
+    }
+
     @Test
     public void testNoSessionTagInventsNoHeader() throws Exception {
         HttpResponseParams p = SampleParser.parseSampleMessage(message(
