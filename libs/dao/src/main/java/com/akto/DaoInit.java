@@ -19,6 +19,7 @@ import com.akto.dao.testing.TestingRunResultSummariesDao;
 import com.akto.dao.testing.VulnerableTestingRunResultDao;
 import com.akto.dao.testing_run_findings.SourceCodeVulnerabilitiesDao;
 import com.akto.dao.testing_run_findings.TestingRunIssuesDao;
+import com.akto.dao.agentic_sessions.TraceSummaryDao;
 import com.akto.dao.threat_detection.IpReputationScoreDao;
 import com.akto.dao.traffic_metrics.TrafficAlertsDao;
 import com.akto.dao.traffic_metrics.RuntimeMetricsDao;
@@ -88,6 +89,8 @@ import com.akto.dto.CollectionConditions.ConditionsType;
 import com.akto.dto.CollectionConditions.MethodCondition;
 import com.akto.dto.CollectionConditions.TestConfigsAdvancedSettings;
 import com.akto.dto.DependencyNode.ParamInfo;
+import com.akto.dto.agentic_sessions.TraceSummary;
+import com.akto.dto.agentic_sessions.UserAnalysisData;
 import com.akto.dto.agents.Model;
 import com.akto.dto.agents.ModelType;
 import com.akto.dto.agents.State;
@@ -322,6 +325,9 @@ public class DaoInit {
         ClassModel<EndpointShieldLog> endpointShieldLogClassModel = ClassModel.builder(EndpointShieldLog.class).enableDiscriminator(true).build();
         ClassModel<GuardrailPolicies> guardrailPoliciesClassModel = ClassModel.builder(GuardrailPolicies.class).enableDiscriminator(true).build();
         ClassModel<IpReputationScore> ipReputationScoreClassModel = ClassModel.builder(IpReputationScore.class).enableDiscriminator(true).build();
+        ClassModel<UserAnalysisData.SummaryRef> userAnalysisSummaryRefClassModel = ClassModel.builder(UserAnalysisData.SummaryRef.class).enableDiscriminator(true).build();
+        ClassModel<TraceSummary> traceSummaryClassModel = ClassModel.builder(TraceSummary.class).enableDiscriminator(true).build();
+        ClassModel<TraceSummary.Topic> traceSummaryTopicClassModel = ClassModel.builder(TraceSummary.Topic.class).enableDiscriminator(true).build();
 
         CodecRegistry pojoCodecRegistry = fromProviders(PojoCodecProvider.builder().register(
                 configClassModel, signupInfoClassModel, apiAuthClassModel, attempResultModel, urlTemplateModel,
@@ -364,7 +370,8 @@ public class DaoInit {
                 configSettingClassModel, configSettingsConditionTypeClassModel, roleClassModel, testingInstanceHeartBeat,
                 jobParams, autoTicketParams, agentModel, ModuleInfoClassModel, testingIssueTicketsModel, tlsAuthClassModel,
                 ticketSyncJobParamsClassModel, atlasS3ExportJobParamsClassModel, apiHitCountInfoClassModel, collectionTagsModel, apiSequencesClassModel,
-                endpointShieldLogClassModel, guardrailPoliciesClassModel, ipReputationScoreClassModel)
+                endpointShieldLogClassModel, guardrailPoliciesClassModel, ipReputationScoreClassModel,
+                userAnalysisSummaryRefClassModel, traceSummaryClassModel, traceSummaryTopicClassModel)
             .automatic(true).build());
 
         final CodecRegistry customEnumCodecs = CodecRegistries.fromCodecs(
@@ -504,6 +511,7 @@ public class DaoInit {
         AgentConversationDao.instance.createIndexIfAbsent();
         AgentConversationResultDao.instance.createIndexIfAbsent();
         IpReputationScoreDao.instance.createIndicesIfAbsent();
+        TraceSummaryDao.instance.createIndicesIfAbsent();
         ApiCollectionIconsDao.instance.createIndicesIfAbsent();
     }
 }
