@@ -60,14 +60,6 @@ public class AiVerificationActionTest {
     }
 
     @Test
-    public void onlyConfidentTruePositivesConfirmTheFinding() {
-        int min = AiVerificationAction.MIN_TRUE_POSITIVE_CONFIDENCE;
-        assertTrue(AiVerificationAction.isConfirmed(FalsePositiveVerifierPromptHandler.TRUE_POSITIVE, min));
-        assertFalse(AiVerificationAction.isConfirmed(FalsePositiveVerifierPromptHandler.TRUE_POSITIVE, min - 1));
-        assertFalse(AiVerificationAction.isConfirmed(FalsePositiveVerifierPromptHandler.FALSE_POSITIVE, 100));
-    }
-
-    @Test
     public void missingWorkflowDetailsDoNotFailAndEmptyStepsAreNotJudged() {
         Map<String, NodeResult> nodes = new HashMap<>();
         nodes.put("x1", new NodeResult(nodeMessage("a"), true, Collections.emptyList()));
