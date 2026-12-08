@@ -3,6 +3,7 @@ package com.akto.utils;
 import com.akto.util.AuthTokenIds;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ClaimsBuilder;
 import io.jsonwebtoken.Jwts;
 
 import org.junit.After;
@@ -47,11 +48,11 @@ public class TokenRegistryTest {
     }
 
     private Claims claims(String tid, Integer iat, Integer exp) {
-        Claims c = Jwts.claims();
-        if (tid != null) c.put("tid", tid);
-        if (iat != null) c.setIssuedAt(new Date(iat * 1000L));
-        if (exp != null) c.setExpiration(new Date(exp * 1000L));
-        return c;
+        ClaimsBuilder c = Jwts.claims();
+        if (tid != null) c.add("tid", tid);
+        if (iat != null) c.issuedAt(new Date(iat * 1000L));
+        if (exp != null) c.expiration(new Date(exp * 1000L));
+        return c.build();
     }
 
     @Test

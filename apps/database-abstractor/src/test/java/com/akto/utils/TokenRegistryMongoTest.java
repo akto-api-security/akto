@@ -10,6 +10,7 @@ import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ClaimsBuilder;
 import io.jsonwebtoken.Jwts;
 
 import org.junit.After;
@@ -70,12 +71,12 @@ public class TokenRegistryMongoTest extends MongoBasedTest {
     }
 
     private Claims legacyClaims(int iat, Integer exp) {
-        Claims c = Jwts.claims();
-        c.put("accountId", ACCOUNT_ID);
-        c.put("scope", Arrays.asList("MINI_RUNTIME"));
-        c.setIssuedAt(new Date(iat * 1000L));
-        if (exp != null) c.setExpiration(new Date(exp * 1000L));
-        return c;
+        ClaimsBuilder c = Jwts.claims()
+                .add("accountId", ACCOUNT_ID)
+                .add("scope", Arrays.asList("MINI_RUNTIME"))
+                .issuedAt(new Date(iat * 1000L));
+        if (exp != null) c.expiration(new Date(exp * 1000L));
+        return c.build();
     }
 
     private ModuleInfo module(String id, String name, String forgedTokenId) {
@@ -169,8 +170,7 @@ public class TokenRegistryMongoTest extends MongoBasedTest {
     @Test
     public void lastUsedIsThrottledToOneWritePerMinute() {
         AuthTokensDao.instance.insertOne(token("tok-1", AuthToken.STATUS_ACTIVE, 0));
-        Claims claims = Jwts.claims();
-        claims.put("moduleType", "GUARDRAIL");
+        Claims claims = Jwts.claims().add("moduleType", "GUARDRAIL").build();
 
         TokenRegistry.recordUse(claims, "raw", "tok-1");
         int first = now.get();
@@ -188,8 +188,7 @@ public class TokenRegistryMongoTest extends MongoBasedTest {
 
     @Test
     public void recordingUseOfAnExchangedTokenNeverCreatesARow() {
-        Claims claims = Jwts.claims();
-        claims.put("tid", "not-in-registry");
+        Claims claims = Jwts.claims().add("tid", "not-in-registry").build();
 
         TokenRegistry.recordUse(claims, "raw", "not-in-registry");
 

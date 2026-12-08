@@ -65,11 +65,43 @@
             <dependency>
                 <groupId>org.postgresql</groupId>
                 <artifactId>postgresql</artifactId>
-                <version>42.7.12</version>
+                <version>42.7.15</version>
             </dependency>
             <!-- NOTE: spring-security-crypto High (CVE-2025-22228) has no 5.8.x fix
                  (5.8.16 is the latest 5.8 release); requires Spring Security 6.x.
                  Deferred to the Spring 6 migration. -->
+            <!-- Patched transitive guava (via protobuf-java-util) and rhino (via swagger-inflector), both Java 8 compatible. -->
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.7.2-jre</version>
+            </dependency>
+            <dependency>
+                <groupId>org.mozilla</groupId>
+                <artifactId>rhino</artifactId>
+                <version>1.7.15.1</version>
+            </dependency>
+            <!-- Patched transitives of database-abstractor: kafka-clients codecs, classgraph (swagger-jaxrs2). -->
+            <dependency>
+                <groupId>com.github.luben</groupId>
+                <artifactId>zstd-jni</artifactId>
+                <version>1.5.7-14</version>
+            </dependency>
+            <dependency>
+                <groupId>org.xerial.snappy</groupId>
+                <artifactId>snappy-java</artifactId>
+                <version>1.1.10.10</version>
+            </dependency>
+            <dependency>
+                <groupId>at.yawk.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>1.11.4</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.classgraph</groupId>
+                <artifactId>classgraph</artifactId>
+                <version>4.8.201</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -166,18 +198,18 @@
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <version>2.18.9</version>
+            <version>2.18.12</version>
             <scope>compile</scope>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-core</artifactId>
-            <version>2.18.9</version>
+            <version>2.18.12</version>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-annotations</artifactId>
-            <version>2.18.9</version>
+            <version>2.18.12</version>
         </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>
