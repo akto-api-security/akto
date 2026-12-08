@@ -80,6 +80,10 @@ public class AIAgentConnectorExecutor extends AccountJobExecutor {
                 executeDatabricksConnector(job, config);
                 break;
 
+            case "AZURE_FOUNDRY":
+                executeBinaryConnector(job, config, BINARY_NAME_AZURE_FOUNDRY);
+                break;
+
             case "SALESFORCE":
                 executeSalesforceConnector(job, config);
                 break;
