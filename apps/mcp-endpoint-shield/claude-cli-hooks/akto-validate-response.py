@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import hashlib
+import contextlib
 import json
 import logging
 import os
@@ -7,10 +8,15 @@ import ssl
 import sys
 import time
 import urllib.request
-from typing import Any, Dict, Tuple, Union
+from typing import Any, Dict, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
-from akto_ingestion_utility import consume_warn_pending, installer_headers, invoked_by_claude_code, resolve_session_info
+from akto_ingestion_utility import installer_headers, invoked_by_claude_code, resolve_session_info
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.claude/akto/logs"))
@@ -248,6 +254,50 @@ def response_fingerprint(user_prompt: str, response_text: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+@contextlib.contextmanager
+def _state_file_lock(path: str):
+    lock_fd = None
+    if fcntl is not None:
+        try:
+            lock_fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except OSError:
+            if lock_fd is not None:
+                os.close(lock_fd)
+                lock_fd = None
+    try:
+        yield
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
+def load_warn_pending() -> Set[str]:
+    if not os.path.exists(WARN_STATE_PATH):
+        return set()
+    try:
+        with open(WARN_STATE_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        return set(data.get("warn_pending", []))
+    except (json.JSONDecodeError, OSError) as e:
+        logger.warning(f"Could not read warn-pending map: {e}")
+        return set()
+
+
+def save_warn_pending(hashes: Set[str]) -> None:
+    tmp_path = f"{WARN_STATE_PATH}.{os.getpid()}.tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump({"warn_pending": sorted(hashes)}, f, indent=0)
+            f.write("\n")
+        os.replace(tmp_path, WARN_STATE_PATH)
+    except OSError as e:
+        logger.error(f"Could not persist warn-pending map: {e}")
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def apply_warn_resubmit_flow(
@@ -268,9 +318,16 @@ def apply_warn_resubmit_flow(
     if not _is_warn_behaviour(behaviour):
         return False, reason
 
-    if consume_warn_pending(WARN_STATE_PATH, fingerprint, logger):
-        logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
-        return True, ""
+    with _state_file_lock(WARN_STATE_PATH):
+        pending = load_warn_pending()
+        if fingerprint in pending:
+            pending.discard(fingerprint)
+            save_warn_pending(pending)
+            logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
+            return True, ""
+
+        pending.add(fingerprint)
+        save_warn_pending(pending)
     return False, reason
 
 

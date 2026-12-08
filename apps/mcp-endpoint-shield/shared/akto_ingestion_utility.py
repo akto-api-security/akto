@@ -3,7 +3,6 @@ Common utilities for Akto AI agent hooks (Claude CLI, Cursor, and others).
 Shared config, HTTP, ingestion payload building, transcript reading, and hook runners.
 """
 import base64
-import contextlib
 import json
 import logging
 import os
@@ -11,17 +10,12 @@ import ssl
 import sys
 import time
 import urllib.request
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
-try:
+try:  # POSIX only; on Windows session-state writes stay unlocked, as before.
     import fcntl
 except ImportError:  # pragma: no cover
     fcntl = None
-
-try:
-    import msvcrt
-except ImportError:
-    msvcrt = None
 
 try:
     from akto_machine_id import get_machine_id, get_username
@@ -446,7 +440,7 @@ def load_session_state(key: str, logger: logging.Logger) -> Dict[str, Any]:
         with open(SESSION_STATE_PATH, encoding="utf-8") as f:
             data = json.load(f)
         return data.get(key, {}) if isinstance(data, dict) else {}
-    except (ValueError, OSError) as e:
+    except (json.JSONDecodeError, OSError) as e:
         logger.warning(f"Could not read session state: {e}")
         return {}
 
@@ -462,92 +456,42 @@ def save_session_state(
     drop_keys are removed from the row afterwards. Needed for locally resolved
     identity fields that must be cleared on sign-out, since a merge can only ever
     add or overwrite — never delete."""
-    def merge(data: Dict[str, Any]) -> None:
-        row = data.get(key) if isinstance(data.get(key), dict) else {}
+    lock_fd = None
+    try:
+        os.makedirs(os.path.dirname(SESSION_STATE_PATH), exist_ok=True)
+        # Hold an exclusive lock across load -> merge -> replace. pi runs SessionStart
+        # alongside the first prompt, and without the lock the slower writer replaced
+        # the file with a copy missing the other's fields (e.g. current_message_id).
+        if fcntl is not None:
+            try:
+                lock_fd = os.open(SESSION_STATE_PATH + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+                fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            except OSError as e:
+                logger.warning(f"Could not lock session state, writing unlocked: {e}")
+        data: Dict[str, Any] = {}
+        if os.path.exists(SESSION_STATE_PATH):
+            with open(SESSION_STATE_PATH, encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data = loaded
+        row = data.get(key, {}) if isinstance(data.get(key), dict) else {}
         row.update({k: v for k, v in session_info.items() if v is not None})
         for drop in drop_keys:
             row.pop(drop, None)
         data[key] = row
-
-    update_json_state(SESSION_STATE_PATH, merge, logger)
-
-
-@contextlib.contextmanager
-def _exclusive_lock(path: str, logger: logging.Logger) -> Iterator[None]:
-    lock_fd = None
-    locked_with = None
-    try:
-        lock_fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
-        if fcntl is not None:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            locked_with = "fcntl"
-        elif msvcrt is not None:
-            msvcrt.locking(lock_fd, msvcrt.LK_LOCK, 1)
-            locked_with = "msvcrt"
-    except OSError as e:
-        logger.warning(f"Could not lock {path}, writing unlocked: {e}")
-    try:
-        yield
+        # Per-process temp name: two hooks of one session can save at once (pi runs
+        # SessionStart alongside the first prompt), and a shared ".tmp" made the
+        # slower one fail its rename.
+        tmp_path = f"{SESSION_STATE_PATH}.{os.getpid()}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+            f.write("\n")
+        os.replace(tmp_path, SESSION_STATE_PATH)
+    except (json.JSONDecodeError, OSError) as e:
+        logger.error(f"Could not persist session state: {e}")
     finally:
         if lock_fd is not None:
-            if locked_with == "msvcrt":
-                try:
-                    os.lseek(lock_fd, 0, os.SEEK_SET)
-                    msvcrt.locking(lock_fd, msvcrt.LK_UNLCK, 1)
-                except OSError:
-                    pass
-            os.close(lock_fd)
-
-
-def _read_state_or_heal(path: str, logger: logging.Logger) -> Dict[str, Any]:
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path, encoding="utf-8") as f:
-            loaded = json.load(f)
-        return loaded if isinstance(loaded, dict) else {}
-    except ValueError as e:
-        logger.warning(f"State file {path} is corrupt, starting fresh: {e}")
-        try:
-            os.replace(path, path + ".corrupt")
-        except OSError:
-            pass
-        return {}
-
-
-def update_json_state(path: str, mutate: Callable[[Dict[str, Any]], Any], logger: logging.Logger) -> Any:
-    result = None
-    tmp_path = f"{path}.{os.getpid()}.tmp"
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with _exclusive_lock(path, logger):
-            data = _read_state_or_heal(path, logger)
-            result = mutate(data)
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f)
-                f.write("\n")
-            os.replace(tmp_path, path)
-    except OSError as e:
-        logger.error(f"Could not persist {path}: {e}")
-        try:
-            os.remove(tmp_path)
-        except OSError:
-            pass
-    return result
-
-
-def consume_warn_pending(path: str, fingerprint: str, logger: logging.Logger) -> bool:
-    def toggle(data: Dict[str, Any]) -> bool:
-        pending = set(data.get("warn_pending") or [])
-        was_pending = fingerprint in pending
-        if was_pending:
-            pending.discard(fingerprint)
-        else:
-            pending.add(fingerprint)
-        data["warn_pending"] = sorted(pending)
-        return was_pending
-
-    return bool(update_json_state(path, toggle, logger))
+            os.close(lock_fd)  # releases the flock
 
 
 def get_last_entry_uuid(transcript_path: str, logger: logging.Logger) -> str:

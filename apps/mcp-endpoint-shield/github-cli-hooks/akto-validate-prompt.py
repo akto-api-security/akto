@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import hashlib
+import contextlib
 import json
 import logging
 import os
@@ -9,10 +10,14 @@ import sys
 import time
 import urllib.request
 from datetime import datetime, timezone
-from typing import Any, Dict, Tuple, Union
+from typing import Any, Dict, Set, Tuple, Union
 from akto_machine_id import get_machine_id, get_username
 from akto_heartbeat import send_heartbeat
-from akto_ingestion_utility import consume_warn_pending, update_json_state
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 # Configuration
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -70,6 +75,65 @@ def _session_state_path(log_dir: str) -> str:
     return os.path.join(log_dir, "akto_session_state.json")
 
 
+@contextlib.contextmanager
+def _state_file_lock(path: str):
+    lock_fd = None
+    if fcntl is not None:
+        try:
+            lock_fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except OSError:
+            if lock_fd is not None:
+                os.close(lock_fd)
+                lock_fd = None
+    try:
+        yield
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
+def _load_session_row(log_dir: str, session_id: str, logger) -> Dict[str, Any]:
+    if not session_id:
+        logger.debug("_load_session_row: no session_id on this event, skipping state lookup")
+        return {}
+    path = _session_state_path(log_dir)
+    if not os.path.exists(path):
+        logger.debug(f"_load_session_row: no session state file yet at {path}")
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        row = data.get(session_id, {}) if isinstance(data, dict) else {}
+        if not row:
+            logger.debug(f"_load_session_row: no stored row for session_id={session_id}")
+        return row
+    except (json.JSONDecodeError, OSError) as e:
+        logger.warning(f"Could not read session state: {e}")
+        return {}
+
+
+def _save_session_row(log_dir: str, session_id: str, row: Dict[str, Any], logger) -> None:
+    if not session_id:
+        return
+    path = _session_state_path(log_dir)
+    tmp_path = f"{path}.{os.getpid()}.tmp"
+    try:
+        data: Dict[str, Any] = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data = loaded
+        data[session_id] = row
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+            f.write("\n")
+        os.replace(tmp_path, path)
+    except OSError as e:
+        logger.error(f"Could not persist session state: {e}")
+
+
 def session_headers(session_id: str, message_id: str) -> Dict[str, str]:
     """x-akto-installer-* headers mini-runtime reads to stitch and attribute a trace."""
     headers: Dict[str, str] = {}
@@ -84,16 +148,14 @@ def advance_message_turn(log_dir: str, session_id: str, logger) -> str:
     """Prompt hook only: opens a new message/turn id for pre/postToolUse to read back."""
     if not session_id:
         return ""
-
-    def bump(data: Dict[str, Any]) -> str:
-        row = data.get(session_id) if isinstance(data.get(session_id), dict) else {}
+    with _state_file_lock(_session_state_path(log_dir)):
+        row = _load_session_row(log_dir, session_id, logger)
         next_seq = int(row.get("turn_seq", 0)) + 1
+        message_id = f"{session_id}:{next_seq}"
         row["turn_seq"] = next_seq
-        row["current_message_id"] = f"{session_id}:{next_seq}"
-        data[session_id] = row
-        return row["current_message_id"]
-
-    return update_json_state(_session_state_path(log_dir), bump, logger) or ""
+        row["current_message_id"] = message_id
+        _save_session_row(log_dir, session_id, row, logger)
+    return message_id
 
 
 def setup_logging(log_dir: str):
@@ -269,6 +331,32 @@ def prompt_fingerprint(prompt: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def load_warn_pending(warn_state_path: str, logger) -> Set[str]:
+    if not os.path.exists(warn_state_path):
+        return set()
+    try:
+        with open(warn_state_path, encoding="utf-8") as f:
+            data = json.load(f)
+        return set(data.get("warn_pending", []))
+    except (json.JSONDecodeError, OSError) as e:
+        logger.warning(f"Could not read warn-pending map: {e}")
+        return set()
+
+
+def save_warn_pending(warn_state_path: str, hashes: Set[str], logger) -> None:
+    tmp_path = f"{warn_state_path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump({"warn_pending": sorted(hashes)}, f, indent=0)
+            f.write("\n")
+        os.replace(tmp_path, warn_state_path)
+    except OSError as e:
+        logger.error(f"Could not persist warn-pending map: {e}")
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def apply_warn_resubmit_flow(
@@ -289,9 +377,16 @@ def apply_warn_resubmit_flow(
     if not _is_warn_behaviour(behaviour):
         return False, reason
 
-    if consume_warn_pending(warn_state_path, fingerprint, logger):
-        logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
-        return True, ""
+    with _state_file_lock(warn_state_path):
+        pending = load_warn_pending(warn_state_path, logger)
+        if fingerprint in pending:
+            pending.discard(fingerprint)
+            save_warn_pending(warn_state_path, pending, logger)
+            logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
+            return True, ""
+
+        pending.add(fingerprint)
+        save_warn_pending(warn_state_path, pending, logger)
     logger.info("Warn flow: first occurrence — blocked, resend same prompt to bypass")
     return False, reason
 
