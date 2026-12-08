@@ -161,6 +161,12 @@ public abstract class AzureOpenAIPromptHandler {
         return null;
     }
 
+    /** Effort ("low" to "max") for a handler that wants an Anthropic model to think before answering.
+     *  Null, the default, keeps thinking off, i.e. unchanged behaviour for any handler that doesn't opt in. */
+    protected String getThinkingEffort() {
+        return null;
+    }
+
     // Overridable so lightweight handlers can cap output tokens / tune sampling
     // without affecting other handlers that share the global defaults.
     protected int getMaxTokens() {
@@ -251,7 +257,7 @@ public abstract class AzureOpenAIPromptHandler {
     private String callTarget(Model target, String prompt) throws Exception {
         switch (target.getType()) {
             case ANTHROPIC:
-                return AnthropicMessagesClient.call(target, prompt, getMaxTokens());
+                return AnthropicMessagesClient.call(target, prompt, getMaxTokens(), getThinkingEffort());
             case AZURE_OPENAI:
                 return callAzure(LlmServiceChains.tierOf(target), prompt);
             default:
