@@ -27,7 +27,7 @@ import UserSummarySection from "./UserSummarySection";
 import RecentActivityTab from "./RecentActivityTab";
 import { sessionWindow } from "./recentActivityUtils";
 
-const FLYOUT_WIDTH = 760;
+const FLYOUT_WIDTH = "40vw";
 
 // Mirrors the Traces nav item, which is shown only when the account has trace logs. Cosmetic: the
 // APIs enforce access on the server.

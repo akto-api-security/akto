@@ -3,8 +3,8 @@ import { Button, HorizontalStack, Icon, Text, VerticalStack, Divider } from "@sh
 import { LockMinor } from "@shopify/polaris-icons";
 import func from "@/util/func";
 import settingRequests from "../../../settings/api";
-import TopicsGuardrailList from "../../../guardrails/components/TopicsGuardrailList";
 import AssetIcon from "../../agentic/AssetIcon";
+import TopicsQueried from "./TopicsQueried";
 import { formatNumber } from "./peopleConstants";
 
 const refLabel = (ref) => ref.title || ref.traceId;
@@ -81,13 +81,6 @@ export default function UserSummarySection({ username, onOpenTrace }) {
     return (
         <VerticalStack gap="4">
             <Text as="h3" variant="headingSm">AI usage summary</Text>
-            {apps.map((app, i) => (
-                <VerticalStack gap="4" key={`${app.serviceId}:${app.deviceId}`}>
-                    {i > 0 && <Divider />}
-                    <AppBlock app={{ ...app, refs: app.refs || [] }} onOpenTrace={onOpenTrace} />
-                </VerticalStack>
-            ))}
-            <Divider />
             <HorizontalStack gap="6">
                 <VerticalStack gap="1">
                     <Text variant="headingMd" as="p">{formatNumber(totalInputTokens)}</Text>
@@ -99,11 +92,18 @@ export default function UserSummarySection({ username, onOpenTrace }) {
                 </VerticalStack>
             </HorizontalStack>
             {Object.keys(topicHierarchy).length > 0 && (
-                <VerticalStack gap="2" inlineAlign="start">
+                <VerticalStack gap="2">
                     <Text variant="headingXs" color="subdued">Topics queried</Text>
-                    <TopicsGuardrailList topicHierarchy={topicHierarchy} username={username} />
+                    <TopicsQueried topicHierarchy={topicHierarchy} username={username} />
                 </VerticalStack>
             )}
+            <Divider />
+            {apps.map((app, i) => (
+                <VerticalStack gap="4" key={`${app.serviceId}:${app.deviceId}`}>
+                    {i > 0 && <Divider />}
+                    <AppBlock app={{ ...app, refs: app.refs || [] }} onOpenTrace={onOpenTrace} />
+                </VerticalStack>
+            ))}
         </VerticalStack>
     );
 }
