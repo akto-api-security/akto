@@ -77,7 +77,8 @@ public class SampleParser {
      * to attach headers to, so it delivers the same facts as a tag and a response id; this
      * bridges them without teaching AgentQueryRecord a second, source-specific lookup.
      *
-     * Scoped to AWS_BEDROCK. Nothing else writes these values today, so the gate changes no
+     * Scoped to AWS_BEDROCK and AZURE_FOUNDRY (whose x-request-id is the response id, tag session-id
+     * the conversation id). Nothing else writes these values today, so the gate changes no
      * behaviour - it is there so a source that starts writing them later opts in deliberately
      * rather than by accident.
      */
@@ -87,8 +88,9 @@ public class SampleParser {
         }
         try {
             Map<String, String> tagsMap = gson.fromJson(tagsJson, Map.class);
-            if (tagsMap == null || !Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(
-                    tagsMap.get(Constants.AI_AGENT_TAG_SOURCE))) {
+            String source = tagsMap == null ? null : tagsMap.get(Constants.AI_AGENT_TAG_SOURCE);
+            if (!Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(source)
+                    && !Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY.equals(source)) {
                 return;
             }
             Map<String, List<String>> headers = httpRequestParams.getHeaders();

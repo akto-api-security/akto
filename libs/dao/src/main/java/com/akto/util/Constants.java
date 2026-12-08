@@ -151,6 +151,8 @@ public class Constants {
     public static final String AI_AGENT_SOURCE_AWS_QUICK="AWS_QUICK";
     // AKTO Alibaba Cloud connector (AI Gateway, Model Studio, AgentRun); metadata in responsePayload.alibabaMetadata.
     public static final String AI_AGENT_SOURCE_ALIBABA_CLOUD="ALIBABA_CLOUD";
+    // AKTO Microsoft Foundry connector (foundry-shield); metadata in responsePayload.foundryMetadata.
+    public static final String AI_AGENT_SOURCE_AZURE_FOUNDRY="AZURE_FOUNDRY";
     public static final String AI_AGENT_SOURCE_ENDPOINT = "ENDPOINT";
     public static final String AI_AGENT_TAG_BOT_NAME = "bot-name";
     public static final String AI_AGENT_TAG_BOT_SCHEMA_NAME = "bot-schemaname";
@@ -214,6 +216,11 @@ public class Constants {
      */
     public static final String AI_AGENT_UNRESOLVED_ACTOR_IP = "0.0.0.0";
     public static final String AI_AGENT_TAG_SOURCE = "source";
+    // Inventory-only record (no conversation): connectors tag it so it draws graph edges but is not a trace.
+    public static final String AI_AGENT_TAG_DISCOVERY_TYPE = "discovery-type";
+    public static final String AI_AGENT_DISCOVERY_METADATA_ONLY = "METADATA_ONLY";
+    // MCP exchange a connector synthesizes for an agent's tools ("tools-list", "tool-call"): it makes endpoints, not a trace.
+    public static final String AI_AGENT_TAG_MESSAGE_KIND = "message-kind";
     public static final String AI_AGENT_TAG_CONNECTOR = "connector";
     public static final String AI_AGENT_CONNECTOR_MICROSOFT_DEFENDER = "MICROSOFT_DEFENDER";
     public static final String AI_AGENT_CONNECTOR_SENTINEL = "SENTINELONE";

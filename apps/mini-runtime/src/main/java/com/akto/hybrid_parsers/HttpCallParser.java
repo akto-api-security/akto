@@ -51,6 +51,7 @@ import com.akto.tracing.n8n.N8nTraceParser;
 import com.akto.tracing.snowflake.SnowflakeTraceParser;
 import com.akto.tracing.bedrock.BedrockAgentTraceParser;
 import com.akto.tracing.alibaba.AlibabaCloudTraceParser;
+import com.akto.tracing.foundry.FoundryTraceParser;
 import com.akto.usage.OrgUtils;
 import com.akto.hybrid_runtime.APICatalogSync;
 import com.akto.hybrid_runtime.Main;
@@ -403,7 +404,8 @@ public class HttpCallParser {
                 || source.equals(Constants.AI_AGENT_SOURCE_ENDPOINT)
                 || source.equals(Constants.AI_AGENT_SOURCE_AWS_BEDROCK)
                 || source.equals(Constants.AI_AGENT_SOURCE_AWS_QUICK)
-                || source.equals(Constants.AI_AGENT_SOURCE_ALIBABA_CLOUD));
+                || source.equals(Constants.AI_AGENT_SOURCE_ALIBABA_CLOUD)
+                || source.equals(Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY));
     }
 
     public static String getHostnameForCollection(HttpResponseParams responseParam, Map<String, String> tagsMap) {
@@ -462,7 +464,7 @@ public class HttpCallParser {
             }
 
             if (source.equals(Constants.AI_AGENT_SOURCE_AWS_BEDROCK) || source.equals(Constants.AI_AGENT_SOURCE_AWS_QUICK)
-                    || source.equals(Constants.AI_AGENT_SOURCE_ALIBABA_CLOUD)){
+                    || source.equals(Constants.AI_AGENT_SOURCE_ALIBABA_CLOUD) || source.equals(Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY)){
                 return botName;
             }
             // Reconstruct full hostname: bot-name.base-hostname
@@ -648,6 +650,17 @@ public class HttpCallParser {
 
     private boolean isAlibabaCloudTraffic(Map<String, String> tagsMap) {
         return tagsMap != null && Constants.AI_AGENT_SOURCE_ALIBABA_CLOUD.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE));
+    }
+
+    private boolean isFoundryTraffic(Map<String, String> tagsMap) {
+        return tagsMap != null && Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE));
+    }
+
+    /** Foundry inventory (discovery) or synthesized MCP tool records: no foundryMetadata trace, no elastic record. */
+    static boolean isFoundryNonConversation(Map<String, String> tagsMap) {
+        return tagsMap != null && Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE))
+                && (Constants.AI_AGENT_DISCOVERY_METADATA_ONLY.equals(tagsMap.get(Constants.AI_AGENT_TAG_DISCOVERY_TYPE))
+                    || tagsMap.containsKey(Constants.AI_AGENT_TAG_MESSAGE_KIND));
     }
 
     private boolean isBedrockAgentTraffic(Map<String, String> tagsMap) {
@@ -1032,6 +1045,64 @@ public class HttpCallParser {
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error parsing Alibaba Cloud metadata: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Microsoft Foundry connector (source AZURE_FOUNDRY): responsePayload.foundryMetadata → a trace with
+     * spans (traffic only) and service-graph edges (traffic and discovery). Token counts come from the
+     * response's usage. Edges refresh their hover metadata on every record, like Alibaba's.
+     */
+    private void parseFoundryTrace(HttpResponseParams httpResponseParam) {
+        try {
+            String payload = httpResponseParam.getPayload();
+            if (payload == null || payload.isEmpty()) {
+                return;
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> payloadMap = gson.fromJson(payload, Map.class);
+            Object metadata = payloadMap == null ? null : payloadMap.get(FoundryTraceParser.METADATA_KEY);
+            if (metadata == null) {
+                return;
+            }
+            String json = gson.toJson(metadata);
+            FoundryTraceParser parser = FoundryTraceParser.getInstance();
+            if (!parser.canParse(json)) {
+                loggerMaker.info("foundryMetadata found but not parseable", LogDb.RUNTIME);
+                return;
+            }
+            String botName = resolveAgentNameFromTags(httpResponseParam.getTags());
+            int apiCollectionId = httpResponseParam.getRequestParams() != null
+                ? httpResponseParam.getRequestParams().getApiCollectionId() : -1;
+
+            // Discovery records describe inventory: graph edges only, no trace.
+            if (!parser.isDiscovery(json)) {
+                Object usage = payloadMap.get("usage");
+                Map<?, ?> usageMap = usage instanceof Map ? (Map<?, ?>) usage : Collections.emptyMap();
+                Object in = usageMap.get("prompt_tokens");
+                Object out = usageMap.get("completion_tokens");
+                TraceParseResult result = parser.parse(json, botName,
+                    in instanceof Number ? ((Number) in).intValue() : 0,
+                    out instanceof Number ? ((Number) out).intValue() : 0);
+                if (result.getTrace() != null) {
+                    result.getTrace().setApiCollectionId(apiCollectionId);
+                    dataActor.storeTrace(result.getTrace());
+                }
+                if (result.getSpans() != null && !result.getSpans().isEmpty()) {
+                    dataActor.storeSpans(result.getSpans());
+                }
+            }
+
+            if (apiCollectionId != -1) {
+                Map<String, ServiceGraphEdgeInfo> edges = parser.extractServiceGraph(json, botName);
+                if (edges != null && !edges.isEmpty()) {
+                    ServiceGraphBuilder.getInstance().updateServiceGraph(apiCollectionId, edges, true);
+                    loggerMaker.info("Updated service graph for Azure Foundry " + botName + " (collection "
+                        + apiCollectionId + ") with " + edges.size() + " edges", LogDb.RUNTIME);
+                }
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error parsing Azure Foundry metadata: " + e.getMessage());
         }
     }
 
@@ -1658,8 +1729,9 @@ public class HttpCallParser {
             String contextBotName = tagsMap == null ? null : tagsMap.get(Constants.AI_AGENT_TAG_BOT_NAME);
             boolean isEndpointSource = Constants.AI_AGENT_SOURCE_ENDPOINT.equals(contextSource);
             boolean isBedrockSource = Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(contextSource);
+            boolean isFoundrySource = Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY.equals(contextSource);
             boolean isDedicatedBotCollection = isEndpointSource
-                    || (isBedrockSource && contextBotName != null && !contextBotName.isEmpty());
+                    || ((isBedrockSource || isFoundrySource) && contextBotName != null && !contextBotName.isEmpty());
 
             String realHostName = hostName;
 
@@ -1931,6 +2003,11 @@ public class HttpCallParser {
             return;
         }
 
+        // Foundry inventory and tool records have no conversation: graph edges and endpoints only.
+        if (isFoundryNonConversation(tagsMap)) {
+            return;
+        }
+
         AgentQueryRecord record = AgentQueryRecord.fromHttpResponseParams(
                 httpResponseParam, tagsMap, getDeviceUserMap(), getDeviceClaudeDesktopInfoMap());
         if (record == null) {
@@ -2140,6 +2217,12 @@ public class HttpCallParser {
                 stripMetadataFromSample(httpResponseParam, AlibabaCloudTraceParser.METADATA_KEY);
             }
 
+            // Microsoft Foundry connector: foundryMetadata → trace, spans, service graph
+            if (isFoundryTraffic(tagsMap) && !tagsMap.containsKey(Constants.AI_AGENT_TAG_MESSAGE_KIND)) {
+                parseFoundryTrace(httpResponseParam);
+                stripMetadataFromSample(httpResponseParam, FoundryTraceParser.METADATA_KEY);
+            }
+
             // Build service graph edges for Arcade traffic
             if (isArcadeTraffic(tagsMap)) {
                 parseArcadeServiceGraph(httpResponseParam);
@@ -2314,6 +2397,10 @@ public class HttpCallParser {
 
     private Optional<CollectionTags> getMcpServerTag(HttpResponseParams responseParams) {
         if (!McpRequestResponseUtils.isMcpRequest(responseParams).getFirst()) {
+            return Optional.empty();
+        }
+        // A Foundry agent's collection also holds its MCP tools' endpoints; the agent is not itself an MCP server.
+        if (isFoundryTraffic(parseTagsMap(responseParams.getTags()))) {
             return Optional.empty();
         }
         if (!isAgenticTaggingAllowed(responseParams)) {
