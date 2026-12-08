@@ -271,7 +271,7 @@ public class TestMcpOAuthFlow extends MongoBasedTest {
         Out issued = token(codeRequest(CLIENT_ID, VERIFIER));
         assertEquals(200, issued.status);
         Claims claims = JwtAuthenticator.authenticate(field(issued.body, "access_token")).getBody();
-        assertEquals(RESOURCE, claims.get("aud"));
+        assertEquals(Collections.singleton(RESOURCE), claims.getAudience());
         assertEquals(CLIENT_ID, claims.get("client_id"));
         assertEquals("mcp", claims.get("auth_role"));
 

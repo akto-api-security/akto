@@ -135,7 +135,13 @@
         <dependency>
             <groupId>com.azure</groupId>
             <artifactId>azure-storage-blob</artifactId>
-            <version>12.25.1</version>
+            <version>12.37.2</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.azure</groupId>
+                    <artifactId>azure-core-http-netty</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <!-- Azure Data Explorer (ADX/Kusto) client for the SearchClient AZURE_ADX backend.
@@ -145,6 +151,26 @@
             <groupId>com.microsoft.azure.kusto</groupId>
             <artifactId>kusto-data</artifactId>
             <version>7.0.8</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>com.azure</groupId>
+                    <artifactId>azure-core-http-netty</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <!-- Azure SDK HTTP client on OkHttp (already used here) instead of reactor-netty: the
+             patched reactor-netty needs Netty 4.2, which conflicts with the Netty 4.1 pins. -->
+        <dependency>
+            <groupId>com.azure</groupId>
+            <artifactId>azure-core-http-okhttp</artifactId>
+            <version>1.14.0</version>
+        </dependency>
+        <!-- kusto-data decompresses responses with Netty's codec, previously pulled in via azure-core-http-netty. -->
+        <dependency>
+            <groupId>io.netty</groupId>
+            <artifactId>netty-codec</artifactId>
+            <version>4.1.138.Final</version>
         </dependency>
 
         <!-- Liquibase -->
