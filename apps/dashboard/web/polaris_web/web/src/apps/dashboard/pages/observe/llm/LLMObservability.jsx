@@ -22,6 +22,7 @@ import { ARGUS_SPAN_COL_DEFS } from "./columns";
 import SessionFlyout from "./SessionFlyout";
 import ArgusTraceFlyout from "./ArgusTraceFlyout";
 import usePromptRevealGate from "./usePromptRevealGate";
+import { NO_ACCESS_MESSAGE } from "./LLMCellRenderers";
 import { fetchGuardrailPolicyNamesCached } from "../../guardrails/topicGuardrailUtils";
 import { CATEGORY_ENDPOINT_SECURITY, CATEGORY_AGENTIC_SECURITY } from "../../../../main/labelHelper";
 
@@ -66,6 +67,7 @@ export default function LLMObservability() {
         func.getDefaultDateRange(values.ranges[2])
     );
     const [selectedSession, setSelectedSession] = useState(null);
+    const [deepLinkedTrace, setDeepLinkedTrace] = useState(null);
     const [selectedTrace, setSelectedTrace]     = useState(null);
     const [argusTabIdx, setArgusTabIdx] = useState(ARGUS_TAB_SPANS);
     // Prompt content is admin-only; admins confirm per row that opening it is recorded in audit data.
@@ -81,11 +83,29 @@ export default function LLMObservability() {
     // so opening one from anywhere else must force the category over, same technique urlFilters
     // above uses for the Atlas/username-topic-subTopic case, just pointed the other way.
     const [initialTraceId] = useState(() => new URLSearchParams(window.location.search).get("traceId"));
+    const [isEndpointTraceLink] = useState(() => new URLSearchParams(window.location.search).get("contextSource") === "ENDPOINT");
     useEffect(() => {
-        if (!initialTraceId) return;
+        if (!initialTraceId || isEndpointTraceLink) return;
         setDashboardCategory(CATEGORY_AGENTIC_SECURITY);
         requestReveal(() => setSelectedTrace({ traceId: initialTraceId }));
-    }, [initialTraceId, setDashboardCategory, requestReveal]);
+    }, [initialTraceId, setDashboardCategory, isEndpointTraceLink, requestReveal]);
+
+    // An endpoint trace link names only the trace, so its session is looked up first and the session
+    // flyout opens on that trace. Non-admins are refused before the lookup, not after it.
+    useEffect(() => {
+        if (!initialTraceId || !isEndpointTraceLink) return undefined;
+        setDashboardCategory(CATEGORY_ENDPOINT_SECURITY);
+        if (!isAdmin) { func.setToast(true, true, NO_ACCESS_MESSAGE); return undefined; }
+        let cancelled = false;
+        api.fetchTraceDetail(initialTraceId).then(spans => {
+            if (cancelled) return;
+            const span = (spans || []).find(s => s.sessionIdentifier);
+            if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
+            const session = { sessionIdentifier: span.sessionIdentifier, userName: span.userName, serviceId: span.serviceId, deviceId: span.deviceId };
+            requestReveal(() => { setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier }); setSelectedSession(session); });
+        }).catch(() => { if (!cancelled) func.setToast(true, true, "Could not load this trace."); });
+        return () => { cancelled = true; };
+    }, [initialTraceId, isEndpointTraceLink, isAdmin, setDashboardCategory, requestReveal]);
 
     useEffect(() => {
         fetchGuardrailPolicyNamesCached();
@@ -397,7 +417,8 @@ export default function LLMObservability() {
             <SessionFlyout
                 session={selectedSession}
                 currDateRange={currDateRange}
-                onClose={() => setSelectedSession(null)}
+                initialTraceId={deepLinkedTrace && deepLinkedTrace.sessionIdentifier === selectedSession?.sessionIdentifier ? deepLinkedTrace.traceId : undefined}
+                onClose={() => { setSelectedSession(null); setDeepLinkedTrace(null); }}
             />
             {revealModal}
         </>

@@ -9,6 +9,7 @@ import com.akto.dto.Config;
 import com.akto.dto.Config.ConfigType;
 import com.akto.threat_utils.AwsWafUtils;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Updates;
 
 import software.amazon.awssdk.services.wafv2.Wafv2Client;
@@ -31,7 +32,23 @@ public class AwsWafAction extends UserAction {
 
     public String addAwsWafIntegration() {
 
-        if(awsAccessKey == null || awsSecretKey == null){
+        int accId = Context.accountId.get();
+
+        Bson filters = Filters.and(
+            Filters.eq("accountId", accId),
+            Filters.eq("configId", ConfigType.AWS_WAF.name())
+        );
+        Config.AwsWafConfig existingConfig = (Config.AwsWafConfig) ConfigsDao.instance.findOne(filters);
+
+        // Credentials are only read from the request when creating the integration; updates use the saved ones
+        String accessKeyToUse = awsAccessKey;
+        String secretKeyToUse = awsSecretKey;
+        if (existingConfig != null) {
+            accessKeyToUse = existingConfig.getAwsAccessKey();
+            secretKeyToUse = existingConfig.getAwsSecretKey();
+        }
+
+        if(accessKeyToUse == null || accessKeyToUse.trim().isEmpty() || secretKeyToUse == null || secretKeyToUse.trim().isEmpty()){
             addActionError("Please provide correct credentials for your account");
             return ERROR.toUpperCase();
         }
@@ -41,9 +58,7 @@ public class AwsWafAction extends UserAction {
             return ERROR.toUpperCase();
         }
 
-        int accId = Context.accountId.get();
-
-        try (Wafv2Client client = AwsWafUtils.fetchAwsWafClient(awsAccessKey, awsSecretKey, region)) {
+        try (Wafv2Client client = AwsWafUtils.fetchAwsWafClient(accessKeyToUse, secretKeyToUse, region)) {
             IPSetSummary ipSet = AwsWafUtils.getOrCreateIpSet(client, AKTO_BLOCKED_IP_SET_NAME);
             ruleSetId = ipSet.id();
             ruleSetName = ipSet.name();
@@ -52,16 +67,8 @@ public class AwsWafAction extends UserAction {
             return ERROR.toUpperCase();
         }
 
-        Bson filters = Filters.and(
-            Filters.eq("accountId", accId),
-            Filters.eq("configId", ConfigType.AWS_WAF.name())
-        );
-        Config.AwsWafConfig existingConfig = (Config.AwsWafConfig) ConfigsDao.instance.findOne(filters);
-
         if (existingConfig != null) {
             Bson updates = Updates.combine(
-                Updates.set("awsAccessKey", awsAccessKey),
-                Updates.set("awsSecretKey", awsSecretKey),
                 Updates.set("region", region),
                 Updates.set("ruleSetName", ruleSetName),
                 Updates.set("ruleSetId", ruleSetId),
@@ -70,7 +77,7 @@ public class AwsWafAction extends UserAction {
             );
             ConfigsDao.instance.updateOne(filters, updates);
         } else {
-            Config.AwsWafConfig config = new Config.AwsWafConfig(awsAccessKey, awsSecretKey, region, ruleSetId, ruleSetName, accId, severityLevels, threatPolicies);
+            Config.AwsWafConfig config = new Config.AwsWafConfig(accessKeyToUse, secretKeyToUse, region, ruleSetId, ruleSetName, accId, severityLevels, threatPolicies);
             ConfigsDao.instance.insertOne(config);
         }
 
@@ -84,7 +91,9 @@ public class AwsWafAction extends UserAction {
             Filters.eq("accountId", accId),
             Filters.eq("configId", ConfigType.AWS_WAF.name())
         );
-        wafConfig = (Config.AwsWafConfig) ConfigsDao.instance.findOne(filters);
+        // Never return the secret key to the client
+        Bson projection = Projections.exclude("awsSecretKey");
+        wafConfig = (Config.AwsWafConfig) ConfigsDao.instance.findOne(filters, projection);
 
         return SUCCESS.toUpperCase();
     }

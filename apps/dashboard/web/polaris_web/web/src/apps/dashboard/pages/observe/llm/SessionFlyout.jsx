@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Box, Divider, HorizontalGrid, HorizontalStack, Scrollable, Tabs, Text, VerticalStack } from "@shopify/polaris";
-import func from "@/util/func";
 import TopicsGuardrailList from "../../guardrails/components/TopicsGuardrailList";
 import InfoTooltipIcon from "@/apps/dashboard/components/shared/InfoTooltipIcon";
 import AgenticFlyoutShell from "../agentic/AgenticFlyoutShell";
@@ -164,9 +163,6 @@ function SessionTracesContent({ rows, spanRows, loading, hasMessages, session, c
 
 // ─── SessionFlyout ────────────────────────────────────────────────────────────
 
-// initialTraceId: opens that trace's detail as soon as the session's traces load (deep link from a
-// user summary or Recent activity). If the trace is not in the loaded window the flyout stays on
-// the Traces tab and says so, instead of silently showing the wrong thing.
 export default function SessionFlyout({ session, currDateRange, onClose, initialTraceId }) {
     const [activeTab, setActiveTab]     = useState(TAB_OVERVIEW);
     const [topNav, setTopNav]           = useState(null);
@@ -182,6 +178,25 @@ export default function SessionFlyout({ session, currDateRange, onClose, initial
         setSpanRows([]);
         setHasMessages(null);
     }, [session?.sessionIdentifier]);
+
+    // initialTraceId (deep link from a user summary, Recent activity or an endpoint link) opens that
+    // trace's detail at once, by id, so it does not depend on the trace being in the loaded window; the
+    // row replaces it when the traces load. Closing the detail leaves the user on the Traces tab.
+    useEffect(() => {
+        if (session?.sessionIdentifier && initialTraceId) {
+            setActiveTab(TAB_TRACES);
+            setTopNav({ label: "Trace detail", trace: { traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier } });
+        }
+    }, [session?.sessionIdentifier, initialTraceId]);
+
+    useEffect(() => {
+        if (!initialTraceId) return;
+        const row = traceRows.find(r => r.traceId === initialTraceId);
+        if (!row) return;
+        setTopNav(current => (current?.trace?.traceId === initialTraceId
+            ? { label: row._promptText ? truncate(row._promptText, 28) : "Trace detail", trace: row }
+            : current));
+    }, [traceRows, initialTraceId]);
 
     useEffect(() => {
         if (!session?.sessionIdentifier || !currDateRange) return;
@@ -214,20 +229,6 @@ export default function SessionFlyout({ session, currDateRange, onClose, initial
             .catch(() => { if (!cancelled) { setHasMessages(false); setTraceLoading(false); } });
         return () => { cancelled = true; };
     }, [session?.sessionIdentifier, currDateRange]);
-
-    // The deep link is followed once per (session, trace): a later reload of the rows must not pull the
-    // user back into the trace they left, or repeat the toast.
-    const followedLink = useRef(null);
-    useEffect(() => {
-        if (!initialTraceId || hasMessages === null || traceLoading) return;
-        const linkKey = `${session?.sessionIdentifier}:${initialTraceId}`;
-        if (followedLink.current === linkKey) return;
-        followedLink.current = linkKey;
-        setActiveTab(TAB_TRACES);
-        const trace = traceRows.find(r => r.traceId === initialTraceId);
-        if (trace) setTopNav({ label: trace._promptText ? truncate(trace._promptText, 28) : "Trace detail", trace });
-        else func.setToast(true, true, "That trace is outside the loaded time window.");
-    }, [initialTraceId, hasMessages, traceLoading, traceRows]);
 
     const chatMetadata = useMemo(() => {
         if (!session) return null;

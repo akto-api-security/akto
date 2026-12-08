@@ -74,6 +74,7 @@ public class ClaudeAdapter implements ProviderAdapter {
                 frame.prompt = "";
                 return frame;
             }
+            frame.userTurns = countUserTurns(msgs);
             msgs = msgs.subList(msgs.size() - 1, msgs.size());
             List<ParsedRequest.ToolCall> calls = collectToolCalls(msgs);
             frame.toolCalls = calls.isEmpty() ? null : calls;

@@ -93,6 +93,7 @@ public class DashboardMaliciousEvent {
   private List<OwaspCategory> owaspCategories;
   private String remediation;
   private String evidenceLine;
+  private String traceId;
   private String humanResponse;
   // Case management for events marked for review.
   private String caseOwner;
@@ -413,6 +414,14 @@ public class DashboardMaliciousEvent {
 
   public void setEvidenceLine(String evidenceLine) {
     this.evidenceLine = evidenceLine;
+  }
+
+  public String getTraceId() {
+    return traceId;
+  }
+
+  public void setTraceId(String traceId) {
+    this.traceId = traceId;
   }
 
   public String getCaseOwner() {

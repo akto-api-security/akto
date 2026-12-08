@@ -1,7 +1,8 @@
 import { Badge, Box, Button, HorizontalStack, Text, VerticalStack } from "@shopify/polaris";
 import func from "@/util/func";
-import { getBehaviourTone } from "../../threat_detection/utils/formatUtils";
-import { openGuardrailActivityPage } from "../../threat_detection/utils/threatDashboardUtils";
+import { extractBehaviour, extractRuleViolated, getBehaviourTone, parseStoredReason } from "../../threat_detection/utils/formatUtils";
+import { openGuardrailActivityForTrace, openGuardrailActivityPage } from "../../threat_detection/utils/threatDashboardUtils";
+import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 import { truncate } from "./constants";
 
 // Guardrail result saved on a trace span when the traffic was ingested (Gateway.recordGuardrailVerdict).
@@ -79,10 +80,82 @@ export function verdictStatus(span) {
 // detected a moment after the traffic is recorded, so the two timestamps are close but not equal.
 const EVENT_SEARCH_WINDOW = 15 * 60;
 
+const normalizeTool = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9._~-]+/g, "-");
+
+function spanToolName(span) {
+    try {
+        const obj = JSON.parse(span?.queryPayload || "");
+        return obj?.toolName || obj?.body?.toolName || (obj?.method === "tools/call" ? obj?.params?.name : null) || null;
+    } catch {
+        return null;
+    }
+}
+
+function eventToolName(event) {
+    const match = String(event?.url || "").match(/\/(?:tool|tool-call|tools\/call)\/([^/?]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+}
+
+function eventVerdict(event, traceId) {
+    const rule = extractRuleViolated(event.metadata);
+    return {
+        traceId,
+        guardrailViolated: true,
+        guardrailAction: event.behaviour || extractBehaviour(event.metadata) || "",
+        guardrailPolicy: event.filterId || "",
+        guardrailRule: rule === "-" ? "" : rule,
+        guardrailReason: parseStoredReason(event.metadata),
+        guardrailSeverity: event.severity || "",
+    };
+}
+
+function eventSpanIndex(spans, tools, event) {
+    const tool = eventToolName(event);
+    const candidates = spans.map((_, i) => i).filter(i => (tool
+        ? tools[i] && normalizeTool(tools[i]) === normalizeTool(tool)
+        : !tools[i]));
+    return candidates.length === 1 ? candidates[0] : -1;
+}
+
+export function withEventVerdicts(spans, events) {
+    if (!spans?.length || !events?.length) return spans;
+    const tools = spans.map(span => spanToolName(span));
+    const assigned = new Map();
+    for (const event of events) {
+        const index = eventSpanIndex(spans, tools, event);
+        if (index < 0) continue;
+        if (!spans[index].guardrailViolated && !assigned.has(index)) assigned.set(index, event);
+    }
+    return spans.map((span, i) => (assigned.has(i)
+        ? { ...span, ...eventVerdict(assigned.get(i), assigned.get(i).traceId || span.traceId) }
+        : span));
+}
+
+function hasUnplacedEvent(spans, events) {
+    if (!events?.length) return false;
+    const tools = (spans || []).map(span => spanToolName(span));
+    return events.some(event => eventSpanIndex(spans || [], tools, event) < 0);
+}
+
+export function TraceGuardrailEventsLink({ traceId, spans, events }) {
+    if (!traceId || !hasUnplacedEvent(spans, events)) return null;
+    return (
+        <HorizontalStack gap="2" blockAlign="center">
+            <Text variant="bodySm" color="subdued">
+                {events.length} guardrail {events.length === 1 ? "event" : "events"} in this trace
+            </Text>
+            <Button plain onClick={() => openGuardrailActivityForTrace(traceId)}>View in Guardrail Activity</Button>
+        </HorizontalStack>
+    );
+}
+
 // Opens Guardrail Activity on the event behind this verdict. A guardrail event is filtered by its
 // policy name, which is the same value saved on the span, so filtering by policy over a short window
 // around the span lands on the matching row.
 function GuardrailActivityLink({ span }) {
+    if (span?.guardrailViolated && span.traceId && isEndpointSecurityCategory()) {
+        return <Button plain onClick={() => openGuardrailActivityForTrace(span.traceId)}>View in Guardrail Activity</Button>;
+    }
     if (!span?.guardrailViolated || !span.guardrailPolicy || !span.timestamp) return null;
     const seconds = Math.floor(span.timestamp / 1000);
     return (

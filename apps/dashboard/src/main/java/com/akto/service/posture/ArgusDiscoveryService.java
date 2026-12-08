@@ -44,7 +44,7 @@ public class ArgusDiscoveryService {
     static final String OTHER_PLATFORM = "Other";
     private static final Map<String, String> PLATFORM_NAMES = Map.of(
             "N8N", "n8n", "LANGCHAIN", "LangChain", "COPILOT_STUDIO", "Copilot Studio",
-            "AWS_BEDROCK", "AWS Bedrock", "aws-vpc", "AWS VPC", "k8s-svc", "Kubernetes");
+            "AWS_BEDROCK", "AWS Bedrock", "AZURE_FOUNDRY", "Microsoft Foundry", "aws-vpc", "AWS VPC", "k8s-svc", "Kubernetes");
 
     public BasicDBObject build(InsightDataBundle bundle, int now) {
         return build(bundle, now, null);

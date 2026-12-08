@@ -9,7 +9,7 @@ import { ARGUS_CHAT_SCOPE, ASK_ARGUS_PLACEHOLDER } from '../atlas/devices_employ
 import { fetchDiscovery } from './discoveryApi'
 import InventoryAnalytics from './inventory/InventoryAnalytics'
 import { fetchInventory } from './inventory/inventoryApi'
-import { openAssets, platformColors } from './inventory/inventoryUtils'
+import { inventoryAgentPath, openAssets, platformColors } from './inventory/inventoryUtils'
 
 const CONNECT_PATH = '/dashboard/quick-start'
 
@@ -57,7 +57,7 @@ function AgentDiscovery() {
 
     // Every number and chart opens the assets behind it; the asset's back arrow returns to this page.
     const showAssets = useCallback((filter) => openAssets(navigate, filter), [navigate])
-    const openAsset = useCallback((id) => navigate(`/dashboard/observe/inventory/${id}`, { state: { backUrl: location.pathname + location.search } }), [navigate, location.pathname, location.search])
+    const openAsset = useCallback((id) => navigate(inventoryAgentPath(id), { state: { backUrl: location.pathname + location.search } }), [navigate, location.pathname, location.search])
     const colors = useMemo(() => (data ? platformColors(data.platforms) : {}), [data])
 
     let body

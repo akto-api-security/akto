@@ -20,7 +20,7 @@ function AWSWaf() {
     const wafCard = (
         <LegacyCard
             primaryFooterAction={{content: 'Save', onAction: () => addAwsWafIntegration(), ...whenAllowed(canCall('api/addAwsWafIntegration'))}}
-            secondaryFooterActions={[{content: 'Delete', onAction: () => deleteAwsWafIntegration(), ...whenAllowed(canCall('api/deleteCloudflareWafIntegration'))}]}
+            secondaryFooterActions={[{content: 'Delete', onAction: () => deleteAwsWafIntegration(), ...whenAllowed(canCall('api/deleteCloudflareWafIntegration')), ...(isPresent ? {} : {disabled: true})}]}
         >
           <LegacyCard.Section>
             <Text variant="headingMd">Integrate AWS-WAF</Text>
@@ -28,9 +28,11 @@ function AWSWaf() {
 
           <LegacyCard.Section>
             <VerticalStack gap={"2"}>
-                <TextField value={accessKey} onChange={setAccessKey} label="AWS access key ID" placeholder="Access key ID"/>
+                <TextField value={accessKey} onChange={setAccessKey} label="AWS access key ID" placeholder="Access key ID" disabled={isPresent}/>
                 <PasswordTextField text={secretKey}
                                     setField={setSecretKey} onFunc={true} field={secretKey}
+                                    disabled={isPresent}
+                                    helpText={isPresent ? "Credentials are saved. To change them, delete the integration and add it again." : ""}
                                     label="AWS secret access key"
                 />
                 <TextField value={region} onChange={setRegion} label="AWS region" placeholder="us-east-1" helpText="Region of your Web ACL."/>
@@ -51,6 +53,7 @@ function AWSWaf() {
 
     async function addAwsWafIntegration(){
       await settingRequests.addAwsWafIntegration(accessKey, secretKey, region, severityLevels, threatPolicies)
+      setSecretKey('')
       window.IS_AWS_WAF_INTEGRATED = 'true'
       func.setToast(true, false, "Successfully added Aws Waf Integration")
       fetchIntegration()
@@ -65,14 +68,15 @@ function AWSWaf() {
 
     async function fetchIntegration() {
       const resp = await settingRequests.fetchAwsWafIntegration()
-      //setIsPresent(resp !== null)
-      setAccessKey(resp?.wafConfig?.awsAccessKey)
-      setSecretKey(resp?.wafConfig?.awsSecretKey)
-      setRegion(resp?.wafConfig?.region)
-      setRuleSetId(resp?.wafConfig?.ruleSetId)
-      setRuleSetName(resp?.wafConfig?.ruleSetName)
-      setSeverityLevels(resp?.wafConfig?.severityLevels || [])
-      setThreatPolicies(resp?.wafConfig?.threatPolicies || [])
+      const config = resp?.wafConfig
+      setIsPresent(Boolean(config))
+      setAccessKey(config?.awsAccessKey || '')
+      setSecretKey('')
+      setRegion(config?.region || '')
+      setRuleSetId(config?.ruleSetId || '')
+      setRuleSetName(config?.ruleSetName || '')
+      setSeverityLevels(config?.severityLevels || [])
+      setThreatPolicies(config?.threatPolicies || [])
     }
 
     useEffect(() => {
