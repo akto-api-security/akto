@@ -610,9 +610,11 @@ public class TestArgusInventoryService {
         BasicDBObject page = tabbed(oneOfEachTab()).pageAgents(search);
         BasicDBObject counts = (BasicDBObject) page.get("tabCounts");
         assertEquals(0, page.getInt("total"));
-        assertEquals(1, counts.getInt("all"));
+        assertEquals(2, counts.getInt("all"));
         assertEquals(1L, counts.getLong("hostname"));
+        assertEquals(1L, counts.getLong("deactivated"));
         assertEquals(0L, counts.getLong("groups"));
+        assertEquals(0L, counts.getLong("custom"));
     }
 
     @Test
