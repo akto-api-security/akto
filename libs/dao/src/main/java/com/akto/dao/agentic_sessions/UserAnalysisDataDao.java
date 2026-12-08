@@ -128,15 +128,20 @@ public class UserAnalysisDataDao extends AccountsContextDao<UserAnalysisData> {
     }
 
     /**
-     * The (app, device) documents of one user, most recently active first, with only the fields the
-     * summary views read. Matches the name as given and lower-cased, because the cron stores the
-     * name exactly as the traffic source cased it while callers often hold a normalised one.
+     * Every distinct traffic username with analysis data. Served from the userName index alone, so it
+     * stays cheap; callers use it to work out which stored names stand for one person.
      */
-    public List<UserAnalysisData> findSummariesForUser(String username, String deviceId, int limit) {
-        if (username == null || username.isEmpty()) return new ArrayList<>();
-        Set<String> names = new LinkedHashSet<>();
-        names.add(username);
-        names.add(username.toLowerCase());
+    public List<String> distinctUserNames() {
+        return instance.getMCollection().distinct(UserAnalysisData.USER_NAME, String.class).into(new ArrayList<>());
+    }
+
+    /**
+     * The (app, device) documents of the given traffic usernames (exactly as stored), most recently
+     * active first, with only the fields the summary views read.
+     */
+    public List<UserAnalysisData> findSummariesForUser(Collection<String> usernames, String deviceId, int limit) {
+        if (usernames == null || usernames.isEmpty()) return new ArrayList<>();
+        Set<String> names = new LinkedHashSet<>(usernames);
 
         List<Bson> filters = new ArrayList<>();
         filters.add(Filters.in(UserAnalysisData.USER_NAME, names));

@@ -6,8 +6,10 @@ import com.akto.dto.agentic_sessions.TraceSummary;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -24,13 +26,14 @@ public final class UserActivityService {
 
     /** Fetches the trace rows; lets tests run without a database. */
     public interface Finder {
-        List<TraceSummary> find(String userLower, String deviceId, Boolean atlas, long startMs, long endMs,
+        List<TraceSummary> find(Collection<String> usersLower, String deviceId, Boolean atlas, long startMs, long endMs,
                                 Long cursorLatestTs, String cursorId, int limit);
     }
 
     public static final Finder DAO_FINDER = TraceSummaryDao.instance::findActivity;
 
-    public static Map<String, Object> page(Finder finder, String userName, String deviceId, Boolean atlas,
+    /** @param userNames the traffic usernames of one person, as resolved by {@link TrafficUserNames} */
+    public static Map<String, Object> page(Finder finder, Collection<String> userNames, String deviceId, Boolean atlas,
                                            long startMs, long endMs, String cursor, int limit, boolean includeContent) {
         int pageSize = Math.max(1, Math.min(limit, MAX_LIMIT));
         Long cursorTs = null;
@@ -42,7 +45,7 @@ public final class UserActivityService {
         }
 
         // One lookahead row says whether another page exists without an extra query.
-        List<TraceSummary> rows = finder.find(userName.toLowerCase(), deviceId, atlas, startMs, endMs,
+        List<TraceSummary> rows = finder.find(lowerCased(userNames), deviceId, atlas, startMs, endMs,
             cursorTs, cursorId, pageSize + 1);
         boolean more = rows.size() > pageSize;
         List<TraceSummary> pageRows = more ? rows.subList(0, pageSize) : rows;
@@ -53,6 +56,12 @@ public final class UserActivityService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("entries", entries);
         out.put("nextCursor", more ? encodeCursor(pageRows.get(pageRows.size() - 1)) : null);
+        return out;
+    }
+
+    private static List<String> lowerCased(Collection<String> names) {
+        List<String> out = new ArrayList<>();
+        if (names != null) for (String n : names) if (n != null && !n.isEmpty()) out.add(n.toLowerCase(Locale.ROOT));
         return out;
     }
 

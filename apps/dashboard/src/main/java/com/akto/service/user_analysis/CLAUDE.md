@@ -38,7 +38,7 @@ flowchart LR
 ## Gotchas
 
 - Spans without a `traceId` never get a summary.
-- Username matching uses `userNameLower`, because the stored `userName` is case-sensitive.
+- **Person matching:** the People list names a hook-only person by a display name or handle, while traffic (and so `trace_summaries` and `user_analysis_data`) carries the email. `fetchUserSummaries` and `fetchUserActivity` first resolve the People username to the traffic usernames it stands for (`TrafficUserNames`): same key as `AtlasPeopleService.personKey` (before "@", lower-cased, letters and digits only), over the distinct `user_analysis_data.userName` values (index-only; one read per request, no cache; a failed read is an API error, not "no match"). If two different traffic users share a key, only names equal to the caller's own (ignoring case) are used, so one person never sees another's activity. At most 10 variants. `trace_summaries` is then read with `userNameLower $in`.
 - Refs are deduplicated by traceId when written (an older ref of the same trace is pulled before the push, in a second, idempotent update) and again when read. They are the newest cited traces, not necessarily the ones the current summary text cites.
 - `getFeatureAccessSaas` returns no access on non-metered deployments.
 - Failed summaries are not retried: records are already marked `topicProcessed` by the topic pass.
@@ -56,7 +56,7 @@ flowchart LR
 
 - Backfill of past traces: out of scope here; to be run once per customer later.
 - Filtering token-less spans out of the ES scroll, which needs measured volumes first.
-- Matching a person to their traces: People list usernames (hook tags, display names) often differ from the traffic `userName`, so username lookups miss those people. Matching by device is not built.
+- Person matching covers the two new APIs only. Legacy `fetchUserAnalysis` (DeviceFlyout) still looks up by exact username. A traffic user with no `user_analysis_data` row cannot be resolved, and a People user with no traffic resolves to nothing.
 - The guardrail tag shows in Recent activity only, not in the SessionFlyout Traces table.
 - Argus (agentic) traces in the activity view.
 - A per-session LLM title (today the newest trace's title is used).

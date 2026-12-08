@@ -251,15 +251,16 @@ public class TraceSummaryDao extends AccountsContextDao<TraceSummary> {
      * last row of the previous page; id breaks ties between traces with the same latestTs, so a page
      * boundary never skips or repeats a row. startMs inclusive, endMs exclusive.
      *
+     * @param userNamesLower the lower-cased traffic usernames that stand for one person
      * @param atlasTraffic null = either, TRUE = Atlas (endpoint) traffic only, FALSE = non-Atlas only
      */
-    public List<TraceSummary> findActivity(String userNameLower, String deviceId, Boolean atlasTraffic,
+    public List<TraceSummary> findActivity(Collection<String> userNamesLower, String deviceId, Boolean atlasTraffic,
                                            long startMs, long endMs,
                                            Long cursorLatestTs, String cursorId, int limit) {
-        if (userNameLower == null || userNameLower.isEmpty()) return new ArrayList<>();
+        if (userNamesLower == null || userNamesLower.isEmpty()) return new ArrayList<>();
 
         List<Bson> filters = new ArrayList<>();
-        filters.add(Filters.eq(TraceSummary.USER_NAME_LOWER, userNameLower));
+        filters.add(Filters.in(TraceSummary.USER_NAME_LOWER, userNamesLower));
         filters.add(Filters.gte(TraceSummary.LATEST_TS, startMs));
         filters.add(Filters.lt(TraceSummary.LATEST_TS, endMs));
         if (deviceId != null && !deviceId.isEmpty()) filters.add(Filters.eq(TraceSummary.DEVICE_ID, deviceId));

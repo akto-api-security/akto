@@ -146,20 +146,35 @@ public class TestUserAnalysisDataDao extends MongoBasedTest {
     }
 
     @Test
-    public void findSummariesForUserMatchesTheNameAsStoredOrLowerCasedAndFiltersByDevice() {
+    public void findSummariesForUserTakesTheGivenStoredNamesAndFiltersByDevice() {
         DAO.upsertAggregates("claudecli", "dev-1", "Alice@Example.com", new HashMap<>(), 1, 1, new HashMap<>(), "mixed-case user", 5);
         DAO.upsertAggregates("cursor", "dev-2", "alice@example.com", new HashMap<>(), 1, 1, new HashMap<>(), "lower-case user", 9);
         DAO.upsertAggregates("claudecli", "dev-3", "bob@example.com", new HashMap<>(), 1, 1, new HashMap<>(), "someone else", 9);
 
-        List<UserAnalysisData> forAlice = DAO.findSummariesForUser("Alice@Example.com", null, 10);
+        List<String> alice = Arrays.asList("Alice@Example.com", "alice@example.com");
+        List<UserAnalysisData> forAlice = DAO.findSummariesForUser(alice, null, 10);
         assertEquals(2, forAlice.size());
         assertEquals("lower-case user", forAlice.get(0).getAiSummary()); // most recently active first
 
-        List<UserAnalysisData> oneDevice = DAO.findSummariesForUser("Alice@Example.com", "dev-1", 10);
+        List<UserAnalysisData> oneDevice = DAO.findSummariesForUser(alice, "dev-1", 10);
         assertEquals(1, oneDevice.size());
         assertEquals("mixed-case user", oneDevice.get(0).getAiSummary());
 
-        assertTrue(DAO.findSummariesForUser("", null, 10).isEmpty());
-        assertEquals(1, DAO.findSummariesForUser("Alice@Example.com", null, 1).size());
+        // Names are matched as stored: a case variant that was not given is not guessed.
+        assertEquals(1, DAO.findSummariesForUser(Arrays.asList("Alice@Example.com"), null, 10).size());
+        assertTrue(DAO.findSummariesForUser(new ArrayList<>(), null, 10).isEmpty());
+        assertTrue(DAO.findSummariesForUser(null, null, 10).isEmpty());
+        assertEquals(1, DAO.findSummariesForUser(alice, null, 1).size());
+    }
+
+    @Test
+    public void distinctUserNamesListsEachStoredNameOnce() {
+        DAO.upsertAggregates("claudecli", "dev-1", "alice@example.com", new HashMap<>(), 1, 1, new HashMap<>(), "a", 5);
+        DAO.upsertAggregates("cursor", "dev-2", "alice@example.com", new HashMap<>(), 1, 1, new HashMap<>(), "b", 6);
+        DAO.upsertAggregates("claudecli", "dev-3", "bob@example.com", new HashMap<>(), 1, 1, new HashMap<>(), "c", 7);
+
+        List<String> names = DAO.distinctUserNames();
+        assertEquals(2, names.size());
+        assertTrue(names.contains("alice@example.com") && names.contains("bob@example.com"));
     }
 }

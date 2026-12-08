@@ -3,6 +3,7 @@ package com.akto.action.monitoring;
 import com.akto.utils.ArgusCollectionScope;
 import com.akto.dao.RBACDao;
 import com.akto.dto.RBAC.Role;
+import com.akto.service.user_analysis.TrafficUserNames;
 import com.akto.service.user_analysis.UserSummaryService;
 import com.akto.action.UserAction;
 import com.akto.dao.agentic_sessions.UserAnalysisDataDao;
@@ -508,7 +509,7 @@ public class EndpointShieldAgentAction extends UserAction {
         try {
             boolean admin = RBACDao.getCurrentRoleForUser(getSUser().getId(), Context.accountId.get()) == Role.ADMIN;
             List<UserAnalysisData> docs = UserAnalysisDataDao.instance.findSummariesForUser(
-                this.username.trim(), deviceId == null || deviceId.isEmpty() ? null : deviceId,
+                TrafficUserNames.lookup(this.username), deviceId == null || deviceId.isEmpty() ? null : deviceId,
                 UserAnalysisDataDao.MAX_SUMMARY_DOCS_PER_USER);
             userSummaries = UserSummaryService.build(docs, admin);
         } catch (Exception e) {

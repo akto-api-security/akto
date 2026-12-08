@@ -10,6 +10,7 @@ import com.akto.dto.audit_logs.Resource;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.service.user_analysis.TraceSummaryService;
+import com.akto.service.user_analysis.TrafficUserNames;
 import com.akto.service.user_analysis.UserActivityService;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.utils.ArgusCollectionScope;
@@ -271,7 +272,7 @@ public class LLMObservabilityAction extends UserAction {
         }
 
         try {
-            userActivity = UserActivityService.page(UserActivityService.DAO_FINDER, userName.trim(),
+            userActivity = UserActivityService.page(UserActivityService.DAO_FINDER, TrafficUserNames.lookup(userName),
                 deviceId == null || deviceId.trim().isEmpty() ? null : deviceId.trim(),
                 resolveContextAtlasFilter(), start, end, cursor, limit, isUserRoleAdmin());
         } catch (IllegalArgumentException e) {

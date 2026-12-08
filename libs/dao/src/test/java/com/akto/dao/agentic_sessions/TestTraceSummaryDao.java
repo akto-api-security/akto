@@ -14,11 +14,9 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -183,7 +181,7 @@ public class TestTraceSummaryDao extends MongoBasedTest {
         Long cursorTs = null;
         String cursorId = null;
         for (int page = 0; page < 10; page++) {
-            List<TraceSummary> got = DAO.findActivity("alice@example.com", null, null, 0, Long.MAX_VALUE, cursorTs, cursorId, 2);
+            List<TraceSummary> got = DAO.findActivity(Arrays.asList("alice@example.com"), null, null, 0, Long.MAX_VALUE, cursorTs, cursorId, 2);
             if (got.isEmpty()) break;
             for (TraceSummary t : got) seen.add(t.getId());
             TraceSummary last = got.get(got.size() - 1);
@@ -208,12 +206,27 @@ public class TestTraceSummaryDao extends MongoBasedTest {
 
         // hit, other-device and not-atlas are alice's inside the window; other-user and outside are not.
         assertEquals(new HashSet<>(Arrays.asList("hit", "other-device", "not-atlas")), new HashSet<>(ids(
-            DAO.findActivity("alice@example.com", null, null, T0, T0 + 1_000, null, null, 50))));
+            DAO.findActivity(Arrays.asList("alice@example.com"), null, null, T0, T0 + 1_000, null, null, 50))));
         assertEquals(Collections.singletonList("hit"), ids(
-            DAO.findActivity("alice@example.com", "dev-1", true, T0, T0 + 1_000, null, null, 50)));
+            DAO.findActivity(Arrays.asList("alice@example.com"), "dev-1", true, T0, T0 + 1_000, null, null, 50)));
         assertEquals(Collections.singletonList("not-atlas"), ids(
-            DAO.findActivity("alice@example.com", "dev-1", false, T0, T0 + 1_000, null, null, 50)));
-        assertTrue(DAO.findActivity("", null, null, 0, Long.MAX_VALUE, null, null, 50).isEmpty());
+            DAO.findActivity(Arrays.asList("alice@example.com"), "dev-1", false, T0, T0 + 1_000, null, null, 50)));
+        assertTrue(DAO.findActivity(Arrays.asList(""), null, null, 0, Long.MAX_VALUE, null, null, 50).isEmpty());
+    }
+
+    @Test
+    public void activityCoversEveryTrafficNameOfOnePersonAndNobodyElse() {
+        TraceSummary upper = ts("as-mixed-case", T0, T0 + 100, "x");
+        upper.setUserName("Alice@Example.com");
+        TraceSummary lower = ts("as-lower-case", T0, T0 + 200, "x");
+        TraceSummary other = ts("someone-else", T0, T0 + 300, "x");
+        other.setUserName("bob@example.com");
+        DAO.bulkUpsert(Arrays.asList(upper, lower, other));
+
+        assertEquals(Arrays.asList("as-lower-case", "as-mixed-case"), ids(
+            DAO.findActivity(Arrays.asList("alice@example.com", "alice@other.io"), null, null, 0, Long.MAX_VALUE, null, null, 50)));
+        assertTrue(DAO.findActivity(new ArrayList<>(), null, null, 0, Long.MAX_VALUE, null, null, 50).isEmpty());
+        assertTrue(DAO.findActivity(null, null, null, 0, Long.MAX_VALUE, null, null, 50).isEmpty());
     }
 
     @Test
@@ -223,7 +236,7 @@ public class TestTraceSummaryDao extends MongoBasedTest {
         DAO.bulkUpsert(rows);
 
         assertEquals(TraceSummaryDao.MAX_ACTIVITY_PAGE,
-            DAO.findActivity("alice@example.com", null, null, 0, Long.MAX_VALUE, null, null, 100_000).size());
+            DAO.findActivity(Arrays.asList("alice@example.com"), null, null, 0, Long.MAX_VALUE, null, null, 100_000).size());
     }
 
     private static List<String> ids(List<TraceSummary> rows) {
@@ -320,7 +333,7 @@ public class TestTraceSummaryDao extends MongoBasedTest {
     public void activityPagesCarryTheFlag() {
         DAO.bulkUpsert(Arrays.asList(ts("t1", T0, T0 + 100, "s")));
         DAO.markGuardrail(Arrays.asList(flag("t1", T0 + 100, "A")));
-        List<TraceSummary> page = DAO.findActivity("alice@example.com", null, null, 0, T0 * 2, null, null, 10);
+        List<TraceSummary> page = DAO.findActivity(Arrays.asList("alice@example.com"), null, null, 0, T0 * 2, null, null, 10);
         assertEquals(1, page.size());
         assertTrue(page.get(0).isGuardrailViolated());
         assertEquals(Arrays.asList("A"), page.get(0).getGuardrailPolicies());

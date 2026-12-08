@@ -29,7 +29,7 @@ public class UserActivityServiceTest {
     public void lookaheadRowProducesNextCursorAndIsNotReturned() {
         int[] asked = {0};
         Map<String, Object> out = UserActivityService.page((u, d, a, s, e, ct, ci, limit) -> { asked[0] = limit; return rows(limit); },
-            "Alice", null, true, 0, 5000, null, 3, true);
+            List.of("Alice"), null, true, 0, 5000, null, 3, true);
         assertEquals(4, asked[0]);                                  // limit + 1
         assertEquals(3, ((List<?>) out.get("entries")).size());
         assertNotNull(out.get("nextCursor"));
@@ -38,7 +38,7 @@ public class UserActivityServiceTest {
     @Test
     public void lastPageHasNoCursor() {
         Map<String, Object> out = UserActivityService.page((u, d, a, s, e, ct, ci, limit) -> rows(2),
-            "alice", null, true, 0, 5000, null, 3, true);
+            List.of("alice"), null, true, 0, 5000, null, 3, true);
         assertEquals(2, ((List<?>) out.get("entries")).size());
         assertNull(out.get("nextCursor"));
     }
@@ -46,11 +46,11 @@ public class UserActivityServiceTest {
     @Test
     public void cursorRoundTripsLatestTsAndIdForTheNextQuery() {
         Map<String, Object> first = UserActivityService.page((u, d, a, s, e, ct, ci, limit) -> rows(limit),
-            "alice", null, true, 0, 5000, null, 2, true);
+            List.of("alice"), null, true, 0, 5000, null, 2, true);
         String cursor = (String) first.get("nextCursor");
         Object[] seen = new Object[2];
         UserActivityService.page((u, d, a, s, e, ct, ci, limit) -> { seen[0] = ct; seen[1] = ci; return new ArrayList<>(); },
-            "alice", null, true, 0, 5000, cursor, 2, true);
+            List.of("alice"), null, true, 0, 5000, cursor, 2, true);
         assertEquals(999L, seen[0]);   // t1: the last row of the first page
         assertEquals("t1", seen[1]);
     }
@@ -66,13 +66,13 @@ public class UserActivityServiceTest {
     @Test(expected = IllegalArgumentException.class)
     public void tamperedCursorIsRejected() {
         UserActivityService.page((u, d, a, s, e, ct, ci, limit) -> new ArrayList<>(),
-            "alice", null, true, 0, 5000, "not-a-cursor!!", 2, true);
+            List.of("alice"), null, true, 0, 5000, "not-a-cursor!!", 2, true);
     }
 
     @Test
     public void nonAdminEntriesCarryNoTitleOrSummary() {
         Map<String, Object> out = UserActivityService.page((u, d, a, s, e, ct, ci, limit) -> rows(1),
-            "alice", null, true, 0, 5000, null, 5, false);
+            List.of("alice"), null, true, 0, 5000, null, 5, false);
         Map<String, Object> entry = ((List<Map<String, Object>>) out.get("entries")).get(0);
         assertFalse(entry.containsKey("title"));
         assertFalse(entry.containsKey("summary"));
@@ -81,11 +81,11 @@ public class UserActivityServiceTest {
 
     @Test
     public void usernameIsMatchedLowerCasedAndLimitIsCapped() {
-        String[] user = {null};
+        Object[] user = {null};
         int[] asked = {0};
         UserActivityService.page((u, d, a, s, e, ct, ci, limit) -> { user[0] = u; asked[0] = limit; return new ArrayList<>(); },
-            "Alice@Example.COM", null, true, 0, 5000, null, 500, true);
-        assertEquals("alice@example.com", user[0]);
+            List.of("Alice@Example.COM", "a.l@x.io"), null, true, 0, 5000, null, 500, true);
+        assertEquals(List.of("alice@example.com", "a.l@x.io"), user[0]);
         assertEquals(UserActivityService.MAX_LIMIT + 1, asked[0]);
     }
 
@@ -95,7 +95,7 @@ public class UserActivityServiceTest {
         flagged.setGuardrailViolated(true);
         flagged.setGuardrailPolicies(List.of("A", "B"));
         Map<String, Object> out = UserActivityService.page((u, d, a, s, e, ct, ci, limit) -> List.of(flagged, ts("t2", 900)),
-            "alice", null, true, 0, 5000, null, 5, false);
+            List.of("alice"), null, true, 0, 5000, null, 5, false);
         List<Map<String, Object>> entries = (List<Map<String, Object>>) out.get("entries");
         assertEquals(true, entries.get(0).get("guardrailViolated"));
         assertEquals(List.of("A", "B"), entries.get(0).get("guardrailPolicies"));
