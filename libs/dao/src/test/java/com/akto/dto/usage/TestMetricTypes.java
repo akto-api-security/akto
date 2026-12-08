@@ -25,6 +25,10 @@ public class TestMetricTypes {
         assertTrue(measured.contains(MetricTypes.CUSTOM_TESTS));
         assertTrue(measured.contains(MetricTypes.TEST_RUNS));
         assertTrue(measured.contains(MetricTypes.ACTIVE_ACCOUNTS));
+        assertTrue(measured.contains(MetricTypes.ENDPOINT_SHIELD_DEVICES));
+        assertTrue(measured.contains(MetricTypes.BROWSER_EXTENSION_DEVICES));
+        assertTrue(measured.contains(MetricTypes.CLAUDE_COMPLIANCE_USERS));
+        assertTrue(measured.contains(MetricTypes.CLAUDE_INFERENCE_HOOK_USERS));
     }
 
     @Test

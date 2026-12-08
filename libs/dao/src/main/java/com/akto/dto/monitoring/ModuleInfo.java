@@ -44,6 +44,9 @@ public class ModuleInfo {
     @Getter @Setter
     private String miniRuntimeName;
 
+    // additionalData.provider of a module that is a Claude Compliance user, not an installed agent.
+    public static final String CLAUDE_COMPLIANCE_PROVIDER = "claude";
+
     public ModuleType getModuleType() {
         return moduleType;
     }

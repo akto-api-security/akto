@@ -9,6 +9,7 @@ import com.akto.dao.context.Context;
 import com.akto.dto.monitoring.ModuleInfo;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
+import org.bson.conversions.Bson;
 
 import java.util.List;
 
@@ -73,5 +74,24 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
             Filters.lte(ModuleInfo.LAST_HEARTBEAT_RECEIVED, endTs),
             Filters.regex("currentVersion", version)
         )) > 0;
+    }
+
+    public static final String AD_OS = ModuleInfo.ADDITIONAL_DATA + ".os";
+    public static final String AD_PLATFORM = ModuleInfo.ADDITIONAL_DATA + ".platform";
+    public static final String AD_BROWSER_NAME = ModuleInfo.ADDITIONAL_DATA + ".browserName";
+    public static final String AD_PROVIDER = ModuleInfo.ADDITIONAL_DATA + ".provider";
+    public static final String AD_SOURCE = ModuleInfo.ADDITIONAL_DATA + ".source";
+
+    // Endpoint shield rows (desktop agents, browser extensions, Claude Compliance users, LiteLLM devices) that heartbeat at or after since.
+    public static Bson endpointShieldHeartbeatSince(int since) {
+        return Filters.and(
+            Filters.eq(ModuleInfo.MODULE_TYPE, ModuleInfo.ModuleType.MCP_ENDPOINT_SHIELD.name()),
+            Filters.gte(ModuleInfo.LAST_HEARTBEAT_RECEIVED, since)
+        );
+    }
+
+    // A browser extension row: every extension heartbeat since v1.0.29 carries browserName ("unknown" when undetected).
+    public static Bson browserExtensionFilter() {
+        return Filters.exists(AD_BROWSER_NAME, true);
     }
 }
