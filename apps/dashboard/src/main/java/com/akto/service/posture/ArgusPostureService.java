@@ -69,7 +69,7 @@ public class ArgusPostureService {
         List<ApiCollection> assets = new ArrayList<>();
         List<Integer> deactivatedIds = new ArrayList<>();
         for (ApiCollection c : bundle.collections) {
-            if (c == null) continue;
+            if (c == null || ArgusPostureUtils.isGroup(c)) continue;
             if (c.isDeactivated()) deactivatedIds.add(c.getId());
             else assets.add(c);
         }
@@ -905,7 +905,7 @@ public class ArgusPostureService {
     public PostureDrillResult fetchGuardrailViolationsDrill(InsightDataBundle bundle, String environment) {
         List<ApiCollection> assets = new ArrayList<>();
         for (ApiCollection c : bundle.collections) {
-            if (c != null && !c.isDeactivated()) assets.add(c);
+            if (c != null && !c.isDeactivated() && !ArgusPostureUtils.isGroup(c)) assets.add(c);
         }
         List<DashboardMaliciousEvent> events = scopedWindowEvents(bundle, ArgusPostureUtils.assetsIn(assets, environment), environment);
         List<DashboardMaliciousEvent> sorted = events == null ? new ArrayList<>() : new ArrayList<>(events);
@@ -1076,7 +1076,7 @@ public class ArgusPostureService {
 
         List<ApiCollection> assets = new ArrayList<>();
         for (ApiCollection c : bundle.collections) {
-            if (c == null || c.isDeactivated()) continue;
+            if (c == null || c.isDeactivated() || ArgusPostureUtils.isGroup(c)) continue;
             assets.add(c);
         }
         List<ApiCollection> scoped = ArgusPostureUtils.assetsIn(assets, environment);
@@ -1169,7 +1169,7 @@ public class ArgusPostureService {
         List<ApiCollection> assets = new ArrayList<>();
         List<Integer> deactivatedIds = new ArrayList<>();
         for (ApiCollection c : bundle.collections) {
-            if (c == null) continue;
+            if (c == null || ArgusPostureUtils.isGroup(c)) continue;
             if (c.isDeactivated()) deactivatedIds.add(c.getId());
             else assets.add(c);
         }
@@ -1282,7 +1282,7 @@ public class ArgusPostureService {
 
         List<ApiCollection> assets = new ArrayList<>();
         for (ApiCollection c : bundle.collections) {
-            if (c == null || c.isDeactivated()) continue;
+            if (c == null || c.isDeactivated() || ArgusPostureUtils.isGroup(c)) continue;
             assets.add(c);
         }
         List<ApiCollection> scoped = ArgusPostureUtils.assetsIn(assets, environment);

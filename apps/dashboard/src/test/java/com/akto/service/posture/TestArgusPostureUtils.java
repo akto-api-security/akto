@@ -451,4 +451,18 @@ public class TestArgusPostureUtils {
         p.setSelectedMcpServersV2(new ArrayList<>(Arrays.asList(new SelectedServer(server, server))));
         return p;
     }
+
+    @Test
+    public void isAgenticInScope_groupIsNotAnAgent() {
+        ApiCollection agent = env(1, null);
+        agent.setTagsList(new ArrayList<>(Arrays.asList(new CollectionTags(0, Constants.AKTO_MCP_SERVER_TAG, "x", null))));
+        ApiCollection group = env(2, null);
+        group.setTagsList(new ArrayList<>(Arrays.asList(new CollectionTags(0, Constants.AKTO_MCP_SERVER_TAG, "x", null))));
+        group.setType(ApiCollection.Type.API_GROUP);
+
+        assertTrue(ArgusPostureUtils.isAgenticInScope(agent));
+        assertFalse(ArgusPostureUtils.isAgenticInScope(group));
+        assertFalse(ArgusPostureUtils.isGroup(agent));
+        assertTrue(ArgusPostureUtils.isGroup(group));
+    }
 }

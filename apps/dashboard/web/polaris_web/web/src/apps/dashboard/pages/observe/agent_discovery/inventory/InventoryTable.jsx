@@ -1,12 +1,14 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Box, Button, HorizontalStack, IndexFiltersMode, ProgressBar, Tag, Text, VerticalStack } from '@shopify/polaris'
 import func from '@/util/func'
 import GithubServerTable from '../../../../components/tables/GithubServerTable'
 import TableStore from '../../../../components/tables/TableStore'
-import PersistStore from '../../../../../main/PersistStore'
 import useCollectionBulkActions from '../../api_collections/useCollectionBulkActions'
 import RunTest from '../../api_collections/RunTest'
 import { SERVER_TABS } from '../../api_collections/ApiCollections'
+import collectionApi from '../../api_collections/api'
+import observeApi from '../../api'
+import { getDashboardCategory, mapLabel } from '../../../../../main/labelHelper'
 import transform from '../../transform'
 import { CellType } from '../../../../components/tables/rows/GithubRow'
 import Dot from './Dot'
@@ -24,7 +26,7 @@ const EXPORT_PAGE = 500
 const columns = [
     // The asset's logo, as on the Collections page and the Atlas inventory.
     { title: '', text: '', value: 'iconComp', isText: CellType.TEXT, boxWidth: '24px' },
-    { title: 'Asset', text: 'Asset', value: 'nameComp', textValue: 'name' },
+    { title: 'Asset', text: 'Asset', value: 'nameComp', textValue: 'assetText' },
     { title: 'Source', text: 'Source', value: 'sourceComp', textValue: 'platform', filterKey: 'platform' },
     { title: 'Owning teams', text: 'Owning teams', value: 'teamsComp', textValue: 'teamsText' },
     { title: 'Total components', text: 'Total components', value: 'componentsComp', textValue: 'componentsText', tooltipContent: 'Every endpoint of the collection, tools included. The privileged tools are counted beside it.' },
@@ -92,7 +94,7 @@ const asChoices = (values) => (values || []).map((value) => ({ label: value, val
 const labelsOf = (choices) => Object.fromEntries(choices.map((choice) => [choice.value, choice.label]))
 
 const resourceName = { singular: 'asset', plural: 'assets' }
-const TABS = ['All', 'Hostname', 'Custom', 'Deactivated']
+const TABS = ['All', 'Hostname', 'Groups', 'Custom', 'Deactivated', 'Untracked']
 
 function rowOf(agent, generatedAt, colors) {
     const high = agent.risk >= HIGH_RISK_AT
@@ -101,6 +103,9 @@ function rowOf(agent, generatedAt, colors) {
     return {
         id: agent.id,
         name: agent.name,
+        assetText: agent.name,
+        deactivated: agent.deactivated,
+        agentPage: agent.agentPage,
         iconComp: <AgentLogo id={agent.id} name={agent.name} />,
         nameComp: (
             <VerticalStack gap="0">
@@ -159,6 +164,44 @@ function rowOf(agent, generatedAt, colors) {
     }
 }
 
+function untrackedRowOf(collection, now) {
+    const apis = collection.uningestedApiList || []
+    const blank = <Text as="span" color="subdued">-</Text>
+    return {
+        id: collection.id,
+        name: `untracked-${collection.id}`,
+        assetText: collection.displayName,
+        iconComp: <AgentLogo id={collection.id} name={collection.displayName} />,
+        nameComp: <Text as="span" fontWeight="semibold">{collection.displayName}</Text>,
+        platform: '-',
+        sourceComp: blank,
+        teamsText: '-',
+        teamsComp: blank,
+        componentsText: `${collection.urlsCount}`,
+        componentsComp: <Text as="span">{collection.urlsCount}</Text>,
+        risk: '-',
+        riskComp: blank,
+        policies: '-',
+        policiesComp: blank,
+        createdText: createdOn(collection.startTs, now),
+        seenText: '-',
+        seenComp: blank,
+        coverageText: '-',
+        issuesComp: blank,
+        issuesText: '-',
+        sensitiveComp: blank,
+        sensitiveText: '-',
+        tagsComp: blank,
+        tagsText: '-',
+        accessTypeText: '-',
+        testedText: '-',
+        description: '',
+        descriptionComp: blank,
+        scopeText: '-',
+        collapsibleRow: apis.length > 0 ? transform.getUntrackedApisCollapsibleRow(apis) : null,
+    }
+}
+
 // The Export button on the page: every agent, whatever the table is showing.
 export async function exportAgents() {
     try {
@@ -182,9 +225,11 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
     const [refreshKey, setRefreshKey] = useState(0)
     const [runTestIds, setRunTestIds] = useState(null)
     const seen = useRef(new Map())
-    const [selectedTab, setSelectedTab] = useState(() => PersistStore.getState().tableSelectedTab?.[window.location.pathname] || 'all')
+    const [selectedTab, setSelectedTab] = useState(() => TABS.map(func.getKeyFromName).find((tab) => `#${tab}` === window.location.hash) || 'hostname')
     const [tabCounts, setTabCounts] = useState({})
-    const tableTabs = func.getTableTabsContent(TABS, Object.fromEntries(TABS.map((tab) => [func.getKeyFromName(tab), tabCounts[func.getKeyFromName(tab)] || 0])), setSelectedTab, selectedTab, 0)
+    const [untrackedCount, setUntrackedCount] = useState(0)
+    const counts = { ...tabCounts, untracked: untrackedCount }
+    const tableTabs = func.getTableTabsContent(TABS, Object.fromEntries(TABS.map((tab) => [func.getKeyFromName(tab), counts[func.getKeyFromName(tab)] || 0])), setSelectedTab, selectedTab, 0)
     const forceNext = useRef(false)
     const chips = filterChips(filter)
     // One filter per column, like the ones on the other tables; the values to pick from come from the assets themselves.
@@ -222,6 +267,14 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
             // The table sends -1 for "asc" and 1 for "desc", the reverse of Mongo.
             const force = forceNext.current
             forceNext.current = false
+            if (selectedTab === 'untracked') {
+                const page = await collectionApi.fetchApiCollectionsPage({ skip, limit, tab: SERVER_TABS.untracked, queryValue, force })
+                setMatchCount(page?.total || 0)
+                const now = func.timeNow()
+                const rows = (page?.untrackedRows || []).map((collection) => untrackedRowOf(collection, now))
+                rows.forEach((row) => seen.current.set(row.id, { agent: { tags: [] }, row, deactivated: false }))
+                return { value: rows, total: page?.total || 0 }
+            }
             const page = await fetchAgents({
                 ...scope,
                 force,
@@ -247,13 +300,18 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
             setMatchCount(page.total)
             setTabCounts(page.tabCounts || {})
             const rows = page.agents.map((agent) => rowOf(agent, page.generatedAt, colors))
-            page.agents.forEach((agent, index) => seen.current.set(agent.id, { agent, row: rows[index], deactivated: selectedTab === 'deactivated' }))
+            page.agents.forEach((agent, index) => seen.current.set(agent.id, { agent, row: rows[index], deactivated: agent.deactivated }))
             return { value: rows, total: page.total }
         } catch (error) {
             func.setToast(true, true, 'Failed to load the assets')
             return { value: [], total: 0 }
         }
     }, [filter, colors, selectedTab])
+
+    const loadUntrackedCount = useCallback(() => {
+        collectionApi.fetchApiCollectionsTabCounts({}).then((tabCountsResp) => setUntrackedCount(tabCountsResp?.untracked || 0)).catch(() => {})
+    }, [])
+    useEffect(() => { loadUntrackedCount() }, [loadUntrackedCount])
 
     const clearSelection = () => TableStore.getState().setSelectedItems([])
     const reload = () => {
@@ -270,11 +328,33 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
         getTags: () => Object.fromEntries([...seen.current].map(([id, { agent }]) => [id, agent.tags || []])),
         onDone: reload,
     })
-    const promotedBulkActions = (selected) => [
+    const exportSelected = (selected) => ({
+        content: 'Export as CSV',
+        onAction: () => func.exportTableAsCSV(headers, selected.map((id) => seen.current.get(Number(id))?.row).filter(Boolean), 'agent-inventory'),
+    })
+    const deleteUntracked = async (ids) => {
+        try {
+            await observeApi.deleteUntrackedCollections(ids)
+            func.setToast(true, false, `${ids.length} untracked collection${func.addPlurality(ids.length)} deleted successfully`)
+        } catch (error) {
+            func.setToast(true, true, error.message || 'Something went wrong!')
+        }
+        loadUntrackedCount()
+        reload()
+    }
+    const promotedBulkActions = (selected) => selectedTab === 'untracked' ? [
+        exportSelected(selected),
         {
-            content: 'Export as CSV',
-            onAction: () => func.exportTableAsCSV(headers, selected.map((id) => seen.current.get(Number(id))?.row).filter(Boolean), 'agent-inventory'),
+            content: `Delete collection${func.addPlurality(selected.length)}`,
+            onAction: () => func.showConfirmationModal(
+                `Are you sure, you want to delete these untracked ${mapLabel('API', getDashboardCategory())} collection${func.addPlurality(selected.length)}? This will remove them from the untracked list.`,
+                'Delete',
+                () => deleteUntracked(selected.map(Number)),
+            ),
+            requires: 'api/deleteUntrackedCollections',
         },
+    ] : [
+        exportSelected(selected),
         ...collectionActions(selected),
         ...(selected.length > 1 ? [{
             content: <Button id="bulk-run-test-button" primary>Run test</Button>,
@@ -321,7 +401,7 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
                 selected={Math.max(0, tableTabs.findIndex((tab) => tab.id === selectedTab))}
                 onSelect={(index) => setSelectedTab(tableTabs[index].id)}
                 rowClickable={true}
-                onRowClick={(row) => onOpen(row.id)}
+                onRowClick={(row) => onOpen(row.id, row.agentPage)}
                 csvFileName="agent-inventory"
             />
             {runTestIds && (

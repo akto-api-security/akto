@@ -4,8 +4,10 @@ import com.akto.dao.ApiInfoDao;
 import com.akto.dao.context.Context;
 import com.akto.dao.nhi_governance.NhiIdentityDao;
 import com.akto.dto.ApiCollection;
+import com.akto.dto.ApiCollectionStats.Tab;
 import com.akto.dto.ApiInfo;
 import com.akto.dto.nhi_governance.NhiIdentity;
+import com.akto.dto.testing.custom_groups.UnauthenticatedEndpoint;
 import com.akto.gpt.handlers.gpt_prompts.ToolCapabilityClassifier;
 import com.akto.service.insights.InsightContext;
 import com.akto.service.insights.InsightDataBundle;
@@ -55,7 +57,7 @@ public class ArgusInventorySource {
     public static class Snapshot {
         private final List<ArgusInventoryRow> rows;
         private final int now;
-        private final List<ArgusInventoryRow> deactivatedRows;
+        private final List<ArgusInventoryRow> tableRows;
     }
 
     public Snapshot load(InsightContext ctx) {
@@ -70,14 +72,15 @@ public class ArgusInventorySource {
         int now = Context.now();
         InsightDataBundle bundle = insightService.getOrLoadBundle(ctx);
         List<ApiCollection> assets = ArgusDiscoveryService.assetsIn(bundle.collections, environment);
-        List<ApiCollection> deactivated = ArgusPostureUtils.assetsIn(deactivatedAssets(bundle.collections), environment);
-        List<ApiCollection> all = new ArrayList<>(assets);
-        all.addAll(deactivated);
+        List<ApiCollection> tableAssets = ArgusPostureUtils.assetsIn(tableAssets(bundle.collections), environment);
         List<Integer> ids = new ArrayList<>();
-        for (ApiCollection asset : all) ids.add(asset.getId());
-        List<ArgusInventoryRow> composed = compose(all, bundle, readTools(ids), ArgusInventoryDetails.read(ids, now), now);
-        Snapshot snapshot = new Snapshot(new ArrayList<>(composed.subList(0, assets.size())), now,
-                new ArrayList<>(composed.subList(assets.size(), composed.size())));
+        for (ApiCollection asset : tableAssets) ids.add(asset.getId());
+        List<ArgusInventoryRow> tableRows = compose(tableAssets, bundle, readTools(ids), ArgusInventoryDetails.read(ids, now), now);
+        Map<Integer, ArgusInventoryRow> rowById = new HashMap<>();
+        for (ArgusInventoryRow row : tableRows) rowById.put(row.getId(), row);
+        List<ArgusInventoryRow> rows = new ArrayList<>();
+        for (ApiCollection asset : assets) rows.add(rowById.get(asset.getId()));
+        Snapshot snapshot = new Snapshot(rows, now, tableRows);
         CACHE.put(key, snapshot);
         return snapshot;
     }
@@ -148,7 +151,8 @@ public class ArgusInventorySource {
                     .personal(InsightUtil.isPersonalAccount(asset))
                     .description(StringUtils.defaultString(asset.getDescription()))
                     .outOfTestingScope(asset.getIsOutOfTestingScope())
-                    .hostNameSet(asset.getHostName() != null)
+                    .tab(tabOf(asset))
+                    .agentPage(ArgusPostureUtils.isAgenticInScope(asset))
                     .accessType(StringUtils.defaultString(asset.getAccessType()))
                     .tags(asset.getTagsList() == null ? Collections.emptyList() : asset.getTagsList())
                     .sensitiveTypes(details.getSensitive().getOrDefault(id, Collections.emptyList()))
@@ -207,14 +211,20 @@ public class ArgusInventorySource {
         return quiet;
     }
 
-    private static List<ApiCollection> deactivatedAssets(List<ApiCollection> collections) {
+    private static List<ApiCollection> tableAssets(List<ApiCollection> collections) {
         List<ApiCollection> out = new ArrayList<>();
         for (ApiCollection c : collections) {
-            if (c != null && c.isDeactivated() && ArgusPostureUtils.isAgenticInScope(c)) out.add(c);
+            if (c != null && (c.isAgenticCollection() || c.getId() == UnauthenticatedEndpoint.UNAUTHENTICATED_MCP_TOOLS_GROUP_ID)) out.add(c);
         }
         return out;
     }
-    
+
+    private static String tabOf(ApiCollection c) {
+        if (c.isDeactivated()) return Tab.DEACTIVATED.name();
+        if (c.getHostName() != null) return Tab.HOSTNAME.name();
+        return c.getType() == ApiCollection.Type.API_GROUP ? Tab.GROUP.name() : Tab.CUSTOM.name();
+    }
+
     public static void invalidateAccount(int accountId) {
         String prefix = accountId + "_";
         CACHE.removeKeysIf(key -> key.startsWith(prefix));

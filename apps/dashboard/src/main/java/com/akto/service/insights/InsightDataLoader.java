@@ -112,7 +112,7 @@ public class InsightDataLoader {
                         ApiCollection.BASE_RISK_SCORE_REASON, ApiCollection.DESCRIPTION, ApiCollection._DEACTIVATED,
                         ApiCollection.POSTURE_SCORE, ApiCollection.POSTURE_SUB_SCORES, ApiCollection.POSTURE_GAPS,
                         ApiCollection.POSTURE_SCORE_CALCULATED_AT,
-                        ApiCollection.IS_OUT_OF_TESTING_SCOPE, ApiCollection.ACCESS_TYPE));
+                        ApiCollection.IS_OUT_OF_TESTING_SCOPE, ApiCollection.ACCESS_TYPE, ApiCollection._TYPE));
         logStep("collections (findAll, unbounded)", t0, collections.size());
         Map<String, List<ApiCollection>> collectionsByServiceName = indexByServiceName(collections);
 

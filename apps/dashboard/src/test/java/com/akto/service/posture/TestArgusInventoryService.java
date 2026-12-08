@@ -1,6 +1,7 @@
 package com.akto.service.posture;
 
 import com.akto.dto.ApiCollection;
+import com.akto.dto.ApiCollectionStats.Tab;
 import com.akto.dto.ApiInfo;
 import com.akto.dto.GuardrailPolicies;
 import com.akto.dto.nhi_governance.NhiIdentity;
@@ -23,6 +24,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 // Pure: compose() takes everything it needs, so no Mongo is involved.
@@ -53,13 +55,17 @@ public class TestArgusInventoryService {
         return p;
     }
 
-    private static ArgusInventoryService inventory(List<ApiCollection> collections, boolean withPolicy,
-                                                   Map<Integer, Integer> lastSeen, Map<Integer, List<ApiInfo>> tools) {
+    private static InsightDataBundle bundle(List<ApiCollection> collections, boolean withPolicy) {
         InsightContext ctx = new InsightContext(1_000_000, 1, CONTEXT_SOURCE.AGENTIC, 0, NOW);
-        InsightDataBundle bundle = new InsightDataBundle(ctx, collections, new HashMap<>(), new HashMap<>(), new HashMap<>(),
+        return new InsightDataBundle(ctx, collections, new HashMap<>(), new HashMap<>(), new HashMap<>(),
                 new ArrayList<>(), withPolicy ? Collections.singletonList(policyForAll()) : new ArrayList<>(), new HashSet<>(), new HashMap<>(),
                 new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>(),
                 true, new ArrayList<>(), new HashMap<>(), null, null);
+    }
+
+    private static ArgusInventoryService inventory(List<ApiCollection> collections, boolean withPolicy,
+                                                   Map<Integer, Integer> lastSeen, Map<Integer, List<ApiInfo>> tools) {
+        InsightDataBundle bundle = bundle(collections, withPolicy);
         List<ArgusInventoryRow> rows = ArgusInventorySource.compose(ArgusDiscoveryService.assetsIn(collections), bundle, tools, ArgusInventoryDetails.builder().lastSeen(lastSeen).build(), NOW);
         return new ArgusInventoryService(rows, NOW);
     }
@@ -541,5 +547,94 @@ public class TestArgusInventoryService {
         assertTrue(((List<?>) choices.get("tags")).contains("env=prod"));
         assertTrue(((List<?>) choices.get("accessTypes")).contains("Public"));
         assertTrue(((List<?>) choices.get("accessTypes")).contains("No Access Type"));
+    }
+
+    private static List<ApiCollection> oneOfEachTab() {
+        ApiCollection custom = agent(2, "custom-agent", 20, 90);
+        custom.setHostName(null);
+        ApiCollection group = agent(3, "Unauthenticated MCP Tools", 0, 90);
+        group.setHostName(null);
+        group.setType(ApiCollection.Type.API_GROUP);
+        ApiCollection deactivated = agent(4, "old-agent.example.com", 30, 90);
+        deactivated.setDeactivated(true);
+        return Arrays.asList(agent(1, "agent.example.com", 10, 90), custom, group, deactivated);
+    }
+
+    private static ArgusInventoryService tabbed(List<ApiCollection> collections) {
+        InsightDataBundle bundle = bundle(collections, true);
+        ArgusInventoryDetails details = ArgusInventoryDetails.builder().lastSeen(new HashMap<>()).build();
+        List<ArgusInventoryRow> rows = ArgusInventorySource.compose(ArgusDiscoveryService.assetsIn(collections), bundle, new HashMap<>(), details, NOW);
+        List<ArgusInventoryRow> tableRows = ArgusInventorySource.compose(collections, bundle, new HashMap<>(), details, NOW);
+        return new ArgusInventoryService(rows, NOW, tableRows);
+    }
+
+    private static ArgusInventoryService.Query inTab(String tab) {
+        ArgusInventoryService.Query q = query();
+        q.setTab(tab);
+        return q;
+    }
+
+    @Test
+    public void eachTabFollowsTheCollectionsPageRule() {
+        ArgusInventoryService inv = tabbed(oneOfEachTab());
+        assertEquals(Collections.singletonList("agent.example.com"), names(inv.pageAgents(inTab(Tab.HOSTNAME.name()))));
+        assertEquals(Collections.singletonList("custom-agent"), names(inv.pageAgents(inTab(Tab.CUSTOM.name()))));
+        assertEquals(Collections.singletonList("Unauthenticated MCP Tools"), names(inv.pageAgents(inTab(Tab.GROUP.name()))));
+        assertEquals("deactivated wins over a hostname", Collections.singletonList("old-agent.example.com"), names(inv.pageAgents(inTab(Tab.DEACTIVATED.name()))));
+    }
+
+    @Test
+    public void allShowsEveryRowGroupsAndDeactivatedIncluded() {
+        ArgusInventoryService inv = tabbed(oneOfEachTab());
+        assertEquals(4, inv.pageAgents(inTab("ALL")).getInt("total"));
+        assertEquals("no tab is All", 4, inv.pageAgents(inTab(null)).getInt("total"));
+    }
+
+    @Test
+    public void tabCountsMatchTheCollectionsPageAndIgnoreTheSelectedTab() {
+        ArgusInventoryService inv = tabbed(oneOfEachTab());
+        for (String tab : Arrays.asList("ALL", Tab.HOSTNAME.name(), Tab.GROUP.name())) {
+            BasicDBObject counts = (BasicDBObject) inv.pageAgents(inTab(tab)).get("tabCounts");
+            assertEquals(tab, 4, counts.getInt("all"));
+            assertEquals(tab, 1L, counts.getLong("hostname"));
+            assertEquals(tab, 1L, counts.getLong("groups"));
+            assertEquals(tab, 1L, counts.getLong("custom"));
+            assertEquals(tab, 1L, counts.getLong("deactivated"));
+        }
+    }
+
+    @Test
+    public void tabCountsFollowTheSearch() {
+        ArgusInventoryService.Query search = inTab(Tab.GROUP.name());
+        search.setText("agent.example");
+        BasicDBObject page = tabbed(oneOfEachTab()).pageAgents(search);
+        BasicDBObject counts = (BasicDBObject) page.get("tabCounts");
+        assertEquals(0, page.getInt("total"));
+        assertEquals(1, counts.getInt("all"));
+        assertEquals(1L, counts.getLong("hostname"));
+        assertEquals(0L, counts.getLong("groups"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void aGroupRowOpensItsCollectionAndADeactivatedRowIsMarked() {
+        Map<String, BasicDBObject> byName = new HashMap<>();
+        ((List<BasicDBObject>) tabbed(oneOfEachTab()).pageAgents(inTab("ALL")).get("agents")).forEach(r -> byName.put(r.getString("name"), r));
+        assertTrue(byName.get("agent.example.com").getBoolean("agentPage"));
+        assertTrue(byName.get("custom-agent").getBoolean("agentPage"));
+        assertFalse(byName.get("Unauthenticated MCP Tools").getBoolean("agentPage"));
+        assertTrue(byName.get("old-agent.example.com").getBoolean("deactivated"));
+        assertFalse(byName.get("agent.example.com").getBoolean("deactivated"));
+        assertEquals(Tab.GROUP.name(), byName.get("Unauthenticated MCP Tools").getString("tab"));
+    }
+
+    @Test
+    public void theSummaryCountsAgentsOnlyNotGroupsOrDeactivated() {
+        BasicDBObject summary = tabbed(oneOfEachTab()).buildSummary();
+        assertEquals(2, ((BasicDBObject) summary.get("counts")).getInt("total"));
+        @SuppressWarnings("unchecked")
+        List<BasicDBObject> teams = (List<BasicDBObject>) summary.get("teams");
+        assertEquals("No owning team", teams.get(0).getString("name"));
+        assertEquals(2, teams.get(0).getInt("total"));
     }
 }

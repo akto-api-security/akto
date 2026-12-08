@@ -1,5 +1,5 @@
 import PageWithMultipleCards from "../../../components/layouts/PageWithMultipleCards"
-import { Text, Button, IndexFiltersMode, Box, Popover, ActionList, HorizontalStack, Icon, Modal, VerticalStack, Tooltip, Filters, ChoiceList} from "@shopify/polaris"
+import { Text, Button, IndexFiltersMode, Box, Popover, ActionList, HorizontalStack, Icon, VerticalStack, Tooltip, Filters, ChoiceList} from "@shopify/polaris"
 import { HideMinor, ViewMinor,FileMinor } from '@shopify/polaris-icons';
 import RunTest from "./RunTest";
 import api from "../api"
@@ -26,23 +26,17 @@ import { saveAs } from 'file-saver'
 import TreeViewTable from "../../../components/shared/treeView/TreeViewTable"
 import TableStore from "../../../components/tables/TableStore";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import ReactFlow, {
-    Background,  useNodesState,
-    useEdgesState,
-
-  } from 'react-flow-renderer';
 import useCollectionBulkActions from "./useCollectionBulkActions";
 import { getDashboardCategory, mapLabel, isMCPSecurityCategory, isAgenticSecurityCategory, isEndpointSecurityCategory, isApiSecurityCategory, isDastCategory } from "../../../../main/labelHelper";
 import useAgenticFilter, { FILTER_TYPES, parseFilterFromUrl } from "./useAgenticFilter";
 import { AGENTIC_OBSERVE_BACK_PATHS, INVENTORY_FILTER_KEY, fetchAndCacheSkillApiData, fetchAndCacheAgenticTrafficRiskBundle, fetchAndCacheAgenticSensitiveInfo } from "../agentic/constants";
 import AgentEndpointTreeTable from "./AgentEndpointTreeTable";
 import { fetchEndpointShieldUsernameMap, getUsernameForCollection, getResolvedUsernameForCollection } from "./endpointShieldHelper";
-import { sendQuery } from "../../agentic/services/agenticService";
-import AgenticThinkingBox from "../../agentic/components/AgenticThinkingBox";
-import ConversationHistory from "../../testing/TestRunResultPage/components/ConversationHistory";
 import { usePermissions } from "@/util/permissions";
 import AllowedAction from "../../../components/shared/AllowedAction";
 import SequencesFlow from "./SequencesFlow";
+import useDashboardAnalysis from "./useDashboardAnalysis";
+import ServiceGraphView from "./ServiceGraphView";
   
 const CenterViewType = {
     Table: 0,
@@ -566,10 +560,7 @@ function ApiCollections(props) {
     const [normalData, setNormalData] = useState([])
     const [centerView, setCenterView] = useState(CenterViewType.Table);
     const [moreActions, setMoreActions] = useState(false);
-    const [showAnalysisModal, setShowAnalysisModal] = useState(false);
-    const [analysisConversations, setAnalysisConversations] = useState([]);
-    const [analysisLoading, setAnalysisLoading] = useState(false);
-    const [analysisConversationId, setAnalysisConversationId] = useState(null);
+    const { analyze, analysisModal } = useDashboardAnalysis();
     const [showMultiCollectionRunTest, setShowMultiCollectionRunTest] = useState(false);
     const [selectedCollectionIdsForTest, setSelectedCollectionIdsForTest] = useState([]);
     const [blockedSkillCollectionIds, setBlockedSkillCollectionIds] = useState(new Set());
@@ -616,8 +607,6 @@ function ApiCollections(props) {
 
     const totalAPIs = PersistStore(state => state.totalAPIs)
     const setTotalAPIs = PersistStore(state => state.setTotalAPIs)
-    const [allEdges, setAllEdges, onAllEdgesChange] = useEdgesState([])
-    const [allNodes, setAllNodes, onAllNodesChange] = useNodesState([])
 
     // Every row any loaded page returned, by id: bulk actions need the rows behind a selection, and
     // a selection can span pages.
@@ -934,16 +923,6 @@ function ApiCollections(props) {
 
     function disambiguateLabel(key, value) {
         return func.convertToDisambiguateLabelObj(value, null, 2)
-    }
-
-    async function fetchSvcToSvcGraphData() {
-        setLoading(true)
-        const {svcTosvcGraphEdges} = await api.findSvcToSvcGraphEdges()
-        const {svcTosvcGraphNodes} = await api.findSvcToSvcGraphNodes()
-        setLoading(false)
-
-        setAllEdges(svcTosvcGraphEdges.map(x => {return { id: x.id, source: x.source, target: x.target}}))
-        setAllNodes(svcTosvcGraphNodes.map((x, i) => {return { id: x.id, type: 'default', data: {label: x.id}, position: {x: (100 + 100*i), y: (100 + 100*i)} }}))
     }
 
     // Use custom hook for Agentic filter detection and summary calculation
@@ -1343,47 +1322,7 @@ function ApiCollections(props) {
 
     function switchToGraphView() {
         setCenterView(centerView === CenterViewType.Graph ? CenterViewType.Table : CenterViewType.Graph)
-        fetchSvcToSvcGraphData()
     }
-
-    const processAnalysisQuery = async (query, metadata) => {
-        try {
-            setAnalysisLoading(true);
-
-            // Add user message to conversation history
-            const userMessage = {
-                _id: 'user_' + Date.now(),
-                role: 'user',
-                message: query,
-                creationTimestamp: func.timeNow()
-            };
-            setAnalysisConversations(prev => [...prev, userMessage]);
-
-            // Call API
-            const res = await sendQuery(query, analysisConversationId, "ANALYZE_DASHBOARD_DATA", metadata);
-
-            if(res?.conversationId) {
-                setAnalysisConversationId(res.conversationId);
-            }
-
-            // Add AI response to conversation history
-            if(res?.response) {
-                const aiMessage = {
-                    _id: "assistant_" + Date.now(),
-                    role: 'assistant',
-                    message: res.response,
-                    creationTimestamp: func.timeNow()
-                };
-                setAnalysisConversations(prev => [...prev, aiMessage]);
-            }
-
-            setAnalysisLoading(false);
-
-        } catch (err) {
-            console.error('Error processing query:', err);
-            setAnalysisLoading(false);
-        }
-    };
 
     const handleAnalyzeDashboard = async () => {
         // Only the top collections by endpoints and by risk are analyzed, so the paginated view asks the
@@ -1406,40 +1345,7 @@ function ApiCollections(props) {
             issues: c.issuesArrVal,
         }));
 
-        // Sort by endpoints and risk score, get top 50 each
-        const topByEndpoints = [...preparedCollections]
-            .sort((a, b) => b.totalEndpoints - a.totalEndpoints)
-            .slice(0, 25);
-
-        const topByRiskScore = [...preparedCollections]
-            .sort((a, b) => b.riskScore - a.riskScore)
-            .slice(0, 25);
-
-        // Combine and deduplicate
-        const seenIds = new Set();
-        const combinedCollections = [];
-
-        [...topByEndpoints, ...topByRiskScore].forEach(col => {
-            if (!seenIds.has(col.id)) {
-                seenIds.add(col.id);
-                combinedCollections.push(col);
-            }
-        });
-
-        // Prepare metadata for API call
-        const metadata = {
-            type: "dashboard_collections",
-            data: combinedCollections
-        };
-
-        // Reset state and open modal
-        setAnalysisConversations([]);
-        setAnalysisConversationId(null);
-        setShowAnalysisModal(true);
-
-        // Process initial query
-        const initialQuery = "Analyze the dashboard data provided above. Focus on risk distribution, endpoint coverage, sensitive data exposure, issues count data with severity, and provide actionable recommendations, review and provide insight purely from the data provided above.";
-        processAnalysisQuery(initialQuery, metadata);
+        analyze(preparedCollections);
     }
 
     const secondaryActionsComp = activeFilterType ? null : (
@@ -1807,18 +1713,7 @@ function ApiCollections(props) {
 
         // Graph view
         if (centerView === CenterViewType.Graph) {
-            return (
-                <div style={{height: "800px"}}>
-                    <ReactFlow
-                        nodes={allNodes}
-                        edges={allEdges}
-                        onNodesChange={onAllNodesChange}
-                        onEdgesChange={onAllEdgesChange}
-                    >
-                        <Background color="#aaa" gap={16} />
-                    </ReactFlow>
-                </div>
-            );
+            return <ServiceGraphView key="graph-view" />;
         }
         
             // Custom filter UI using Polaris Filters component
@@ -1964,27 +1859,7 @@ function ApiCollections(props) {
                 components={components}
                 secondaryActions={secondaryActionsComp}
             />
-            {showAnalysisModal && (
-                <Modal
-                    open={showAnalysisModal}
-                    onClose={() => setShowAnalysisModal(false)}
-                    title="Dashboard Analysis"
-                    large
-                >
-                    <Modal.Section>
-                        <Box style={{ minHeight: '400px', maxHeight: '60vh', overflowY: 'auto' }}>
-                            {analysisLoading && analysisConversations.length === 0 ? (
-                                <AgenticThinkingBox />
-                            ) : (
-                                <VerticalStack gap="4">
-                                    <ConversationHistory conversations={analysisConversations} isInventory={true}/>
-                                    {analysisLoading && <AgenticThinkingBox />}
-                                </VerticalStack>
-                            )}
-                        </Box>
-                    </Modal.Section>
-                </Modal>
-            )}
+            {analysisModal}
             {showMultiCollectionRunTest && (
                 <RunTest
                     apiCollectionIds={selectedCollectionIdsForTest}

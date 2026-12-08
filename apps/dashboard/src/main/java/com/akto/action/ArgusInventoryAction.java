@@ -78,7 +78,7 @@ public class ArgusInventoryAction extends UserAction {
                 ArgusInventorySource.invalidateAccount(Context.accountId.get());
             }
             ArgusInventorySource.Snapshot snapshot = inventorySource.load(context(), environment);
-            response = read.apply(new ArgusInventoryService(snapshot.getRows(), snapshot.getNow(), snapshot.getDeactivatedRows()));
+            response = read.apply(new ArgusInventoryService(snapshot.getRows(), snapshot.getNow(), snapshot.getTableRows()));
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Argus inventory: " + failureMessage + ": " + e.getMessage());

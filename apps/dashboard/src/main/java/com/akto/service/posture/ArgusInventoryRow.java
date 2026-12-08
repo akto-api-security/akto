@@ -68,7 +68,9 @@ public class ArgusInventoryRow {
     @Builder.Default
     private final String description = "";
     private final boolean outOfTestingScope;
-    private final boolean hostNameSet;
+    @Builder.Default
+    private final String tab = "";
+    private final boolean agentPage;
     @Builder.Default
     private final String accessType = "";
     // Every tag on the collection, as key and value.
