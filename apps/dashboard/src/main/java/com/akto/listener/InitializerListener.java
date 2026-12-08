@@ -841,10 +841,11 @@ public class InitializerListener implements ServletContextListener {
         scheduler.scheduleAtFixedRate(new Runnable() {
             @Override
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                AccountTask.instance.executeTask(DormantAccountFilter.onlyNotDormant(new Consumer<Account>() {
                     @Override
                     public void accept(Account account) {
-                        AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
+                        AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter(),
+                                Projections.include(AccountSettings.DEFAULT_PAYLOADS));
                         Map<String, DefaultPayload> defaultPayloadMap = accountSettings.getDefaultPayloads();
                         if (defaultPayloadMap == null || defaultPayloadMap.isEmpty()) {
                             return;
@@ -908,7 +909,7 @@ public class InitializerListener implements ServletContextListener {
                             }
                         }
                     }
-                }, "setUpDefaultPayloadRemover");
+                }), "setUpDefaultPayloadRemover");
             }
         }, 0, 5, TimeUnit.MINUTES);
     }
@@ -2546,7 +2547,13 @@ public class InitializerListener implements ServletContextListener {
                     }
                 }, "context-initializer");
 
-                SingleTypeInfo.init();
+                if (runJobFunctions > 0) {
+                    // a container for the jobs: only the accounts that are not dormant are loaded and refreshed, dormant accounts are never read
+                    SingleTypeInfo.init(DormantAccountFilter::fetchNotDormantTest);
+                } else {
+                    // a container with users: every account is loaded, so the screens of a dormant account an Akto user opens are complete
+                    SingleTypeInfo.init();
+                }
 
                 int now = Context.now();
 
