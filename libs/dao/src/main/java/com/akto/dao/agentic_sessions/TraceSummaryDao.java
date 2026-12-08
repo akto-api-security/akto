@@ -1,6 +1,7 @@
 package com.akto.dao.agentic_sessions;
 
 import com.akto.dao.AccountsContextDao;
+import com.akto.dao.AsyncIndexEnsurer;
 import com.akto.dao.MCollection;
 import com.akto.dto.agentic_sessions.TraceSummary;
 import com.mongodb.ErrorCategory;
@@ -82,6 +83,17 @@ public class TraceSummaryDao extends AccountsContextDao<TraceSummary> {
             this.failed = failed;
             this.notWrittenIds = notWrittenIds;
         }
+    }
+
+    private static final AsyncIndexEnsurer INDEXES =
+        new AsyncIndexEnsurer("trace_summaries", () -> instance.createIndicesIfAbsent());
+
+    /**
+     * Makes sure this account's indexes exist without waiting for Mongo, for deployments where
+     * DaoInit.createIndices() does not run for every account. Cheap after the first call.
+     */
+    public void ensureIndexesAsync(int accountId) {
+        INDEXES.ensure(accountId);
     }
 
     public void createIndicesIfAbsent() {

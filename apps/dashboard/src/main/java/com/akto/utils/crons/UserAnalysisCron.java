@@ -289,6 +289,9 @@ public class UserAnalysisCron {
         // marked processed (at-most-once: a crash loses a summary rather than double counting), and
         // a failure here never blocks the aggregates below.
         boolean summaryEnabled = isSummaryEnabled(accountId);
+        // The TTL and timeline indexes of trace_summaries: DaoInit.createIndices does not run for every
+        // account in every deployment. Background and idempotent, so it never delays this tick.
+        if (summaryEnabled) TraceSummaryDao.instance.ensureIndexesAsync(accountId);
         Map<AggregateKey, UserSummaryUpdate> userUpdates = summaryEnabled
             ? runSummaryStages(classifiedRecords, topicByRecord, accountId) : new HashMap<>();
 
