@@ -29,31 +29,56 @@ class AnthropicMessagesClient {
             .callTimeout(35, TimeUnit.SECONDS)
             .build();
 
+    // For calls that think before answering, which take longer than a plain answer.
+    private static final OkHttpClient THINKING_CLIENT = CLIENT.newBuilder()
+            .readTimeout(90, TimeUnit.SECONDS)
+            .callTimeout(100, TimeUnit.SECONDS)
+            .build();
+
     static String call(Model target, String prompt, int maxTokens) throws Exception {
+        return call(target, prompt, maxTokens, null);
+    }
+
+    /**
+     * @param thinkingEffort null for no thinking (the default for every handler); otherwise the
+     *                       effort ("low" to "max") for a handler that opted into thinking
+     */
+    static String call(Model target, String prompt, int maxTokens, String thinkingEffort) throws Exception {
         String apiKey = target.readApiKey();
         if (isBlank(apiKey) || isBlank(target.getModelName())) {
             throw LlmCallException.provider("anthropic entry needs a model and an apiKey");
         }
         Request request = new Request.Builder()
                 .url(URL)
-                .post(RequestBody.create(buildRequest(target, prompt, maxTokens).toString(), JSON))
+                .post(RequestBody.create(buildRequest(target, prompt, maxTokens, thinkingEffort).toString(), JSON))
                 .addHeader("x-api-key", apiKey)
                 .addHeader("anthropic-version", API_VERSION)
                 .build();
-        try (Response response = CLIENT.newCall(request).execute()) {
+        OkHttpClient client = thinkingEffort == null ? CLIENT : THINKING_CLIENT;
+        try (Response response = client.newCall(request).execute()) {
             String body = response.body() != null ? response.body().string() : "";
             if (!response.isSuccessful()) throw httpError(response.code(), body);
             return parseResponse(body);
         }
     }
 
-    // No temperature/top_p (rejected by Haiku 5.5) and thinking off so max_tokens is all answer.
     static JSONObject buildRequest(Model target, String prompt, int maxTokens) throws Exception {
-        return new JSONObject()
+        return buildRequest(target, prompt, maxTokens, null);
+    }
+
+    // No temperature/top_p (rejected by Haiku 5.5). Without a thinking effort, thinking is off so
+    // max_tokens is all answer. With one, the model's default adaptive thinking runs at that effort;
+    // max_tokens then covers the thinking too, and parseResponse keeps only the text blocks.
+    static JSONObject buildRequest(Model target, String prompt, int maxTokens, String thinkingEffort) throws Exception {
+        JSONObject request = new JSONObject()
                 .put("model", target.getModelName())
-                .put("max_tokens", maxTokens)
-                .put("thinking", new JSONObject().put("type", "disabled"))
-                .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", prompt)));
+                .put("max_tokens", maxTokens);
+        if (thinkingEffort == null) {
+            request.put("thinking", new JSONObject().put("type", "disabled"));
+        } else {
+            request.put("output_config", new JSONObject().put("effort", thinkingEffort));
+        }
+        return request.put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", prompt)));
     }
 
     static String parseResponse(String body) throws LlmCallException {

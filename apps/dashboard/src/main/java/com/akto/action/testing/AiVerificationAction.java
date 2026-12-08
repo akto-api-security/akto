@@ -27,6 +27,7 @@ import com.mongodb.BasicDBObject;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Projections;
+import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
 import org.bson.conversions.Bson;
 import org.bson.types.ObjectId;
@@ -61,12 +62,10 @@ public class AiVerificationAction extends UserAction {
     private static final String VERDICT_NOT_VERIFIED = "NOT_VERIFIED";
     // Passive tests (e.g. sensitive data exposure) send no attack: the finding is in the captured
     // traffic itself, so they are recorded as true positives without asking the AI. Every other test
-    // is sent to the AI, which answers TRUE_POSITIVE only when the stored evidence proves the finding.
+    // is sent to the AI, whose verdict and confidence are recorded as given.
     private static final int PASSIVE_CONFIDENCE = 90;
-    // A TRUE_POSITIVE label says the finding is confirmed, so one the AI is unsure of is recorded as not proven.
-    static final int MIN_TRUE_POSITIVE_CONFIDENCE = 70;
-    private static final String PASSIVE_REASON = "Passive test: the finding comes from the captured traffic itself and "
-        + "no attack was sent, so it is kept as reported.";
+    private static final String PASSIVE_REASON = "Found in the API's captured traffic. Evidence: the finding comes from a real "
+        + "request and response observed in traffic; no attack request was sent, so there is nothing to disprove.";
 
     // One background job per test run at a time; jobs run here, LLM calls in a separate pool so a
     // job waiting on its calls cannot starve them.
@@ -200,7 +199,10 @@ public class AiVerificationAction extends UserAction {
         return targets;
     }
 
-    /** For each OPEN issue, the vulnerable result from the latest test run that found it. */
+    /**
+     * For each OPEN issue, its vulnerable result from the issue's latest test run, or, when that run did not
+     * flag it (e.g. a later run tested the endpoint without this test), from the most recent run that did.
+     */
     private static List<Target> targetsForIssues(Bson openIssuesFilter) {
         List<TestingRunIssues> issues = TestingRunIssuesDao.instance.findAll(openIssuesFilter,
             Projections.include(TestingRunIssues.DESCRIPTION, TestingRunIssues.LATEST_TESTING_RUN_SUMMARY_ID));
@@ -213,21 +215,27 @@ public class AiVerificationAction extends UserAction {
                 ObjectId summaryId = issue.getLatestTestingRunSummaryId();
                 TestingIssuesId id = issue.getId();
                 ApiInfoKey apiInfoKey = id == null ? null : id.getApiInfoKey();
-                if (summaryId == null || apiInfoKey == null || apiInfoKey.getMethod() == null
+                if (apiInfoKey == null || apiInfoKey.getMethod() == null
                     || apiInfoKey.getUrl() == null || id.getTestSubCategory() == null) {
                     skipped++;
                     continue;
                 }
-                boolean inVuln = inVulnerableCollection.computeIfAbsent(summaryId,
-                    s -> VulnerableTestingRunResultDao.instance.isStoredInVulnerableCollection(s, true));
-                TestingRunResult result = resultCollection(inVuln).find(Filters.and(
-                    Filters.eq(TestingRunResult.TEST_RUN_RESULT_SUMMARY_ID, summaryId),
-                    Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.API_COLLECTION_ID, apiInfoKey.getApiCollectionId()),
-                    Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.URL, apiInfoKey.getUrl()),
-                    Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.METHOD, apiInfoKey.getMethod().name()),
-                    Filters.eq(TestingRunResult.TEST_SUB_TYPE, id.getTestSubCategory()),
-                    Filters.eq(TestingRunResult.VULNERABLE, true)
-                )).first();
+                TestingRunResult result = null;
+                if (summaryId != null) {
+                    boolean inVuln = inVulnerableCollection.computeIfAbsent(summaryId,
+                        s -> VulnerableTestingRunResultDao.instance.isStoredInVulnerableCollection(s, true));
+                    result = resultCollection(inVuln).find(Filters.and(
+                        Filters.eq(TestingRunResult.TEST_RUN_RESULT_SUMMARY_ID, summaryId),
+                        Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.API_COLLECTION_ID, apiInfoKey.getApiCollectionId()),
+                        Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.URL, apiInfoKey.getUrl()),
+                        Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.METHOD, apiInfoKey.getMethod().name()),
+                        Filters.eq(TestingRunResult.TEST_SUB_TYPE, id.getTestSubCategory()),
+                        Filters.eq(TestingRunResult.VULNERABLE, true)
+                    )).first();
+                }
+                if (result == null) {
+                    result = latestVulnerableResult(apiInfoKey, id.getTestSubCategory());
+                }
                 if (result == null) {
                     skipped++;
                     continue;
@@ -240,9 +248,25 @@ public class AiVerificationAction extends UserAction {
         }
         if (skipped > 0) {
             loggerMaker.infoAndAddToDb("AI verification skipped " + skipped + " of " + issues.size()
-                + " issues with no vulnerable result in their latest test run");
+                + " issues with no vulnerable result in any test run");
         }
         return targets;
+    }
+
+    /**
+     * The most recent vulnerable result for this endpoint and test in any run. The whole apiInfoKey is matched,
+     * as on the issue page, so the {apiInfoKey, testSubType} index is used. Older runs kept vulnerable results
+     * in testing_run_results, which is checked second.
+     */
+    private static TestingRunResult latestVulnerableResult(ApiInfoKey apiInfoKey, String testSubType) {
+        Bson filter = Filters.and(
+            Filters.eq(TestingRunResult.API_INFO_KEY, apiInfoKey),
+            Filters.eq(TestingRunResult.TEST_SUB_TYPE, testSubType),
+            Filters.eq(TestingRunResult.VULNERABLE, true)
+        );
+        Bson newestFirst = Sorts.descending(TestingRunResult.END_TIMESTAMP);
+        TestingRunResult result = VulnerableTestingRunResultDao.instance.getMCollection().find(filter).sort(newestFirst).first();
+        return result != null ? result : TestingRunResultDao.instance.getMCollection().find(filter).sort(newestFirst).first();
     }
 
     /**
@@ -341,8 +365,7 @@ public class AiVerificationAction extends UserAction {
     }
 
     /**
-     * Asks the LLM about one result, in one call, and writes its verdict into the issue's description.
-     * A TRUE_POSITIVE below MIN_TRUE_POSITIVE_CONFIDENCE is recorded as a false positive that is not proven.
+     * Asks the LLM about one result, in one call, and writes its verdict and confidence, as given, into the issue.
      */
     private Outcome verifyResult(TestingRunIssues issue, TestingRunResult result, String template) {
         String prompt = buildPrompt(result, template);
@@ -353,21 +376,12 @@ public class AiVerificationAction extends UserAction {
             loggerMaker.infoAndAddToDb("AI verification skipped result " + result.getHexId() + ": " + verdict.get("error"));
             return Outcome.ERROR;
         }
-        String answer = verdict.getString(FalsePositiveVerifierPromptHandler.VERDICT);
+        boolean truePositive = FalsePositiveVerifierPromptHandler.TRUE_POSITIVE.equals(
+            verdict.getString(FalsePositiveVerifierPromptHandler.VERDICT));
         int confidence = verdict.getInt(FalsePositiveVerifierPromptHandler.CONFIDENCE);
         String reason = verdict.getString(FalsePositiveVerifierPromptHandler.REASON);
-        boolean truePositive = isConfirmed(answer, confidence);
-        if (!truePositive && FalsePositiveVerifierPromptHandler.TRUE_POSITIVE.equals(answer)) {
-            reason = "Not proven, the AI was only " + confidence + "% sure it is real: " + reason;
-            confidence = 100 - confidence;
-        }
         writeVerdict(issue, !truePositive, confidence, reason);
         return truePositive ? Outcome.TRUE_POSITIVE : Outcome.FALSE_POSITIVE;
-    }
-
-    /** Whether an answer confirms the finding: a TRUE_POSITIVE the AI is sure enough of. */
-    static boolean isConfirmed(String answer, int confidence) {
-        return FalsePositiveVerifierPromptHandler.TRUE_POSITIVE.equals(answer) && confidence >= MIN_TRUE_POSITIVE_CONFIDENCE;
     }
 
     /**
@@ -411,8 +425,13 @@ public class AiVerificationAction extends UserAction {
         if (attempts.isEmpty()) return null;
         List<String> attemptMessages = new ArrayList<>();
         for (TestResult attempt : attempts) attemptMessages.add(attempt.getMessage());
+        // The attempts the scanner did not flag show how the server answers the test's other variants.
+        List<String> otherMessages = new ArrayList<>();
+        for (GenericTestResult attempt : testResults) {
+            if (attempt instanceof TestResult && !attempts.contains(attempt)) otherMessages.add(((TestResult) attempt).getMessage());
+        }
         return FalsePositiveVerifierPromptHandler.buildPrompt(result.getTestSubType(), template,
-            attempts.get(0).getOriginalMessage(), attemptMessages);
+            attempts.get(0).getOriginalMessage(), attemptMessages, otherMessages);
     }
 
     /**
