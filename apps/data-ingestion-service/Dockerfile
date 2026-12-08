@@ -11,7 +11,7 @@ RUN set -eux; \
       if [ "$i" -eq 5 ]; then exit 1; fi; \
       sleep 15; \
     done; \
-    apt-get install -y --no-install-recommends libpcap-dev; \
+    apt-get upgrade -y --no-install-recommends; \
     rm -rf /var/lib/apt/lists/*
 
 # Unused base-image binary (not dpkg-tracked, never invoked by docker-entrypoint.sh or our own
