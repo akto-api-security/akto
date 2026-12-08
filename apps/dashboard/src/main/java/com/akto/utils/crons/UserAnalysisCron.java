@@ -15,6 +15,7 @@ import com.akto.gpt.handlers.gpt_prompts.TraceSummaryGenerator;
 import com.akto.gpt.handlers.gpt_prompts.UserActivitySummarizer;
 import com.akto.service.user_analysis.AggregateKey;
 import com.akto.service.user_analysis.Deadline;
+import com.akto.service.user_analysis.GuardrailFlags;
 import com.akto.service.user_analysis.TraceGrouper;
 import com.akto.service.user_analysis.TraceSummaryStage;
 import com.akto.service.user_analysis.UserSummaryStage;
@@ -109,6 +110,10 @@ public class UserAnalysisCron {
         if (!llmRecords.isEmpty()) {
             classifyAndPersist(llmRecords, accountId, classifier);
         }
+
+        // After the summaries are written: the flag never touches the summary guard, but this order
+        // keeps a same-tick summary from ever meeting a flag-only row.
+        writeGuardrailFlags(records, accountId);
 
         // If the fetch was capped, advance the cursor only to the last fetched record's
         // timestamp so the next tick resumes mid-window rather than skipping unprocessed records.
@@ -321,6 +326,25 @@ public class UserAnalysisCron {
             loggerMaker.error("UserAnalysisCron: feature check failed for accountId " + accountId
                 + ", summaries skipped: " + e.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * Marks the traces whose spans a guardrail flagged, so Recent activity can say so. Looks at every
+     * fetched span (tool spans too). Runs only when the summary feature is on, and a failure is
+     * counted and logged, never thrown: it must not hold back the cursor or the aggregates.
+     */
+    private void writeGuardrailFlags(List<AgentQueryRecord> records, int accountId) {
+        long start = System.currentTimeMillis();
+        try {
+            List<TraceSummary> flagged = GuardrailFlags.fromRecords(records);
+            if (flagged.isEmpty() || !isSummaryEnabled(accountId)) return;
+            TraceSummaryDao.WriteOutcome out = TraceSummaryDao.instance.markGuardrail(flagged);
+            loggerMaker.infoAndAddToDb("UserAnalysisCron.guardrailFlags accountId=" + accountId
+                + " flagged=" + flagged.size() + " written=" + out.written + " failed=" + out.failed
+                + " durationMs=" + (System.currentTimeMillis() - start));
+        } catch (Exception e) {
+            loggerMaker.error("UserAnalysisCron: guardrail flags failed for accountId " + accountId + ": " + e.getMessage());
         }
     }
 

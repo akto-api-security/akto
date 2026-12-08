@@ -50,10 +50,13 @@ flowchart LR
 - Only traces whose write landed are handed to the user rollup (`WriteOutcome.notWrittenIds`).
 - `/api/getUserAnalysis` excludes `summaryRefs`; prompt-derived ref text is released only by `fetchUserSummaries`, to admins.
 - Prompt text from traffic is collapsed to one line per turn, so a payload cannot forge another trace's block in a batched call.
+- **Guardrail flag:** `trace_summaries.guardrailViolated` and `guardrailPolicies` come from the gateway's `guardrailViolated` on any fetched span, tool spans included (`GuardrailFlags`, `TraceSummaryDao.markGuardrail`). It is written apart from the summary, after the summary stages, only when the kill switch is on, so a trace whose summary failed or is stale is still flagged. It is only ever set, never cleared. A span with no verdict was not evaluated, which is not clean, and is never flagged. A flagged trace with no summary has a row with no title or summary; readers treat it as having no summary, and a later summary of any point fills it. Rows from before the field read as not flagged. The UI shows only the hit ("Guardrail hit"), never a "clean" label.
 
 ## Open work
 
 - Backfill of past traces: out of scope here; to be run once per customer later.
 - Filtering token-less spans out of the ES scroll, which needs measured volumes first.
+- Matching a person to their traces: People list usernames (hook tags, display names) often differ from the traffic `userName`, so username lookups miss those people. Matching by device is not built.
+- The guardrail tag shows in Recent activity only, not in the SessionFlyout Traces table.
 - Argus (agentic) traces in the activity view.
 - A per-session LLM title (today the newest trace's title is used).

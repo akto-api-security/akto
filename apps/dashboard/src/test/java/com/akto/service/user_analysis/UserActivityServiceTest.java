@@ -88,4 +88,18 @@ public class UserActivityServiceTest {
         assertEquals("alice@example.com", user[0]);
         assertEquals(UserActivityService.MAX_LIMIT + 1, asked[0]);
     }
+
+    @Test
+    public void guardrailFlagAndPoliciesAreReturnedToNonAdminsToo() {
+        TraceSummary flagged = ts("t1", 1000);
+        flagged.setGuardrailViolated(true);
+        flagged.setGuardrailPolicies(List.of("A", "B"));
+        Map<String, Object> out = UserActivityService.page((u, d, a, s, e, ct, ci, limit) -> List.of(flagged, ts("t2", 900)),
+            "alice", null, true, 0, 5000, null, 5, false);
+        List<Map<String, Object>> entries = (List<Map<String, Object>>) out.get("entries");
+        assertEquals(true, entries.get(0).get("guardrailViolated"));
+        assertEquals(List.of("A", "B"), entries.get(0).get("guardrailPolicies"));
+        assertEquals(false, entries.get(1).get("guardrailViolated"));
+        assertFalse(entries.get(0).containsKey("title"));          // prompt text still withheld
+    }
 }

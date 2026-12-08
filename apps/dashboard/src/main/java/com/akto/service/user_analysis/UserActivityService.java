@@ -74,6 +74,10 @@ public final class UserActivityService {
             }
         }
         m.put("topics", topics);
+        // Policy names are configuration, not prompt content: shown to everyone who can see the trace row.
+        m.put("guardrailViolated", t.isGuardrailViolated());
+        List<String> policies = t.getGuardrailPolicies() == null ? new ArrayList<>() : t.getGuardrailPolicies();
+        m.put("guardrailPolicies", policies.subList(0, Math.min(policies.size(), TraceSummary.MAX_GUARDRAIL_POLICIES)));
         if (includeContent) {
             m.put("title", t.getTitle());
             m.put("summary", t.getSummary());

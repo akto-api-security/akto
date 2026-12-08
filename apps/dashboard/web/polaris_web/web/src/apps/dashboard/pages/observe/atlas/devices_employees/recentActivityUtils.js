@@ -49,6 +49,16 @@ export function groupActivity(entries, nowMs = Date.now()) {
     return days;
 }
 
+// Whether a conversation had a guardrail hit on any of its turns, and the policies that fired. The
+// head row stands for the whole folded conversation, so a hit on an earlier turn must still show
+// there rather than hide behind "+N more turns".
+export function conversationGuardrail(conversation) {
+    const turns = [conversation.head, ...conversation.earlier];
+    const flagged = turns.filter((e) => e.guardrailViolated);
+    const policies = [...new Set(flagged.flatMap((e) => e.guardrailPolicies || []))];
+    return { violated: flagged.length > 0, policies };
+}
+
 // Window sent to the API: the last ACTIVITY_WINDOW_DAYS ending now, in epoch seconds.
 export function activityWindow(nowMs = Date.now()) {
     const endTime = Math.floor(nowMs / 1000);

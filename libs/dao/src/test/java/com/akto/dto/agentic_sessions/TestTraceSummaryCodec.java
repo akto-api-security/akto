@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.Date;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -89,5 +90,24 @@ public class TestTraceSummaryCodec {
         assertEquals(1, back.getTopics().size());
         assertEquals("backend", back.getTopics().get(0).getSubTopic());
         assertEquals(1_707_776_000_000L, back.getExpiresAt().getTime());
+    }
+
+    @Test
+    public void guardrailFieldsRoundTripAndAnOlderDocumentReadsAsNotFlagged() {
+        TraceSummary ts = new TraceSummary();
+        ts.setId("t1");
+        ts.setGuardrailViolated(true);
+        ts.setGuardrailPolicies(Arrays.asList("A", "B"));
+        BsonDocument doc = encode(TraceSummary.class, ts);
+        assertTrue(doc.getBoolean(TraceSummary.GUARDRAIL_VIOLATED).getValue());
+        TraceSummary back = decode(TraceSummary.class, doc);
+        assertTrue(back.isGuardrailViolated());
+        assertEquals(Arrays.asList("A", "B"), back.getGuardrailPolicies());
+
+        doc.remove(TraceSummary.GUARDRAIL_VIOLATED);
+        doc.remove(TraceSummary.GUARDRAIL_POLICIES);
+        TraceSummary old = decode(TraceSummary.class, doc);
+        assertFalse(old.isGuardrailViolated());
+        assertTrue(old.getGuardrailPolicies().isEmpty());
     }
 }

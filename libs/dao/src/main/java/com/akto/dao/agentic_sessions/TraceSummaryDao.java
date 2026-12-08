@@ -23,10 +23,14 @@ import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * LLM-generated trace titles and summaries, one document per traceId (see {@link TraceSummary}).
@@ -112,17 +116,42 @@ public class TraceSummaryDao extends AccountsContextDao<TraceSummary> {
 
     /**
      * Upserts summaries by traceId. A document is replaced only when the new summary covers a later
-     * point in the trace (latestTs strictly greater); firstTs keeps the earliest value seen. Items
-     * with no id, or no summary text, are not written.
+     * point in the trace (latestTs strictly greater, or the stored row has no summary yet); firstTs
+     * keeps the earliest value seen. Items with no id, or no summary text, are not written.
      */
     public WriteOutcome bulkUpsert(List<TraceSummary> items) {
+        // The stale-write guard makes a no-longer-matching upsert collide on _id: that is the
+        // intended "already have newer" outcome, not a failure.
+        return writeAll(items, TraceSummaryDao::hasSummary, TraceSummaryDao::toUpsert, true);
+    }
+
+    /**
+     * Records that a guardrail flagged these traces. Independent of the summary: creates a document
+     * (identity and timing only, no title or summary) when the trace has none, and otherwise only
+     * adds the flag and policies. The flag is never cleared, and the summary write guard is not
+     * touched, so this is safe to repeat and to run before or after the summary. Items with no id
+     * are skipped.
+     */
+    public WriteOutcome markGuardrail(List<TraceSummary> flagged) {
+        return writeAll(flagged, ts -> true, TraceSummaryDao::toGuardrailUpsert, false);
+    }
+
+    /**
+     * Builds one write per accepted item (an item with no id never is) and runs them unordered.
+     * Nothing is dropped silently: whatever did not land is counted and its id returned.
+     *
+     * @param duplicateKeyMeansStale true for the summary write, whose guard turns "a newer row exists"
+     *                               into a duplicate-key error; for any other write it is a failure
+     */
+    private WriteOutcome writeAll(List<TraceSummary> items, Predicate<TraceSummary> accept,
+                                  Function<TraceSummary, WriteModel<TraceSummary>> toOp,
+                                  boolean duplicateKeyMeansStale) {
         List<WriteModel<TraceSummary>> ops = new ArrayList<>();
         List<String> opIds = new ArrayList<>();
         if (items != null) {
             for (TraceSummary ts : items) {
-                if (ts == null || ts.getId() == null || ts.getId().isEmpty()) continue;
-                if (ts.getSummary() == null || ts.getSummary().trim().isEmpty()) continue;
-                ops.add(toUpsert(ts));
+                if (ts == null || ts.getId() == null || ts.getId().isEmpty() || !accept.test(ts)) continue;
+                ops.add(toOp.apply(ts));
                 opIds.add(ts.getId());
             }
         }
@@ -132,13 +161,12 @@ public class TraceSummaryDao extends AccountsContextDao<TraceSummary> {
             bulkWrite(ops, new BulkWriteOptions().ordered(false));
             return new WriteOutcome(ops.size(), 0, 0);
         } catch (MongoBulkWriteException e) {
-            // The stale-write guard makes a no-longer-matching upsert collide on _id: that is the
-            // intended "already have newer" outcome, not a failure.
             int stale = 0;
             int failed = 0;
             Set<String> notWritten = new HashSet<>();
             for (BulkWriteError err : e.getWriteErrors()) {
-                if (ErrorCategory.fromErrorCode(err.getCode()) == ErrorCategory.DUPLICATE_KEY) stale++;
+                boolean duplicateKey = ErrorCategory.fromErrorCode(err.getCode()) == ErrorCategory.DUPLICATE_KEY;
+                if (duplicateKey && duplicateKeyMeansStale) stale++;
                 else failed++;
                 notWritten.add(opIds.get(err.getIndex()));
             }
@@ -146,31 +174,76 @@ public class TraceSummaryDao extends AccountsContextDao<TraceSummary> {
         }
     }
 
+    private static boolean hasSummary(TraceSummary ts) {
+        return ts.getSummary() != null && !ts.getSummary().trim().isEmpty();
+    }
+
+    /** Who and where a trace belongs to: stored on every row, whichever write creates or updates it. */
+    private static Map<String, Object> identityOf(TraceSummary ts) {
+        String user = ts.getUserName() == null ? "" : ts.getUserName();
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put(TraceSummary.SESSION_IDENTIFIER, ts.getSessionIdentifier());
+        m.put(TraceSummary.SERVICE_ID, ts.getServiceId());
+        m.put(TraceSummary.DEVICE_ID, ts.getDeviceId());
+        m.put(TraceSummary.USER_NAME, user);
+        m.put(TraceSummary.USER_NAME_LOWER, user.toLowerCase());
+        m.put(TraceSummary.ATLAS_TRAFFIC, ts.isAtlasTraffic());
+        return m;
+    }
+
+    private static List<Bson> fieldUpdates(Map<String, Object> fields, BiFunction<String, Object, Bson> op) {
+        List<Bson> out = new ArrayList<>();
+        for (Map.Entry<String, Object> e : fields.entrySet()) out.add(op.apply(e.getKey(), e.getValue()));
+        return out;
+    }
+
+    private static Date expiryOf(long latestTs) {
+        return new Date(latestTs + RETENTION_MS);
+    }
+
     private static WriteModel<TraceSummary> toUpsert(TraceSummary ts) {
+        // A document that only carries a guardrail flag has no summary yet, so any summary may fill it.
         Bson notAheadOfThis = Filters.or(
             Filters.exists(TraceSummary.LATEST_TS, false),
+            Filters.exists(TraceSummary.SUMMARY, false),
             Filters.lt(TraceSummary.LATEST_TS, ts.getLatestTs()));
         Bson filter = Filters.and(Filters.eq("_id", ts.getId()), notAheadOfThis);
 
-        String user = ts.getUserName() == null ? "" : ts.getUserName();
         List<TraceSummary.Topic> topics = ts.getTopics() == null ? new ArrayList<>()
             : ts.getTopics().subList(0, Math.min(ts.getTopics().size(), TraceSummary.MAX_TOPICS));
 
-        Bson update = Updates.combine(
-            Updates.set(TraceSummary.SESSION_IDENTIFIER, ts.getSessionIdentifier()),
-            Updates.set(TraceSummary.SERVICE_ID, ts.getServiceId()),
-            Updates.set(TraceSummary.DEVICE_ID, ts.getDeviceId()),
-            Updates.set(TraceSummary.USER_NAME, user),
-            Updates.set(TraceSummary.USER_NAME_LOWER, user.toLowerCase()),
-            Updates.set(TraceSummary.ATLAS_TRAFFIC, ts.isAtlasTraffic()),
-            Updates.set(TraceSummary.TITLE, cap(ts.getTitle(), TraceSummary.MAX_TITLE_CHARS)),
-            Updates.set(TraceSummary.SUMMARY, cap(ts.getSummary(), TraceSummary.MAX_SUMMARY_CHARS)),
-            Updates.set(TraceSummary.TOPICS, topics),
-            Updates.min(TraceSummary.FIRST_TS, ts.getFirstTs()),
-            Updates.set(TraceSummary.LATEST_TS, ts.getLatestTs()),
-            Updates.set(TraceSummary.SUMMARY_AT, ts.getSummaryAt()),
-            Updates.set(TraceSummary.EXPIRES_AT, new Date(ts.getLatestTs() + RETENTION_MS)));
-        return new UpdateOneModel<>(filter, update, new UpdateOptions().upsert(true));
+        List<Bson> updates = new ArrayList<>(fieldUpdates(identityOf(ts), Updates::set));
+        updates.add(Updates.set(TraceSummary.TITLE, cap(ts.getTitle(), TraceSummary.MAX_TITLE_CHARS)));
+        updates.add(Updates.set(TraceSummary.SUMMARY, cap(ts.getSummary(), TraceSummary.MAX_SUMMARY_CHARS)));
+        updates.add(Updates.set(TraceSummary.TOPICS, topics));
+        updates.add(Updates.min(TraceSummary.FIRST_TS, ts.getFirstTs()));
+        updates.add(Updates.set(TraceSummary.LATEST_TS, ts.getLatestTs()));
+        updates.add(Updates.set(TraceSummary.SUMMARY_AT, ts.getSummaryAt()));
+        updates.add(Updates.set(TraceSummary.EXPIRES_AT, expiryOf(ts.getLatestTs())));
+        return new UpdateOneModel<>(filter, Updates.combine(updates), new UpdateOptions().upsert(true));
+    }
+
+    private static WriteModel<TraceSummary> toGuardrailUpsert(TraceSummary ts) {
+        List<Bson> updates = new ArrayList<>();
+        updates.add(Updates.set(TraceSummary.GUARDRAIL_VIOLATED, true));
+        List<String> policies = distinctPolicies(ts.getGuardrailPolicies());
+        if (!policies.isEmpty()) updates.add(Updates.addEachToSet(TraceSummary.GUARDRAIL_POLICIES, policies));
+        // Identity and timing only when this write creates the row: an existing row's summary owns them.
+        updates.addAll(fieldUpdates(identityOf(ts), Updates::setOnInsert));
+        updates.add(Updates.setOnInsert(TraceSummary.FIRST_TS, ts.getFirstTs()));
+        updates.add(Updates.setOnInsert(TraceSummary.LATEST_TS, ts.getLatestTs()));
+        updates.add(Updates.setOnInsert(TraceSummary.EXPIRES_AT, expiryOf(ts.getLatestTs())));
+        return new UpdateOneModel<>(Filters.eq("_id", ts.getId()), Updates.combine(updates), new UpdateOptions().upsert(true));
+    }
+
+    private static List<String> distinctPolicies(List<String> policies) {
+        List<String> out = new ArrayList<>();
+        if (policies == null) return out;
+        for (String p : policies) {
+            String name = p == null ? "" : p.trim();
+            if (!name.isEmpty() && !out.contains(name) && out.size() < TraceSummary.MAX_GUARDRAIL_POLICIES) out.add(name);
+        }
+        return out;
     }
 
     /**

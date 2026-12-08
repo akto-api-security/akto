@@ -82,4 +82,15 @@ public class TraceSummaryServiceTest {
         new TraceSummaryService(ids -> { calls[0]++; return new HashMap<>(); }).attach(List.of(row(null)), true);
         assertEquals(0, calls[0]);
     }
+
+    @Test
+    public void aRowThatOnlyCarriesAGuardrailFlagReadsAsNoSummary() {
+        TraceSummary flagOnly = new TraceSummary();
+        flagOnly.setId("t1"); flagOnly.setGuardrailViolated(true);
+        TraceSummaryService svc = new TraceSummaryService(ids -> Map.of("t1", flagOnly));
+        List<Map<String, Object>> rows = List.of(row("t1"));
+        svc.attach(rows, true);
+        assertEquals("none", rows.get(0).get("traceSummaryStatus"));
+        assertFalse(rows.get(0).containsKey("traceTitle"));
+    }
 }

@@ -151,4 +151,15 @@ public class TraceSummaryStageTest {
             .run(List.of(work("a", 1, 10)), OPEN);
         assertEquals(1, r.llmFailed);
     }
+
+    @Test
+    public void aStoredRowThatOnlyCarriesAGuardrailFlagDoesNotCountAsCovered() {
+        TraceSummary flagOnly = new TraceSummary();
+        flagOnly.setId("a"); flagOnly.setLatestTs(500); flagOnly.setGuardrailViolated(true);   // no summary text
+        List<List<TraceSummary>> written = new ArrayList<>();
+        TraceSummaryStage.Result r = stage(new HashMap<>(Map.of("a", flagOnly)), TraceSummaryStageTest::answerAll, written)
+            .run(List.of(work("a", 1, 100)), OPEN);
+        assertEquals(0, r.alreadyCovered);
+        assertEquals(1, r.summarised);
+    }
 }

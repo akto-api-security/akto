@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Box, Button, Divider, HorizontalStack, Icon, Text, VerticalStack } from "@shopify/polaris";
+import { Badge, Box, Button, Divider, HorizontalStack, Icon, Text, Tooltip, VerticalStack } from "@shopify/polaris";
 import { LockMinor } from "@shopify/polaris-icons";
 import SpinnerCentered from "../../../../components/progress/SpinnerCentered";
 import AssetIcon from "../../agentic/AssetIcon";
 import api from "../../llm/api";
-import { ACTIVITY_PAGE_SIZE, activityWindow, entryTitle, groupActivity } from "./recentActivityUtils";
+import { ACTIVITY_PAGE_SIZE, activityWindow, conversationGuardrail, entryTitle, groupActivity } from "./recentActivityUtils";
 
 const timeOf = (ms) => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
@@ -19,9 +19,21 @@ function Topics({ topics }) {
     );
 }
 
+// Shown when a guardrail flagged any turn of the conversation. Policy names are configuration, not
+// prompt text, so they are shown to everyone who can see the row.
+function GuardrailTag({ guardrail }) {
+    if (!guardrail.violated) return null;
+    const policies = guardrail.policies.length > 0 ? ` Policy: ${guardrail.policies.join(", ")}.` : "";
+    return (
+        <Tooltip content={`A guardrail found malicious activity in this trace.${policies}`} preferredPosition="below">
+            <Badge status="critical" size="small">Guardrail hit</Badge>
+        </Tooltip>
+    );
+}
+
 function EntryText({ entry, canSeeText }) {
     const title = entryTitle(entry);
-    if (!canSeeText || (title === null && !entry.summary)) {
+    if (!canSeeText) {
         // Prompt-derived text is only sent to admins; say so rather than showing an invented title.
         return (
             <HorizontalStack gap="2" blockAlign="center" wrap={false}>
@@ -29,6 +41,10 @@ function EntryText({ entry, canSeeText }) {
                 <Text variant="bodySm" color="subdued">Conversation details are visible to admins only.</Text>
             </HorizontalStack>
         );
+    }
+    if (title === null && !entry.summary) {
+        // A flagged trace can exist before (or without) its summary.
+        return <Text variant="bodySm" color="subdued">No summary available.</Text>;
     }
     return (
         <VerticalStack gap="1">
@@ -42,6 +58,9 @@ function Conversation({ conversation, canSeeText, onOpen }) {
     const [expanded, setExpanded] = useState(false);
     const { head, earlier } = conversation;
     const rows = expanded ? [head, ...earlier] : [head];
+    // Collapsed, the head row stands for the whole conversation, so a hit on a hidden earlier turn still shows.
+    const guardrail = conversationGuardrail(conversation);
+    const guardrailFor = (entry) => (!expanded && entry === head ? guardrail : conversationGuardrail({ head: entry, earlier: [] }));
     return (
         <VerticalStack gap="2">
             {rows.map((entry) => (
@@ -49,6 +68,7 @@ function Conversation({ conversation, canSeeText, onOpen }) {
                     <Box minWidth="64px"><Text variant="bodySm" color="subdued">{timeOf(entry.latestTs)}</Text></Box>
                     <Box width="100%">
                         <VerticalStack gap="1">
+                            <GuardrailTag guardrail={guardrailFor(entry)} />
                             <Button plain monochrome removeUnderline textAlign="left" onClick={() => onOpen(entry)}>
                                 <EntryText entry={entry} canSeeText={canSeeText} />
                             </Button>

@@ -17,6 +17,11 @@ import java.util.List;
  * title and summary are derived from prompt content, so they are only returned to admins.
  * firstTs / latestTs are event time in epoch milliseconds. expiresAt is a BSON Date on purpose:
  * Mongo's TTL index only fires on Date fields, never on a long epoch.
+ *
+ * guardrailViolated is set once a guardrail flagged any span of the trace and is never cleared. It
+ * is written apart from the summary, so a trace whose summary failed or is still pending can still
+ * be flagged: such a document has no title or summary. A document written before this field existed
+ * reads as not flagged (false, no policies); it does not mean the trace was checked and clean.
  */
 @Getter
 @Setter
@@ -37,10 +42,13 @@ public class TraceSummary {
     public static final String LATEST_TS = "latestTs";
     public static final String SUMMARY_AT = "summaryAt";
     public static final String EXPIRES_AT = "expiresAt";
+    public static final String GUARDRAIL_VIOLATED = "guardrailViolated";
+    public static final String GUARDRAIL_POLICIES = "guardrailPolicies";
 
     public static final int MAX_TITLE_CHARS = 80;
     public static final int MAX_SUMMARY_CHARS = 500;
     public static final int MAX_TOPICS = 5;
+    public static final int MAX_GUARDRAIL_POLICIES = 5;
     public static final int RETENTION_DAYS = 90;
 
     @Getter
@@ -73,4 +81,8 @@ public class TraceSummary {
     /** Wall-clock time the summary was generated, epoch milliseconds. */
     private long summaryAt;
     private Date expiresAt;
+    /** True when a guardrail flagged any span of this trace. */
+    private boolean guardrailViolated;
+    /** Distinct names of the policies that fired; empty when none is recorded. */
+    private List<String> guardrailPolicies = new ArrayList<>();
 }

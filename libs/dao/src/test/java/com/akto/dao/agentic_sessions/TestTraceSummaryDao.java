@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 public class TestTraceSummaryDao extends MongoBasedTest {
@@ -229,5 +230,99 @@ public class TestTraceSummaryDao extends MongoBasedTest {
         List<String> out = new ArrayList<>();
         for (TraceSummary t : rows) out.add(t.getId());
         return out;
+    }
+
+    private static TraceSummary flag(String id, long ts, String... policies) {
+        TraceSummary t = new TraceSummary();
+        t.setId(id);
+        t.setSessionIdentifier("sess-1");
+        t.setServiceId("claudecli");
+        t.setDeviceId("dev-1");
+        t.setUserName("Alice@Example.com");
+        t.setAtlasTraffic(true);
+        t.setFirstTs(ts);
+        t.setLatestTs(ts);
+        t.setGuardrailViolated(true);
+        t.setGuardrailPolicies(Arrays.asList(policies));
+        return t;
+    }
+
+    @Test
+    public void flaggingATraceWithNoSummaryCreatesARowWithoutSummaryText() {
+        TraceSummaryDao.WriteOutcome out = DAO.markGuardrail(Arrays.asList(flag("g1", T0 + 50, "Prompt injection")));
+        assertEquals(1, out.written);
+        TraceSummary s = stored("g1");
+        assertTrue(s.isGuardrailViolated());
+        assertEquals(Arrays.asList("Prompt injection"), s.getGuardrailPolicies());
+        assertEquals("alice@example.com", s.getUserNameLower());
+        assertEquals(T0 + 50, s.getLatestTs());
+        assertEquals(null, s.getSummary());
+        assertNotNull(s.getExpiresAt());
+    }
+
+    @Test
+    public void flagIsNeverClearedAndPoliciesAccumulateWithoutDuplicates() {
+        DAO.markGuardrail(Arrays.asList(flag("g1", T0, "A")));
+        DAO.markGuardrail(Arrays.asList(flag("g1", T0 + 10, "B", "A")));
+        TraceSummary clean = flag("g1", T0 + 20);
+        clean.setGuardrailViolated(false);
+        clean.setGuardrailPolicies(new ArrayList<>());
+        DAO.markGuardrail(Arrays.asList(clean));   // a later clean batch must not clear it (flag is only ever set)
+        TraceSummary s = stored("g1");
+        assertTrue(s.isGuardrailViolated());
+        assertEquals(new HashSet<>(Arrays.asList("A", "B")), new HashSet<>(s.getGuardrailPolicies()));
+        assertEquals(2, s.getGuardrailPolicies().size());
+        assertEquals(T0, s.getLatestTs());           // identity and timing are written only on insert
+    }
+
+    @Test
+    public void aSummaryWrittenAfterAFlagKeepsTheFlagAndFillsTheFlagOnlyRow() {
+        // The flagged tool span is newer than the LLM span that gets summarised later.
+        DAO.markGuardrail(Arrays.asList(flag("g1", T0 + 500, "A")));
+        TraceSummaryDao.WriteOutcome out = DAO.bulkUpsert(Arrays.asList(ts("g1", T0, T0 + 100, "the summary")));
+        assertEquals(1, out.written);
+        assertEquals(0, out.stale);
+        TraceSummary s = stored("g1");
+        assertEquals("the summary", s.getSummary());
+        assertTrue(s.isGuardrailViolated());
+        assertEquals(Arrays.asList("A"), s.getGuardrailPolicies());
+    }
+
+    @Test
+    public void flaggingASummarisedTraceKeepsItsSummary() {
+        DAO.bulkUpsert(Arrays.asList(ts("g1", T0, T0 + 100, "kept")));
+        DAO.markGuardrail(Arrays.asList(flag("g1", T0 + 999, "A")));
+        TraceSummary s = stored("g1");
+        assertEquals("kept", s.getSummary());
+        assertEquals(T0 + 100, s.getLatestTs());      // the flag did not move the summary's point in the trace
+        assertTrue(s.isGuardrailViolated());
+    }
+
+    @Test
+    public void aSummaryOfTheSamePointStillCannotReplaceANewerSummary() {
+        DAO.bulkUpsert(Arrays.asList(ts("g1", T0, T0 + 100, "newer")));
+        DAO.markGuardrail(Arrays.asList(flag("g1", T0, "A")));
+        TraceSummaryDao.WriteOutcome out = DAO.bulkUpsert(Arrays.asList(ts("g1", T0, T0 + 50, "older")));
+        assertEquals(1, out.stale);
+        assertEquals("newer", stored("g1").getSummary());
+    }
+
+    @Test
+    public void flaggingIgnoresItemsWithoutAnIdAndEmptyInput() {
+        assertEquals(0, DAO.markGuardrail(null).written);
+        assertEquals(0, DAO.markGuardrail(new ArrayList<>()).written);
+        TraceSummary noId = flag("x", T0, "A");
+        noId.setId("");
+        assertEquals(0, DAO.markGuardrail(Arrays.asList(noId)).written);
+    }
+
+    @Test
+    public void activityPagesCarryTheFlag() {
+        DAO.bulkUpsert(Arrays.asList(ts("t1", T0, T0 + 100, "s")));
+        DAO.markGuardrail(Arrays.asList(flag("t1", T0 + 100, "A")));
+        List<TraceSummary> page = DAO.findActivity("alice@example.com", null, null, 0, T0 * 2, null, null, 10);
+        assertEquals(1, page.size());
+        assertTrue(page.get(0).isGuardrailViolated());
+        assertEquals(Arrays.asList("A"), page.get(0).getGuardrailPolicies());
     }
 }

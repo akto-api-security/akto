@@ -75,7 +75,8 @@ public final class TraceSummaryService {
                 String id = traceId(row);
                 if (id == null) continue;
                 TraceSummary s = found.get(id);
-                if (s == null) { row.put(STATUS, NONE); continue; }
+                // A row with no summary only carries a guardrail flag: there is nothing to show yet.
+                if (s == null || s.getSummary() == null || s.getSummary().trim().isEmpty()) { row.put(STATUS, NONE); continue; }
                 if (!includeContent) { row.put(STATUS, RESTRICTED); continue; }
                 row.put(STATUS, READY);
                 row.put(TITLE, s.getTitle());

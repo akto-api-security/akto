@@ -90,7 +90,8 @@ public final class TraceSummaryStage {
         List<TraceWork> todo = new ArrayList<>();
         for (TraceWork w : work) {
             TraceSummary p = prior.get(w.traceId);
-            if (p != null && p.getLatestTs() >= w.latestTs) res.alreadyCovered++;
+            // A stored row with no summary only carries a guardrail flag: it covers nothing.
+            if (p != null && hasSummary(p) && p.getLatestTs() >= w.latestTs) res.alreadyCovered++;
             else todo.add(w);
         }
 
@@ -102,6 +103,10 @@ public final class TraceSummaryStage {
             summariseBatch(todo.subList(i, Math.min(i + batchSize, todo.size())), prior, res);
         }
         return res;
+    }
+
+    private static boolean hasSummary(TraceSummary t) {
+        return t.getSummary() != null && !t.getSummary().trim().isEmpty();
     }
 
     private Map<String, TraceSummary> lookupPrior(List<TraceWork> work, Result res) {
