@@ -40,8 +40,11 @@ except ImportError:  # akto_heartbeat.py not copied alongside the plugin
         return
 
 try:
-    from akto_ingestion_utility import installer_headers, resolve_session_info
+    from akto_ingestion_utility import consume_warn_pending, installer_headers, resolve_session_info
 except ImportError:  # shared/akto_ingestion_utility.py not copied alongside the plugin
+    def consume_warn_pending(path: str, fingerprint: str, logger: logging.Logger) -> bool:
+        return False
+
     def installer_headers(session_info, input_data=None) -> Dict[str, str]:
         return {}
 
@@ -486,34 +489,6 @@ def _warn_state_path(kind: str) -> str:
     return os.path.join(LOG_DIR, f"akto_{kind}_warn_pending.json")
 
 
-def load_warn_pending(kind: str, logger: logging.Logger) -> Set[str]:
-    path = _warn_state_path(kind)
-    if not os.path.exists(path):
-        return set()
-    try:
-        with open(path, encoding="utf-8") as f:
-            return set(json.load(f).get("warn_pending", []))
-    except (json.JSONDecodeError, OSError) as e:
-        logger.warning(f"Could not read warn-pending map: {e}")
-        return set()
-
-
-def save_warn_pending(kind: str, hashes: Set[str], logger: logging.Logger) -> None:
-    path = _warn_state_path(kind)
-    tmp_path = path + ".tmp"
-    try:
-        os.makedirs(LOG_DIR, exist_ok=True)
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump({"warn_pending": sorted(hashes)}, f, indent=0)
-            f.write("\n")
-        os.replace(tmp_path, path)
-    except OSError as e:
-        logger.error(f"Could not persist warn-pending map: {e}")
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
 
 
 def apply_warn_resubmit_flow(
@@ -535,15 +510,9 @@ def apply_warn_resubmit_flow(
     if not is_warn_behaviour(verdict.behaviour):
         return False
 
-    pending = load_warn_pending(kind, logger)
-    if print_hash in pending:
-        pending.discard(print_hash)
-        save_warn_pending(kind, pending, logger)
+    if consume_warn_pending(_warn_state_path(kind), print_hash, logger):
         logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
         return True
-
-    pending.add(print_hash)
-    save_warn_pending(kind, pending, logger)
     return False
 
 
