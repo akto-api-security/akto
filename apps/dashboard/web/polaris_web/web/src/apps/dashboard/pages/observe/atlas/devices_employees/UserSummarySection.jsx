@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Button, HorizontalStack, Icon, Text, VerticalStack, Divider } from "@shopify/polaris";
+import { Box, Button, HorizontalStack, Icon, Text, VerticalStack, Divider } from "@shopify/polaris";
 import { LockMinor } from "@shopify/polaris-icons";
 import func from "@/util/func";
 import settingRequests from "../../../settings/api";
@@ -9,17 +9,26 @@ import { formatNumber } from "./peopleConstants";
 
 const refLabel = (ref) => ref.title || ref.traceId;
 
+// One cited conversation as its own list item: title and time on a line, its summary below. Title
+// and summary are prompt-derived, so only admins are sent them; everyone else sees the id and a lock.
 function RefLink({ ref_, app, onOpenTrace }) {
-    // Titles are prompt-derived, so only admins are sent them; everyone else sees the id and a lock.
     const restricted = !ref_.title;
     return (
-        <HorizontalStack gap="1" blockAlign="center" wrap={false}>
-            {restricted && <Icon source={LockMinor} color="subdued" />}
-            <Button plain monochrome removeUnderline textAlign="left" onClick={() => onOpenTrace({ ...ref_, serviceId: app.serviceId })}>
-                {refLabel(ref_)}
+        <Box background="bg-surface-secondary" borderWidth="1" borderColor="border-subdued" borderRadius="2" padding="3">
+            <Button plain monochrome removeUnderline fullWidth textAlign="left"
+                onClick={() => onOpenTrace({ ...ref_, serviceId: app.serviceId })}>
+                <VerticalStack gap="1">
+                    <HorizontalStack gap="2" blockAlign="center" align="space-between" wrap={false}>
+                        <HorizontalStack gap="1" blockAlign="center" wrap={false}>
+                            {restricted && <Icon source={LockMinor} color="subdued" />}
+                            <Text variant="bodyMd" fontWeight="semibold" as="span">{refLabel(ref_)}</Text>
+                        </HorizontalStack>
+                        <Text variant="bodySm" color="subdued" as="span">{func.prettifyEpoch(Math.floor(ref_.timestampMs / 1000))}</Text>
+                    </HorizontalStack>
+                    {ref_.summary && <Text variant="bodySm" color="subdued" as="p">{ref_.summary}</Text>}
+                </VerticalStack>
             </Button>
-            <Text variant="bodySm" color="subdued">{func.prettifyEpoch(Math.floor(ref_.timestampMs / 1000))}</Text>
-        </HorizontalStack>
+        </Box>
     );
 }
 
@@ -37,8 +46,10 @@ function AppBlock({ app, onOpenTrace }) {
                 ? <Text variant="bodyMd" as="p">{app.summary}</Text>
                 : <Text variant="bodySm" color="subdued">No summary yet for this app.</Text>}
             {app.refs.length > 0 && (
-                <VerticalStack gap="1">
-                    <Text variant="bodySm" color="subdued">Based on</Text>
+                <VerticalStack gap="2">
+                    <Text variant="bodySm" color="subdued">
+                        Based on {app.refs.length} conversation{app.refs.length === 1 ? "" : "s"}
+                    </Text>
                     {app.refs.map((ref_) => <RefLink key={ref_.traceId} ref_={ref_} app={app} onOpenTrace={onOpenTrace} />)}
                 </VerticalStack>
             )}

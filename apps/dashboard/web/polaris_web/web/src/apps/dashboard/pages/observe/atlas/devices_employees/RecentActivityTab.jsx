@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Box, Button, Divider, HorizontalStack, Icon, Text, Tooltip, VerticalStack } from "@shopify/polaris";
+import { Badge, Box, Button, Divider, HorizontalGrid, HorizontalStack, Icon, Text, Tooltip, VerticalStack } from "@shopify/polaris";
 import { LockMinor } from "@shopify/polaris-icons";
+import func from "@/util/func";
 import SpinnerCentered from "../../../../components/progress/SpinnerCentered";
 import AssetIcon from "../../agentic/AssetIcon";
 import api from "../../llm/api";
@@ -54,41 +55,84 @@ function EntryText({ entry, canSeeText }) {
     );
 }
 
-function Conversation({ conversation, canSeeText, onOpen }) {
-    const [expanded, setExpanded] = useState(false);
-    const { head, earlier } = conversation;
-    const rows = expanded ? [head, ...earlier] : [head];
-    // Collapsed, the head row stands for the whole conversation, so a hit on a hidden earlier turn still shows.
-    const guardrail = conversationGuardrail(conversation);
-    const guardrailFor = (entry) => (!expanded && entry === head ? guardrail : conversationGuardrail({ head: entry, earlier: [] }));
+// Timeline columns: time | rail | card. Same shape as components/shared/ProfileTimeline: grid cells
+// stretch to the row's height, so the rail's border runs from under the dot to the next node.
+const TIMELINE_COLUMNS = "72px 12px minmax(0, 1fr)";
+const NODE_COLOR = "#8C9196";
+const NODE_COLOR_GUARDRAIL = func.getHexColorForSeverity("CRITICAL");
+
+function AppAndTopics({ entry }) {
+    return (
+        <HorizontalStack gap="2" blockAlign="center" wrap>
+            <AssetIcon type="Application" assetTagValue={entry.serviceId} size={16} />
+            <Text variant="bodySm" color="subdued">{entry.serviceId}</Text>
+            <Topics topics={entry.topics} />
+        </HorizontalStack>
+    );
+}
+
+// Earlier turns of a folded conversation, listed inside its card under the head turn.
+function EarlierTurn({ entry, canSeeText, onOpen }) {
     return (
         <VerticalStack gap="2">
-            {rows.map((entry) => (
-                <HorizontalStack key={entry.traceId} gap="3" blockAlign="start" wrap={false}>
-                    <Box minWidth="64px"><Text variant="bodySm" color="subdued">{timeOf(entry.latestTs)}</Text></Box>
-                    <Box width="100%">
-                        <VerticalStack gap="1">
-                            <GuardrailTag guardrail={guardrailFor(entry)} />
-                            <Button plain monochrome removeUnderline textAlign="left" onClick={() => onOpen(entry)}>
-                                <EntryText entry={entry} canSeeText={canSeeText} />
-                            </Button>
-                            <HorizontalStack gap="2" blockAlign="center" wrap>
-                                <AssetIcon type="Application" assetTagValue={entry.serviceId} size={16} />
-                                <Text variant="bodySm" color="subdued">{entry.serviceId}</Text>
-                                <Topics topics={entry.topics} />
-                            </HorizontalStack>
-                        </VerticalStack>
-                    </Box>
-                </HorizontalStack>
-            ))}
-            {earlier.length > 0 && (
-                <Box paddingInlineStart="16">
-                    <Button plain onClick={() => setExpanded((v) => !v)}>
-                        {expanded ? "Show fewer turns" : `+${earlier.length} more turn${earlier.length === 1 ? "" : "s"}`}
-                    </Button>
+            <Divider />
+            <HorizontalStack gap="3" blockAlign="start" wrap={false}>
+                <Box minWidth="64px"><Text variant="bodySm" color="subdued">{timeOf(entry.latestTs)}</Text></Box>
+                <Box width="100%">
+                    <VerticalStack gap="1">
+                        <GuardrailTag guardrail={conversationGuardrail({ head: entry, earlier: [] })} />
+                        <Button plain monochrome removeUnderline textAlign="left" onClick={() => onOpen(entry)}>
+                            <EntryText entry={entry} canSeeText={canSeeText} />
+                        </Button>
+                    </VerticalStack>
                 </Box>
-            )}
+            </HorizontalStack>
         </VerticalStack>
+    );
+}
+
+// One conversation = one node on the day's timeline. The head (newest) turn is the card; earlier
+// turns of the same session fold behind "+N more turns" and open inside the same card.
+function Conversation({ conversation, canSeeText, onOpen, isLast }) {
+    const [expanded, setExpanded] = useState(false);
+    const { head, earlier } = conversation;
+    // The head stands for the whole conversation, so a hit on a hidden earlier turn still shows on the node.
+    const guardrail = conversationGuardrail(expanded ? { head, earlier: [] } : conversation);
+    const nodeColor = conversationGuardrail(conversation).violated ? NODE_COLOR_GUARDRAIL : NODE_COLOR;
+    return (
+        <HorizontalGrid columns={TIMELINE_COLUMNS} gap="3">
+            <Text variant="bodySm" color="subdued" alignment="end">{timeOf(head.latestTs)}</Text>
+            <Box position="relative">
+                <Box paddingBlockStart="1">
+                    <Box className="agentic-dot" style={{ "--dot-color": nodeColor }} />
+                </Box>
+                {!isLast && (
+                    <Box position="absolute" insetBlockStart="4" insetBlockEnd="0" width="4px" borderInlineEndWidth="1" borderColor="border-subdued" />
+                )}
+            </Box>
+            <Box paddingBlockEnd="4">
+                <Box background="bg-surface" borderWidth="1" borderColor="border-subdued" borderRadius="2" padding="3">
+                    <VerticalStack gap="2">
+                        <GuardrailTag guardrail={guardrail} />
+                        <Button plain monochrome removeUnderline textAlign="left" onClick={() => onOpen(head)}>
+                            <EntryText entry={head} canSeeText={canSeeText} />
+                        </Button>
+                        <AppAndTopics entry={head} />
+                        {earlier.length > 0 && (
+                            <>
+                                <Divider />
+                                <Button plain onClick={() => setExpanded((v) => !v)}>
+                                    {expanded ? "Show fewer turns" : `+${earlier.length} more turn${earlier.length === 1 ? "" : "s"}`}
+                                </Button>
+                                {expanded && earlier.map((entry) => (
+                                    <EarlierTurn key={entry.traceId} entry={entry} canSeeText={canSeeText} onOpen={onOpen} />
+                                ))}
+                            </>
+                        )}
+                    </VerticalStack>
+                </Box>
+            </Box>
+        </HorizontalGrid>
     );
 }
 
@@ -164,11 +208,19 @@ export default function RecentActivityTab({ username, canSeeText, onOpenTrace })
             <VerticalStack gap="5">
                 {days.map((day) => (
                     <VerticalStack gap="3" key={day.key}>
-                        <Text variant="headingSm" as="h3">{day.label}</Text>
+                        <HorizontalStack gap="2" blockAlign="center">
+                            <Text variant="headingSm" as="h3">{day.label}</Text>
+                            <Text variant="bodySm" color="subdued">
+                                {day.conversations.length} conversation{day.conversations.length === 1 ? "" : "s"}
+                            </Text>
+                        </HorizontalStack>
                         <Divider />
-                        {day.conversations.map((c) => (
-                            <Conversation key={c.head.traceId} conversation={c} canSeeText={canSeeText} onOpen={onOpenTrace} />
-                        ))}
+                        <VerticalStack gap="0">
+                            {day.conversations.map((c, i) => (
+                                <Conversation key={c.head.traceId} conversation={c} canSeeText={canSeeText} onOpen={onOpenTrace}
+                                    isLast={i === day.conversations.length - 1} />
+                            ))}
+                        </VerticalStack>
                     </VerticalStack>
                 ))}
                 {cursor && (
