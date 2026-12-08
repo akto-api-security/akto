@@ -29,6 +29,7 @@ const threatDetectionRequests = {
         return request({
             url: '/api/fetchSuspectSampleData',
             method: 'post',
+            signal: extraFilters.signal,
             data: {
                 skip: skip,
                 ips: ips,

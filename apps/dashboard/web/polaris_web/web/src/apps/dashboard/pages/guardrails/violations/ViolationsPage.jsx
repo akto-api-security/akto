@@ -39,7 +39,7 @@ import LocalStore from "@/apps/main/LocalStorageStore";
 import guardrailApi from "@/apps/dashboard/pages/guardrails/api";
 import { buildApprovedByPolicy, isServerApproved } from "@/apps/dashboard/pages/guardrails/utils";
 import { resolveComplianceClauseMap, isBackfillRefId, loadGuardrailComplianceMap, formatActorId, actorIdDisplayText } from "@/apps/dashboard/pages/threat_detection/utils/formatUtils";
-import { downloadMaliciousEventsAsJson, downloadMaliciousEventsAsCsv } from "@/apps/dashboard/pages/threat_detection/utils/exportEvents";
+import useEventExport from "@/apps/dashboard/pages/threat_detection/utils/useEventExport";
 import NewLayoutTooltip from "@/apps/dashboard/pages/observe/agentic/NewLayoutTooltip";
 import { isEndpointSecurityCategory, isAgenticSecurityCategory } from "@/apps/main/labelHelper";
 
@@ -1014,6 +1014,7 @@ function Violations() {
         if (!checked) navigate(legacyPath);
     }, [navigate, setGuardrailViolationsNewLayout, legacyPath]);
 
+    const { startExport, cancelExport, exporting, exportLabel } = useEventExport();
     const [rows, setRows] = useState([]);
     const [payloadSearch, setPayloadSearch] = useState("");
     const [advancedFilters, setAdvancedFilters] = useState([]);
@@ -1551,7 +1552,7 @@ function Violations() {
     // Split out the pure request-building + response fetch (no setState) from onServerFetch's grid
     // side-effects, so Export can reuse the exact same filters without disturbing the visible page.
     const lastServerFetchArgsRef = useRef({ filters: {} });
-    const fetchViolations = useCallback(({ filters, sortKey, sortOrder, skip, limit, searchString }) => {
+    const fetchViolations = useCallback(({ filters, sortKey, sortOrder, skip, limit, searchString, forExport = false, snapshotEnd, exportSignal }) => {
         const severityFilter = filters?.severity || [];
         let hostFilter = [...new Set([...(filters?.user || []), ...activeAssetFilter])];
         const atlasFilters = isEndpointSecurityCategory();
@@ -1567,14 +1568,14 @@ function Violations() {
         const { skillEvaluationMode, configEvaluationMode } = evaluationModesForTab(currentTab);
         // Needs Approval is a CLIENT-side view over ACTIVE events (no server-side "behaviour"
         // filter exists) — fetch one big page and filter after mapping, same as SusDataTable.jsx.
-        const effectiveSkip = isNeedsApprovalTab ? 0 : skip;
-        const pageSize = isNeedsApprovalTab ? 200 : (limit || 50);
+        const effectiveSkip = isNeedsApprovalTab && !forExport ? 0 : skip;
+        const pageSize = isNeedsApprovalTab && !forExport ? 200 : (limit || 50);
 
         // AgGridTable sends sortOrder: -1 for asc, 1 for desc (opposite of MongoDB convention)
         const mongoSort = sortOrder ? -sortOrder : -1;
-        const isSeveritySort = sortKey === "severity";
+        const isSeveritySort = !forExport && sortKey === "severity";
         const SORT_FIELD_MAP = { detected: "detectedAt", severity: "severity", riskScore: "riskScore" };
-        const sort = sortKey ? { [SORT_FIELD_MAP[sortKey] || sortKey]: mongoSort } : { detectedAt: -1 };
+        const sort = forExport ? { detectedAt: 1 } : sortKey ? { [SORT_FIELD_MAP[sortKey] || sortKey]: mongoSort } : { detectedAt: -1 };
         const riskScoreFilter = filters?.riskScore;
 
         const payloadRegex = toLatestApiOrigRegex(searchString, advancedFilters);
@@ -1586,7 +1587,7 @@ function Violations() {
             [],             // types
             sort,
             traceIdFilter ? undefined : startTimestamp,
-            traceIdFilter ? undefined : endTimestamp,
+            forExport ? snapshotEnd : traceIdFilter ? undefined : endTimestamp,
             policyFilter.length > 0 ? policyFilter : [],  // latestAttack (filters by filterId/subCategory)
             pageSize,
             statusFilter,   // statusFilter — defaults to "ACTIVE", can be changed via Status column filter
@@ -1602,15 +1603,17 @@ function Violations() {
             riskScoreFilter?.type,
             riskScoreFilter?.filter,
             undefined,
-            !groupActivities,
+            forExport || !groupActivities,
             {
                 // The pie's selection wins over the Type column's own filter; both are the same agenticTypes filter on the server.
                 agenticTypes: activeTypeFilter ? [activeTypeFilter] : (typeFilterEnabled() && !isSkillsEvaluationsTab && !isMisconfiguredTab && !isVulnerableAppsTab ? filters?.type : undefined),
-                behaviours: atlasFilters ? filters?.action : undefined,
+                behaviours: forExport && isNeedsApprovalTab ? ["approval"] : atlasFilters ? filters?.action : undefined,
                 traceId: traceIdFilter || undefined,
+                signal: exportSignal,
                 ...caseFilterRequestParams(currentTab, filters),
             },
         ).then(result => {
+            if (forExport && !Array.isArray(result?.maliciousEvents)) throw new Error("Invalid export response");
             const rawEvents = result?.maliciousEvents || [];
             let transformed = rawEvents.map(e => transformEvent(e, collectionsMap, usernameMapRef.current, guardrailComplianceMapRef.current));
             let total = result?.total || 0;
@@ -1625,9 +1628,9 @@ function Violations() {
                     return keep;
                 });
                 total = transformed.length;
-                return { value: transformed, total, rawEvents: rawEvents.filter(e => keepIds.has(e.id)) };
+                return { value: transformed, total, rawEvents: rawEvents.filter(e => keepIds.has(e.id)), scannedCount: rawEvents.length, matchedTotal: result?.total };
             }
-            return { value: transformed, total, rawEvents };
+            return { value: transformed, total, rawEvents, scannedCount: rawEvents.length, matchedTotal: result?.total };
         });
     }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeFilter, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities, traceIdFilter]);
 
@@ -1662,18 +1665,14 @@ function Violations() {
         return () => { cancelled = true; };
     }, [location.search]);
 
-    // Export the currently filtered view (same filters/tab/search/sort as the visible grid last
-    // fetched with) instead of dumping every event — mirrors GuardrailDetection/ThreatDetectionPage.
-    const exportViolations = async () => {
+    const exportViolations = (format) => {
         const args = lastServerFetchArgsRef.current || { filters: {} };
-        const { rawEvents } = await fetchViolations({ ...args, skip: 0, limit: 2000 });
-        downloadMaliciousEventsAsJson(rawEvents, `guardrail_violations_${currentTab}.json`);
-    };
-
-    const exportViolationsCsv = async () => {
-        const args = lastServerFetchArgsRef.current || { filters: {} };
-        const { rawEvents } = await fetchViolations({ ...args, skip: 0, limit: 2000 });
-        downloadMaliciousEventsAsCsv(rawEvents, `guardrail_violations_${currentTab}`);
+        const snapshotEnd = traceIdFilter ? Math.floor(Date.now() / 1000) : Math.min(endTimestamp || Infinity, Math.floor(Date.now() / 1000));
+        const fetchPage = async (skip, limit, signal) => {
+            const page = await fetchViolations({ ...args, skip, limit, forExport: true, snapshotEnd, exportSignal: signal });
+            return { events: page.rawEvents, scannedCount: page.scannedCount, total: page.matchedTotal };
+        };
+        startExport(format, fetchPage, `guardrail_violations_${currentTab}`);
     };
 
     // Reload the grid when the Top Policies card selection changes (skip the initial mount).
@@ -2098,13 +2097,14 @@ function Violations() {
             isFirstPage
             secondaryActions={
                 <HorizontalStack gap="2" blockAlign="center">
+                    {exporting && <Button onClick={cancelExport}>Cancel export</Button>}
                     <NewLayoutTooltip invert checked={newLayout} onChange={handleLayoutToggle} />
                     <InsightsEntryButton granted={insights.granted} onClick={insights.handleOpen} label="Guardrail Insights" />
                     <Popover
                         active={moreActionsOpen}
                         activator={(
-                            <Button onClick={() => setMoreActionsOpen((v) => !v)} disclosure removeUnderline>
-                                More Actions
+                            <Button onClick={() => setMoreActionsOpen((v) => !v)} disclosure removeUnderline loading={exporting}>
+                                {exportLabel}
                             </Button>
                         )}
                         autofocusTarget="first-node"
@@ -2119,12 +2119,14 @@ function Violations() {
                                             items: [
                                                 {
                                                     content: "Export as JSON",
-                                                    onAction: () => { setMoreActionsOpen(false); exportViolations(); },
+                                                    onAction: () => { setMoreActionsOpen(false); exportViolations("json"); },
+                                                    disabled: exporting,
                                                     prefix: <Box><Icon source={FileMinor} /></Box>,
                                                 },
                                                 {
                                                     content: "Export as CSV",
-                                                    onAction: () => { setMoreActionsOpen(false); exportViolationsCsv(); },
+                                                    onAction: () => { setMoreActionsOpen(false); exportViolations("csv"); },
+                                                    disabled: exporting,
                                                     prefix: <Box><Icon source={FileMinor} /></Box>,
                                                 },
                                             ],
