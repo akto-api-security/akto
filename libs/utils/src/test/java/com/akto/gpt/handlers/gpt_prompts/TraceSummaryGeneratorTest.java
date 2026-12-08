@@ -95,4 +95,26 @@ class TraceSummaryGeneratorTest {
         assertThrows(IllegalArgumentException.class, () -> new TraceSummaryGenerator()
             .summarize(Arrays.asList(t, t, t, t, t, t)));
     }
+
+    @Test
+    void promptAsksForSpecificsAndPutsTheTracesAfterTheExamplesWithTheFormatLast() {
+        BasicDBObject t = new BasicDBObject("label", "T1")
+            .append("turns", Arrays.asList(new BasicDBObject("query", "q").append("response", "r")));
+        String p = TraceSummaryGenerator.buildPrompt(Arrays.asList(t));
+        int examples = p.indexOf("EXAMPLES (");
+        int real = p.indexOf("TRACE T1:");
+        assertTrue(examples > 0 && real > examples);
+        assertTrue(p.contains("never reproduce the value"));
+        assertTrue(p.contains("outcome is not shown"));
+        assertTrue(p.trim().endsWith("\"summary\":\"...\"}]}"));
+    }
+
+    @Test
+    void exampleLabelsEchoedByTheModelAreDropped() {
+        String raw = "{\"results\":[{\"label\":\"EX1\",\"title\":\"x\",\"summary\":\"copied\"},"
+            + "{\"label\":\"T1\",\"title\":\"Real\",\"summary\":\"real one\"}]}";
+        Map<String, BasicDBObject> out = TraceSummaryGenerator.parse(raw, SENT);
+        assertEquals(1, out.size());
+        assertEquals("Real", out.get("T1").getString("title"));
+    }
 }
