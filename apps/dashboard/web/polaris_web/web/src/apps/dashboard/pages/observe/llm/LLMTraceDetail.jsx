@@ -5,6 +5,9 @@ import SpanSection from "./LLMSpanSection";
 import api from "./api";
 import { enrichRow } from "./utils";
 import { formatDurationMs, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
+import { TraceGuardrailEventsLink, withEventVerdicts } from "./GuardrailVerdict";
+import { fetchTraceGuardrailEvents } from "../agentic/agenticObserveApi";
+import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
 
 // Shared with the SpanSection list below the waterfall — a bar and its detail card for the
 // same span must resolve to the same id so a bar click can scroll straight to it.
@@ -141,6 +144,17 @@ function WaterfallGraph({ spans }) {
 
 export default function TraceDetailView({ trace, currDateRange, initialSpans }) {
     const [spans, setSpans]     = useState(initialSpans || []);
+    const [traceEvents, setTraceEvents] = useState([]);
+    useEffect(() => {
+        setTraceEvents([]);
+        if (!isEndpointSecurityCategory() || !trace?.traceId) return undefined;
+        let cancelled = false;
+        fetchTraceGuardrailEvents(trace.traceId)
+            .then(events => { if (!cancelled) setTraceEvents(events); })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [trace?.traceId]);
+    const displaySpans = useMemo(() => withEventVerdicts(spans, traceEvents), [spans, traceEvents]);
     const [loading, setLoading] = useState(false);
 
     // Compute the search window once. Prefer the parent's date range (same window
@@ -220,6 +234,7 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
             <Box padding="3">
                 <VerticalStack gap="5">
                     <DetailGrid items={metaItems} columns={3} />
+                    <TraceGuardrailEventsLink traceId={trace?.traceId} spans={spans} events={traceEvents} />
                     <Divider />
 
                     {!loading && spans.length > 0 && (
@@ -236,7 +251,7 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
                         <HorizontalStack align="center"><Spinner size="small" /></HorizontalStack>
                     ) : spans.length ? (
                         <VerticalStack gap="3">
-                            {spans.map((span, i) => (
+                            {displaySpans.map((span, i) => (
                                 <SpanSection key={span.spanId || i} span={span} index={i} id={spanSectionId(span, i)} />
                             ))}
                         </VerticalStack>

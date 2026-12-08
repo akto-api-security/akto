@@ -6,7 +6,6 @@ import com.mongodb.BasicDBObject;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * Narrows what the guardrails judge for long LiteLLM conversations to the newest user turn.
@@ -25,9 +24,6 @@ public final class LitellmVerdictView {
     static final String LITELLM_CONNECTOR = "litellm";
     // Same default as the custom hook's GUARDRAIL_NARROW_THRESHOLD_BYTES.
     static final int NARROW_THRESHOLD_CHARS = 8000;
-    // Harness context coding agents inline into the user turn (e.g. Claude Code's reminders).
-    private static final Pattern HARNESS_CONTEXT = Pattern.compile("<system-reminder>.*?</system-reminder>",
-        Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
 
     private LitellmVerdictView() {}
 
@@ -94,7 +90,7 @@ public final class LitellmVerdictView {
                 }
             }
         }
-        return HARNESS_CONTEXT.matcher(sb).replaceAll(" ").trim().replaceAll("\\s+", " ");
+        return HarnessContext.strip(sb).replaceAll("\\s+", " ");
     }
 
     private static BasicDBObject parseObject(String json) {

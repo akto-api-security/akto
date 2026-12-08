@@ -6,6 +6,7 @@ import com.akto.dao.context.Context;
 import com.akto.dto.Config;
 import com.akto.dto.Config.ConfigType;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Updates;
 import org.bson.conversions.Bson;
 
@@ -24,12 +25,21 @@ public class DatadogAction extends UserAction {
     public String fetchDatadogIntegration() {
         int accId = Context.accountId.get();
         Bson filter = Filters.eq("_id", Config.DatadogForwarderConfig.CONFIG_ID + "_" + accId);
-        datadogForwarderConfig = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter);
+        // Never return the API key to the client
+        Bson projection = Projections.exclude(Config.DatadogForwarderConfig.API_KEY);
+        datadogForwarderConfig = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter, projection);
         return SUCCESS.toUpperCase();
     }
 
     public String addDatadogIntegration() {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
+        int accId = Context.accountId.get();
+        String configId = Config.DatadogForwarderConfig.CONFIG_ID + "_" + accId;
+        Bson filter = Filters.eq("_id", configId);
+
+        Config.DatadogForwarderConfig existing = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter);
+
+        // The API key is only read from the request when creating the integration
+        if (existing == null && (apiKey == null || apiKey.trim().isEmpty())) {
             addActionError("API key cannot be empty");
             return ERROR.toUpperCase();
         }
@@ -38,14 +48,9 @@ public class DatadogAction extends UserAction {
             return ERROR.toUpperCase();
         }
 
-        int accId = Context.accountId.get();
-        String configId = Config.DatadogForwarderConfig.CONFIG_ID + "_" + accId;
-        Bson filter = Filters.eq("_id", configId);
-
-        Config.DatadogForwarderConfig existing = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter);
         if (existing != null) {
+            // Updates keep the saved API key; to change it, delete and re-add the integration
             Bson updates = Updates.combine(
-                Updates.set(Config.DatadogForwarderConfig.API_KEY, apiKey.trim()),
                 Updates.set(Config.DatadogForwarderConfig.DATADOG_SITE, datadogSite.trim()),
                 Updates.set(Config.DatadogForwarderConfig.ENABLED, enabled)
             );
@@ -64,29 +69,42 @@ public class DatadogAction extends UserAction {
     public String deleteDatadogIntegration() {
         int accId = Context.accountId.get();
         Bson filter = Filters.eq("_id", Config.DatadogForwarderConfig.CONFIG_ID + "_" + accId);
+        if (ConfigsDao.instance.findOne(filter) == null) {
+            addActionError("No Datadog integration found to delete");
+            return ERROR.toUpperCase();
+        }
         ConfigsDao.instance.deleteAll(filter);
         return SUCCESS.toUpperCase();
     }
 
     public String testDatadogIntegration() {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
+        // Testing always uses the saved integration
+        Bson filter = Filters.eq("_id", Config.DatadogForwarderConfig.CONFIG_ID + "_" + Context.accountId.get());
+        Config.DatadogForwarderConfig saved = (Config.DatadogForwarderConfig) ConfigsDao.instance.findOne(filter);
+        if (saved == null) {
+            addActionError("No Datadog integration found. Save the integration before testing the connection.");
+            return ERROR.toUpperCase();
+        }
+        String savedApiKey = saved.getApiKey();
+        String savedSite = saved.getDatadogSite();
+        if (savedApiKey == null || savedApiKey.trim().isEmpty()) {
             addActionError("API key cannot be empty");
             return ERROR.toUpperCase();
         }
-        if (datadogSite == null || datadogSite.trim().isEmpty()) {
+        if (savedSite == null || savedSite.trim().isEmpty()) {
             addActionError("Datadog site cannot be empty");
             return ERROR.toUpperCase();
         }
 
         String testPayload = "[{\"ddsource\":\"akto\",\"service\":\"akto-datadog-traffic-processor\",\"ddtags\":\"env:test\",\"hostname\":\"akto-datadog-traffic-processor\",\"message\":\"Akto Datadog integration test\"}]";
-        String endpointUrl = "https://http-intake.logs." + datadogSite.trim() + "/v1/input";
+        String endpointUrl = "https://http-intake.logs." + savedSite.trim() + "/v1/input";
 
         try {
             URL url = new URL(endpointUrl);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("DD-API-KEY", apiKey.trim());
+            conn.setRequestProperty("DD-API-KEY", savedApiKey.trim());
             conn.setDoOutput(true);
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(5000);

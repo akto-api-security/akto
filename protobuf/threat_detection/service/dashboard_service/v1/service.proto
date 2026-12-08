@@ -52,6 +52,7 @@ message ListMaliciousRequestsResponse {
       repeated CaseActivity case_timeline = 37;  // oldest first
       string behaviour = 38;
       int64 first_triaged_at = 39;
+      string trace_id = 40;
     }
     // One entry of an event's case history. activity_type says which of status, owner and notes the entry is
     // about; the others are empty. STATUS: status = the new status. OWNER: owner = the new owner (empty when

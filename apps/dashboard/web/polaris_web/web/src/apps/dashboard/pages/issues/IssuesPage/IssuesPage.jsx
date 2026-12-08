@@ -53,9 +53,6 @@ const sortOptions = [
     { label: 'Number of endpoints', value: 'numberOfEndpoints desc', directionLabel: 'Less', sortKey: 'numberOfEndpoints', columnIndex: 5 },
     { label: 'Discovered time', value: 'creationTime asc', directionLabel: 'Newest', sortKey: 'creationTime', columnIndex: 8 },
     { label: 'Discovered time', value: 'creationTime desc', directionLabel: 'Oldest', sortKey: 'creationTime', columnIndex: 8 },
-    // No column: these only appear in the Sort menu. Verify with AI's verdict and confidence are in the description.
-    { label: 'AI confidence', value: 'aiConfidence asc', directionLabel: 'High', sortKey: 'aiConfidence' },
-    { label: 'AI confidence', value: 'aiConfidence desc', directionLabel: 'Low', sortKey: 'aiConfidence' },
 ];
 
 let filtersOptions = [
@@ -114,16 +111,6 @@ let filtersOptions = [
         label: 'Tags',
         title: 'Tags',
         choices: [],
-    },
-    {
-        key: 'aiVerdict',
-        label: 'AI verdict',
-        title: 'AI verdict',
-        choices: [
-            { label: 'False positive', value: 'FALSE_POSITIVE' },
-            { label: 'True positive', value: 'TRUE_POSITIVE' },
-            { label: 'Not verified', value: 'NOT_VERIFIED' }
-        ],
     }
 ]
 
@@ -615,21 +602,6 @@ function IssuesPage() {
             })
         }
 
-        function verifyWithAiAction() {
-            func.showConfirmationModal(
-                `AI will review the ${items.length} selected issue${items.length === 1 ? "" : "s"} and add its verdict and confidence to each issue's description. Issue statuses won't change, so you can review the verdicts and mark false positives.`,
-                "Verify",
-                async () => {
-                    await api.verifyIssuesWithAi(items).then(() => {
-                        setToast(true, false, "AI verification started. Refresh in a few minutes to see the verdicts in the issue descriptions.")
-                        resetResourcesSelected()
-                    }).catch(() => {
-                        // request() already shows the server's error as a toast
-                    })
-                }
-            )
-        }
-
         function createJiraTicketBulk() {
             setSelectedIssuesItems(items)
             settingFunctions.fetchJiraIntegration().then((jirIntegration) => {
@@ -738,11 +710,6 @@ function IssuesPage() {
                 key: 'noTimeToFix',
                 onAction: () => { ignoreAction('noTimeToFix') },
                 requires: ignoreRequires('noTimeToFix')
-            },
-            {
-                content: 'Verify with AI',
-                onAction: () => { verifyWithAiAction() },
-                requires: 'api/verifyIssuesWithAi'
             },
             {
                 content: 'Export selected Issues',

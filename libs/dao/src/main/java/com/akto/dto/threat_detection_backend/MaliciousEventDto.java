@@ -34,6 +34,7 @@ public class MaliciousEventDto {
   private String jiraTicketUrl;
   private String contextSource;
   private String sessionId;
+  private String traceId;
   private List<OwaspCategory> owaspCategories;
   private String remediation;
   private String evidenceLine;
@@ -64,6 +65,7 @@ public class MaliciousEventDto {
   private List<String> groupEventIds;
   private List<String> groupFilterIds;
   public static final String HUMAN_RESPONSE = "humanResponse";
+  public static final String TRACE_ID = "traceId";
   @JsonProperty("humanResponse")
   private String humanResponse;
 
@@ -194,6 +196,7 @@ public class MaliciousEventDto {
     this.jiraTicketUrl = builder.jiraTicketUrl;
     this.contextSource = builder.contextSource;
     this.sessionId = builder.sessionId;
+    this.traceId = builder.traceId;
     this.owaspCategories = builder.owaspCategories;
     this.remediation = builder.remediation;
     this.humanResponse = builder.humanResponse;
@@ -229,6 +232,7 @@ public class MaliciousEventDto {
     private String jiraTicketUrl;
     private String contextSource;
     private String sessionId;
+    private String traceId;
     private List<OwaspCategory> owaspCategories;
     private String remediation;
     private String humanResponse;
@@ -359,6 +363,11 @@ public class MaliciousEventDto {
 
     public Builder setSessionId(String sessionId) {
       this.sessionId = sessionId;
+      return this;
+    }
+
+    public Builder setTraceId(String traceId) {
+      this.traceId = traceId;
       return this;
     }
 
@@ -612,6 +621,14 @@ public class MaliciousEventDto {
 
   public void setSessionId(String sessionId) {
     this.sessionId = sessionId;
+  }
+
+  public String getTraceId() {
+    return traceId;
+  }
+
+  public void setTraceId(String traceId) {
+    this.traceId = traceId;
   }
 
   public String getRemediation() {

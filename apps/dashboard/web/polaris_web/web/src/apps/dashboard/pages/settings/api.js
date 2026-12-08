@@ -810,11 +810,11 @@ const settingRequests = {
             data: { url, authToken }
         })
     },
-    testDatadogIntegration(apiKey, datadogSite) {
+    testDatadogIntegration() {
         return request({
             url: '/api/testDatadogIntegration',
             method: 'post',
-            data: { apiKey, datadogSite }
+            data: {}
         })
     },
 

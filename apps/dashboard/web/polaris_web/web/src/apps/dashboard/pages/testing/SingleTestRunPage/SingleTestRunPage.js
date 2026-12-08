@@ -29,8 +29,7 @@ import {
   SettingsMinor,
   ViewMajor,
   CircleAlertMajor,
-  FileMinor,
-  MagicMinor
+  FileMinor
 } from '@shopify/polaris-icons';
 import api from "../api";
 import observeApi from "../../observe/api";
@@ -135,16 +134,6 @@ let filterOptions = [
     title: mapLabel('API', getDashboardCategory()) + ' name',
     choices: [],
   },
-  {
-    key: 'aiVerdict',
-    label: 'AI verdict',
-    title: 'AI verdict',
-    choices: [
-      { label: 'False positive', value: 'FALSE_POSITIVE' },
-      { label: 'True positive', value: 'TRUE_POSITIVE' },
-      { label: 'Not verified', value: 'NOT_VERIFIED' }
-    ],
-  },
 ]
 
 // CSV export pages through fetchTestingRunResults in raw-result units (skip/limit count results, not
@@ -217,11 +206,6 @@ function SingleTestRunPage() {
   const [useLocalSubCategoryData, setUseLocalSubCategoryData] = useState(false)
   const [copyUpdateTable, setCopyUpdateTable] = useState("");
   const [confirmationModal, setConfirmationModal] = useState(false);
-  const [aiVerifyModalActive, setAiVerifyModalActive] = useState(false);
-  // Summary already sent for AI verification from this page, so the button can't be clicked twice.
-  const [aiVerifyStartedFor, setAiVerifyStartedFor] = useState(null);
-  // Result hexIds to verify; empty = every vulnerable result of the run.
-  const [aiVerifyTargets, setAiVerifyTargets] = useState([]);
   const [reopenInProgress, setReopenInProgress] = useState(false);
   const [severityModalActive, setSeverityModalActive] = useState(false);
   const [selectedTestResultItems, setSelectedTestResultItems] = useState([]);
@@ -639,7 +623,6 @@ function SingleTestRunPage() {
     setSeverityModalActive(true);
   };
 
-  const showVerifyWithAi = !workflowTest && (testRunCountMap?.VULNERABLE || 0) > 0
   const showSmartTestingLive = Boolean(currentSummary?.hexId)
     && shouldShowSmartTestingExecutionTrace(testingRunResultSummariesObj?.testingRun?.runAutomatedTests)
 
@@ -697,16 +680,6 @@ function SingleTestRunPage() {
           }
         },
         requires: 'api/bulkUpdateIssueStatus',
-      }] : []),
-      ...(showVerifyWithAi && selectedTab === 'vulnerable' ? [{
-        content: `Verify ${totalSelectedItemsSet.size} with AI`,
-        disabled: aiVerifyStartedFor === currentSummary?.hexId,
-        onAction: () => {
-          if (totalSelectedItemsSet.size > 0) {
-            openAiVerifyModal([...totalSelectedItemsSet])
-          }
-        },
-        requires: 'api/verifyTestRunWithAi',
       }] : []),
       {
         content: 'Update severity',
@@ -1075,25 +1048,6 @@ function SingleTestRunPage() {
           <Text>{"Are you sure you want to re-calculate issues count? This will recalculate the total number of issues based on the latest" + mapLabel('test results', getDashboardCategory()) + " and may affect the FIXED or IGNORED issues in the current testing run"}</Text>
         </Modal.Section>
       </Modal>
-      <Modal
-        open={aiVerifyModalActive}
-        onClose={() => setAiVerifyModalActive(false)}
-        title="Verify with AI"
-        primaryAction={{
-          content: 'Verify',
-          onAction: () => handleVerifyWithAi(currentSummary.hexId, aiVerifyTargets),
-        }}
-        secondaryActions={[
-          {
-            content: 'Cancel',
-            onAction: () => setAiVerifyModalActive(false),
-          },
-        ]}
-      >
-        <Modal.Section>
-          <Text>{`AI will review ${aiVerifyTargets.length > 0 ? `the ${aiVerifyTargets.length} selected result${aiVerifyTargets.length === 1 ? '' : 's'}` : 'all vulnerable results of this test run'} and add its verdict and confidence to each issue's description. Issue statuses won't change, so you can review the verdicts and mark false positives.`}</Text>
-        </Modal.Section>
-      </Modal>
     </>
   )
 
@@ -1196,23 +1150,6 @@ function SingleTestRunPage() {
       setSecondaryPopover(false)
       setConfirmationModal(false)
     })
-  }
-
-  const handleVerifyWithAi = async (summaryHexId, resultHexIds) => {
-    setAiVerifyModalActive(false)
-    try {
-      await api.verifyTestRunWithAi(summaryHexId, resultHexIds)
-      setAiVerifyStartedFor(summaryHexId)
-      func.setToast(true, false, "AI verification started. Refresh in a few minutes to see the verdicts in the issue descriptions.")
-    } catch (e) {
-      // request() already shows the server's error (e.g. "Verification already running") as a toast
-    }
-  }
-
-  const openAiVerifyModal = (resultHexIds) => {
-    setSecondaryPopover(false)
-    setAiVerifyTargets(resultHexIds)
-    setAiVerifyModalActive(true)
   }
 
   const EmptyData = () => {
@@ -1489,13 +1426,6 @@ function SingleTestRunPage() {
         onAction: () => { setConfirmationModal(true) },
         requires: 'api/handleRefreshTableCount'
       },
-      ...(showVerifyWithAi ? [{
-        content: aiVerifyStartedFor === currentSummary?.hexId ? 'AI verification running' : 'Verify all with AI',
-        icon: MagicMinor,
-        disabled: aiVerifyStartedFor === currentSummary?.hexId,
-        onAction: () => openAiVerifyModal([]),
-        requires: 'api/verifyTestRunWithAi'
-      }] : []),
       ...(currentSummary?.hexId ? [{
         content: 'View logs',
         icon: FileMinor,

@@ -24,6 +24,10 @@ public final class BinaryConnectorRunner {
     /** Cap on how much of the binary's stdout we copy into the AccountJob.error field. */
     private static final int MAX_BINARY_ERROR_OUTPUT_CHARS = 8000;
 
+    /** A binary hands its resume point to the next run by printing `AKTO_STATE=<value>`; it comes back as that env var. */
+    private static final String STATE_KEY = "AKTO_STATE";
+    private static final int MAX_STATE_CHARS = 100_000;
+
     private BinaryConnectorRunner() {
     }
 
@@ -111,6 +115,39 @@ public final class BinaryConnectorRunner {
 
         logger.info("Binary execution successful: binaryName={}, exitCode={}, outputLength={}",
             binaryName, result.getExitCode(), result.getStdout().length());
+
+        saveState(job, config, result.getStdout());
+    }
+
+    /** Value of the last `AKTO_STATE=` stdout line, or null. */
+    static String extractState(String stdout) {
+        String state = null;
+        for (String line : stdout == null ? new String[0] : stdout.split("\n")) {
+            if (line.startsWith(STATE_KEY + "=")) {
+                state = line.substring(STATE_KEY.length() + 1).trim();
+            }
+        }
+        return state == null || state.isEmpty() ? null : state;
+    }
+
+    /** Stores the printed state on the job config. Best effort, the value is never logged. Inert when the binary prints none. */
+    private static void saveState(AccountJob job, Map<String, Object> config, String stdout) {
+        try {
+            String state = extractState(stdout);
+            // Only the job's own config: per-environment configs (Copilot multi-env) are not the job's
+            if (state == null || config == null || config != job.getConfig() || state.equals(config.get(STATE_KEY))) {
+                return;
+            }
+            if (state.length() > MAX_STATE_CHARS) {
+                logger.warn("Binary state too large, not saved: jobId={}", job.getId());
+                return;
+            }
+            Map<String, Object> updated = new HashMap<>(config);
+            updated.put(STATE_KEY, state);
+            CyborgApiClient.updateJob(job.getId(), Map.of(AccountJob.CONFIG, updated));
+        } catch (Exception e) {
+            logger.error("Failed to save binary state: jobId={}", job.getId());
+        }
     }
 
     private static String tailOfOutput(String output, int maxChars) {

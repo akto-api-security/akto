@@ -5,6 +5,7 @@ import { storedRemediationMarkdown } from "@/apps/dashboard/pages/threat_detecti
 import { buildEvidenceVulnerabilitySegments } from "@/apps/dashboard/pages/threat_detection/utils/evidenceHighlight";
 import { getOwaspThreatsForRule } from "@/apps/dashboard/pages/guardrails/components/owaspConfig";
 import func from "@/util/func";
+import { breakdownText } from "./vulnerableApps/cveUtils";
 // ─── Flyout detail helpers ───────────────────────────────────────────────────────
 
 const VALUE_SECTION_LABELS = {
@@ -17,14 +18,13 @@ const VALUE_SECTION_LABELS = {
     Other: "Flagged Content",
 };
 
-// One block per app: name, version, then each CVE id (with severity, score and exploited flag when the event carries them).
+// One line per app: name, version and how many CVEs it has by severity. The CVEs themselves are in the table, where each one links to its page.
 function formatVulnerableApps(req) {
     const apps = Array.isArray(req?.apps) ? req.apps : [];
     return apps.map(app => {
-        const cves = (app.cves || []).map(c => `  ${[c.id, c.severity, c.score, c.knownExploited && "known exploited"].filter(Boolean).join("  ")}`);
-        const more = app.cveCount > cves.length ? [`  ... and ${app.cveCount - cves.length} more`] : [];
-        return [`${app.name} ${app.version} (${app.cveCount} CVEs${app.severity ? `, ${app.severity}` : ""})`, ...cves, ...more].join("\n");
-    }).join("\n\n");
+        const split = breakdownText(app.severityCounts);
+        return `${app.name} ${app.version}: ${app.cveCount} CVEs${split ? ` (${split})` : ""}`;
+    }).join("\n");
 }
 
 function _parseAktoOuter(payloadStr) {
@@ -285,6 +285,7 @@ export function buildFallbackDetail(row) {
     let chatSession = null;
     let fileContent = null;
     let fileTabLabel = null;
+    let valueSummary = null; // a vulnerable-apps alert shows one line per app in its value section instead of a file
     let fileHighlights = null;
     let guardrailReason = null;
     let skillName = null;
@@ -331,8 +332,7 @@ export function buildFallbackDetail(row) {
                 const { field, value } = parseConfigEvidence(req?.evidence, row.violation);
                 if (value) fileHighlights = [field ? { field, phrase: value } : { phrase: value }];
             } else if (row.type === "Vulnerability") {
-                fileContent = formatVulnerableApps(req);
-                fileTabLabel = "Vulnerable apps";
+                valueSummary = formatVulnerableApps(req);
             } else if (row.type === "Skill" || row.type === "Tool") {
                 if (row.type === "Skill") skillName = req?.skill_name || null;
                 if (req?.skill_name || req?.skill_description) {
@@ -402,7 +402,9 @@ export function buildFallbackDetail(row) {
     // extracted from the response payload (resp.error.data.reason, etc.) so the trigger
     // line reflects what the backend actually detected instead of a generic sentence.
     const reason = normalizeReasonPunctuation(meta.reason || guardrailReason) || null;
-    const policyName = meta.policyName || (row.policyName && row.policyName !== "-" ? row.policyName : null);
+    // a vulnerable-apps alert comes from the CVE scan, not from a guardrail policy
+    const isVulnerableApp = row.type === "Vulnerability";
+    const policyName = isVulnerableApp ? null : (meta.policyName || (row.policyName && row.policyName !== "-" ? row.policyName : null));
     const isPromptOrTool = row.type === "Prompt" || row.type === "Tool";
     // Tool events store the request payload flat (req *is* the tool args, e.g.
     // {file_path, content}) rather than wrapped in a {body: ...} envelope, so
@@ -448,7 +450,7 @@ export function buildFallbackDetail(row) {
     // itself fell back to `reason`) — that reads as the same sentence said twice.
     const reasonAlreadyShown = reason && reason === evidenceText;
     const policyLabel = policyName ? `Triggered by the "${policyName}" policy.` : "Triggered by a guardrail policy.";
-    const triggerReason = reason && !reasonAlreadyShown ? `${policyLabel} ${reason}` : policyLabel;
+    const triggerReason = isVulnerableApp ? (reason || null) : (reason && !reasonAlreadyShown ? `${policyLabel} ${reason}` : policyLabel);
 
     return {
         evidence: {
@@ -486,7 +488,7 @@ export function buildFallbackDetail(row) {
             // name+description+content) instead of just the small evidence excerpt - same
             // content the old separate Config.json/Skill Info tabs used to show.
             const showsFullFile = row.type === "Config" || row.type === "Skill" || row.type === "Vulnerability";
-            const promptBody = (showsFullFile ? fileContent : null) || primaryValueFull || undefined;
+            const promptBody = (showsFullFile ? fileContent : null) || valueSummary || primaryValueFull || undefined;
             return {
                 valueLabel: VALUE_SECTION_LABELS[row.type] || VALUE_SECTION_LABELS.Other,
                 promptBody,
@@ -501,6 +503,8 @@ export function buildFallbackDetail(row) {
             };
         })(),
         overview: (row.type === "Config" || row.type === "Vulnerability") ? (metaOverview || undefined) : undefined,
+        // the vulnerable apps of the event as structured data, so each CVE can be rated and linked instead of read from text
+        vulnerableApps: row.type === "Vulnerability" && Array.isArray(req?.apps) && req.apps.length > 0 ? req.apps : undefined,
         // Stored LLM markdown wins; otherwise per-event metadata, then
         // the frontend rule catalogue / generic template. Skill events keep the tab hidden
         // when nothing stored is present - the generic copy adds no context there.
@@ -534,7 +538,7 @@ export function buildViolationChatContext(row, detail) {
         severity: row.severity,
         action: row.action,
         type: row.type,
-        policyName: row.policyName,
+        policyName: row.type === "Vulnerability" ? undefined : row.policyName,
         agenticAsset: row.agenticAsset || undefined,
         detected: row.detected ? func.epochToDateTime(row.detected) : undefined,
         deviceId: detail?.deviceId,

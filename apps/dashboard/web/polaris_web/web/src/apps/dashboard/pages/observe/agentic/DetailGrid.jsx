@@ -3,7 +3,7 @@ import { Box, HorizontalGrid, HorizontalStack, Link, VerticalStack, Text } from 
 import InfoTooltipIcon from "@/apps/dashboard/components/shared/InfoTooltipIcon";
 import TooltipText from "../../../components/shared/TooltipText";
 
-export default function DetailGrid({ heading, items = [], columns = 1, labelWidth = "140px", valueMaxWidth = "150px", valueWeight = "semibold" }) {
+export default function DetailGrid({ heading, items = [], columns = 1, labelWidth = "140px", valueMaxWidth = "150px", valueWeight = "semibold", wrapValues = false }) {
     const renderLabel = (d) => (
         <HorizontalStack gap="1" blockAlign="center">
             <Text variant="bodySm" color="subdued">{d.label}</Text>
@@ -13,7 +13,7 @@ export default function DetailGrid({ heading, items = [], columns = 1, labelWidt
 
     const cell = (d) => {
         const text = d.value || "-"
-        const display = <TooltipText tooltip={text} text={text} />
+        const display = <TooltipText tooltip={text} text={text} maxLines={wrapValues ? 3 : undefined} />
         const content = (
             <Box maxWidth={valueMaxWidth}>
                 <Text as="div" variant="bodySm" fontWeight={valueWeight} color={d.isWarning ? "warning" : undefined}>

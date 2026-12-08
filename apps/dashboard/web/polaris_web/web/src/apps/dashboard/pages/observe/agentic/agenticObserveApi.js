@@ -1,6 +1,7 @@
 import request from "@/util/request";
 import LocalStore from "@/apps/main/LocalStorageStore";
 import observeApi from "../api";
+import threatDetectionApi from "../../threat_detection/api";
 import { buildMcpComponentsFromStis, buildAgentBuiltinToolsFromStis, buildSkillsFlyoutData, normalizeSeverity } from "./agenticPageBuilders";
 import { deviceServiceKey } from "./constants";
 
@@ -383,6 +384,11 @@ export function openViolationInThreatActivity(row = {}) {
         window.location.href = `${base}#${hash}`;
     }
 }
+
+export const fetchTraceGuardrailEvents = (traceId) =>
+    threatDetectionApi.fetchViolationsByTraceId(traceId)
+        .then(response => (response?.maliciousEvents || []).filter(event => event.traceId === traceId));
+
 
 // ── Config violation scoping (Claude, Codex, Copilot) ────────────────────────
 

@@ -13,6 +13,7 @@ import lombok.Getter;
 import lombok.Setter;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +72,12 @@ public class AIAgentConnectorImportAction extends UserAction {
     private String databricksSchema;
     private String databricksPrefix;
 
+    // Microsoft Foundry-specific parameters (Azure app registration)
+    private String azureTenantId;
+    private String azureClientId;
+    private String azureClientSecret;
+    private String azureSubscriptionIds;
+
     // Vertex AI Custom Deployed Model-specific parameters
     private String vertexAIProjectId;
     private String vertexAIBigQueryDataset;
@@ -118,7 +125,7 @@ public class AIAgentConnectorImportAction extends UserAction {
             // Determine recurring interval (use provided value or default)
             int interval = (recurringIntervalSeconds != null && recurringIntervalSeconds > 0)
                 ? recurringIntervalSeconds
-                : DEFAULT_RECURRING_INTERVAL_SECONDS;
+                : (CONNECTOR_TYPE_AZURE_FOUNDRY.equals(connectorType) ? DEFAULT_AZURE_FOUNDRY_INTERVAL_SECONDS : DEFAULT_RECURRING_INTERVAL_SECONDS);
 
             String jobType = getJobTypeForConnector(connectorType);
 
@@ -284,6 +291,25 @@ public class AIAgentConnectorImportAction extends UserAction {
                 config.put(CONFIG_DATABRICKS_PREFIX, databricksPrefix != null ? databricksPrefix : "");
                 break;
 
+            case CONNECTOR_TYPE_AZURE_FOUNDRY:
+                azureTenantId = trimToEmpty(azureTenantId);
+                azureClientId = trimToEmpty(azureClientId);
+                azureClientSecret = trimToEmpty(azureClientSecret);
+                azureSubscriptionIds = trimToEmpty(azureSubscriptionIds).replaceAll("\\s*,\\s*", ",");
+                if (!isGuid(azureTenantId) || !isGuid(azureClientId) || azureClientSecret.isEmpty()) {
+                    loggerMaker.error("Missing or invalid Microsoft Foundry configuration (tenant ID, client ID, client secret)", LogDb.DASHBOARD);
+                    return null;
+                }
+                if (!azureSubscriptionIds.isEmpty() && !Arrays.stream(azureSubscriptionIds.split(",")).allMatch(AIAgentConnectorImportAction::isGuid)) {
+                    loggerMaker.error("Invalid Microsoft Foundry subscription IDs", LogDb.DASHBOARD);
+                    return null;
+                }
+                config.put(CONFIG_AZURE_TENANT_ID, azureTenantId);
+                config.put(CONFIG_AZURE_CLIENT_ID, azureClientId);
+                config.put(CONFIG_AZURE_CLIENT_SECRET, azureClientSecret);
+                config.put(CONFIG_AZURE_SUBSCRIPTION_IDS, azureSubscriptionIds);
+                break;
+
             case CONNECTOR_TYPE_VERTEX_AI_CUSTOM_DEPLOYED_MODEL:
                 if (vertexAIProjectId == null || vertexAIProjectId.isEmpty() ||
                     vertexAIBigQueryDataset == null || vertexAIBigQueryDataset.isEmpty() ||
@@ -347,5 +373,14 @@ public class AIAgentConnectorImportAction extends UserAction {
         }
 
         return config;
+    }
+
+    private static String trimToEmpty(String v) {
+        return v == null ? "" : v.trim();
+    }
+
+    // Azure tenant, client and subscription ids are GUIDs
+    static boolean isGuid(String v) {
+        return v != null && v.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     }
 }

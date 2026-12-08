@@ -377,9 +377,10 @@ function ThreatDetectionPage() {
     const hadDashboardFilterLinkRef = useRef(Boolean(searchParams.get("filters") || searchParams.get("eventStatus") || searchParams.get("tool")));
     useEffect(() => {
         if (showNewLayoutToggle && newLayout && !hadDashboardFilterLinkRef.current) {
-            navigate("/dashboard/guardrails/violations", { replace: true });
+            const traceId = searchParams.get("traceId");
+            navigate(traceId ? `/dashboard/guardrails/violations?${new URLSearchParams({ traceId })}` : "/dashboard/guardrails/violations", { replace: true });
         }
-    }, [navigate, showNewLayoutToggle, newLayout]);
+    }, [navigate, showNewLayoutToggle, newLayout, searchParams]);
 
     const handleLayoutToggle = useCallback(() => {
         setGuardrailViolationsNewLayout(true);
@@ -479,6 +480,7 @@ function ThreatDetectionPage() {
             remediation: data.remediation || '',
             humanResponse: data.humanResponse || '',
             evidenceLineFull: data.evidenceLineFull || '',
+            traceId: data.traceId || '',
         });
 
         setShowDetails(true);
@@ -494,6 +496,7 @@ function ThreatDetectionPage() {
                 templateId: data.filterId,
                 severity: data.severity || '',
                 sessionId: data.sessionId || '',
+                traceId: data.traceId || '',
                 ruleViolated: data.ruleViolated || '-',
                 complianceMap: data.complianceMapData || {},
                 metadata: data.metadata || '',
@@ -702,6 +705,7 @@ function ThreatDetectionPage() {
               // so deep-linked opens show the actual event severity, not the template default.
               severity: rowContext?.severity || queryParams.severity || '',
               sessionId: rowContext?.sessionId || '',
+              traceId: rowContext?.traceId || '',
               ruleViolated: rowContext?.ruleViolated || queryParams.ruleViolated || '-',
               metadata: rowContext?.metadata || '',
               behaviour: rowContext?.behaviourRaw || extractBehaviour(rowContext?.metadata) || '',
