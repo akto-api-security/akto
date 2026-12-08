@@ -143,20 +143,20 @@ public class UserQueryTopicClassifier extends AzureOpenAIPromptHandler {
 
         if (inputs.size() == 1) {
             BasicDBObject input = inputs.get(0);
-            String existingSummary = truncate(input.getString(EXISTING_SUMMARY, ""), MAX_SUMMARY_CHARS);
+            String existingSummary = PromptText.truncate(input.getString(EXISTING_SUMMARY, ""), MAX_SUMMARY_CHARS);
             if (existingSummary != null && !existingSummary.isEmpty()) {
                 sb.append("For the summary field: incorporate the EXISTING_SUMMARY below.\n")
                   .append("EXISTING_SUMMARY: ").append(existingSummary).append("\n\n");
             }
-            sb.append("USER_QUERY: ").append(truncate(input.getString(QUERY_PAYLOAD, ""), MAX_QUERY_CHARS)).append("\n")
-              .append("AGENT_RESPONSE: ").append(truncate(input.getString(RESPONSE_PAYLOAD, ""), MAX_RESPONSE_CHARS)).append("\n");
+            sb.append("USER_QUERY: ").append(PromptText.truncate(input.getString(QUERY_PAYLOAD, ""), MAX_QUERY_CHARS)).append("\n")
+              .append("AGENT_RESPONSE: ").append(PromptText.truncate(input.getString(RESPONSE_PAYLOAD, ""), MAX_RESPONSE_CHARS)).append("\n");
         } else {
             for (int i = 0; i < inputs.size(); i++) {
                 BasicDBObject input = inputs.get(i);
                 sb.append(i + 1).append(". USER_QUERY: ")
-                  .append(truncate(input.getString(QUERY_PAYLOAD, ""), MAX_QUERY_CHARS)).append("\n")
+                  .append(PromptText.truncate(input.getString(QUERY_PAYLOAD, ""), MAX_QUERY_CHARS)).append("\n")
                   .append("   AGENT_RESPONSE: ")
-                  .append(truncate(input.getString(RESPONSE_PAYLOAD, ""), MAX_RESPONSE_CHARS)).append("\n\n");
+                  .append(PromptText.truncate(input.getString(RESPONSE_PAYLOAD, ""), MAX_RESPONSE_CHARS)).append("\n\n");
             }
         }
         return sb.toString();
@@ -209,10 +209,5 @@ public class UserQueryTopicClassifier extends AzureOpenAIPromptHandler {
     private static String normalizeLabel(String s) {
         if (s == null) return "";
         return s.toLowerCase().trim().replaceAll("[\"']", "");
-    }
-
-    private static String truncate(String s, int max) {
-        if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max);
     }
 }
