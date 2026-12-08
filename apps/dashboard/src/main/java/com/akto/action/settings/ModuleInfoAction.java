@@ -24,6 +24,7 @@ import com.akto.service.insights.InsightDataBundle;
 import com.akto.service.insights.InsightService;
 import com.akto.service.insights.InsightsThreatBackendAccess;
 import com.akto.action.threat_detection.HostSeverityCount;
+import com.akto.utils.vulnerability.InstalledAppVerdictView;
 import com.akto.utils.vulnerability.InstalledAppVulnerabilityAnalysis;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.model.Accumulators;
@@ -649,7 +650,7 @@ public class ModuleInfoAction extends UserAction {
     }
 
     @Setter private List<Map<String, String>> installedAppsToCheck; // [{name, version}, ...]
-    @Getter private Map<String, InstalledAppVulnerability> installedAppVulnerabilities;
+    @Getter private Map<String, InstalledAppVerdictView> installedAppVulnerabilities;
 
     /**
      * Known-vulnerability check for the "Apps" tab of the agent details flyout — one cache-or-compute
@@ -669,7 +670,7 @@ public class ModuleInfoAction extends UserAction {
             String version = app == null ? null : app.get("version");
             InstalledAppVulnerability info = InstalledAppVulnerabilityAnalysis.getVulnerabilityInfo(name, version);
             if (info != null) {
-                installedAppVulnerabilities.put(info.getId(), info);
+                installedAppVulnerabilities.put(info.getId(), InstalledAppVerdictView.of(info));
             }
         }
 

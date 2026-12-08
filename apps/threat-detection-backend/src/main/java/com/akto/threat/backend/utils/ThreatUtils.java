@@ -862,4 +862,65 @@ public class ThreatUtils {
                 .partialFilterExpression(new Document(MaliciousEventDto.DEDUPE_KEY, new Document("$type", "string"))));
     }
 
+    private static final String INSTALLER_MESSAGE_ID_HEADER = "x-akto-installer-akto_message_id";
+    public static final String TRACE_ID_INDEX = "idx_traceId";
+    public static final Document TRACE_ID_INDEX_KEYS = new Document(MaliciousEventDto.TRACE_ID, 1);
+    private static final Set<String> TRACE_ID_INDEX_ACCOUNTS = ConcurrentHashMap.newKeySet();
+
+    public static String traceId(String envelope) {
+        if (envelope == null || envelope.isEmpty()) {
+            return null;
+        }
+        try {
+            Map<String, Object> fields = OBJECT_MAPPER.readValue(envelope, new TypeReference<Map<String, Object>>() {});
+            Object headers = fields.get("requestHeaders");
+            if (!(headers instanceof String)) {
+                return null;
+            }
+            Map<String, Object> headerMap = OBJECT_MAPPER.readValue((String) headers, new TypeReference<Map<String, Object>>() {});
+            Object value = null;
+            for (Map.Entry<String, Object> header : headerMap.entrySet()) {
+                if (INSTALLER_MESSAGE_ID_HEADER.equalsIgnoreCase(header.getKey())) {
+                    value = header.getValue();
+                }
+            }
+            return value instanceof String && !((String) value).isEmpty() ? (String) value : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static final String ATLAS_OVERVIEW_INDEX = "idx_atlas_overview_v1";
+
+    public static Document indexKeys(MongoCollection<?> collection, String indexName) {
+        try (MongoCursor<Document> cursor = collection.listIndexes().iterator()) {
+            while (cursor.hasNext()) {
+                Document index = cursor.next();
+                if (indexName.equals(index.getString("name"))) {
+                    return index.get("key", Document.class);
+                }
+            }
+        }
+        return null;
+    }
+
+    public static void ensureTraceIdIndex(String accountId, MaliciousEventDao maliciousEventDao) {
+        if (TRACE_ID_INDEX_ACCOUNTS.contains(accountId)) {
+            return;
+        }
+        MongoCollection<?> collection = maliciousEventDao.getCollection(accountId);
+        boolean exists = false;
+        try (MongoCursor<Document> cursor = collection.listIndexes().iterator()) {
+            while (cursor.hasNext()) {
+                if (TRACE_ID_INDEX.equals(cursor.next().get("name", ""))) {
+                    exists = true;
+                }
+            }
+        }
+        if (!exists) {
+            collection.createIndex(TRACE_ID_INDEX_KEYS, new IndexOptions().name(TRACE_ID_INDEX).sparse(true));
+        }
+        TRACE_ID_INDEX_ACCOUNTS.add(accountId);
+    }
+
 }

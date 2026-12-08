@@ -288,6 +288,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   const searchParams = new URLSearchParams(location.search);
   const atlasToolKey = searchParams.get("tool") || "";
   const atlasToolName = searchParams.get("toolName") || atlasToolKey;
+  const traceIdFilter = searchParams.get("traceId") || "";
   const clearAtlasTool = () => {
     const params = new URLSearchParams(location.search);
     params.delete("tool");
@@ -1087,7 +1088,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       riskScoreFilterType,
       riskScoreFilterValue,
       isNeedsApproval,
-      caseFilters: { ...caseFilterRequestParams(currentTab, filters), atlasToolKey: atlasToolKey || undefined },
+      caseFilters: { ...caseFilterRequestParams(currentTab, filters), atlasToolKey: atlasToolKey || undefined, traceId: traceIdFilter || undefined },
     };
 
     const res = await api.fetchSuspectSampleData(
@@ -1097,8 +1098,8 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       matchingUrlFilter,
       typeFilter,
       sort,
-      startTimestamp,
-      endTimestamp,
+      traceIdFilter ? undefined : startTimestamp,
+      traceIdFilter ? undefined : endTimestamp,
       latestAttack,
       effectiveLimit,
       effectiveStatus,
@@ -1115,7 +1116,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       riskScoreFilterValue,
       undefined,
       !groupActivities,
-      { ...caseFilterRequestParams(currentTab, filters), atlasToolKey: atlasToolKey || undefined }
+      { ...caseFilterRequestParams(currentTab, filters), atlasToolKey: atlasToolKey || undefined, traceId: traceIdFilter || undefined }
     );
 
     // Store the total count for filtered results
@@ -1339,8 +1340,8 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       p.matchingUrlFilter,
       p.typeFilter,
       p.sort,
-      startTimestamp,
-      endTimestamp,
+      traceIdFilter ? undefined : startTimestamp,
+      traceIdFilter ? undefined : endTimestamp,
       p.latestAttack,
       exportLimit,
       p.effectiveStatus,
@@ -1523,7 +1524,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   // Recompute rows once the async guardrail compliance map has loaded (same pattern as usernameMapLoaded).
   const guardrailComplianceLoaded = !needsGuardrailCompliance || Object.keys(guardrailComplianceMap).length > 0;
   // Owners' names fill the Owner column, so the Under Review tab refetches once they have loaded (as for usernames).
-  const key = startTimestamp + endTimestamp + currentTab + (usernameMapLoaded ? '_u' : '') + (guardrailComplianceLoaded ? '_gc' : '') + (currentTab === 'under_review' && caseOwnersLoaded ? '_co' : '') + atlasToolKey;
+  const key = startTimestamp + endTimestamp + currentTab + (usernameMapLoaded ? '_u' : '') + (guardrailComplianceLoaded ? '_gc' : '') + (currentTab === 'under_review' && caseOwnersLoaded ? '_co' : '') + atlasToolKey + traceIdFilter;
   const headers = getHeaders();
   // Under Review is where cases live: its table also shows each case's owner and notes.
   if (currentTab === 'under_review') {

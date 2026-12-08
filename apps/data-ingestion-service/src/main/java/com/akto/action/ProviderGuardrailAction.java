@@ -18,6 +18,7 @@ import javax.servlet.http.HttpServletRequest;
 import java.io.BufferedReader;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -59,6 +60,14 @@ public class ProviderGuardrailAction extends ActionSupport {
     private static final String TOOL_CALL_SEGMENT = "/tool-call";
     private static final String THIRD_PARTY_TOOL = "third_party";
     private static final String EMPTY_JSON = "{}";
+    private static final int SESSION_TURNS_CAPACITY = 10_000;
+    private static final Map<String, Integer> SESSION_TURNS = Collections.synchronizedMap(
+            new LinkedHashMap<String, Integer>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+                    return size() > SESSION_TURNS_CAPACITY;
+                }
+            });
 
     static {
         gateway.setDataPublisher(new KafkaDataPublisher());
@@ -112,7 +121,7 @@ public class ProviderGuardrailAction extends ActionSupport {
                 : Collections.<ParsedRequest.ToolCall>singletonList(null);
         for (ParsedRequest.ToolCall call : calls) {
             Map<String, Object> requestData = buildEnvelope(frame, call,
-                    toJson(requestPayload(frame, call, mcpTarget(call))), EMPTY_JSON, frame.requestId);
+                    toJson(requestPayload(frame, call, mcpTarget(call))), EMPTY_JSON, toolCallTraceId(frame));
             if (call == null) {
                 requestData.put(Gateway.GUARDRAILS_REQUEST_PAYLOAD, toJson(Collections.singletonMap("body", frame.prompt)));
             }
@@ -126,6 +135,9 @@ public class ProviderGuardrailAction extends ActionSupport {
     }
 
     private Map<String, Object> processPrompt(ParsedRequest frame) {
+        if (hasSession(frame) && frame.userTurns > 0) {
+            SESSION_TURNS.put(frame.sessionId, frame.userTurns);
+        }
         Object input = frame.input != null ? frame.input : Collections.singletonMap("body", frame.prompt);
         Map<String, Object> requestData = buildEnvelope(frame, null,
                 toJson(input), EMPTY_JSON, turnTraceId(frame, frame.userTurns));
@@ -269,10 +281,22 @@ public class ProviderGuardrailAction extends ActionSupport {
     }
 
     private static String turnTraceId(ParsedRequest frame, int turn) {
-        if (frame.sessionId == null || frame.sessionId.trim().isEmpty()) {
+        if (!hasSession(frame)) {
             return frame.requestId;
         }
         return frame.sessionId + "-turn-" + turn;
+    }
+
+    private static String toolCallTraceId(ParsedRequest frame) {
+        if (!hasSession(frame)) {
+            return frame.requestId;
+        }
+        int turn = frame.userTurns > 0 ? frame.userTurns : SESSION_TURNS.getOrDefault(frame.sessionId, 0);
+        return turn > 0 ? turnTraceId(frame, turn) : frame.requestId;
+    }
+
+    private static boolean hasSession(ParsedRequest frame) {
+        return frame.sessionId != null && !frame.sessionId.trim().isEmpty();
     }
 
     /**

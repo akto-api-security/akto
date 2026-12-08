@@ -59,6 +59,7 @@ const threatDetectionRequests = {
                 ...(extraFilters.atlasToolKey ? { atlasToolKey: extraFilters.atlasToolKey } : {}),
                 ...(extraFilters.agenticTypes?.length ? { agenticTypes: extraFilters.agenticTypes } : {}),
                 ...(extraFilters.behaviours?.length ? { behaviours: extraFilters.behaviours } : {}),
+                ...(extraFilters.traceId ? { traceId: extraFilters.traceId } : {}),
                 // Guardrail case management: owner logins (UNASSIGNED_OWNER = no owner) and whether the event has notes.
                 ...(extraFilters.caseOwners?.length ? { caseOwners: extraFilters.caseOwners } : {}),
                 ...(typeof extraFilters.hasCaseNotes === 'boolean' ? { hasCaseNotes: extraFilters.hasCaseNotes } : {}),
@@ -71,6 +72,13 @@ const threatDetectionRequests = {
             url: '/api/fetchSuspectSampleData',
             method: 'post',
             data: { refId, latestAttack: policies, skip: 0, limit: 1, sort: { detectedAt: -1 }, ungroupActivities: true },
+        });
+    },
+    fetchViolationsByTraceId(traceId) {
+        return request({
+            url: '/api/fetchSuspectSampleData',
+            method: 'post',
+            data: { traceId, latestAttack: [], skip: 0, limit: 50, sort: { detectedAt: -1 }, ungroupActivities: true },
         });
     },
     fetchFiltersThreatTable(startTimestamp, endTimestamp) {

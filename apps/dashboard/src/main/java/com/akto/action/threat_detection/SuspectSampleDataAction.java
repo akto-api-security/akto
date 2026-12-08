@@ -110,6 +110,7 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
   @Getter @Setter String humanResponse;
   // ---- Agentic Assets flyout Violations tab server-side pagination/search ----
   @Getter @Setter String refId;
+  @Getter @Setter String traceId;
   @Getter @Setter String searchText; // free-text match across filterId/host/actor
   @Getter @Setter List<String> looseHostKeys; // "<firstSegment> <lastSegment>" — see ViolationsTab.jsx's looseHostSet
   @Getter @Setter List<String> claudeDeviceIds;
@@ -152,6 +153,7 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
     post.addHeader("x-context-source", Context.contextSource.get() != null ? Context.contextSource.get().toString() : "");
     addEvaluationModeHeaders(post);
     if (refId != null && !refId.isEmpty()) post.addHeader("x-event-ref-id", refId);
+    if (traceId != null && !traceId.isEmpty()) post.addHeader("x-event-trace-id", traceId);
     if (this.humanResponse != null && !this.humanResponse.isEmpty()) {
       post.addHeader("x-human-response", this.humanResponse);
     }
@@ -331,6 +333,7 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
                                 smr.getSessionId() != null && !smr.getSessionId().isEmpty() ? smr.getSessionId() : "");
                             event.setRemediation(smr.getRemediation());
                             event.setEvidenceLine(smr.getEvidenceLine());
+                            event.setTraceId(smr.getTraceId());
                             event.setHumanResponse(smr.getHumanResponse());
                             event.setCaseOwner(smr.getCaseOwner());
                             event.setCaseNotes(smr.getCaseNotes());
