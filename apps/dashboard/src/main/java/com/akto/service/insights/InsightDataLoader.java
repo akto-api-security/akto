@@ -420,7 +420,8 @@ public class InsightDataLoader {
 
     private List<UserAnalysisData> loadUserAnalysis() {
         try {
-            return UserAnalysisDataDao.instance.findAll(Filters.empty());
+            // summaryRefs is display-only and up to 20 entries per document; none of the insight providers read it.
+            return UserAnalysisDataDao.instance.findAll(Filters.empty(), Projections.exclude(UserAnalysisData.SUMMARY_REFS));
         } catch (Exception e) {
             logger.error("InsightDataLoader: loadUserAnalysis failed: " + e.getMessage());
             return Collections.emptyList();

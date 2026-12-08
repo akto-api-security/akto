@@ -509,7 +509,7 @@ public class AtlasPeopleService {
     }
 
     // One person however their username is written: the part before "@", letters and digits only.
-    static String personKey(String username) {
+    public static String personKey(String username) {
         return identityKey(localPart(username));
     }
 

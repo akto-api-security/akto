@@ -1706,7 +1706,7 @@ public class ElasticSearchClient extends SearchClient {
         if (source == null) return null;
         String queryPayload = source.optString("queryPayload", "");
         if (queryPayload.isEmpty()) return null;
-        return new AgentQueryRecord(
+        AgentQueryRecord record = new AgentQueryRecord(
             hit.optString("_id", ""),
             source.optInt("accountId", 0),
             source.optString("serviceId", ""),
@@ -1724,6 +1724,12 @@ public class ElasticSearchClient extends SearchClient {
             source.optString(AgentQueryRecord.F_TOPIC, ""),
             source.optString(AgentQueryRecord.F_SUB_TOPIC, "")
         );
+        // Absent means the span was not evaluated by a guardrail, which is not the same as "allowed".
+        if (source.has(AgentQueryRecord.F_GUARDRAIL_VIOLATED)) {
+            record.withGuardrail(source.optBoolean(AgentQueryRecord.F_GUARDRAIL_VIOLATED, false),
+                source.optString(AgentQueryRecord.F_GUARDRAIL_POLICY, ""));
+        }
+        return record;
     }
 
     private JSONArray extractHits(JSONObject response) {
