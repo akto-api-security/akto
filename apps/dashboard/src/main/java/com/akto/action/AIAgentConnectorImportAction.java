@@ -72,7 +72,7 @@ public class AIAgentConnectorImportAction extends UserAction {
     private String databricksSchema;
     private String databricksPrefix;
 
-    // Microsoft Foundry-specific parameters (Azure app registration)
+    // Azure AI Foundry-specific parameters (Azure app registration)
     private String azureTenantId;
     private String azureClientId;
     private String azureClientSecret;
@@ -297,11 +297,11 @@ public class AIAgentConnectorImportAction extends UserAction {
                 azureClientSecret = trimToEmpty(azureClientSecret);
                 azureSubscriptionIds = trimToEmpty(azureSubscriptionIds).replaceAll("\\s*,\\s*", ",");
                 if (!isGuid(azureTenantId) || !isGuid(azureClientId) || azureClientSecret.isEmpty()) {
-                    loggerMaker.error("Missing or invalid Microsoft Foundry configuration (tenant ID, client ID, client secret)", LogDb.DASHBOARD);
+                    loggerMaker.error("Missing or invalid Azure AI Foundry configuration (tenant ID, client ID, client secret)", LogDb.DASHBOARD);
                     return null;
                 }
                 if (!azureSubscriptionIds.isEmpty() && !Arrays.stream(azureSubscriptionIds.split(",")).allMatch(AIAgentConnectorImportAction::isGuid)) {
-                    loggerMaker.error("Invalid Microsoft Foundry subscription IDs", LogDb.DASHBOARD);
+                    loggerMaker.error("Invalid Azure AI Foundry subscription IDs", LogDb.DASHBOARD);
                     return null;
                 }
                 config.put(CONFIG_AZURE_TENANT_ID, azureTenantId);
