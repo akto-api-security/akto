@@ -1391,8 +1391,8 @@ const databricksImportObj = {
 
 const azureFoundryImportObj = {
     icon: '/public/azure_ai.svg',
-    label: "Microsoft Foundry",
-    text: "Discover Microsoft Foundry agents and models and import their activity into AKTO.",
+    label: "Azure AI Foundry",
+    text: "Discover Azure AI Foundry agents and models and import their activity into AKTO.",
     docsUrl: DOCS_URL_AZURE_FOUNDRY,
     key: "AZURE_FOUNDRY_IMPORT",
     component: <AIAgentConnectorImport

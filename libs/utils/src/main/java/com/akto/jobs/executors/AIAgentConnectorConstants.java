@@ -101,7 +101,7 @@ public final class AIAgentConnectorConstants {
     public static final String CONFIG_DATABRICKS_SCHEMA = "DATABRICKS_SCHEMA";
     public static final String CONFIG_DATABRICKS_PREFIX = "DATABRICKS_PREFIX";
 
-    // Configuration Keys - Microsoft Foundry (Azure app registration; subscriptions optional, comma separated)
+    // Configuration Keys - Azure AI Foundry (Azure app registration; subscriptions optional, comma separated)
     public static final String CONFIG_AZURE_TENANT_ID = "AZURE_TENANT_ID";
     public static final String CONFIG_AZURE_CLIENT_ID = "AZURE_CLIENT_ID";
     public static final String CONFIG_AZURE_CLIENT_SECRET = "AZURE_CLIENT_SECRET";

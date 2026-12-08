@@ -22,7 +22,7 @@ export const CONNECTOR_NAME_LANGCHAIN = 'Langchain';
 export const CONNECTOR_NAME_COPILOT_STUDIO = 'Copilot Studio';
 export const CONNECTOR_NAME_COPILOT_STUDIO_MULTI_ENV = 'Copilot Studio (Multi Environment)';
 export const CONNECTOR_NAME_DATABRICKS = 'Databricks';
-export const CONNECTOR_NAME_AZURE_FOUNDRY = 'Microsoft Foundry';
+export const CONNECTOR_NAME_AZURE_FOUNDRY = 'Azure AI Foundry';
 export const CONNECTOR_NAME_SNOWFLAKE = 'Snowflake';
 export const CONNECTOR_NAME_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = 'Vertex AI Custom Deployed Model';
 export const CONNECTOR_NAME_SALESFORCE = 'Salesforce';
@@ -125,7 +125,7 @@ export const DESCRIPTION_LANGCHAIN = 'Use our Langchain feature to capture traff
 export const DESCRIPTION_COPILOT_STUDIO = 'Use our Copilot Studio feature to capture traffic from Azure Application Insights and instantly send it to your dashboard for real-time insights.';
 export const DESCRIPTION_COPILOT_STUDIO_MULTI_ENV = 'Connect your Power Platform tenant once and Akto automatically discovers every environment, provisions an application user in each, and imports Copilot Studio conversation data from all of them.';
 export const DESCRIPTION_DATABRICKS = 'Import Databricks agents seamlessly into AKTO.';
-export const DESCRIPTION_AZURE_FOUNDRY = 'Connect your Azure tenant with a read-only app registration to discover Microsoft Foundry agents and models and import their activity into AKTO.';
+export const DESCRIPTION_AZURE_FOUNDRY = 'Connect your Azure tenant with a read-only app registration to discover Azure AI Foundry agents and models and import their activity into AKTO.';
 export const DESCRIPTION_SNOWFLAKE = 'Connect to your Snowflake account to discover agents using Cortex and automatically fetch data for all Snowflake agents.';
 export const DESCRIPTION_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = 'Connect to your GCP BigQuery to import Vertex AI Custom Deployed Model prediction logs into AKTO.';
 export const DESCRIPTION_SALESFORCE = 'Connect to your Salesforce instance to import agents and AI capabilities seamlessly into AKTO.';
@@ -374,7 +374,7 @@ export const COPILOT_STUDIO_MULTI_ENV_FIELDS = [
     }
 ];
 
-// Microsoft Foundry Field Configuration
+// Azure AI Foundry Field Configuration
 export const FOUNDRY_FIELDS = [
     {
         name: FIELD_AZURE_TENANT_ID,
