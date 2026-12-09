@@ -27,18 +27,20 @@ function relativeRefresh(ts) {
   return `${Math.round(hours / 24)}d ago`;
 }
 
+// HorizontalGrid, not HorizontalStack: settings.css forces `align-items: center !important` on every
+// .Polaris-HorizontalStack app-wide, so blockAlign="start" never takes effect there.
 function RecommendationsHeader({ subtitle, badge }) {
   return (
-    <HorizontalStack align="space-between" blockAlign="center" wrap>
-      <HorizontalStack gap="2" blockAlign="center">
+    <HorizontalGrid columns="minmax(0, 1fr) auto" gap="3" alignItems="start">
+      <HorizontalGrid columns="auto minmax(0, 1fr)" gap="2" alignItems="start">
         <span className="gp-recs-icon"><SparkleIcon size={18} double /></span>
         <VerticalStack gap="1">
           <Text variant="headingMd" as="h2">Atlas recommendations</Text>
           <Text variant="bodyMd" color="subdued" as="p">{subtitle}</Text>
         </VerticalStack>
-      </HorizontalStack>
+      </HorizontalGrid>
       {badge}
-    </HorizontalStack>
+    </HorizontalGrid>
   );
 }
 
