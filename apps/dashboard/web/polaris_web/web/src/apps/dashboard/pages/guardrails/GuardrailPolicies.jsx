@@ -701,16 +701,19 @@ function GuardrailPolicies() {
                 metricsAvailable={metricsAvailable}
                 collectionsAvailable={(allCollections || []).length > 0}
             />,
-            <HorizontalGrid key="mid-grid" columns={{ xs: 1, md: 2 }} gap="4">
+            // insights.granted already requires the DASHBOARD_INSIGHTS flag AND the endpoint-security
+            // category (useInsightsEntryPoint), so the card is simply absent for everyone else.
+            <HorizontalGrid key="mid-grid" columns={insights.granted ? { xs: 1, md: 2 } : 1} gap="4">
                 <ThreatCoverageCard coverage={coverage} />
-                <RecommendationsCard
-                    insights={insightRows}
-                    refreshedAt={insightsRefreshedAt}
-                    loading={insightsLoading}
-                    granted={insights.granted}
-                    unavailable={insightsUnavailable}
-                    onPreview={(id) => insights.openInsight?.(id)}
-                />
+                {insights.granted ? (
+                    <RecommendationsCard
+                        insights={insightRows}
+                        refreshedAt={insightsRefreshedAt}
+                        loading={insightsLoading}
+                        unavailable={insightsUnavailable}
+                        onPreview={(id) => insights.openInsight?.(id)}
+                    />
+                ) : null}
             </HorizontalGrid>,
             <PoliciesTable
                 key="policies-table"

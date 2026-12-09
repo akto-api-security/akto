@@ -282,10 +282,13 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
     const isScopeStep = form.currentStep === ServerSettingsConfig.number;
     const isSectionStep = !isBlueprintStep && !isScopeStep;
     const playground = (<PolicyPlayground playgroundInput={form.playgroundInput} setPlaygroundInput={form.setPlaygroundInput} playgroundLoading={form.playgroundLoading} playgroundMessages={form.playgroundMessages} playgroundScrollRef={form.playgroundScrollRef} handleSamplePayloadClick={form.handleSamplePayloadClick} handlePlaygroundTest={form.handlePlaygroundTest} canTest={canTestPlayground} currentStep={form.currentStep} selectedPrompt={form.playgroundInput}/>);
+    // Change impact analysis is available on every step (blueprint, sections and scope).
+    const impactPanel = (!form.isEditMode || form.editingPolicy?.name) ? (<ViolationReplayPanel variant="card" policyName={form.isEditMode ? form.editingPolicy.name : form.name} hexId={form.isEditMode ? form.editingPolicy.hexId : ''} isNewPolicy={!form.isEditMode} buildPolicy={() => transformPolicyForBackend(form.buildPlaygroundPolicyData())} policyState={form.getStoredStateData()} seedVersion={form.formSeedVersion}/>) : null;
     let aside = null;
     if (isScopeStep) {
         aside = (<>
         <CoverageCard beforePct={coverage.beforePct} afterPct={coverage.afterPct} delta={coverage.delta} tiles={coverage.tiles} newlyCovered={coverage.newlyCovered}/>
+        {impactPanel}
         <PreflightCard checks={preflight}/>
         <DraftSummaryCard rows={summaryRows}/>
       </>);
@@ -293,12 +296,13 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
     else if (isBlueprintStep) {
         aside = (<>
         <PolicyStrengthCard score={strength.score} label={strength.label} lit={strength.lit} total={strength.total} checklist={strength.checklist} tip={strength.tip}/>
+        {impactPanel}
         {playground}
       </>);
     }
     else if (isSectionStep) {
         aside = (<>
-        {(!form.isEditMode || form.editingPolicy?.name) ? (<ViolationReplayPanel variant="card" policyName={form.isEditMode ? form.editingPolicy.name : form.name} hexId={form.isEditMode ? form.editingPolicy.hexId : ''} isNewPolicy={!form.isEditMode} buildPolicy={() => transformPolicyForBackend(form.buildPlaygroundPolicyData())} policyState={form.getStoredStateData()} seedVersion={form.formSeedVersion}/>) : null}
+        {impactPanel}
         {playground}
       </>);
     }
