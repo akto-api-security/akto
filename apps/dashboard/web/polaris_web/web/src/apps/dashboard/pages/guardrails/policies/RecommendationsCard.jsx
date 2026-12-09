@@ -29,8 +29,8 @@ function relativeRefresh(ts) {
 
 function RecommendationsHeader({ subtitle, badge }) {
   return (
-    <HorizontalStack align="space-between" blockAlign="start" wrap>
-      <HorizontalStack gap="2" blockAlign="start">
+    <HorizontalStack align="space-between" blockAlign="center" wrap>
+      <HorizontalStack gap="2" blockAlign="center">
         <span className="gp-recs-icon"><SparkleIcon size={18} double /></span>
         <VerticalStack gap="1">
           <Text variant="headingMd" as="h2">Atlas recommendations</Text>
