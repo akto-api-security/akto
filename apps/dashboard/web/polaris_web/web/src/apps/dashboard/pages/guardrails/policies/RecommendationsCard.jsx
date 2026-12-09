@@ -15,6 +15,8 @@ import GuardrailTag from "../components/GuardrailTag";
 import { severityTagTone, severityLabel } from "./policyBadges";
 import PolicySurfaceCard from "./PolicySurfaceCard";
 
+const SEVERITY_COLUMNS = "56px minmax(0, 1fr) auto";
+
 function relativeRefresh(ts) {
   if (!ts) return null;
   const mins = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60));
@@ -99,10 +101,13 @@ export default function RecommendationsCard({
                 borderRadius="2"
                 background="bg-surface"
               >
-                <HorizontalGrid columns="auto minmax(0, 1fr) auto" gap="3" alignItems="start">
-                  <GuardrailTag tone={severityTagTone(insight.severity)} fontWeight="semibold">
-                    {severityLabel(insight.severity)}
-                  </GuardrailTag>
+                <HorizontalGrid columns={SEVERITY_COLUMNS} gap="3" alignItems="start">
+                  {/* Fixed-width cell keeps titles aligned across rows; the tag itself hugs its text. */}
+                  <HorizontalStack>
+                    <GuardrailTag tone={severityTagTone(insight.severity)} fontWeight="semibold">
+                      {severityLabel(insight.severity)}
+                    </GuardrailTag>
+                  </HorizontalStack>
                   <VerticalStack gap="1" inlineAlign="start">
                     <Text variant="bodyMd" fontWeight="semibold" as="p">{insight.title}</Text>
                     {body ? (
