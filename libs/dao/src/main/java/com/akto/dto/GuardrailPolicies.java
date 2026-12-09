@@ -1,6 +1,7 @@
 package com.akto.dto;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
@@ -21,10 +22,18 @@ import lombok.Setter;
 @NoArgsConstructor
 public class GuardrailPolicies {
 
+    public static final String EXPIRE_AT = "expireAt";
+
     private ObjectId id;
 
     @BsonIgnore
     private String hexId;
+
+    /**
+     * Drafts only. BSON Date for the Mongo TTL index on guardrail_policy_drafts.
+     * Live policies leave this null.
+     */
+    private Date expireAt;
     
     private String name;
     private String description;

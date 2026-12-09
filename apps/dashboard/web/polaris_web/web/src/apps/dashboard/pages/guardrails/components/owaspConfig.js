@@ -84,6 +84,8 @@ export const STEP_CONFIG = [
  * Step 9 Tools: tool misuse, malicious tools, name/description mismatch → ASI02.
  * Step 10 Server: MCP servers, agent servers, application settings → ASI04, ASI07.
  */
+export const threatBadgeIds = (threats) => (threats || []).map((t) => t.id);
+
 export const RULE_OWASP_THREATS = {
     // Step 2
     promptInjection: [{ id: "ASI01", name: "Agent Goal Hijack" }],

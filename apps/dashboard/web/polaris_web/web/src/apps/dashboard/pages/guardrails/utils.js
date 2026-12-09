@@ -109,6 +109,69 @@ export const transformPolicyForBackend = (policyData) => {
     };
 };
 
+/**
+ * Maps the wizard/form guardrail payload into the shape createGuardrailPolicy and
+ * saveGuardrailPolicyDraft expect under `policy`. Shared so create and draft autosave cannot drift.
+ */
+export const buildGuardrailPolicyRequestObject = (guardrailData) => {
+    const data = transformPolicyForBackend(guardrailData);
+    return {
+        name: data.name,
+        description: data.description || '',
+        blockedMessage: data.blockedMessage || '',
+        severity: data.severity || SEVERITY.MEDIUM.value,
+        selectedMcpServers: data.selectedMcpServers || [],
+        selectedAgentServers: data.selectedAgentServers || [],
+        selectedMcpServersV2: data.selectedMcpServersV2 || [],
+        selectedAgentServersV2: data.selectedAgentServersV2 || [],
+        selectedLlmServersV2: data.selectedLlmServersV2 || [],
+        negatedAgentServers: data.negatedAgentServers || false,
+        negatedMcpServers: data.negatedMcpServers || false,
+        negatedLlmServers: data.negatedLlmServers || false,
+        blockedHosts: data.blockedHosts || [],
+        blockedHostsAllowOnly: data.blockedHostsAllowOnly || false,
+        blockPersonalAccounts: data.blockPersonalAccounts || false,
+        blockPublicShare: data.blockPublicShare || false,
+        ignorePhrases: data.ignorePhrases || [],
+        deniedTopics: data.deniedTopics || [],
+        enterpriseLicenseComplianceCategories: data.enterpriseLicenseComplianceCategories || [],
+        regexPatterns: data.regexPatterns || [],
+        regexPatternsV2: data.regexPatternsV2 || [],
+        piiTypes: data.piiTypes,
+        contentFiltering: data.contentFiltering,
+        ...(data.llmRule ? { llmRule: data.llmRule } : {}),
+        ...(data.redactionRules ? { redactionRules: data.redactionRules } : {}),
+        ...(data.basePromptRule ? { basePromptRule: data.basePromptRule } : {}),
+        ...(data.gibberishDetection ? { gibberishDetection: data.gibberishDetection } : {}),
+        ...(data.anonymizeDetection ? { anonymizeDetection: data.anonymizeDetection } : {}),
+        ...(data.banCodeDetection ? { banCodeDetection: data.banCodeDetection } : {}),
+        ...(data.secretsDetection ? { secretsDetection: data.secretsDetection } : {}),
+        ...(data.sentimentDetection ? { sentimentDetection: data.sentimentDetection } : {}),
+        ...(data.tokenLimitDetection ? { tokenLimitDetection: data.tokenLimitDetection } : {}),
+        ...(data.anomalyDetection ? { anomalyDetection: data.anomalyDetection } : {}),
+        applyToAllServers: data.applyToAllServers ?? true,
+        targetTags: data.targetTags || {
+            ...(data.targetTeams?.length ? { team: data.targetTeams } : {}),
+            ...(data.targetRoles?.length ? { role: data.targetRoles } : {}),
+        },
+        targetDeviceIds: data.targetDeviceIds || [],
+        targetUserNames: data.targetUserNames || [],
+        negatedTargetTags: data.negatedTargetTags || {},
+        negatedTargetDeviceIds: data.negatedTargetDeviceIds || false,
+        negatedTargetUserNames: data.negatedTargetUserNames || false,
+        userMetadata: data.userMetadata || [],
+        applyOnResponse: data.applyOnResponse || false,
+        applyOnRequest: data.applyOnRequest || false,
+        behaviour: data.behaviour != null
+            ? normalizeBehaviourValue(data.behaviour)
+            : null,
+        url: data.url || '',
+        confidenceScore: data.confidenceScore || 0,
+        active: data.active !== false,
+        skipEnterpriseAccounts: data.skipEnterpriseAccounts || false,
+    };
+};
+
 /** Defaults `minMatchCount` to 1 when loading policies for edit. */
 export const normalizePiiTypesFromPolicy = (policy) =>
     (policy?.piiTypes || []).map((p) => ({
