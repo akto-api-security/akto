@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AgGridReact } from "ag-grid-react";
 import { themeQuartz } from "ag-grid-enterprise";
-import { Box, HorizontalStack, Pagination, Text, VerticalStack, Button, TextField, Icon } from "@shopify/polaris";
+import { ActionList, Box, HorizontalGrid, HorizontalStack, Pagination, Popover, Text, VerticalStack, Button, TextField, Icon } from "@shopify/polaris";
 import { MobileCancelMajor, SearchMinor } from "@shopify/polaris-icons";
 import PersistStore from "@/apps/main/PersistStore";
 import "./rows/row.css";
@@ -40,7 +40,15 @@ export const agTableTheme = themeQuartz.withParams({
 
 function SearchBar({ value, onChange, placeholder, topRadius = true }) {
     return (
-        <Box borderWidth="1" borderColor="border-subdued" borderRadiusStartStart={topRadius ? 2 : 0} borderRadiusStartEnd={topRadius ? 2 : 0} padding={1} borderInlineStartWidth="1" borderBlockStartWidth="1" borderInlineEndWidth="1">
+        <Box
+            borderColor="border-subdued"
+            borderRadiusStartStart={topRadius ? 2 : 0}
+            borderRadiusStartEnd={topRadius ? 2 : 0}
+            padding={1}
+            {...(topRadius
+                ? { borderWidth: "1", borderInlineStartWidth: "1", borderBlockStartWidth: "1", borderInlineEndWidth: "1" }
+                : { borderBlockStartWidth: "1", borderBlockEndWidth: "1" })}
+        >
             <div className="ag-grid-search-bar">
             <TextField
                 prefix={<Box><Icon source={SearchMinor} /></Box>}
@@ -55,8 +63,26 @@ function SearchBar({ value, onChange, placeholder, topRadius = true }) {
     );
 }
 
-function BulkActionBar({ count, bulkActions = [], onClear, noRadius = false }) {
+// variant "inline": one row, "N selected" + plain buttons + "Clear selection" (AI inventory design).
+function BulkActionBar({ count, bulkActions = [], onClear, noRadius = false, variant = "default" }) {
     if (!count) return null;
+    if (variant === "inline") {
+        return (
+            <div style={{ padding: "8px 16px", background: "#F5F0FF", borderTop: "1px solid #DDD3FA", borderBottom: "1px solid #DDD3FA" }}>
+                <HorizontalStack align="space-between" blockAlign="center" wrap={false}>
+                    <HorizontalStack gap="2" blockAlign="center">
+                        <Text variant="bodyMd" fontWeight="semibold">{count} selected</Text>
+                        {withPermissions(bulkActions).map(action => (
+                            <AllowedAction key={action.label} allowed={!action.disabled} reason={action.helpText}>
+                                <Button size="slim" onClick={action.onAction}>{action.label}</Button>
+                            </AllowedAction>
+                        ))}
+                    </HorizontalStack>
+                    <Button plain onClick={onClear}>Clear selection</Button>
+                </HorizontalStack>
+            </div>
+        );
+    }
     return (
         <Box paddingBlockEnd={noRadius ? "0" : "2"}>
             <div style={{
@@ -119,11 +145,28 @@ function extractFilterModel(model) {
     return out;
 }
 
-const QUERY_INIT = { filters: {}, sortKey: "", sortOrder: 1, page: 0, total: 0 };
+// Rebuilds a grid filter model from persisted state. `filterModel` is the raw AG Grid model
+// (keeps text/number filter types intact); entries saved before it existed only have the
+// flattened `filters`, which can only be rebuilt as set filters.
+function persistedToFilterModel(persisted) {
+    if (persisted?.filterModel && Object.keys(persisted.filterModel).length > 0) return persisted.filterModel;
+    const model = {};
+    Object.entries(persisted?.filters || {}).forEach(([field, values]) => {
+        if (Array.isArray(values)) model[field] = { filterType: "set", values };
+    });
+    return model;
+}
+
+// App-wide sortOrder convention (same as GithubServerTable): -1 = ascending, 1 = descending —
+// the opposite of MongoDB. Callers such as ViolationsPage rely on it, so don't flip it here.
+const sortToOrder = (sort) => (sort === "asc" ? -1 : 1);
+const orderToSort = (order) => (order === -1 ? "asc" : "desc");
+
+const QUERY_INIT = { filters: {}, filterModel: {}, sortKey: "", sortOrder: 1, page: 0, total: 0 };
 
 function queryReducer(state, action) {
     switch (action.type) {
-        case "SET_FILTERS": return { ...state, filters: action.filters, page: 0 };
+        case "SET_FILTERS": return { ...state, filters: action.filters, filterModel: action.filterModel, page: 0 };
         case "SET_SORT":    return { ...state, sortKey: action.sortKey, sortOrder: action.sortOrder, page: 0 };
         case "SET_PAGE":    return { ...state, page: action.page };
         case "SET_TOTAL":   return { ...state, total: action.total };
@@ -154,6 +197,10 @@ export default function AgGridTable({
     bulkActionCount = 0,
     bulkActions = [],
     onClearBulk,
+    // "default" | "inline" — see BulkActionBar.
+    bulkBarVariant = "default",
+    // Per-table overrides on top of agTableTheme (e.g. selected-row colour); keep the object stable.
+    themeParams,
     pagination,
     // Every table defaults to 50, regardless of whatever paginationPageSize a given page passes —
     // a page only keeps its own smaller size (e.g. a compact 10-row list) by also opting out of
@@ -181,7 +228,8 @@ export default function AgGridTable({
     serverSideRowModel = false,
     ...rest
 }) {
-    const paginationPageSize = hidePageSizeSelector ? (paginationPageSizeProp || 20) : 50;
+    const [paginationPageSize, setPaginationPageSize] = useState(hidePageSizeSelector ? (paginationPageSizeProp || 20) : 50);
+    const [pageSizePopoverActive, setPageSizePopoverActive] = useState(false);
     const hasSearch = !!searchPlaceholder || !!renderSearch;
     const isSearchControlled = searchValueProp !== undefined;
     const [uncontrolledSearch, setUncontrolledSearch] = useState("");
@@ -192,9 +240,12 @@ export default function AgGridTable({
     };
     const [debouncedSearchValue, setDebouncedSearchValue] = useState(searchValue || "");
     const skipMinSearchLength = !!renderSearch;
-    const theme = noOuterBorder
-        ? agTableTheme.withParams({ wrapperBorder: false, wrapperBorderRadius: 0 })
-        : agTableTheme;
+    const theme = useMemo(() => {
+        const base = noOuterBorder
+            ? agTableTheme.withParams({ wrapperBorder: false, wrapperBorderRadius: 0 })
+            : agTableTheme;
+        return themeParams ? base.withParams(themeParams) : base;
+    }, [noOuterBorder, themeParams]);
 
     const debouncedSetSearch = useRef(
         debounce((val, serverMode) => {
@@ -222,7 +273,7 @@ export default function AgGridTable({
     const [query, dispatchQuery] = useReducer(
         queryReducer,
         isServerMode
-            ? { ...QUERY_INIT, filters: persisted.filters || {}, sortKey: persisted.sortKey || "", sortOrder: persisted.sortOrder ?? 1 }
+            ? { ...QUERY_INIT, filters: persisted.filters || {}, filterModel: persisted.filterModel || {}, sortKey: persisted.sortKey || "", sortOrder: persisted.sortOrder ?? 1 }
             : QUERY_INIT
     );
 
@@ -230,11 +281,16 @@ export default function AgGridTable({
     const prevPersistKey = useRef(null);
     useEffect(() => {
         if (!isServerMode) return;
-        const key = JSON.stringify({ f: query.filters, sk: query.sortKey, so: query.sortOrder });
+        const key = JSON.stringify({ f: query.filters, fm: query.filterModel, sk: query.sortKey, so: query.sortOrder });
         if (key === prevPersistKey.current) return;
         prevPersistKey.current = key;
-        setFiltersMap({ ...filtersMap, [pageKey]: { filters: query.filters, sortKey: query.sortKey, sortOrder: query.sortOrder } });
+        setFiltersMap({ ...filtersMap, [pageKey]: { filters: query.filters, filterModel: query.filterModel, sortKey: query.sortKey, sortOrder: query.sortOrder } });
     });
+
+    // Latest applied filters, so a filter-changed event that only echoes them back (e.g. from
+    // restoring the persisted model into the grid) doesn't reset the page and refetch.
+    const appliedFiltersRef = useRef(query.filters);
+    appliedFiltersRef.current = query.filters;
 
     // Tracks the last page's final sort values for search_after deep pagination
     const lastSortValues = useRef(null);
@@ -259,24 +315,26 @@ export default function AgGridTable({
                 }
             });
         }
-    }, [query.filters, query.sortKey, query.sortOrder, query.page, debouncedSearchValue, fetchTrigger]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [query.filters, query.sortKey, query.sortOrder, query.page, paginationPageSize, debouncedSearchValue, fetchTrigger]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const handleFilterChanged = useCallback((e) => {
         if (!isServerMode) return;
-        const filters = extractFilterModel(e.api.getFilterModel());
+        const filterModel = e.api.getFilterModel() || {};
+        const filters = extractFilterModel(filterModel);
         if (useSSRM) {
             const prev = PersistStore.getState().filtersMap;
-            PersistStore.getState().setFiltersMap({ ...prev, [pageKey]: { ...(prev[pageKey] || {}), filters } });
+            PersistStore.getState().setFiltersMap({ ...prev, [pageKey]: { ...(prev[pageKey] || {}), filters, filterModel } });
             return;
         }
-        dispatchQuery({ type: "SET_FILTERS", filters });
+        if (JSON.stringify(filters) === JSON.stringify(appliedFiltersRef.current)) return;
+        dispatchQuery({ type: "SET_FILTERS", filters, filterModel });
     }, [isServerMode, useSSRM, pageKey]);
 
     const handleSortChanged = useCallback((e) => {
         if (!isServerMode) return;
         const col = e.api.getColumnState().find(c => c.sort);
         const sortKey = col?.colId || "";
-        const sortOrder = col?.sort === "asc" ? -1 : 1;
+        const sortOrder = sortToOrder(col?.sort);
         if (useSSRM) {
             const prev = PersistStore.getState().filtersMap;
             PersistStore.getState().setFiltersMap({ ...prev, [pageKey]: { ...(prev[pageKey] || {}), sortKey, sortOrder } });
@@ -311,7 +369,7 @@ export default function AgGridTable({
                 const filters = extractFilterModel(filterModel);
                 const sortEntry = (sortModel || [])[0];
                 const sortKey = sortEntry?.colId || "";
-                const sortOrder = sortEntry?.sort === "asc" ? -1 : 1;
+                const sortOrder = sortToOrder(sortEntry?.sort);
                 const skip = startRow;
                 const limit = (endRow ?? (startRow + paginationPageSize)) - startRow;
                 const searchString = (skipMinSearchLength || searchRef.current.length >= 3) ? searchRef.current : "";
@@ -327,27 +385,25 @@ export default function AgGridTable({
     }, [useSSRM, paginationPageSize, skipMinSearchLength]);
 
     const handleGridReady = useCallback((e) => {
-        if (!useSSRM) return;
+        if (!isServerMode) return;
+        // Persisted filters already drive the first fetch (see QUERY_INIT above); this pushes them
+        // into the grid so the column filter icons / Filters panel show them as applied.
         const persisted = filtersMap[pageKey] || {};
-        if (persisted.filters && Object.keys(persisted.filters).length > 0) {
-            const model = {};
-            Object.entries(persisted.filters).forEach(([field, values]) => {
-                model[field] = { filterType: "set", values };
-            });
-            e.api.setFilterModel(model);
-        }
+        const model = persistedToFilterModel(persisted);
+        if (Object.keys(model).length > 0) e.api.setFilterModel(model);
         if (persisted.sortKey) {
             e.api.applyColumnState({
-                state: [{ colId: persisted.sortKey, sort: persisted.sortOrder === -1 ? "desc" : "asc" }],
+                state: [{ colId: persisted.sortKey, sort: orderToSort(persisted.sortOrder) }],
                 defaultState: { sort: null },
             });
         }
-    }, [useSSRM, filtersMap, pageKey]);
+    }, [isServerMode, useSSRM, filtersMap, pageKey]);
 
     // Custom pagination bar — only rendered in the non-SSRM server mode; SSRM uses AG Grid's own footer.
     const serverPaginationBar = isServerMode && !useSSRM && query.total > 0 ? (
-        <Box padding="2">
-            <HorizontalStack align="center">    
+        <Box padding="2" borderBlockStartWidth="1" borderColor="border-subdued">
+            <HorizontalGrid columns="1fr auto 1fr" gap="4" alignItems="center">
+                <Box />
                 <Pagination
                     hasPrevious={query.page > 0}
                     onPrevious={() => dispatchQuery({ type: "SET_PAGE", page: query.page - 1 })}
@@ -355,7 +411,36 @@ export default function AgGridTable({
                     onNext={() => dispatchQuery({ type: "SET_PAGE", page: query.page + 1 })}
                     label={query.total === 0 ? "No results" : query.page * paginationPageSize + 1 + "-" + Math.min((query.page + 1) * paginationPageSize, query.total) + " of " + query.total}
                 />
-            </HorizontalStack>
+                {hidePageSizeSelector ? <Box /> : (
+                    <HorizontalStack align="end">
+                        <Popover
+                            active={pageSizePopoverActive}
+                            onClose={() => setPageSizePopoverActive(false)}
+                            preferredAlignment="right"
+                            fullWidth
+                            activator={
+                                <Box width="120px">
+                                    <Button disclosure="select" fullWidth onClick={() => setPageSizePopoverActive((active) => !active)}>
+                                        {`Show ${paginationPageSize}`}
+                                    </Button>
+                                </Box>
+                            }
+                        >
+                            <ActionList
+                                items={paginationPageSizeSelector.map((size) => ({
+                                    content: String(size),
+                                    active: size === paginationPageSize,
+                                    onAction: () => {
+                                        dispatchQuery({ type: "SET_PAGE", page: 0 });
+                                        setPaginationPageSize(size);
+                                        setPageSizePopoverActive(false);
+                                    },
+                                }))}
+                            />
+                        </Popover>
+                    </HorizontalStack>
+                )}
+            </HorizontalGrid>
         </Box>
     ) : null;
 
@@ -451,7 +536,7 @@ export default function AgGridTable({
                 )
             )}
             {searchBelow ? <Box paddingInlineStart="4" paddingInlineEnd="4" paddingBlockStart="3" paddingBlockEnd="3">{searchBelow}</Box> : null}
-            <BulkActionBar count={bulkActionCount} bulkActions={bulkActions} onClear={onClearBulk} noRadius />
+            <BulkActionBar count={bulkActionCount} bulkActions={bulkActions} onClear={onClearBulk} noRadius variant={bulkBarVariant} />
             <div style={height ? { height } : { flex: 1, minHeight: 0 }}>
                 {gridNode}
             </div>

@@ -40,7 +40,7 @@ public abstract class TestingEndpoints {
 
     public enum Type {
         CUSTOM, COLLECTION_WISE, MULTI_COLLECTION, WORKFLOW, LOGICAL_GROUP, METHOD, ALL, REGEX, RISK_SCORE, SENSITIVE_DATA,
-        UNAUTHENTICATED, HOST_REGEX, TAGS, AUTH_TYPE, API_ACCESS_TYPES, API_TAGS
+        UNAUTHENTICATED, HOST_REGEX, TAGS, AUTH_TYPE, API_ACCESS_TYPES, API_TAGS, REQUEST_HEADER, RESPONSE_HEADER
     }
 
     public Type getType() {
@@ -102,6 +102,12 @@ public abstract class TestingEndpoints {
                     List<String> apiAccessTypes = (data != null && data.get("apiAccessTypes") != null) ? 
                         (List<String>) data.get("apiAccessTypes") : new ArrayList<>();
                     condition = new AccessTypeTestingEndpoints(operator, apiAccessTypes);
+                    break;
+                // endpoints whose requests / responses carry this header (by name)
+                case REQUEST_HEADER:
+                case RESPONSE_HEADER:
+                    String headerName = (data != null) ? data.getString("headerName") : null;
+                    condition = new HeaderTestingEndpoints(type, operator, headerName);
                     break;
                 default:
                     break;

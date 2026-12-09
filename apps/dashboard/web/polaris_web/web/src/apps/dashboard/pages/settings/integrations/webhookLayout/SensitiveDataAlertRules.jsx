@@ -70,7 +70,7 @@ function SensitiveDataAlertRules({ rules, setRules }) {
     return (
         <VerticalStack gap="3">
             <Text variant="bodyMd" fontWeight="semibold">
-                Alert when one API collection has more than N events of a data type within the window
+                Alert when a service sends, or receives, more than N events of a data type within the window
             </Text>
             {currentRules.map((rule, index) => (
                 <HorizontalGrid key={index} columns="minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto" gap="3" alignItems="end">

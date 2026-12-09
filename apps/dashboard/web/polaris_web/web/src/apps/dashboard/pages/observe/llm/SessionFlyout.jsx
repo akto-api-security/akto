@@ -60,29 +60,36 @@ function SessionTopicsSection({ topicHierarchy }) {
 function OverviewContent({ session, traceCount, guardrailViolationCount }) {
     const totalTokens = (Number(session._inputTokens) || 0) + (Number(session._outputTokens) || 0);
 
+    // A session is only as described as its records are. Duration is derived from record
+    // timestamps, so a source that stamps every turn of a conversation identically has no
+    // duration to report - showing a confident "0s" there is worse than showing nothing.
     const stats = [
         { label: "Traces",       value: traceCount },
         { label: "Total tokens", value: formatCompact(totalTokens), tooltip: TOKEN_ESTIMATE_TOOLTIP },
-        { label: "Duration",     value: formatDurationMs(session.durationMs) },
+        session.durationMs > 0
+            ? { label: "Duration", value: formatDurationMs(session.durationMs) }
+            : null,
         {
             label: "Guardrail violations",
             value: `${guardrailViolationCount} / ${traceCount}`,
             valueColor: guardrailViolationCount > 0 ? "critical" : undefined,
         },
-    ];
+    ].filter(Boolean);
 
+    // DetailGrid renders an absent value as "-", so a field the source never populates would
+    // read as a known blank rather than as not applicable. Drop those instead.
     const detailItems = [
         { label: "User",        value: session.userName },
         { label: "Application", value: session.serviceId },
         { label: "Session ID",  value: truncate(session.sessionIdentifier, 36) },
         { label: "Models",      value: session._models?.length ? session._models.join(", ") : undefined },
         { label: "Endpoint ID", value: session.deviceId },
-    ];
+    ].filter(d => d.value);
 
     return (
         <Box padding="4">
             <VerticalStack gap="5">
-                <HorizontalGrid columns={4} gap="3">
+                <HorizontalGrid columns={stats.length} gap="3">
                     {stats.map(s => (
                         <VerticalStack gap="1" key={s.label}>
                             <Text variant="heading2xl" as="p" color={s.valueColor}>{s.value}</Text>
@@ -121,7 +128,7 @@ function OverviewContent({ session, traceCount, guardrailViolationCount }) {
 // If empty (old records without traceId) → renders TraceDetailView directly,
 // which loads spans via searchPrompts scoped to the sessionIdentifier.
 
-const TRACE_COL_DEFS = getTraceColumnDefs({ showSession: false });
+const TRACE_COL_DEFS = getTraceColumnDefs({ showSession: false, showSummary: true });
 
 function SessionTracesContent({ rows, spanRows, loading, hasMessages, session, currDateRange, onTraceClick }) {
     const handleRowClick = useCallback(p => p.data && onTraceClick?.(p.data), [onTraceClick]);
@@ -156,7 +163,7 @@ function SessionTracesContent({ rows, spanRows, loading, hasMessages, session, c
 
 // ─── SessionFlyout ────────────────────────────────────────────────────────────
 
-export default function SessionFlyout({ session, currDateRange, onClose }) {
+export default function SessionFlyout({ session, currDateRange, onClose, initialTraceId }) {
     const [activeTab, setActiveTab]     = useState(TAB_OVERVIEW);
     const [topNav, setTopNav]           = useState(null);
     const [traceRows, setTraceRows]       = useState([]);
@@ -171,6 +178,25 @@ export default function SessionFlyout({ session, currDateRange, onClose }) {
         setSpanRows([]);
         setHasMessages(null);
     }, [session?.sessionIdentifier]);
+
+    // initialTraceId (deep link from a user summary, Recent activity or an endpoint link) opens that
+    // trace's detail at once, by id, so it does not depend on the trace being in the loaded window; the
+    // row replaces it when the traces load. Closing the detail leaves the user on the Traces tab.
+    useEffect(() => {
+        if (session?.sessionIdentifier && initialTraceId) {
+            setActiveTab(TAB_TRACES);
+            setTopNav({ label: "Trace detail", trace: { traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier } });
+        }
+    }, [session?.sessionIdentifier, initialTraceId]);
+
+    useEffect(() => {
+        if (!initialTraceId) return;
+        const row = traceRows.find(r => r.traceId === initialTraceId);
+        if (!row) return;
+        setTopNav(current => (current?.trace?.traceId === initialTraceId
+            ? { label: row._promptText ? truncate(row._promptText, 28) : "Trace detail", trace: row }
+            : current));
+    }, [traceRows, initialTraceId]);
 
     useEffect(() => {
         if (!session?.sessionIdentifier || !currDateRange) return;

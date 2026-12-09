@@ -11,8 +11,16 @@ import logging
 import time
 from typing import Any
 
+from constants import observes
 from prompts import build_scan_prompt, resolve_response_format
-from providers import LLMProvider, Qwen3GuardOutput, parse_qwen3guard_result
+from providers import (
+    LLMProvider,
+    Qwen3GuardOutput,
+    TripwireProvider,
+    parse_qwen3guard_result,
+    parse_tripwire_result,
+    parse_tripwire_toxicity,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +195,15 @@ class LLMScanner:
             raw, logprobs = await self.provider.complete_with_logprobs(text)
             logger.debug(f"[LLMScanner] {scanner_name} qwen3guard raw response: {raw!r}")
             result = parse_qwen3guard_result(scanner_name, raw, logprobs)
+        elif isinstance(self.provider, TripwireProvider):
+            check = observes(scanner_name, scanner_type)
+            if check == "attack":
+                result = parse_tripwire_result(await self.provider.detect(text))
+            elif check == "toxicity":
+                body = await self.provider.detect(text, check)
+                result = parse_tripwire_toxicity(body, config.get("harmfulCategories"))
+            else:
+                raise ValueError(f"Tripwire doesn't observe {scanner_name} {scanner_type}")
         else:
             prompt = build_scan_prompt(
                 scanner_name,
@@ -221,7 +238,9 @@ async def scan_with_model_map(
     text: str,
     config: dict[str, Any],
     store_fn: Any | None = None,
+    schedule_fn: Any | None = None,
+    agent_host: str = "",
 ) -> dict[str, Any]:
     from model_map import ModelMapScanner
 
-    return await ModelMapScanner(scanner_name, scanner_type, text, config, store_fn).run()
+    return await ModelMapScanner(scanner_name, scanner_type, text, config, store_fn, schedule_fn, agent_host).run()

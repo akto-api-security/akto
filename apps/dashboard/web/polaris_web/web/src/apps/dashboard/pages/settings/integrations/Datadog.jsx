@@ -11,19 +11,23 @@ function Datadog() {
     const [apiKey, setApiKey] = useState('');
     const [datadogSite, setDatadogSite] = useState('');
     const [enabled, setEnabled] = useState(false);
+    const [integrationSaved, setIntegrationSaved] = useState(false);
 
     async function fetchIntegration() {
         const resp = await settingRequests.fetchDatadogIntegration()
         const config = resp?.datadogForwarderConfig
         if (config) {
-            setApiKey(config.apiKey || '')
+            setApiKey('')
             setDatadogSite(config.datadogSite || '')
             setEnabled(config.enabled || false)
+            setIntegrationSaved(true)
         }
     }
 
     async function addDatadogIntegration() {
         await settingRequests.addDatadogIntegration(apiKey, datadogSite, enabled)
+        setApiKey('')
+        setIntegrationSaved(true)
         func.setToast(true, false, "Datadog integration saved successfully")
     }
 
@@ -32,16 +36,14 @@ function Datadog() {
         setApiKey('')
         setDatadogSite('')
         setEnabled(false)
+        setIntegrationSaved(false)
         func.setToast(true, false, "Datadog integration deleted")
     }
 
     async function testDatadogIntegration() {
-        const resp = await settingRequests.testDatadogIntegration(apiKey, datadogSite)
-        if (resp?.actionErrors?.length > 0) {
-            func.setToast(true, true, resp.actionErrors[0])
-        } else {
-            func.setToast(true, false, "Test log sent to Datadog successfully")
-        }
+        // Tests the saved integration; errors are shown as a toast by the request interceptor
+        await settingRequests.testDatadogIntegration()
+        func.setToast(true, false, "Test log sent to Datadog successfully")
     }
 
     useEffect(() => {
@@ -52,8 +54,8 @@ function Datadog() {
         <LegacyCard
             primaryFooterAction={{ content: 'Save', onAction: addDatadogIntegration, ...whenAllowed(canCall('api/addDatadogIntegration')) }}
             secondaryFooterActions={[
-                { content: 'Test Connection', onAction: testDatadogIntegration, ...whenAllowed(canCall('api/testDatadogIntegration')) },
-                { content: 'Delete', destructive: true, onAction: deleteDatadogIntegration, ...whenAllowed(canCall('api/deleteDatadogIntegration')) }
+                { content: 'Test Connection', onAction: testDatadogIntegration, ...whenAllowed(canCall('api/testDatadogIntegration')), ...(integrationSaved ? {} : { disabled: true }) },
+                { content: 'Delete', destructive: true, onAction: deleteDatadogIntegration, ...whenAllowed(canCall('api/deleteDatadogIntegration')), ...(integrationSaved ? {} : { disabled: true }) }
             ]}
         >
             <LegacyCard.Section>
@@ -66,6 +68,8 @@ function Datadog() {
                         setField={setApiKey}
                         onFunc={true}
                         field={apiKey}
+                        disabled={integrationSaved}
+                        helpText={integrationSaved ? "An API key is saved. To change it, delete the integration and add it again." : ""}
                         label="Datadog API Key"
                     />
                     <TextField

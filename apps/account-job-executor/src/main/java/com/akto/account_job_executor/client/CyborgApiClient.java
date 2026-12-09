@@ -196,7 +196,7 @@ public class CyborgApiClient {
             requestBody.put("jobId", id.toString());
             requestBody.put("updates", updates);
 
-            logger.debug("Updating job: jobId={}, updates={}", id, updates);
+            logger.debug("Updating job: jobId={}, fields={}", id, updates.keySet()); // values may hold secrets
             makePostRequest("/updateAccountJob", requestBody);
             logger.debug("Successfully updated job: jobId={}", id);
 

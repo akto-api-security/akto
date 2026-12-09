@@ -19,6 +19,7 @@ import com.akto.service.insights.InsightDataBundle;
 import com.akto.service.insights.InsightService;
 import com.akto.service.posture.AgentDetailResult;
 import com.akto.service.posture.ArgusAgentPostureDrillService;
+import com.akto.service.posture.ArgusDiscoveryService;
 import com.akto.service.posture.ArgusPostureChangesService;
 import com.akto.service.posture.ArgusPostureService;
 import com.akto.service.posture.ArgusPostureUtils;
@@ -77,10 +78,13 @@ public class ArgusPostureAction extends UserAction {
     private final ArgusPostureService argusPostureService = new ArgusPostureService();
     private final ArgusAgentPostureDrillService agentPostureDrillService = new ArgusAgentPostureDrillService();
     private final ArgusPostureChangesService changesService = new ArgusPostureChangesService();
+    private final ArgusDiscoveryService discoveryService = new ArgusDiscoveryService();
     private final InsightService insightService = new InsightService();
 
     @Getter @Setter private int startTimestamp;
     @Getter @Setter private int endTimestamp;
+    // Optional: the posture score as it was at this time (the weekly report). 0 = now (the posture page).
+    @Setter private int asOf;
     @Getter @Setter private String environment;
     @Getter @Setter private String drillId;
     @Getter @Setter private String path;
@@ -102,7 +106,9 @@ public class ArgusPostureAction extends UserAction {
             InsightDataBundle bundle = insightService.getOrLoadBundle(ctx);
 
             this.response = argusPostureService.buildSummary(bundle, environment);
-            response.put("postureScore", fetchPostureScore());
+            response.put("postureScore", asOf > 0
+                    ? fetchPostureScoreAsOf(argusPostureService, Math.min(asOf, Context.now()))
+                    : fetchPostureScore());
             response.put("highestRiskAgents", argusPostureService.buildHighestRiskAgents(bundle, environment));
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
@@ -369,6 +375,22 @@ public class ArgusPostureAction extends UserAction {
         return argusPostureService.buildPostureScore(latest, trend, weekAgo.isEmpty() ? null : weekAgo.get(0));
     }
 
+    // Weekly report only (asOf set): the score as it was at asOf, the last history row at or before it, and the
+    // 30 days before it for the trend. The newest rows of that window are read, so the score is the one at asOf.
+    static BasicDBObject fetchPostureScoreAsOf(ArgusPostureService service, int asOf) {
+        List<AgenticPostureScoreHistory> trend = new ArrayList<>(AgenticPostureScoreHistoryDao.instance.findAll(
+                Filters.and(
+                        Filters.gte(AgenticPostureScoreHistory.COMPUTED_AT, asOf - TREND_WINDOW_SECONDS),
+                        Filters.lte(AgenticPostureScoreHistory.COMPUTED_AT, asOf)),
+                0, TREND_MAX_POINTS, Sorts.descending(AgenticPostureScoreHistory.COMPUTED_AT)));
+        Collections.reverse(trend);
+        List<AgenticPostureScoreHistory> weekAgo = AgenticPostureScoreHistoryDao.instance.findAll(
+                Filters.lte(AgenticPostureScoreHistory.COMPUTED_AT, asOf - DELTA_LOOKBACK_SECONDS),
+                0, 1, Sorts.descending(AgenticPostureScoreHistory.COMPUTED_AT));
+        AgenticPostureScoreHistory latest = trend.isEmpty() ? null : trend.get(trend.size() - 1);
+        return service.buildPostureScore(latest, trend, weekAgo.isEmpty() ? null : weekAgo.get(0));
+    }
+
     public String fetchArgusPostureChanges() {
         try {
             InsightContext ctx = buildCtx();
@@ -378,6 +400,18 @@ public class ArgusPostureAction extends UserAction {
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error building Argus posture changes: " + e.getMessage());
             addActionError("Failed to build Argus posture changes");
+            return ERROR.toUpperCase();
+        }
+    }
+
+    // A point-in-time inventory. The page sends the same window as its changes call, so both share one bundle load.
+    public String fetchArgusDiscoveryOverview() {
+        try {
+            this.response = discoveryService.build(insightService.getOrLoadBundle(buildCtx()), Context.now(), environment);
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Error building Argus discovery overview: " + e.getMessage());
+            addActionError("Failed to build Argus discovery overview");
             return ERROR.toUpperCase();
         }
     }

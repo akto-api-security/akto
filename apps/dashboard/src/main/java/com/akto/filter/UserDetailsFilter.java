@@ -17,12 +17,16 @@ import com.akto.listener.InitializerListener;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.DashboardMode;
+import com.akto.util.McpOAuthUtils;
 import com.akto.utils.JWT;
+import com.akto.utils.ReportRenderToken;
 import com.akto.utils.Token;
 import com.mongodb.BasicDBObject;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -57,6 +61,78 @@ public class UserDetailsFilter implements Filter {
         session.setAttribute("signedUp", signedUp);
     }
 
+    // The report token names an account; it is only trusted while the user still belongs to that account.
+    private static User findUserInAccount(String username, int accountId) {
+        if (username == null || username.isEmpty()) return null;
+        User user = UsersDao.instance.findOne("login", username);
+        if (user == null || user.getAccounts() == null || !user.getAccounts().containsKey(String.valueOf(accountId))) {
+            return null;
+        }
+        return user;
+    }
+
+    // The PDF printer sends no cookies, so its session lasts one request.
+    private static void doFilterInOneRequestSession(HttpSession session, ServletRequest request, ServletResponse response,
+                                                    FilterChain filterChain) throws IOException, ServletException {
+        try {
+            filterChain.doFilter(request, response);
+        } finally {
+            try {
+                session.invalidate();
+            } catch (IllegalStateException ignored) {
+            }
+        }
+    }
+
+    /**
+     * Weekly report printing: the PDF printer opens the report page with a short-lived ReportRenderToken
+     * instead of a login. It reaches only that page and the APIs it calls, for the one account in the token.
+     */
+    private static void filterWithReportRenderToken(String token, String requestURI, HttpServletRequest request,
+                                                    HttpServletResponse response, FilterChain filterChain) throws IOException, ServletException {
+        if (!ReportRenderToken.isAllowedPath(requestURI)) {
+            logger.warnAndAddToDb("Report render token rejected for " + requestURI);
+            response.sendError(403);
+            return;
+        }
+        User user;
+        int accountId;
+        CONTEXT_SOURCE contextSource;
+        try {
+            Claims claims = ReportRenderToken.verify(token);
+            if (claims == null) {
+                response.sendError(403);
+                return;
+            }
+            accountId = (Integer) claims.get("accountId");
+            contextSource = CONTEXT_SOURCE.valueOf(((String) claims.get("contextSource")).toUpperCase());
+            user = findUserInAccount((String) claims.get("username"), accountId);
+        } catch (Exception e) {
+            logger.warnAndAddToDb("Invalid report render token: " + e.getMessage());
+            response.sendError(403);
+            return;
+        }
+        if (user == null) {
+            response.sendError(403);
+            return;
+        }
+
+        Context.contextSource.set(contextSource);
+        Context.accountId.set(accountId);
+        Context.userId.set(user.getId());
+        HttpSession session = request.getSession(true);
+        session.setAttribute("user", user);
+        session.setAttribute("accountId", accountId);
+        setSession(session, user.getLogin(), "true");
+        // The page needs what a logged-in page load gets (account, plan, features)
+        if (!requestURI.startsWith(API_URI) && !ProfileAction.executeMeta1(null, user, request, response)) {
+            session.invalidate();
+            response.sendError(403);
+            return;
+        }
+        doFilterInOneRequestSession(session, request, response, filterChain);
+    }
+
     @Override
     public void init(FilterConfig filterConfig) { }
 
@@ -73,7 +149,10 @@ public class UserDetailsFilter implements Filter {
         if (!httpServletRequest.getRequestURI().contains(LOGIN_URI) && !httpServletRequest.getRequestURI().contains("/auth/login") && !httpServletRequest.getRequestURI().contains("api/googleConfig")) {
 
             boolean isSetupLink = "/dashboard/setup".equalsIgnoreCase(httpServletRequest.getRequestURI());
-            String redirectParam = isSetupLink ? "" : ("?redirect_uri="+httpServletRequest.getRequestURI());
+            // Keep the query string so the consent page survives login
+            String queryString = httpServletRequest.getQueryString();
+            String target = httpServletRequest.getRequestURI() + (queryString == null ? "" : "?" + queryString);
+            String redirectParam = isSetupLink ? "" : ("?redirect_uri=" + URLEncoder.encode(target, StandardCharsets.UTF_8));
             httpServletResponse.sendRedirect(LOGIN_URI+redirectParam);
             return;
         }
@@ -154,15 +233,30 @@ public class UserDetailsFilter implements Filter {
                     Context.contextSource.set(contextSourceEnum);
                     Context.accountId.set(accountId);
                     User user = UsersDao.instance.findOne("login", username);
-                    if(user == null) {
+                    // The accountId claim is only trusted while the user still belongs to that account
+                    if(user == null || user.getAccounts() == null || !user.getAccounts().containsKey(String.valueOf(accountId))) {
+                        httpServletResponse.sendError(403);
+                        return;
+                    }
+                    // OAuth tokens (client_id claim) may only call the APIs the MCP tools use
+                    if(claims.getBody().get("client_id") != null && !McpOAuthUtils.isToolEndpoint(httpServletRequest.getRequestURI())) {
                         httpServletResponse.sendError(403);
                         return;
                     }
                     session.setAttribute("user", user);
+                    session.setAttribute(McpOAuthUtils.SESSION_MCP_TOKEN_AUTH, Boolean.TRUE);
                     session.setAttribute("accountId", accountId);
                     setSession(session, username, "false");
                     Context.userId.set(user.getId());
-                    filterChain.doFilter(servletRequest, servletResponse);
+                    try {
+                        filterChain.doFilter(servletRequest, servletResponse);
+                    } finally {
+                        // MCP clients send no cookies, so end the session instead of keeping it
+                        try {
+                            session.invalidate();
+                        } catch (IllegalStateException ignored) {
+                        }
+                    }
                     return;
                 } else {
                     httpServletResponse.sendError(403);
@@ -173,6 +267,12 @@ public class UserDetailsFilter implements Filter {
                 httpServletResponse.sendError(403);
                 return;
             }
+        }
+
+        String reportRenderToken = httpServletRequest.getHeader(ReportRenderToken.HEADER);
+        if (StringUtils.isNotEmpty(reportRenderToken)) {
+            filterWithReportRenderToken(reportRenderToken, requestURI, httpServletRequest, httpServletResponse, filterChain);
+            return;
         }
 
         if (apiKeyFlag) {

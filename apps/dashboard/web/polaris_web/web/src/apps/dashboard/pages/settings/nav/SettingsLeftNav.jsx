@@ -36,8 +36,8 @@ const SettingsLeftNav = () => {
         onClick: () => navigate("/dashboard/settings/roles")
     }] : []
 
-    const logsArr = window?.IS_SAAS !== 'true' ||
-        (window?.USER_NAME && (window?.USER_NAME.includes("akto") || window?.USER_NAME.includes("mongodb"))) ? [{
+    // Akto users and admins; the backend enforces the same rule on the log endpoints
+    const logsArr = func.canViewLogs() ? [{
             label: 'Logs',
             icon: ListFilledMajor,
             selected: page === "logs",
@@ -80,6 +80,14 @@ const SettingsLeftNav = () => {
         selected: page === 'audit-logs',
         route: "/dashboard/settings/audit-logs",
         onClick: () => navigate("/dashboard/settings/audit-logs")
+    }] : []
+
+    const mcpClientsArr = func.isUserAdmin() ? [{
+        label: 'MCP clients',
+        icon: LockFilledMajor,
+        selected: page === 'mcp-clients',
+        route: "/dashboard/settings/mcp-clients",
+        onClick: () => navigate("/dashboard/settings/mcp-clients")
     }] : []
 
     const billingArr = (window.IS_SAAS === 'true' || window.DASHBOARD_MODE === 'ON_PREM') && !hideBillingAndSelfHosted ? [{
@@ -233,6 +241,7 @@ const SettingsLeftNav = () => {
                     ...billingArr,
                     ...selfHostedArr,
                     ...auditLogsArr,
+                    ...mcpClientsArr,
                     {
                         label: 'Help & Support',
                         icon: ChatMajor,

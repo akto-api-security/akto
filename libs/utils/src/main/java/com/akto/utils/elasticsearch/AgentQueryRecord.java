@@ -99,6 +99,13 @@ public class AgentQueryRecord {
     public String getTopic() { return topic; }
     public String getSubTopic() { return subTopic; }
 
+    /** Sets the guardrail verdict the gateway stamped on this span (violated, and the policy that fired). */
+    public AgentQueryRecord withGuardrail(Boolean violated, String policy) {
+        this.guardrailViolated = violated;
+        this.guardrailPolicy = policy;
+        return this;
+    }
+
     public Boolean getGuardrailViolated() { return guardrailViolated; }
     public String getGuardrailAction()    { return guardrailAction; }
     public String getGuardrailPolicy()    { return guardrailPolicy; }

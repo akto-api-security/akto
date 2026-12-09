@@ -9,6 +9,7 @@ import com.akto.dto.test_editor.*;
 import com.akto.dto.testing.*;
 import com.akto.log.LoggerMaker;
 import com.akto.rules.RequiredConfigs;
+import com.akto.testing.kafka_utils.TestingConfigurations;
 import com.akto.rules.TestPlugin;
 import com.akto.test_editor.Utils;
 import com.akto.test_editor.auth.AuthValidator;
@@ -90,6 +91,12 @@ public class YamlTestTemplate extends SecurityTestTemplate {
 
     @Override
     public ValidationResult filter() {
+        // a template that only smart testing may run is skipped here, before any other work, unless the run has smart
+        // testing turned on (then it goes on as in mini-testing)
+        boolean onlySmartTestingAllowed = varMap.containsKey("onlySmartTestingAllowed") && Boolean.TRUE.equals(varMap.get("onlySmartTestingAllowed"));
+        if (onlySmartTestingAllowed && !TestingConfigurations.getInstance().isRunAutomatedTests()) {
+            return new ValidationResult(false, "This test runs only in smart testing");
+        }
         // loggerMaker.debugAndAddToDb("filter started" + logId, LogDb.TESTING);
         List<String> authHeaders = AuthValidator.getHeaders(this.auth, this.authMechanism, this.customAuthTypes);
         // loggerMaker.debugAndAddToDb("found authHeaders " + authHeaders + " " + logId, LogDb.TESTING);
@@ -105,6 +112,12 @@ public class YamlTestTemplate extends SecurityTestTemplate {
                 return validationResult;
             }
         }
+        // no filteration when template allowed for smart testing
+        boolean templateAllowsAutomated = varMap.containsKey("agenticTestingAllowed") && Boolean.TRUE.equals(varMap.get("agenticTestingAllowed"));
+        if(templateAllowsAutomated){
+            return new ValidationResult(true, "");
+        }
+
         ValidationResult isValid = TestPlugin.validateFilter(this.getFilterNode(),this.getRawApi(), this.getApiInfoKey(), this.varMap, this.logId);
         // loggerMaker.debugAndAddToDb("filter status " + isValid + " " + logId, LogDb.TESTING);
         return isValid;

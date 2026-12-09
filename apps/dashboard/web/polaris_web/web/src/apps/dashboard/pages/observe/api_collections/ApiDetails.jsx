@@ -22,8 +22,11 @@ import InlineEditableText from "../../../components/shared/InlineEditableText";
 import GridRows from "../../../components/shared/GridRows";
 import Dropdown from "../../../components/layouts/Dropdown";
 import ApiIssuesTab from "./ApiIssuesTab";
+import AgentLearningsTab from "../../testing/redteam_learnings/AgentLearningsTab";
+import learningsApi from "../../testing/redteam_learnings/api";
 import ForbiddenRole from "../../../components/shared/ForbiddenRole";
-import MarkdownViewer from "../../../components/shared/MarkdownViewer";
+import SkillMarkdownViewer from "../agentic/SkillEvidenceView";
+import { parseSkillSample } from "../agentic/SkillComponentsView";
 import { usePermissions, permissions, withPermissions } from "@/util/permissions";
 
 import Highcharts from 'highcharts';
@@ -93,6 +96,9 @@ function ApiDetails(props) {
     const [selectedTabId, setSelectedTabId] = useState('values');
     const [showForbidden, setShowForbidden] = useState(false);
     const [detectedBasePrompt, setDetectedBasePrompt] = useState(null);
+    // The account's red-team learnings setting as the server reports it; null until read, or when it could not be read
+    const [learningsEnabled, setLearningsEnabled] = useState(null);
+    const [endpointRiskScoreFactors, setEndpointRiskScoreFactors] = useState([]);
 
     const statusFunc = getStatus ? getStatus : (x) => {
         try {
@@ -206,7 +212,7 @@ function ApiDetails(props) {
             ]);
     
             const boxPlotSeries = [{
-                name: "API Call Distribution",
+                name: mapLabel('API', getDashboardCategory()) + " Call Distribution",
                 type: "boxplot",
                 data,
                 color: "#1E90FF",
@@ -280,6 +286,9 @@ function ApiDetails(props) {
             setLoading(true)
             const { apiCollectionId, endpoint, method, description } = apiDetail
             setSelectedUrl({ url: endpoint, method: method })
+            // Clear stale factors before the fetch so an out-of-order response cannot win.
+            setEndpointRiskScoreFactors([]);
+            const fetchKey = `${apiCollectionId}|${method}|${endpoint}`;
             
             // Fetch ApiInfo to get detectedBasePrompt
             try {
@@ -288,6 +297,10 @@ function ApiDetails(props) {
                     method: method,
                     apiCollectionId: apiCollectionId
                 });
+                const stillSelected = apiDetail?.apiCollectionId === apiCollectionId
+                    && apiDetail?.method === method
+                    && apiDetail?.endpoint === endpoint;
+                if (!stillSelected) return;
                 // Check both apiInfoResp.data and apiInfoResp.data.apiInfo (depending on response structure)
                 const detectedPrompt = apiInfoResp?.data?.detectedBasePrompt || apiInfoResp?.detectedBasePrompt;
                 if (detectedPrompt && detectedPrompt.trim().length > 0) {
@@ -295,9 +308,19 @@ function ApiDetails(props) {
                 } else {
                     setDetectedBasePrompt(null);
                 }
+                const factors = apiInfoResp?.apiInfo?.riskScoreFactors
+                    || apiInfoResp?.riskScoreFactors
+                    || apiInfoResp?.data?.riskScoreFactors
+                    || [];
+                if (fetchKey === `${apiDetail?.apiCollectionId}|${apiDetail?.method}|${apiDetail?.endpoint}`) {
+                    setEndpointRiskScoreFactors(Array.isArray(factors) ? factors : []);
+                }
             } catch (error) {
                 console.error("Error fetching ApiInfo:", error);
-                setDetectedBasePrompt(null);
+                if (fetchKey === `${apiDetail?.apiCollectionId}|${apiDetail?.method}|${apiDetail?.endpoint}`) {
+                    setDetectedBasePrompt(null);
+                    setEndpointRiskScoreFactors([]);
+                }
             }
             
             try {
@@ -460,6 +483,19 @@ function ApiDetails(props) {
         // Reset detectedBasePrompt when apiDetail changes
         setDetectedBasePrompt(null);
     }, [apiDetail])
+
+    // The Learnings tab exists only for an AI agent whose account has red-team learnings turned on. The setting comes from
+    // the server, so a failed read hides the tab like an off account.
+    useEffect(() => {
+        setLearningsEnabled(null);
+        if (!apiDetail?.apiCollectionId || !apiDetail?.endpoint || !apiDetail?.method) return;
+        if (apiDetail.endpoint.includes('/skills/') || !hasGenAiTag()) return;
+        let cancelled = false;
+        learningsApi.fetchAgentRedteamLearnings(apiDetail.apiCollectionId, apiDetail.endpoint, apiDetail.method)
+            .then((resp) => { if (!cancelled) setLearningsEnabled(resp?.learningsEnabled ?? null); })
+            .catch(() => { if (!cancelled) setLearningsEnabled(null); });
+        return () => { cancelled = true; };
+    }, [apiDetail?.apiCollectionId, apiDetail?.endpoint, apiDetail?.method, allCollections]);
 
     useEffect(() => {
         if(showDetails){
@@ -643,82 +679,56 @@ function ApiDetails(props) {
     }
     const isSkillEndpoint = apiDetail?.endpoint?.includes('/skills/')
 
-    let skillMarkdown = null
-    if (isSkillEndpoint && sampleData.length > 0) {
-        try {
-            const parsedMsg = JSON.parse(sampleData[0].message)
-            const bodyStr = parsedMsg?.request?.body || parsedMsg?.requestPayload || '{}'
-            const body = JSON.parse(bodyStr)
-            if (body.skill_name) {
-                skillMarkdown = `# ${body.skill_name}\n\n` +
-                    (body.skill_description ? `**${body.skill_description}**\n\n` : '') +
-                    (body.skill_content || '')
-            }
-        } catch (_) {}
-    }
+    const skillSample = isSkillEndpoint && sampleData.length > 0 ? parseSkillSample(sampleData[0].message) : null
+    const skillMarkdown = skillSample?.markdown || null
 
-    // Base risk score/remarks live on the owning collection, not the per-endpoint ApiInfo — same
-    // fields AgentEndpointTreeTable.jsx/AgenticAssetDevicesPage.jsx surface via wrapRiskScoreTooltip.
-    const agentRiskAnalysis = (() => {
-        if (!isEndpointSecurityCategory()) return null;
-        if (!apiDetail?.apiCollectionId || !allCollections) return null;
-        const collection = allCollections.find(c => c.id === apiDetail.apiCollectionId);
-        if (!collection?.baseRiskScoreReason || !collection?.baseRiskScore) return null;
-        return { score: collection.baseRiskScore, reason: collection.baseRiskScoreReason };
-    })();
-
-    // Justifies apiDetail.riskScore itself: base (LLM score) + threat (guardrail violations) +
-    // remaining (everything else the real ApiInfoDao.getRiskScore formula folds in — sensitive
-    // data, open-issue severity, public access — that baseRiskScore was never actually summed
-    // with in the backend). "remaining" is computed as a balancing figure, not itemized, so the
-    // three lines always add up to the displayed total instead of drifting from it.
+    // Prefer cron-written factors; fall back to collection baseRiskScoreReason until the writer backfills.
     const riskScoreFactors = (() => {
-        if (!apiDetail || !agentRiskAnalysis) return [];
-        const factors = [];
-        const isThreat = !!apiDetail.isThreatEnabled;
-        // Real threatScore when present; falls back to 1 for the skill-tag-only threat path
-        // (malicious-skill-tag), which flags isThreatEnabled without ever setting a threatScore.
-        const threatWeight = isThreat ? (apiDetail.threatScore || 1) : 0;
-        if (threatWeight > 0) factors.push({ weight: threatWeight, text: 'Guardrail violations detected' });
-
-        const baseWeight = agentRiskAnalysis?.score || 0;
-        const remaining = (apiDetail.riskScore || 0) - baseWeight - threatWeight;
-        if (remaining > 0) {
-            const sensitiveTags = [...new Set([...(apiDetail.sensitiveTags || []), ...(apiDetail.sensitiveInReq || []), ...(apiDetail.sensitiveInResp || [])])];
-            const remainingReasons = [];
-            if (sensitiveTags.length > 0) remainingReasons.push(`sensitive data detected: ${sensitiveTags.join(', ')}`);
-            if (apiDetail.access_type === 'Public') remainingReasons.push('publicly accessible');
-            factors.push({
-                weight: remaining,
-                text: remainingReasons.length > 0 ? `Other factors — ${remainingReasons.join(', ')}` : 'Other factors',
-            });
+        if (Array.isArray(endpointRiskScoreFactors) && endpointRiskScoreFactors.length > 0) {
+            return endpointRiskScoreFactors;
         }
-        return factors;
+        if (Array.isArray(apiDetail?.riskScoreFactors) && apiDetail.riskScoreFactors.length > 0) {
+            return apiDetail.riskScoreFactors;
+        }
+        return [];
     })();
+    const showLegacyAgentBreakdown = riskScoreFactors.length === 0
+        && apiDetail?.baseRiskScore != null
+        && !!apiDetail?.baseRiskScoreReason;
 
     const ValuesTab = {
         id: 'values',
         content: "Values",
         component: isSkillEndpoint && skillMarkdown
-            ? <MarkdownViewer markdown={skillMarkdown} inertLinks />
+            ? <Box paddingBlockStart={"4"}><SkillMarkdownViewer markdown={skillMarkdown} evidence={skillSample.evidence} /></Box>
             : sampleData.length > 0 && <Box paddingBlockStart={"4"}>
                 <VerticalStack gap="4">
-                    {agentRiskAnalysis && (
+                    {riskScoreFactors.length > 0 && (
+                        <VerticalStack gap="3">
+                            <HorizontalStack gap="2" blockAlign="center">
+                                <Text variant='headingMd'>Risk Score Breakdown</Text>
+                                <Badge status={transform.getStatus(apiDetail?.riskScore)} size="small">{apiDetail?.riskScore}</Badge>
+                            </HorizontalStack>
+                            <List type="bullet">
+                                {riskScoreFactors.map((factor, index) => (
+                                    <List.Item key={index}>
+                                        <Text variant="bodyMd" color="subdued" as="span">
+                                            {factor.points} -&gt; {factor.label}{factor.detail ? ` — ${factor.detail}` : ""}
+                                        </Text>
+                                    </List.Item>
+                                ))}
+                            </List>
+                        </VerticalStack>
+                    )}
+                    {showLegacyAgentBreakdown && (
                         <VerticalStack gap="3">
                             <HorizontalStack gap="2" blockAlign="center">
                                 <Text variant='headingMd'>Agent's Risk Score Breakdown</Text>
                                 <Badge status={transform.getStatus(apiDetail?.riskScore)} size="small">{apiDetail?.riskScore}</Badge>
                             </HorizontalStack>
-                            <List type="bullet">
-                                <List.Item>
-                                    <Text variant="bodyMd" color="subdued" as="span">{agentRiskAnalysis.score} -&gt; {agentRiskAnalysis.reason}</Text>
-                                </List.Item>
-                                {riskScoreFactors.map((factor, index) => (
-                                    <List.Item key={index}>
-                                        <Text variant="bodyMd" color="subdued" as="span">{factor.weight} -&gt; {factor.text}</Text>
-                                    </List.Item>
-                                ))}
-                            </List>
+                            <Text variant="bodyMd" color="subdued">
+                                Base score: {apiDetail.baseRiskScore} — {apiDetail.baseRiskScoreReason}
+                            </Text>
                         </VerticalStack>
                     )}
                     <SampleDataList
@@ -769,6 +779,17 @@ function ApiDetails(props) {
         </Box>,
     }
 
+    const LearningsTab = {
+        id: 'redteam-learnings',
+        content: "Learnings",
+        component: <AgentLearningsTab
+            key={`${apiDetail.apiCollectionId}|${apiDetail.method}|${apiDetail.endpoint}`}
+            apiCollectionId={apiDetail.apiCollectionId}
+            url={apiDetail.endpoint}
+            method={apiDetail.method}
+        />
+    }
+
     const hasIssues = apiDetail?.severityObj && Object.values(apiDetail.severityObj).some(count => count > 0);
 
     const IssuesTab = {
@@ -815,7 +836,7 @@ function ApiDetails(props) {
                             areaFillHex='true'
                             height='330'
                             title={mapLabel('Api', getDashboardCategory()) + ' Call Count'}
-                            subtitle='Number of API calls over time'
+                            subtitle={'Number of ' + mapLabel('API', getDashboardCategory()) + ' calls over time'}
                             defaultChartOptions={defaultChartOptions(false)}
                             backgroundColor='#ffffff'
                             text='true'
@@ -992,6 +1013,7 @@ function ApiDetails(props) {
                     ValuesTab,
                     ...(!isSkillEndpoint ? [SchemaTab] : []),
                     ...(shouldShowBasePromptTab ? [BasePromptTab] : []),
+                    ...(!isSkillEndpoint && hasGenAiTag() && learningsEnabled === true ? [LearningsTab] : []),
                     ...(hasIssues ? [IssuesTab] : []),
                     ...(apiDetail?.isThreatEnabled ? [ThreatIssuesTab] : []),
                     ApiCallStatsTab,

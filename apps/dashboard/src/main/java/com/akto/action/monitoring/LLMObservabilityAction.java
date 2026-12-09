@@ -9,6 +9,9 @@ import com.akto.dto.audit_logs.Operation;
 import com.akto.dto.audit_logs.Resource;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.service.user_analysis.TraceSummaryService;
+import com.akto.service.user_analysis.TrafficUserNames;
+import com.akto.service.user_analysis.UserActivityService;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.utils.ArgusCollectionScope;
 import com.akto.utils.elasticsearch.AgentQueryRecord;
@@ -46,6 +49,7 @@ public class LLMObservabilityAction extends UserAction {
     @Setter private String       searchAfterJson;
     @Setter private String       sessionsAfterKey;
     @Setter private int          sessionsLimit    = 20;
+    @Setter private String       cursor;
 
     // Single-value fields kept for backward-compat (session drill-down in SessionsView)
     @Getter @Setter private String       sessionId;
@@ -64,6 +68,7 @@ public class LLMObservabilityAction extends UserAction {
 
     @Getter private String       nextAfterKey;
     @Getter private long         totalSessions    = 0;
+    @Getter private Map<String, Object> userActivity = new HashMap<>();
 
     @Getter private List<Map<String, Object>>  sessions      = new ArrayList<>();
     @Getter private List<Map<String, Object>>  messages      = new ArrayList<>();
@@ -92,6 +97,10 @@ public class LLMObservabilityAction extends UserAction {
     @Getter private List<Long>                 aggTokenSpark      = new ArrayList<>();
     @Getter private List<Long>                 aggTraceSparkTs    = new ArrayList<>();
 
+    // Unified Argus view — rows of both kinds in one time-ordered page.
+    @Getter private List<Map<String, Object>>  unifiedRows  = new ArrayList<>();
+    @Getter private long                       unifiedTotal = 0;
+
     private long startMs() { return (long) startTime * 1000L; }
     private long endMs()   { return (long) endTime   * 1000L; }
 
@@ -106,7 +115,9 @@ public class LLMObservabilityAction extends UserAction {
             SearchClient.SessionsResult result = client.fetchSessions(
                 accountId, startMs(), endMs(), searchString,
                 buildMultiFilters(true), resolveContextAtlasFilter(),
-                sessionsLimit, sessionsAfterKey, isUserRoleAdmin());
+                // The search client allows deeper pages for the unified view's internal merge;
+                // this public endpoint keeps the 100-row ceiling it always had.
+                Math.min(sessionsLimit, 100), sessionsAfterKey, isUserRoleAdmin());
 
             sessions      = result.sessions;
             nextAfterKey  = result.nextAfterKey;
@@ -130,6 +141,8 @@ public class LLMObservabilityAction extends UserAction {
 
             messages = client.fetchMessages(accountId, startMs(), endMs(),
                 buildMultiFilters(true), resolveContextAtlasFilter());
+            // One indexed lookup; never fails the request (rows are marked unavailable instead).
+            TraceSummaryService.instance.attach(messages, isUserRoleAdmin());
         } catch (Exception e) {
             logger.error("fetchMessages error: " + e.getMessage());
             messages = new ArrayList<>();
@@ -230,6 +243,61 @@ public class LLMObservabilityAction extends UserAction {
         return SUCCESS.toUpperCase();
     }
 
+    // ── Recent activity: a user's summarised traces, newest first ─────────────
+
+    /**
+     * Backs the People flyout's Recent activity tab. A read failure is an error response, not an empty
+     * page: "no activity" and "could not load" must look different to the person reading it.
+     */
+    @Audit(description = "User viewed prompt-derived trace summaries in Recent activity",
+           resource = Resource.TRACES_CONTENT,
+           operation = Operation.READ,
+           metadataGenerators = {"getAuditUserName"})
+    public String fetchUserActivity() {
+        if (userName == null || userName.trim().isEmpty() || userName.length() > MAX_USERNAME_CHARS) {
+            addActionError("A username of up to " + MAX_USERNAME_CHARS + " characters is required");
+            return ERROR.toUpperCase();
+        }
+        long end = endTime > 0 ? endMs() : System.currentTimeMillis();
+        long start = startTime > 0 ? startMs() : end - UserActivityService.DEFAULT_WINDOW_MS;
+        if (start >= end || end - start > UserActivityService.MAX_WINDOW_MS) {
+            addActionError("The time window must be positive and at most 30 days");
+            return ERROR.toUpperCase();
+        }
+
+        // Users limited to specific collections (Argus): users and devices are not attributable to their collections
+        if (ArgusCollectionScope.isLimited(getSUser())) {
+            userActivity = emptyActivity();
+            return SUCCESS.toUpperCase();
+        }
+
+        try {
+            userActivity = UserActivityService.page(UserActivityService.DAO_FINDER, TrafficUserNames.lookup(userName),
+                deviceId == null || deviceId.trim().isEmpty() ? null : deviceId.trim(),
+                resolveContextAtlasFilter(), start, end, cursor, limit, isUserRoleAdmin());
+        } catch (IllegalArgumentException e) {
+            addActionError(e.getMessage());
+            return ERROR.toUpperCase();
+        } catch (Exception e) {
+            logger.error("fetchUserActivity error: " + e.getMessage());
+            addActionError("Could not load recent activity");
+            return ERROR.toUpperCase();
+        }
+        return SUCCESS.toUpperCase();
+    }
+
+    private static Map<String, Object> emptyActivity() {
+        Map<String, Object> m = new HashMap<>();
+        m.put("entries", new ArrayList<>());
+        m.put("nextCursor", null);
+        return m;
+    }
+
+    /** Audit metadata: which user's activity was read. */
+    public String getAuditUserName() { return userName; }
+
+    private static final int MAX_USERNAME_CHARS = 256;
+
     // ── Filter choices (distinct values for column filters) ───────────────────
 
     public String fetchPromptFilters() {
@@ -252,6 +320,33 @@ public class LLMObservabilityAction extends UserAction {
             }
         } catch (Exception e) {
             filterChoices = new HashMap<>();
+        }
+        return SUCCESS.toUpperCase();
+    }
+
+    // ── Unified view: conversations and lone invocations in one list ──────────
+
+    /**
+     * Backs the Argus traces table, where a conversation is one row and an invocation that
+     * carries no session is a row of its own. The merge itself is in {@link SearchClient},
+     * which owns the row shapes being merged.
+     */
+    public String fetchSessionsAndTraces() {
+        try {
+            SearchClient client = SearchClientFactory.instance();
+            if (!client.isConfigured()) return SUCCESS.toUpperCase();
+
+            SearchClient.UnifiedResult result = client.fetchSessionsAndTraces(
+                Context.accountId.get(), startMs(), endMs(), searchString,
+                buildMultiFilters(true), resolveContextAtlasFilter(),
+                skip, Math.min(limit, 100), isUserRoleAdmin());
+
+            unifiedRows  = result.rows;
+            unifiedTotal = result.total;
+        } catch (Exception e) {
+            logger.error("fetchSessionsAndTraces error: " + e.getMessage());
+            unifiedRows  = new ArrayList<>();
+            unifiedTotal = 0;
         }
         return SUCCESS.toUpperCase();
     }

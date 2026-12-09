@@ -1,5 +1,6 @@
 package com.akto.utils;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -8,6 +9,8 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import javax.servlet.http.HttpServletRequest;
+
+import org.bson.conversions.Bson;
 
 import com.akto.audit_logs_util.AuditLogsUtil;
 import com.akto.dao.CustomRoleDao;
@@ -24,11 +27,13 @@ import com.akto.dto.audit_logs.ApiAuditLogs;
 import com.akto.dto.audit_logs.Operation;
 import com.akto.dto.audit_logs.Resource;
 import com.akto.dto.rbac.UsersCollectionsList;
+import com.akto.dto.sso.SAMLConfig;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.Pair;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Updates;
 
 /*
  * Roles from SSO groups, the same for every SSO provider (Azure AD / JumpCloud SAML, Okta, and any added later).
@@ -92,6 +97,57 @@ public class SsoRoleMapping {
             }
         }
         return bestRole;
+    }
+
+    /** Why the group -> role mapping an admin entered can't be saved, or null when it can. */
+    public static String validateGroupRoleMapping(Map<String, String> groupRoleMapping, Boolean removeAccessWithoutGroup) {
+        if (groupRoleMapping != null) {
+            for (Map.Entry<String, String> entry : groupRoleMapping.entrySet()) {
+                String group = entry.getKey();
+                String role = entry.getValue();
+                // Mongo map keys cannot contain '.' or start with '$'
+                if (group == null || group.trim().isEmpty()) {
+                    return "Enter a group name or ID.";
+                }
+                if (group.contains(".") || group.startsWith("$")) {
+                    return "Group names can't contain '.' or start with '$': " + group;
+                }
+                boolean validRole = Role.fromName(role) != null ? Role.fromName(role) != Role.NO_ACCESS
+                        : role != null && CustomRoleDao.instance.findRoleByName(role) != null;
+                if (!validRole) {
+                    return "The role " + role + " doesn't exist anymore. Pick another role for " + group + ".";
+                }
+            }
+        }
+        boolean hasMapping = groupRoleMapping != null && !groupRoleMapping.isEmpty();
+        if (Boolean.TRUE.equals(removeAccessWithoutGroup) && !hasMapping) {
+            return "Map at least one group to a role before removing access for users in no group.";
+        }
+        return null;
+    }
+
+    /*
+     * Update saving a validated group -> role mapping on an SSO config. A null removeAccessWithoutGroup
+     * (e.g. from an older page) keeps the saved value.
+     */
+    public static Bson groupRoleMappingUpdate(Map<String, String> groupRoleMapping, Boolean removeAccessWithoutGroup) {
+        Map<String, String> normalized = null;
+        if (groupRoleMapping != null) {
+            normalized = new HashMap<>();
+            for (Map.Entry<String, String> entry : groupRoleMapping.entrySet()) {
+                normalized.put(entry.getKey().trim(), RoleAssignment.normalizeRoleName(entry.getValue()));
+            }
+        }
+        boolean hasMapping = normalized != null && !normalized.isEmpty();
+        List<Bson> updates = new ArrayList<>();
+        updates.add(Updates.set(SAMLConfig.GROUP_ROLE_MAPPING, normalized));
+        if (removeAccessWithoutGroup != null) {
+            updates.add(Updates.set(SAMLConfig.REMOVE_ACCESS_WITHOUT_GROUP, removeAccessWithoutGroup && hasMapping));
+        } else if (!hasMapping) {
+            // with no mapping left there is no group to keep users in
+            updates.add(Updates.set(SAMLConfig.REMOVE_ACCESS_WITHOUT_GROUP, false));
+        }
+        return Updates.combine(updates);
     }
 
     private static Map<String, String> sameRoleEverywhere(int accountId, String role) {

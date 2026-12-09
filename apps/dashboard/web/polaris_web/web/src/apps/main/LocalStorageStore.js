@@ -14,8 +14,9 @@ const initialState = {
     sendEventOnLogin: false,
     defaultIgnoreSummaryTime: 2 * 60 * 60,
     lastEndpointEpoch: 0,
-    agenticNewLayout: false,
-    guardrailViolationsNewLayout: false,
+    agenticNewLayout: true,
+    guardrailViolationsNewLayout: true,
+    expandCollectionTags: false,
 };
 
 let localStore = (set) => ({
@@ -77,6 +78,14 @@ let localStore = (set) => ({
         }
     },
 
+    setExpandCollectionTags: (expandCollectionTags) => {
+        try {
+            set({ expandCollectionTags });
+        } catch (error) {
+            console.error("Error setting expandCollectionTags:", error);
+        }
+    },
+
     resetStore: () => {
         try {
             set(initialState);
@@ -93,7 +102,20 @@ localStore = devtools(localStore, devtoolsOptions("LocalStore", (state) => ({
 })))
 localStore = persist(localStore, {
     name: 'Akto-tests-store',
-    storage: gzipLocalStorage
+    storage: gzipLocalStorage,
+    // v1: agentic new layout became the default. v2: guardrail violations new layout became the default.
+    // Previously persisted `false` values were just the old defaults, so reset them once per version;
+    // later user choices (the "Old Layout" checkboxes) persist normally.
+    version: 2,
+    migrate: (persisted, version) => ({
+        ...persisted,
+        ...((version ?? 0) < 1 && { agenticNewLayout: true }),
+        ...((version ?? 0) < 2 && { guardrailViolationsNewLayout: true }),
+    }),
+    merge: (persisted, current) => ({
+        ...current,
+        ...persisted,
+    }),
 })
 
 const LocalStore = create(localStore);

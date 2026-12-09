@@ -1,8 +1,12 @@
 package com.akto;
 
 import com.akto.dao.*;
+import com.akto.dao.agentic_sessions.TraceSummaryDao;
 import com.akto.dao.agentic_sessions.UserAnalysisDataDao;
 import com.akto.dao.insights.InsightNarrativeCacheDao;
+import com.akto.dao.redteam_learnings.AgentRedteamObservationDao;
+import com.akto.dao.redteam_learnings.AgentRedteamProfileDao;
+import com.akto.dao.redteam_learnings.AgentRedteamTemplateDraftDao;
 import com.akto.dao.insights.InsightClassificationCacheDao;
 import com.akto.dto.insights.InsightNarrativeCache;
 import com.akto.dto.insights.InsightClassificationCache;
@@ -18,7 +22,13 @@ import com.akto.dao.metrics.MetricDataDao;
 import com.akto.dao.monitoring.EndpointShieldLogsDao;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dao.test_editor.TestingRunPlaygroundDao;
+import com.akto.dao.testing.SmartTestingEventDao;
+import com.akto.dao.testing.SmartTestingMessageDao;
+import com.akto.dao.testing.SmartTestingRunDao;
 import com.akto.dao.testing.TestRolesDao;
+import com.akto.dao.testing.TestingRunConfigDao;
+import com.akto.dao.testing.config.TestScriptDraftsDao;
+import com.akto.dao.testing.config.TestScriptsDao;
 import com.akto.dao.testing.TestingRunDao;
 import com.akto.dao.testing.AgentConversationDao;
 import com.akto.dao.testing.AgentConversationResultDao;
@@ -46,9 +56,13 @@ import com.akto.dto.gpt.AktoGptConfigState;
 import com.akto.dto.jira_integration.JiraIntegration;
 import com.akto.dto.jobs.AutoTicketParams;
 import com.akto.dto.jobs.JobParams;
+import com.akto.dto.jobs.LinearAutoTicketParams;
+import com.akto.dto.jobs.PortIOAutoTicketParams;
 import com.akto.dto.jobs.TicketSyncJobParams;
 import com.akto.dto.jobs.WizApiEndpointsImportJobParams;
 import com.akto.dto.jobs.ImpervaApiEndpointsImportJobParams;
+import com.akto.dto.jobs.SkillRevalidationJobParams;
+import com.akto.dto.jobs.AtlasS3ExportJobParams;
 import com.akto.dto.jobs.WizSyncJobParams;
 import com.akto.dto.loaders.Loader;
 import com.akto.dto.loaders.NormalLoader;
@@ -108,6 +122,7 @@ import com.akto.dto.CollectionConditions.MethodCondition;
 import com.akto.dto.CollectionConditions.TestConfigsAdvancedSettings;
 import com.akto.dto.DependencyNode.ParamInfo;
 import com.akto.dto.GuardrailPolicies.ModelConfig;
+import com.akto.dto.agentic_sessions.TraceSummary;
 import com.akto.dto.agentic_sessions.UserAnalysisData;
 import com.akto.dto.agents.Model;
 import com.akto.dto.agents.ModelType;
@@ -161,6 +176,8 @@ public class DaoInit {
         ClassModel<ApiToken> apiTokenClassModel = ClassModel.builder(ApiToken.class).enableDiscriminator(true).build();
         ClassModel<ApiInfo> apiInfoClassModel = ClassModel.builder(ApiInfo.class).enableDiscriminator(true).build();
         ClassModel<ApiInfo.ApiInfoKey> apiInfoKeyClassModel = ClassModel.builder(ApiInfo.ApiInfoKey.class)
+                .enableDiscriminator(true).build();
+        ClassModel<ApiInfo.RiskScoreFactor> riskScoreFactorClassModel = ClassModel.builder(ApiInfo.RiskScoreFactor.class)
                 .enableDiscriminator(true).build();
         ClassModel<ApiCollection.ServiceGraphEdgeInfo> serviceGraphEdgeInfoClassModel = ClassModel.builder(ApiCollection.ServiceGraphEdgeInfo.class)
                 .enableDiscriminator(true).build();
@@ -290,6 +307,7 @@ public class DaoInit {
         ClassModel<HostRegexTestingEndpoints> hostRegexTestingEndpointsClassModel = ClassModel.builder(HostRegexTestingEndpoints.class).enableDiscriminator(true).build();
         ClassModel<TagsTestingEndpoints> tagsTestingEndpointsClassModel = ClassModel.builder(TagsTestingEndpoints.class).enableDiscriminator(true).build();
         ClassModel<ApiTagsTestingEndpoints> apiTagsTestingEndpointsClassModel = ClassModel.builder(ApiTagsTestingEndpoints.class).enableDiscriminator(true).build();
+        ClassModel<HeaderTestingEndpoints> headerTestingEndpointsClassModel = ClassModel.builder(HeaderTestingEndpoints.class).enableDiscriminator(true).build();
         ClassModel<AuthTypeTestingEndpoints> authTypeTestingEndpointsClassModel = ClassModel.builder(AuthTypeTestingEndpoints.class).enableDiscriminator(true).build();
         ClassModel<AccessTypeTestingEndpoints> accessTypeTestingEndpointsClassModel = ClassModel.builder(AccessTypeTestingEndpoints.class).enableDiscriminator(true).build();
         ClassModel<MultiCollectionTestingEndpoints> multiCollectionTestingEndpointsClassModel = ClassModel.builder(MultiCollectionTestingEndpoints.class).enableDiscriminator(true).build();
@@ -334,8 +352,11 @@ public class DaoInit {
         ClassModel<TestingInstanceHeartBeat> testingInstanceHeartBeat = ClassModel.builder(TestingInstanceHeartBeat.class).enableDiscriminator(true).build();
         ClassModel<JobParams> jobParams = ClassModel.builder(JobParams.class).enableDiscriminator(true).build();
         ClassModel<AutoTicketParams> autoTicketParams = ClassModel.builder(AutoTicketParams.class).enableDiscriminator(true).build();
+        ClassModel<LinearAutoTicketParams> linearAutoTicketParams = ClassModel.builder(LinearAutoTicketParams.class).enableDiscriminator(true).build();
+        ClassModel<PortIOAutoTicketParams> portIOAutoTicketParams = ClassModel.builder(PortIOAutoTicketParams.class).enableDiscriminator(true).build();
         ClassModel<Model> agentModel = ClassModel.builder(Model.class).enableDiscriminator(true).build();
         ClassModel<ModuleInfo> ModuleInfoClassModel = ClassModel.builder(ModuleInfo.class).enableDiscriminator(true).build();
+        ClassModel<AuthToken> authTokenClassModel = ClassModel.builder(AuthToken.class).enableDiscriminator(true).build();
         ClassModel<TLSAuthParam> tlsAuthClassModel = ClassModel.builder(TLSAuthParam.class).enableDiscriminator(true).build();
         ClassModel<DigestAuthParam> digestAuthParamClassModel = ClassModel.builder(DigestAuthParam.class).enableDiscriminator(true).build();
         ClassModel<CopilotOAuthAuthParam> copilotOAuthAuthParamClassModel = ClassModel.builder(CopilotOAuthAuthParam.class).enableDiscriminator(true).build();
@@ -359,12 +380,17 @@ public class DaoInit {
         ClassModel<Span> spanClassModel = ClassModel.builder(Span.class).enableDiscriminator(true).build();
         ClassModel<Span.ToolDefinition> toolDefinitionClassModel = ClassModel.builder(Span.ToolDefinition.class).enableDiscriminator(true).build();
         ClassModel<UserAnalysisData.UserAnalysisDataKey> userAnalysisDataKeyClassModel = ClassModel.builder(UserAnalysisData.UserAnalysisDataKey.class).enableDiscriminator(true).build();
+        ClassModel<UserAnalysisData.SummaryRef> userAnalysisSummaryRefClassModel = ClassModel.builder(UserAnalysisData.SummaryRef.class).enableDiscriminator(true).build();
+        ClassModel<TraceSummary> traceSummaryClassModel = ClassModel.builder(TraceSummary.class).enableDiscriminator(true).build();
+        ClassModel<TraceSummary.Topic> traceSummaryTopicClassModel = ClassModel.builder(TraceSummary.Topic.class).enableDiscriminator(true).build();
         ClassModel<AccountSettings.ProxyPatternInfo> proxyPatternInfoClassModel = ClassModel.builder(AccountSettings.ProxyPatternInfo.class).enableDiscriminator(true).build();
         ClassModel<WizIntegration> wizIntegrationClassModel = ClassModel.builder(WizIntegration.class).enableDiscriminator(true).build();
         ClassModel<WizEndpointAsset> wizEndpointAssetClassModel = ClassModel.builder(WizEndpointAsset.class).enableDiscriminator(true).build();
         ClassModel<WizSyncJobParams> wizSyncJobParamsClassModel = ClassModel.builder(WizSyncJobParams.class).enableDiscriminator(true).build();
         ClassModel<WizApiEndpointsImportJobParams> wizApiEndpointsImportJobParamsClassModel = ClassModel.builder(WizApiEndpointsImportJobParams.class).enableDiscriminator(true).build();
         ClassModel<ImpervaApiEndpointsImportJobParams> impervaApiEndpointsImportJobParamsClassModel = ClassModel.builder(ImpervaApiEndpointsImportJobParams.class).enableDiscriminator(true).build();
+        ClassModel<SkillRevalidationJobParams> skillRevalidationJobParamsClassModel = ClassModel.builder(SkillRevalidationJobParams.class).enableDiscriminator(true).build();
+        ClassModel<AtlasS3ExportJobParams> atlasS3ExportJobParamsClassModel = ClassModel.builder(AtlasS3ExportJobParams.class).enableDiscriminator(true).build();
         ClassModel<EndpointMcpConfig> endpointMcpConfigClassModel = ClassModel.builder(EndpointMcpConfig.class).enableDiscriminator(true).build();
         ClassModel<NewRelicIntegration> newRelicIntegrationClassModel = ClassModel.builder(NewRelicIntegration.class).enableDiscriminator(true).build();
         ClassModel<OpenTelemetryIntegration> openTelemetryIntegrationClassModel = ClassModel.builder(OpenTelemetryIntegration.class).enableDiscriminator(true).build();
@@ -374,7 +400,7 @@ public class DaoInit {
                 configClassModel, signupInfoClassModel, apiAuthClassModel, attempResultModel, urlTemplateModel,
                 pendingInviteCodeClassModel, rbacClassModel, kafkaHealthMetricClassModel, singleTypeInfoClassModel,
                 thirdPartyAccessClassModel, credentialClassModel, apiTokenClassModel, apiInfoClassModel,
-                apiInfoKeyClassModel, serviceGraphEdgeInfoClassModel, customFilterClassModel, runtimeFilterClassModel, filterSampleDataClassModel,
+                apiInfoKeyClassModel, riskScoreFactorClassModel, serviceGraphEdgeInfoClassModel, customFilterClassModel, runtimeFilterClassModel, filterSampleDataClassModel,
                 predicateClassModel, conditionsClassModel, regexPredicateClassModel, startsWithPredicateClassModel,
                 endsWithPredicateClassModel,
                 fieldExistsFilterClassModel, accountSettingsClassModel, responseCodeRuntimeFilterClassModel,
@@ -397,7 +423,7 @@ public class DaoInit {
                 cronTimersClassModel, connectionInfoClassModel, testLibraryClassModel,
                 methodConditionClassModel, regexTestingEndpointsClassModel, hostRegexTestingEndpointsClassModel,
                 tagsTestingEndpointsClassModel, authTypeTestingEndpointsClassModel, accessTypeTestingEndpointsClassModel, multiCollectionTestingEndpointsClassModel, allTestingEndpointsClassModel,
-                apiTagsTestingEndpointsClassModel,
+                apiTagsTestingEndpointsClassModel, headerTestingEndpointsClassModel,
                 UsageMetricClassModel, UsageMetricInfoClassModel, UsageSyncClassModel, OrganizationClassModel,
                 yamlNodeDetails, multiExecTestResultClassModel, workflowTestClassModel, dependencyNodeClassModel,
                 paramInfoClassModel,
@@ -410,13 +436,13 @@ public class DaoInit {
                 eventsExampleClassModel, remediationClassModel, complianceInfoModel, complianceMappingModel,
                 RuntimeMetricsClassModel, codeAnalysisRepoModel, codeAnalysisApiModel, historicalDataClassModel,
                 configSettingClassModel, configSettingsConditionTypeClassModel, roleClassModel, testingInstanceHeartBeat,
-                jobParams, autoTicketParams, agentModel, ModuleInfoClassModel, testingIssueTicketsModel, tlsAuthClassModel,
+                jobParams, autoTicketParams, linearAutoTicketParams, portIOAutoTicketParams, agentModel, ModuleInfoClassModel, testingIssueTicketsModel, tlsAuthClassModel,
                 ticketSyncJobParamsClassModel, apiHitCountInfoClassModel, collectionTagsModel, apiSequencesClassModel,
                 endpointShieldLogClassModel, guardrailPoliciesClassModel, ipReputationScoreClassModel, apiIdentifierClassModel, dependencyClassModel,
-                traceClassModel, spanClassModel, toolDefinitionClassModel, userAnalysisDataKeyClassModel, proxyPatternInfoClassModel,
-                wizIntegrationClassModel, wizEndpointAssetClassModel, wizSyncJobParamsClassModel, wizApiEndpointsImportJobParamsClassModel, impervaApiEndpointsImportJobParamsClassModel,
+                traceClassModel, spanClassModel, toolDefinitionClassModel, userAnalysisDataKeyClassModel, userAnalysisSummaryRefClassModel, traceSummaryClassModel, traceSummaryTopicClassModel, proxyPatternInfoClassModel,
+                wizIntegrationClassModel, wizEndpointAssetClassModel, wizSyncJobParamsClassModel, wizApiEndpointsImportJobParamsClassModel, impervaApiEndpointsImportJobParamsClassModel, skillRevalidationJobParamsClassModel, atlasS3ExportJobParamsClassModel,
                 mcpAllowlistClassModel, mcpRegistryConfigClassModel, endpointMcpConfigClassModel, newRelicIntegrationClassModel, modelConfigClassModel,
-                openTelemetryIntegrationClassModel, copilotStudioIntegrationClassModel, insightNarrativeCacheClassModel, insightClassificationCacheClassModel)
+                openTelemetryIntegrationClassModel, copilotStudioIntegrationClassModel, insightNarrativeCacheClassModel, insightClassificationCacheClassModel, authTokenClassModel)
             .automatic(true).build());
 
         final CodecRegistry customEnumCodecs = CodecRegistries.fromCodecs(
@@ -522,6 +548,9 @@ public class DaoInit {
         TrafficMetricsDao.instance.createIndicesIfAbsent();
         SensitiveDataCountDao.instance.createIndicesIfAbsent();
         TestRolesDao.instance.createIndicesIfAbsent();
+        TestScriptsDao.instance.createIndicesIfAbsent();
+        TestScriptDraftsDao.instance.createIndicesIfAbsent();
+        TestingRunConfigDao.instance.createIndicesIfAbsent();
         UsersDao.instance.createIndicesIfAbsent();
         AccountsDao.instance.createIndexIfAbsent();
 
@@ -573,6 +602,7 @@ public class DaoInit {
         NhiViolationDao.instance.createIndicesIfAbsent();
         McpReconRequestDao.instance.createIndicesIfAbsent();
         GuardrailPoliciesDao.instance.createIndicesIfAbsent();
+        GuardrailPolicyDraftsDao.instance.createIndicesIfAbsent();
         McpAllowlistDao.instance.createIndicesIfAbsent();
         AllowVendorAllowlistDao.instance.createIndicesIfAbsent();
         McpRegistryConfigDao.instance.createIndicesIfAbsent();
@@ -582,12 +612,17 @@ public class DaoInit {
         EndpointShieldLogsDao.instance.createIndicesIfAbsent();
         EndpointShieldDiagnosticDao.instance.createIndicesIfAbsent();
         ModuleInfoDao.instance.createIndicesIfAbsent();
+        AuthTokensDao.instance.createIndicesIfAbsent();
         AgentConversationDao.instance.createIndexIfAbsent();
         AgentConversationResultDao.instance.createIndexIfAbsent();
         IpReputationScoreDao.instance.createIndicesIfAbsent();
         ApiCollectionIconsDao.instance.createIndicesIfAbsent();
         UserAnalysisDataDao.instance.createIndicesIfAbsent();
+        TraceSummaryDao.instance.createIndicesIfAbsent();
         InsightNarrativeCacheDao.instance.createIndicesIfAbsent();
+        AgentRedteamObservationDao.instance.createIndicesIfAbsent();
+        AgentRedteamProfileDao.instance.createIndicesIfAbsent();
+        AgentRedteamTemplateDraftDao.instance.createIndicesIfAbsent();
         InsightClassificationCacheDao.instance.createIndicesIfAbsent();
         AgentUsersDao.instance.createIndicesIfAbsent();
         OAuthStatesDao.instance.createIndicesIfAbsent();
@@ -595,5 +630,11 @@ public class DaoInit {
         AgentGuardCorpusDao.instance.createIndicesIfAbsent();
         AgentGuardCorpusQueueDao.instance.createIndicesIfAbsent();
         ComplianceClauseCoverageDao.instance.createIndicesIfAbsent();
+        McpOAuthClientsDao.instance.createIndicesIfAbsent();
+        McpOAuthGrantsDao.instance.createIndicesIfAbsent();
+        SmartTestingRunDao.instance.createIndicesIfAbsent();
+        SmartTestingEventDao.instance.createIndicesIfAbsent();
+        SmartTestingMessageDao.instance.createIndicesIfAbsent();
+        ApiTokensDao.instance.createIndicesIfAbsent();
     }
 }

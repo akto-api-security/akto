@@ -1,6 +1,6 @@
 import settingRequests from './api';
 import func from '@/util/func';
-import { parseString } from "xml2js"
+import { parseString, processors } from "xml2js"
 
 const setupOptions = [
   { label: 'STAGING', value: 'STAGING' },
@@ -382,6 +382,90 @@ const settingFunctions = {
       })
       return trafficData
     },
+    fetchLinearIntegration: async function(){
+      let linearInteg = {}
+      await settingRequests.fetchLinearIntegration().then((resp)=>{
+        linearInteg = resp.linearIntegration
+      })
+      return linearInteg
+    },
+    fetchLinearTeams: async function(apiToken) {
+      let teamsMap = {}
+      await settingRequests.fetchLinearTeams(apiToken).then((resp)=>{
+        teamsMap = resp.teamsMap
+      })
+      return teamsMap
+    },
+    createLinearTeam: async function(apiToken, teamName, teamKey) {
+      let teamsMap = {}
+      await settingRequests.createLinearTeam(apiToken, teamName, teamKey).then((resp)=>{
+        teamsMap = resp.teamsMap
+      })
+      return teamsMap
+    },
+    addLinearIntegration: async function(apiToken) {
+      let trafficData = {}
+      await settingRequests.addLinearIntegration(apiToken).then((resp)=>{
+        trafficData = resp
+      })
+      return trafficData
+    },
+    saveLinearTeams: async function(teamMappings) {
+      let trafficData = {}
+      await settingRequests.saveLinearTeams(teamMappings).then((resp)=>{
+        trafficData = resp
+      })
+      return trafficData
+    },
+    saveLinearBiDirectionalSync: async function(biDirectionalSyncEnabled) {
+      let trafficData = {}
+      await settingRequests.saveLinearBiDirectionalSync(biDirectionalSyncEnabled).then((resp)=>{
+        trafficData = resp
+      })
+      return trafficData
+    },
+    removeLinearIntegration: async function() {
+      let trafficData = {}
+      await settingRequests.removeLinearIntegration().then((resp)=>{
+        trafficData = resp
+      })
+      return trafficData
+    },
+    fetchPortIOIntegration: async function(){
+      let portInteg = {}
+      await settingRequests.fetchPortIOIntegration().then((resp)=>{
+        portInteg = resp.portIOIntegration
+      })
+      return portInteg
+    },
+    addPortIOIntegration: async function(clientId, clientSecret, workflowId) {
+      let trafficData = {}
+      await settingRequests.addPortIOIntegration(clientId, clientSecret, workflowId).then((resp)=>{
+        trafficData = resp
+      })
+      return trafficData
+    },
+    savePortIOSeverityMapping: async function(severityToPriority) {
+      let portInteg = {}
+      await settingRequests.savePortIOSeverityMapping(severityToPriority).then((resp)=>{
+        portInteg = resp.portIOIntegration
+      })
+      return portInteg
+    },
+    savePortIOBiDirectionalSync: async function(biDirectionalSyncEnabled, updateWorkflowId) {
+      let portInteg = {}
+      await settingRequests.savePortIOBiDirectionalSync(biDirectionalSyncEnabled, updateWorkflowId).then((resp)=>{
+        portInteg = resp.portIOIntegration
+      })
+      return portInteg
+    },
+    removePortIOIntegration: async function() {
+      let trafficData = {}
+      await settingRequests.removePortIOIntegration().then((resp)=>{
+        trafficData = resp
+      })
+      return trafficData
+    },
     getSetupOptions: function(){
       return setupOptions;
     },
@@ -391,7 +475,8 @@ const settingFunctions = {
       let loginUrl= ""
       let x509Certificate = ""
 
-      parseString(xmlText, (err, result) => {
+      // IdPs like OneLogin prefix tags (ds:KeyInfo, md:EntityDescriptor), so match on the local name
+      parseString(xmlText, { tagNameProcessors: [processors.stripPrefix] }, (err, result) => {
         if (err) {
           console.log(err)
           return {};
@@ -399,7 +484,10 @@ const settingFunctions = {
           const entityDescriptor = result.EntityDescriptor;
           if (entityDescriptor) {
             entityID = entityDescriptor.$.entityID;
-            loginUrl = entityDescriptor.IDPSSODescriptor[0].SingleSignOnService[0].$.Location;
+            // AuthnRequests are sent with HTTP-Redirect, so prefer that endpoint when the IdP lists several
+            const ssoServices = entityDescriptor.IDPSSODescriptor[0].SingleSignOnService;
+            const redirectService = ssoServices.find((service) => service.$.Binding?.endsWith("HTTP-Redirect"));
+            loginUrl = (redirectService || ssoServices[0]).$.Location;
             x509Certificate = entityDescriptor.IDPSSODescriptor[0].KeyDescriptor[0].KeyInfo[0].X509Data[0].X509Certificate[0];
           }
         }
@@ -437,6 +525,13 @@ const settingFunctions = {
         wizIntegration = resp
       })
       return wizIntegration
+    },
+    updateWizStatusSync: async function(statusSyncEnabled) {
+      let resp = {}
+      await settingRequests.updateWizStatusSync(statusSyncEnabled).then((r)=>{
+        resp = r
+      })
+      return resp
     },
     removeWizIntegration: async function() {
       let trafficData = {}

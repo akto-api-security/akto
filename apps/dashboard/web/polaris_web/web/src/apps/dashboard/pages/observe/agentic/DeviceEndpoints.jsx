@@ -431,7 +431,7 @@ export default function DeviceEndpoints() {
 
     const [currDateRange, dispatchCurrDateRange] = useReducer(
         produce((draft, action) => func.dateRangeReducer(draft, action)),
-        values.ranges[4],
+        func.getAllTimeRangeForAccounts() || values.ranges[4],
     );
     const startTimestamp = Math.floor(Date.parse(currDateRange.period.since) / 1000);
     const endTimestamp = Math.floor(Date.parse(currDateRange.period.until) / 1000);
@@ -571,7 +571,7 @@ export default function DeviceEndpoints() {
 
     const headerActions = (
         <HorizontalStack gap="3" blockAlign="center">
-            <NewLayoutTooltip checked={newLayout} onChange={handleLayoutToggle} />
+            <NewLayoutTooltip invert checked={newLayout} onChange={handleLayoutToggle} />
             <DateRangeFilter
                 initialDispatch={currDateRange}
                 dispatch={(dateObj) => dispatchCurrDateRange({ type: "update", period: dateObj.period, title: dateObj.title, alias: dateObj.alias })}

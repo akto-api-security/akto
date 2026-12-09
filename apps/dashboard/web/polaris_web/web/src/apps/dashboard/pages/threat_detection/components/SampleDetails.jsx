@@ -2,7 +2,7 @@ import { Badge, Box, Button, ChoiceList, Divider, HorizontalStack, Modal, Text, 
 import FlyLayout from "../../../components/layouts/FlyLayout";
 import SampleDataList from "../../../components/shared/SampleDataList";
 import SampleData from "../../../components/shared/SampleData";
-import { EvidenceBlock, HumanApprovalActions, isHumanApprovalPending as isPendingHumanResponse } from "@/apps/dashboard/pages/guardrails/violations/ViolationFlyoutSections";
+import { EvidenceBlock, HumanApprovalActions, OpenTraceButton, isHumanApprovalPending as isPendingHumanResponse } from "@/apps/dashboard/pages/guardrails/violations/ViolationFlyoutSections";
 import NearbyMessages from "./NearbyMessages";
 import LayoutWithTabs from "../../../components/layouts/LayoutWithTabs";
 import func from "@/util/func";
@@ -545,8 +545,8 @@ function SampleDetails(props) {
             );
             vulnerabilitySegments = buildEvidenceVulnerabilitySegments(result.evidenceLine || rowInfo?.evidenceLine, requestText, responseText);
         }
-        return { message: result.orig, highlightPaths: [], metadata: result.metadata, vulnerabilitySegments }
-    }), [data, rowInfo?.evidenceLine]); // eslint-disable-line react-hooks/exhaustive-deps
+        return { message: result.orig, highlightPaths: [], metadata: result.metadata, filterId: result.filterId || rowInfo?.templateId, apiCollectionId: rowInfo?.apiCollectionId, vulnerabilitySegments }
+    }), [data, rowInfo?.evidenceLine, rowInfo?.templateId, rowInfo?.apiCollectionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const ValuesTab = data.length > 0 && {
         id: 'values',
@@ -1299,6 +1299,7 @@ Reference URL: ${window.location.href}`.trim();
                         </HorizontalStack>
                     </Box>
                     <HorizontalStack gap={"2"} wrap={false}>
+                        <OpenTraceButton traceId={props.moreInfoData?.traceId} />
                         {!isHumanApprovalEvent && (
                         <Popover
                             active={actionPopoverActive}

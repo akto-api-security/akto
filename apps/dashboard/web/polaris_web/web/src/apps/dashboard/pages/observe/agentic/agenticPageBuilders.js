@@ -24,15 +24,17 @@ export function normalizeSeverity(raw) {
     return func.getAktoSeverities().find((sev) => upper.startsWith(sev.slice(0, 3))) || null;
 }
 
-// Risk score → Akto severity bucket (drives the .badge-wrapper-<SEVERITY> colour on RiskPill).
+// Risk score (0-5, one decimal) → Akto severity bucket: up to 2 Low, 2.1-3 Medium, 3.1-4 High,
+// above 4 Critical.
 export function getRiskLevel(score) {
-    if (score >= 4.5) return "CRITICAL";
-    if (score >= 4.0) return "HIGH";
-    if (score >= 3.5) return "MEDIUM";
+    if (score > 4) return "CRITICAL";
+    if (score > 3) return "HIGH";
+    if (score > 2) return "MEDIUM";
     return "LOW";
 }
 
-// Polaris Badge status for a risk score — matches the old Endpoints layout.
+// Polaris Badge status for a risk score — matches the old Endpoints layout. Used by RiskPill on
+// other pages too (device flyout, components, tree view), so it keeps its own thresholds.
 export function getRiskStatus(score) {
     if (score >= 4.5) return "critical";
     if (score >= 4) return "attention";
@@ -69,14 +71,19 @@ export function getAgentLinkedComponents(asset, agenticTreeData = [], agenticFla
     return linked;
 }
 
-// Tab badge count for AI Agent components — mirrors AgentComponentsView rows:
-// config row + builtin tools + connected MCP servers + skills.
+// Tab badge count for AI Agent components — mirrors AgentComponentsView's list rows:
+// config row + builtin tools + connected MCP servers + skills + installed plugins + plugin-bundled agents.
+// Returns null when the skill count is unavailable (the server could not count), so callers show a
+// bare label instead of a number that silently leaves skills out.
 export function countAgentComponentsTab(asset, { inlineComponents = [], configViolations = null, skillCount } = {}) {
+    if (asset?.skillCountUnavailable && skillCount == null) return null;
     const mcpCount = new Set((asset?.mcpServers || []).map((s) => String(s).toLowerCase())).size;
     const toolCount = (inlineComponents || []).filter((c) => c.type === "Tool").length;
     const skills = skillCount ?? asset?.skillCount ?? 0;
+    const pluginCount = new Set((asset?.pluginNames || []).map((n) => String(n).toLowerCase())).size;
+    const bundledAgents = asset?.bundledAgentCount || 0;
     const config = configViolations ? 1 : 0;
-    return mcpCount + toolCount + skills + config;
+    return mcpCount + toolCount + skills + pluginCount + bundledAgents + config;
 }
 
 // Observed tools + inline LLM on the agent collection for topology graphs. hasLlm/toolNames come

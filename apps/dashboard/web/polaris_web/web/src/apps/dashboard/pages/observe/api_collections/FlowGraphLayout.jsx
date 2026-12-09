@@ -14,8 +14,12 @@ function FlowGraphLayout({
   emptyMessage = 'No data found',
   bannerTitle,
   bannerStats = [],
+  bannerContent,
   showData,
-  miniMapNodeColor = '#5c6ac4'
+  miniMapNodeColor = '#5c6ac4',
+  onNodeClick,
+  onInit,
+  showMiniMap = true
 }) {
 
   const Banner = () => (
@@ -32,6 +36,7 @@ function FlowGraphLayout({
             </Box>
           ))}
         </HorizontalStack>
+        {bannerContent}
       </VerticalStack>
     </Card>
   );
@@ -46,7 +51,7 @@ function FlowGraphLayout({
 
   return (
     <div style={{ padding: '20px' }}>
-      <Banner />
+      {Banner()}
 
       {!showData ? (
         <div style={{ textAlign: 'center', padding: '40px' }}>
@@ -60,6 +65,8 @@ function FlowGraphLayout({
             fitView
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
+            onNodeClick={onNodeClick}
+            onInit={onInit}
             defaultEdgeOptions={{
               type: defaultEdgeType,
               animated: false,
@@ -82,7 +89,7 @@ function FlowGraphLayout({
                 }
               }}
             />
-            <MiniMap
+            {showMiniMap && <MiniMap
               nodeColor={() => miniMapNodeColor}
               maskColor="rgba(0, 0, 0, 0.1)"
               style={{
@@ -90,7 +97,7 @@ function FlowGraphLayout({
                 border: '1px solid #e1e3e5',
                 borderRadius: '4px',
               }}
-            />
+            />}
           </ReactFlow>
         </div>
       )}

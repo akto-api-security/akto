@@ -20,12 +20,14 @@ import settingsApi from "../../settings/api";
 import { usePermissions, whenAllowed } from "@/util/permissions";
 import {getCategoriesBasedOnDashboardCategory, filterSubCategoriesBasedOnCategories } from "../../test_editor/tests_table/categoryUtil";
 import AllowedAction from "../../../components/shared/AllowedAction";
+import { SCRIPT_TYPES, defaultSelectionForType } from "../../testing/scripts/scriptTypes";
 
 const initialAutoTicketingDetails = {
     shouldCreateTickets: false,
     projectId: "",
     severities: [],
     issueType: "",
+    ticketSource: "JIRA",
 }
 
 function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disabled, runTestFromOutside, closeRunTest, selectedResourcesForPrimaryAction, useLocalSubCategoryData, preActivator, testIdConfig, activeFromTesting, setActiveFromTesting, showEditableSettings, setShowEditableSettings, parentAdvanceSettingsConfig, testRunType, shouldDisable, warningMessage }) {
@@ -51,11 +53,16 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
         authMechanismPresent: false,
         testRoleLabel: "No test role selected",
         testRoleId: "",
+        // undefined until the library loads; an unset id makes the backend use the default script
+        preRequestScriptId: undefined,
+        postRequestScriptId: undefined,
         sendSlackAlert: false,
         sendMsTeamsAlert: false,
         cleanUpTestingResources: false,
         doNotMarkIssuesAsFixed: false,
         runAutomatedTests: false,
+        automatedTestsCustomPrompt: "",
+        smartAgentProfileId: "",
         autoTicketingDetails: initialAutoTicketingDetails,
         miniTestingServiceNames: [],
         slackChannel: ""
@@ -66,7 +73,9 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
     const [testRun, setTestRun] = useState({
         ...initialState
     })
+    const [scriptsState, setScriptsState] = useState({ enabled: false, failed: false, scripts: [] })
     const collectionsMap = PersistStore(state => state.collectionsMap)
+    const allCollections = PersistStore(state => state.allCollections)
     const [loading, setLoading] = useState(true)
     const [testRolesArr, setTestRolesArr] = useState([])
     const [active, setActive] = useState(runTestFromOutside || false);
@@ -119,6 +128,10 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
 
     const [testNameSuiteModal, setTestNameSuiteModal] = useState("")
     const [jiraProjectMap, setJiraProjectMap] = useState(null);
+    const [linearTeamsMap, setLinearTeamsMap] = useState(null);
+    const wizIntegrated = window.WIZ_INTEGRATED === 'true'
+    const portIOIntegrated = window.PORT_IO_INTEGRATED === 'true'
+    const ticketingAvailable = !!(jiraProjectMap || linearTeamsMap || portIOIntegrated || wizIntegrated)
     const isAgenticCategory = getDashboardCategory() !== 'API Security'
     const [agenticMode, setAgenticMode] = useState(false)
 
@@ -133,13 +146,20 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
         ? `${apiCollectionIds.length} collections`
         : collectionsMap[apiCollectionId]
 
+    // MCP tests only apply to collections tagged "mcp-server" (api_selection_filters skip them elsewhere)
+    function hasMcpCollection() {
+        const targetIds = (isMultiCollection ? apiCollectionIds : [apiCollectionId]).map(Number)
+        return (allCollections || []).some(c => targetIds.includes(Number(c.id)) && c.envType?.some(t => t.keyName === 'mcp-server'))
+    }
+
     async function fetchData() {
         setLoading(true)
 
         Promise.all([
             observeApi.fetchSlackWebhooks(),
             observeApi.checkWebhook("MICROSOFT_TEAMS", "TESTING_RUN_RESULTS"),
-            settingsApi.fetchJiraIntegration()]).then(([slackResp, teamsResp, jiraResp]) => {
+            settingsApi.fetchJiraIntegration(),
+            window.LINEAR_INTEGRATED === 'true' ? settingsApi.fetchLinearIntegration() : Promise.resolve(null)]).then(([slackResp, teamsResp, jiraResp, linearResp]) => {
                 const apiTokenList = slackResp.apiTokenList
                 setSlackIntegrated(apiTokenList && apiTokenList.length > 0)
                 setSlackChannels(apiTokenList.map(token => {
@@ -162,6 +182,8 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                 }
 
                 setJiraProjectMap(jiraResp?.projectIdsMap || null);
+                const linearTeams = linearResp?.linearIntegration?.teamsMap;
+                setLinearTeamsMap(linearTeams && Object.keys(linearTeams).length > 0 ? linearTeams : null);
             })
 
         let metaDataObj = {
@@ -188,7 +210,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                 });
             }
         }
-        let categoriesName = getCategoriesBasedOnDashboardCategory(dashboardCategory, categoryMapForFiltering);
+        let categoriesName = getCategoriesBasedOnDashboardCategory(dashboardCategory, categoryMapForFiltering, hasMcpCollection());
         metaDataObj.subCategories = filterSubCategoriesBasedOnCategories(metaDataObj.subCategories, categoriesName);
         let categories = metaDataObj.categories
         categories = func.sortByCategoryPriority(categories, 'name')
@@ -203,6 +225,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
         })
         testRoles.unshift({ "label": "No test role selected", "value": "" })
         setTestRolesArr(testRoles)
+        await loadScripts()
         const { selectedCategory, mapCategoryToSubcategory } = populateMapCategoryToSubcategory(businessLogicSubcategories)
         // Store all tests
         const processMapCategoryToSubcategory = {}
@@ -297,10 +320,13 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                     tests: updatedTests,
                     overriddenTestAppUrl: testIdConfig.testingRunConfig.overriddenTestAppUrl,
                     hasOverriddenTestAppUrl: testIdConfig?.testingRunConfig?.overriddenTestAppUrl?.length > 0,
-                    maxConcurrentRequests: testIdConfig.maxConcurrentRequests,
-                    testRunTime: testIdConfig.testRunTime,
+                    // a run saved without these (or with null) falls back to Default instead of breaking the dialog
+                    maxConcurrentRequests: testIdConfig.maxConcurrentRequests ?? -1,
+                    testRunTime: testIdConfig.testRunTime ?? -1,
                     testRoleId: testIdConfig.testingRunConfig.testRoleId,
-                    testRunTimeLabel: (testIdConfig.testRunTime === -1) ? "30 minutes" : getLabel(testRunTimeOptions, testIdConfig.testRunTime.toString())?.label,
+                    preRequestScriptId: testIdConfig?.testingRunConfig?.preRequestScriptId ?? null,
+                    postRequestScriptId: testIdConfig?.testingRunConfig?.postRequestScriptId ?? null,
+                    testRunTimeLabel: ((testIdConfig.testRunTime ?? -1) === -1) ? "30 minutes" : getLabel(testRunTimeOptions, testIdConfig.testRunTime.toString())?.label,
                     testRoleLabel: getLabel(testRolesArr, testIdConfig?.testingRunConfig?.testRoleId)?.label,
                     runTypeLabel: func.getRunTypeLabel(testRunType, testIdConfig?.periodInSeconds),
                     testName: testIdConfig.name,
@@ -320,6 +346,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                     doNotMarkIssuesAsFixed: testIdConfig?.doNotMarkIssuesAsFixed ?? false,
                     cleanUpTestingResources: testIdConfig?.testingRunConfig?.cleanUp ?? false,
                     runAutomatedTests: testIdConfig?.runAutomatedTests ?? false,
+                    automatedTestsCustomPrompt: testIdConfig?.automatedTestsCustomPrompt ?? "",
                 }));
                 setTestSuiteIds(testIdConfig?.testingRunConfig?.testSuiteIds || [])
                 setTestNameSuiteModal(testIdConfig?.name||"")
@@ -542,7 +569,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
         return abc
     }, [])
 
-    const maxConcurrentRequestsOptions = [{ label: "Default", value: "-1" }, ...maxRequests, {label: '200', value: '200'}, {label: '300', value: '300'}, {label: '500', value: '500'}]
+    const maxConcurrentRequestsOptions = [{ label: "Default", value: "-1" }, {label: '1', value: '1'}, {label: '5', value: '5'}, ...maxRequests, {label: '200', value: '200'}, {label: '300', value: '300'}, {label: '500', value: '500'}]
 
     const maxAgentTokensOptions = [
         { label: "No limit", value: "-1" },
@@ -608,9 +635,11 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
     }
 
     async function handleRun() {
-        const { startTimestamp, recurringDaily, recurringMonthly, recurringWeekly, testRunTime, maxConcurrentRequests, maxAgentTokens, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, cleanUpTestingResources, miniTestingServiceNames, slackChannel, doNotMarkIssuesAsFixed, runAutomatedTests } = testRun
+        const { startTimestamp, recurringDaily, recurringMonthly, recurringWeekly, testRunTime, maxConcurrentRequests, maxAgentTokens, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, cleanUpTestingResources, miniTestingServiceNames, slackChannel, doNotMarkIssuesAsFixed, runAutomatedTests,automatedTestsCustomPrompt, preRequestScriptId, postRequestScriptId } = testRun
+        // with smart testing on, the chosen smart agent (if any) runs it; none: the default smart testing
+        const scriptSelection = { preRequestScriptId, postRequestScriptId, ...(runAutomatedTests && testRun.smartAgentProfileId ? { smartAgentProfileId: testRun.smartAgentProfileId } : {}) }
         let {testName} = testRun;
-        const autoTicketingDetails = jiraProjectMap ? testRun.autoTicketingDetails : null;
+        const autoTicketingDetails = ticketingAvailable ? testRun.autoTicketingDetails : null;
         const collectionId = parseInt(apiCollectionId)
         const isMultiCollection = apiCollectionIds && apiCollectionIds.length > 0;
 
@@ -657,11 +686,11 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
         }
 
         if (filtered || selectedResourcesForPrimaryAction?.length > 0) {
-            await observeApi.scheduleTestForCustomEndpoints(apiInfoKeyList, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, "TESTING_UI", testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, finalAdvancedConditions, cleanUpTestingResources, testMode? []: testSuiteIds, (miniTestingServiceNames && miniTestingServiceNames.length > 0 ? miniTestingServiceNames : null), (slackChannel || slackChannels?.[0]?.value) ,autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens, runAutomatedTests)
+            await observeApi.scheduleTestForCustomEndpoints(apiInfoKeyList, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, "TESTING_UI", testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, finalAdvancedConditions, cleanUpTestingResources, testMode? []: testSuiteIds, (miniTestingServiceNames && miniTestingServiceNames.length > 0 ? miniTestingServiceNames : null), (slackChannel || slackChannels?.[0]?.value) ,autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens, runAutomatedTests, automatedTestsCustomPrompt, scriptSelection)
         } else if (isMultiCollection) {
-            await observeApi.scheduleTestForMultipleCollections(apiCollectionIds, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, finalAdvancedConditions, cleanUpTestingResources, testMode? []: testSuiteIds, (miniTestingServiceNames && miniTestingServiceNames.length > 0 ? miniTestingServiceNames : null), (slackChannel || slackChannels?.[0]?.value), autoTicketingDetails, doNotMarkIssuesAsFixed, runAutomatedTests)
+            await observeApi.scheduleTestForMultipleCollections(apiCollectionIds, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, finalAdvancedConditions, cleanUpTestingResources, testMode? []: testSuiteIds, (miniTestingServiceNames && miniTestingServiceNames.length > 0 ? miniTestingServiceNames : null), (slackChannel || slackChannels?.[0]?.value), autoTicketingDetails, doNotMarkIssuesAsFixed, runAutomatedTests, automatedTestsCustomPrompt, scriptSelection)
         } else {
-            await observeApi.scheduleTestForCollection(collectionId, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, finalAdvancedConditions, cleanUpTestingResources, testMode? []: testSuiteIds, (miniTestingServiceNames && miniTestingServiceNames.length > 0 ? miniTestingServiceNames : null), (slackChannel || slackChannels?.[0]?.value), autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens, runAutomatedTests)
+            await observeApi.scheduleTestForCollection(collectionId, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, finalAdvancedConditions, cleanUpTestingResources, testMode? []: testSuiteIds, (miniTestingServiceNames && miniTestingServiceNames.length > 0 ? miniTestingServiceNames : null), (slackChannel || slackChannels?.[0]?.value), autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens, runAutomatedTests, automatedTestsCustomPrompt, scriptSelection)
         }
 
         setActive(false)
@@ -677,12 +706,30 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
 
     }
 
+    async function loadScripts() {
+        if (!func.checkForFeatureSaas("TEST_PRE_SCRIPT") || !canCall('api/fetchAllScripts')) return
+        try {
+            const resp = await testingApi.fetchAllScripts()
+            const scripts = resp?.scripts || []
+            setScriptsState({ enabled: true, failed: false, scripts })
+            // new runs preselect the default script; an existing config's stored value is kept as is
+            setTestRun(prev => ({
+                ...prev,
+                preRequestScriptId: prev.preRequestScriptId === undefined ? defaultSelectionForType(scripts, SCRIPT_TYPES.PRE_REQUEST) : prev.preRequestScriptId,
+                postRequestScriptId: prev.postRequestScriptId === undefined ? defaultSelectionForType(scripts, SCRIPT_TYPES.POST_REQUEST) : prev.postRequestScriptId,
+            }))
+        } catch (e) {
+            // ids stay unset, so the run keeps today's behaviour (default scripts); the form says so
+            setScriptsState({ enabled: true, failed: true, scripts: [] })
+        }
+    }
+
     function getLabel(objList, value) {
         if(value === null || objList.length === 0){
             return {label: ''}
         }
         const obj = objList.find(obj => obj.value === value)
-        return obj !== null ? obj : {label: ''}
+        return obj || {label: ''} // a saved value with no option (e.g. set in the DB) must not break the page
     }
 
     // Same predicate as `filteredTests` above — "select all" must only ever act on what's
@@ -778,7 +825,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
     function generateLabelForJiraIntegration() {
         return (
             <HorizontalStack gap={1}>
-                {!jiraProjectMap && <Link url='/dashboard/settings/integrations/jira' target="_blank" rel="noopener noreferrer" style={{ color: "#3385ff", textDecoration: 'none' }}>
+                {!ticketingAvailable && <Link url='/dashboard/settings/integrations/jira' target="_blank" rel="noopener noreferrer" style={{ color: "#3385ff", textDecoration: 'none' }}>
                     Enable
                 </Link>}
                 <Text>
@@ -796,7 +843,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
     // only for configurations
     const handleModifyConfig = async () => {
         const settings = transform.prepareConditionsForTesting(conditions)
-        let autoTicketingDetails = jiraProjectMap? testRun.autoTicketingDetails : null;
+        let autoTicketingDetails = ticketingAvailable ? testRun.autoTicketingDetails : null;
         const editableConfigObject = transform.prepareEditableConfigObject(testRun, settings, testIdConfig.hexId,testSuiteIds,autoTicketingDetails)
         await testingApi.modifyTestingRunConfig(testIdConfig?.testingRunConfig?.id, editableConfigObject).then(() => {
             func.setToast(true, false, "Modified testing run config successfully")
@@ -839,9 +886,13 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
             generateLabelForTeamsIntegration={generateLabelForTeamsIntegration}
             getLabel={getLabel}
             jiraProjectMap={jiraProjectMap}
+            linearTeamsMap={linearTeamsMap}
+            portIOIntegrated={portIOIntegrated}
+            wizIntegrated={wizIntegrated}
             generateLabelForJiraIntegration={generateLabelForJiraIntegration}
             miniTestingServiceNames={miniTestingServiceNames}
             slackChannels={slackChannels}
+            scriptsState={scriptsState}
         />
     )
 
@@ -932,7 +983,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                                             <Text variant="bodyMd">
                                                 Running specialized tests like Broken Object Level Authorization,
                                                 Broken User Authentication etc, require an additional attacker
-                                                authorization token. Hence before triggering Akto tests on your apis,
+                                                authorization token. Hence before triggering Akto tests on your {mapLabel('APIs', getDashboardCategory())},
                                                 you may need to specify an authorization token which can be treated as
                                                 attacker token during test run. Attacker Token can be specified
                                                 manually, as well as in automated manner. We provide multiple ways to

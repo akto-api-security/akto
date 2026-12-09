@@ -27,6 +27,13 @@ const HOVER_FIELDS = [
   { key: 'policies',        label: 'IAM Policies',       list: true, showCount: true, labelByCloud: { ALIBABA_CLOUD: 'RAM Policies' } },
   { key: 'plugins',         label: 'Plug-ins',           list: true, showCount: true },
   { key: 'consumers',       label: 'Consumers',          list: true, showCount: true },
+  { key: 'kind',            label: 'Agent Kind' },
+  { key: 'model',           label: 'Model' },
+  { key: 'modelVersion',    label: 'Model Version' },
+  { key: 'sku',             label: 'SKU' },
+  { key: 'capacity',        label: 'Capacity' },
+  { key: 'project',         label: 'Project' },
+  { key: 'resource',        label: 'Resource' },
   { key: 'region',          label: 'Region' },
   { key: 'workspaceId',     label: 'Workspace' },
   { key: 'totalToolCalls',  label: 'Total Tool Calls' },
@@ -319,7 +326,7 @@ const BoundaryOverlay = memo(function BoundaryOverlay({ nodes }) {
   );
 });
 
-function AgentDiscoverGraph({ apiCollectionId }) {
+function AgentDiscoverGraph({ apiCollectionId, maxHeight = 900 }) {
 
   const [selectedComponent, setSelectedComponent] = useState(null);
   const [nodes, setNodes] = useState([]);
@@ -685,13 +692,15 @@ function AgentDiscoverGraph({ apiCollectionId }) {
   }
 
   // Compute height from actual node positions; keep the 900px ceiling.
-  const dynamicHeight = arcadeGraphData
+  const naturalHeight = arcadeGraphData
     ? 400
     : vscodeGraphData
       ? 520
       : nodes.length > 0
         ? Math.min(900, Math.max(420, nodes.reduce((max, n) => Math.max(max, (n.position?.y || 0) + 120), 0) + 60))
         : 420;
+  const dynamicHeight = Math.min(maxHeight, naturalHeight);
+  const isCapped = naturalHeight > maxHeight;
 
   return (
     <Card>
@@ -729,7 +738,7 @@ function AgentDiscoverGraph({ apiCollectionId }) {
                 edges={edges}
                 nodeTypes={nodeTypes}
                 edgeTypes={edgeTypes}
-                fitView={false}
+                fitView={isCapped}
                 attributionPosition="bottom-left"
                 style={{ background: '#f8fafc' }}
                 nodesDraggable={false}

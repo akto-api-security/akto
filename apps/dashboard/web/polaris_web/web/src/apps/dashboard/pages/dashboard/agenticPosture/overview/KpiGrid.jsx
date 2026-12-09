@@ -1,6 +1,7 @@
 import { HorizontalGrid } from '@shopify/polaris'
-import { CustomersMajor, DiamondAlertMajor, KeyMajor, NoteMajor, RiskMajor, SecureMajor } from '@shopify/polaris-icons'
+import { CustomersMajor, DiamondAlertMajor, FlagMajor, KeyMajor, NoteMajor, RiskMajor, SecureMajor, ViewMajor } from '@shopify/polaris-icons'
 import { ComingSoonOverlay, KpiTile } from '../../agenticPostureShared'
+import { ALL_ASSETS_URL } from '../../../observe/agent_discovery/inventory/inventoryUtils'
 
 const ICONS = {
     assets: CustomersMajor,
@@ -9,6 +10,8 @@ const ICONS = {
     privilegedTools: KeyMajor,
     sensitiveData: NoteMajor,
     protectionCoverage: SecureMajor,
+    shadowAi: ViewMajor,
+    unreviewedMcp: FlagMajor,
 }
 
 // Illustrative values shown blurred for tiles whose data source doesn't exist yet (none at the moment).
@@ -25,12 +28,13 @@ const KPI_DRILL_ID = {
 // Assets has no drill of its own — the inventory page already lists every asset, so the tile
 // navigates there rather than duplicating it in a flyout.
 const KPI_ROUTE = {
-    assets: '/dashboard/observe/inventory',
+    assets: ALL_ASSETS_URL,
 }
 
-function KpiGrid({ kpis, onOpenLink, onOpenDrill, onOpenRoute }) {
+// extraKpis are the governance tiles (Shadow AI, unreviewed MCP servers) from the discovery numbers; each carries the assets filter it opens.
+function KpiGrid({ kpis, extraKpis, onOpenLink, onOpenDrill, onOpenRoute, onOpenAssets }) {
     return (
-        <HorizontalGrid columns={3} gap="3">
+        <HorizontalGrid columns={{ xs: 1, sm: 2, md: 3, lg: 4 }} gap="3">
             {(kpis || []).map((kpi) => {
                 const sample = COMING_SOON_KPIS[kpi.id]
                 if (sample) {
@@ -56,6 +60,9 @@ function KpiGrid({ kpis, onOpenLink, onOpenDrill, onOpenRoute }) {
                     />
                 )
             })}
+            {(extraKpis || []).map((kpi) => (
+                <KpiTile key={kpi.id} kpi={kpi} icon={ICONS[kpi.id]} onOpen={() => onOpenAssets(kpi.filter)} forceClickable />
+            ))}
         </HorizontalGrid>
     )
 }

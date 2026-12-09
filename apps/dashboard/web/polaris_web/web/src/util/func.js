@@ -11,7 +11,7 @@ import { current } from 'immer';
 import homeFunctions from '../apps/dashboard/pages/home/module';
 import { tokens } from "@shopify/polaris-tokens" 
 import PersistStore from '../apps/main/PersistStore';
-import { categoryToShortName, getDashboardCategory, isAgenticSecurityCategory, isEndpointSecurityCategory, isMCPSecurityCategory } from '../apps/main/labelHelper';
+import { categoryToShortName, getDashboardCategory, isAgenticSecurityCategory, isEndpointSecurityCategory, isMCPSecurityCategory, mapLabel } from '../apps/main/labelHelper';
 
 import { circle_cancel, circle_tick_minor, car_icon } from "@/apps/dashboard/components/icons";
 import quickStartFunc from '../apps/dashboard/pages/quick_start/transform';
@@ -19,6 +19,7 @@ import { Box } from '@shopify/polaris';
 import TooltipText from '../apps/dashboard/components/shared/TooltipText';
 import { getMethod } from "../apps/dashboard/pages/observe/GetPrettifyEndpoint";
 import observeFunc from '../apps/dashboard/pages/observe/transform';
+import values from './values';
 
 const iconsUsedMap = {
   CalendarMinor,ClockMinor,CircleAlertMajor,DynamicSourceMinor, LockMinor, KeyMajor, ProfileMinor, PasskeyMinor,
@@ -109,11 +110,15 @@ const IPV6_REGEX = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(([0-9a-fA-F]{1,4}:
 const func = {
   categoryMapping: categoryMapping,
   agenticCategoryMapping: agenticCategoryMapping,
-  setToast (isActive, isError, message) {
+  // `action` is optional: { content, onAction } adds a button to the toast (e.g. Undo).
+  // duration (ms) is optional; without it the toast uses the dashboard's default
+  setToast (isActive, isError, message, action, duration) {
     Store.getState().setToastConfig({
           isActive: isActive,
           isError: isError,
-          message: message
+          message: message,
+          action: action,
+          duration: duration
       })
   },
   formatJsonForEditor(data){
@@ -980,22 +985,31 @@ prettifyEpoch(epoch) {
     // return `${direction}\n${payload}`
     return payload
   },
-  formatWebSocketEventsMessage(events) {
+  // asArray: several events as one JSON array of their payloads instead of a numbered list
+  formatWebSocketEventsMessage(events, keep = () => true, asArray = false) {
     const parsed = func.parseWebSocketEventsField(events)
     if (parsed == null) return ""
     if (Array.isArray(parsed)) {
-      return parsed.map((e, i) => {
+      const kept = parsed.filter(keep)
+      if (asArray && kept.length > 1) {
+        const payloads = kept.map((e) => func.parseWebSocketEventPayload(
+          e != null && typeof e === "object" && !Array.isArray(e) ? e.payload : e))
+        return JSON.stringify(payloads, null, 2)
+      }
+      return kept.map((e, i) => {
         const body = func.formatWebSocketEventForDisplay(e)
-        return parsed.length > 1 ? `--- Event ${i + 1} ---\n${body}` : body
+        return kept.length > 1 ? `--- Event ${i + 1} ---\n${body}` : body
       }).join("\n\n")
     }
-    return func.formatWebSocketEventForDisplay(parsed)
+    return keep(parsed) ? func.formatWebSocketEventForDisplay(parsed) : ""
   },
   isWebSocketUpgradeResponse(parsed) {
     const code = parsed?.statusCode ?? parsed?.response?.statusCode
     return code != null && String(code) === "101"
   },
-  formatWebSocketSampleDisplay(message, redactHeaders = []) {
+  // part "request": first line, request headers and the incoming events (sent to the server);
+  // part "response": status, response headers and the other events (from the server); none: everything
+  formatWebSocketSampleDisplay(message, redactHeaders = [], part) {
     try {
       const parsed = func.parseWebSocketSampleMessage(message)
       if (!parsed) return typeof message === "string" ? message : ""
@@ -1010,17 +1024,20 @@ prettifyEpoch(epoch) {
           queryParams[key] = value
         }
       }
-      const parts = [func.webSocketRequestFirstLine(parsed, queryParams)]
+      const parts = []
+      if (part !== "response") {
+        parts.push(func.webSocketRequestFirstLine(parsed, queryParams))
+      }
       const requestHeaders = func.parseWebSocketHeaders(parsed.requestHeaders || parsed.request?.headers)
       const requestHeaderLines = func.formatWebSocketHeaderLines(requestHeaders, redactSet)
-      if (requestHeaderLines.length > 0) {
+      if (part !== "response" && requestHeaderLines.length > 0) {
         parts.push("")
         parts.push(requestHeaderLines.join("\n"))
       }
       const isUpgrade = func.isWebSocketUpgradeResponse(parsed)
       const responseHeaders = func.parseWebSocketHeaders(parsed.responseHeaders || parsed.response?.headers)
       const responseHeaderLines = func.formatWebSocketHeaderLines(responseHeaders, redactSet)
-      if (responseHeaderLines.length > 0 || (!isUpgrade && (parsed.statusCode != null || parsed.status))) {
+      if (part !== "request" && (responseHeaderLines.length > 0 || part === "response" || (!isUpgrade && (parsed.statusCode != null || parsed.status)))) {
         parts.push("")
         if (isUpgrade) {
           const statusText = parsed.status || "Switching Protocols"
@@ -1034,11 +1051,17 @@ prettifyEpoch(epoch) {
         }
       }
       if (parsed.events != null && parsed.events !== "") {
-        parts.push("")
-        parts.push("Events:")
-        parts.push(func.formatWebSocketEventsMessage(parsed.events))
+        const isIncoming = (e) => String(e?.direction || "").toLowerCase() === "incoming"
+        const keep = part === "request" ? isIncoming : part === "response" ? (e) => !isIncoming(e) : undefined
+        // the server's frames (e.g. a streamed reply) read as one JSON array
+        const events = func.formatWebSocketEventsMessage(parsed.events, keep, part === "response")
+        if (events) {
+          parts.push("")
+          parts.push("Events:")
+          parts.push(events)
+        }
       }
-      return parts.join("\n")
+      return parts.join("\n").trim()
     } catch (e) {
       return typeof message === "string" ? message : ""
     }
@@ -1479,6 +1502,7 @@ mergeApiInfoAndApiCollection(listEndpoints, apiInfoList, idToName,apiInfoSeverit
                 return apiGroupsMap[x]
               }) : [],
               riskScore: riskScore,
+              riskScoreFactors: apiInfoMap[key]?.riskScoreFactors || [],
               sensitiveInReq: [...this.convertSensitiveTags(x.sensitiveInReq)],
               sensitiveInResp: [...this.convertSensitiveTags(x.sensitiveInResp)],
               responseCodes: responseCodesArr,
@@ -1720,7 +1744,7 @@ getDeprecatedEndpoints(apiInfoList, unusedEndpoints, apiCollectionId) {
             message: responses[0].curl.trim()
           }
         }else{
-          const message = responses[0].error ? responses[0].error : `It seems that this API is not vulnerable to ${responses[0].test_type.toUpperCase()} vulnerability.`
+          const message = responses[0].error ? responses[0].error : `It seems that this ${mapLabel('API', getDashboardCategory())} is not vulnerable to ${responses[0].test_type.toUpperCase()} vulnerability.`
           return{
             message: message
           }
@@ -1738,10 +1762,10 @@ getDeprecatedEndpoints(apiInfoList, unusedEndpoints, apiCollectionId) {
 
           if(arr.length === 0){
             return {
-              message: "No tests available for the api."
+              message: "No tests available for the " + mapLabel('API', getDashboardCategory()) + "."
             }
           }else{
-            let tests = [{functionality: "This api is vulnerable to the following vulnerabilities", apis: arr}]
+            let tests = [{functionality: "This " + mapLabel('API', getDashboardCategory()) + " is vulnerable to the following vulnerabilities", apis: arr}]
             return{
               responses: tests
             }
@@ -2396,6 +2420,10 @@ showConfirmationModal(modalContent, primaryActionContent, primaryAction) {
     const scopeRole = window.SCOPE_ROLE_MAPPING?.[categoryToShortName[getDashboardCategory()]]
     return (scopeRole || window.USER_ROLE) === 'ADMIN'
   },
+  // Logs are for admins and Akto users; the backend enforces the same rule on the log endpoints
+  canViewLogs(){
+    return this.currentProductBaseRole() === 'ADMIN' || this.isAktoUser()
+  },
   checkUserValidForIntegrations(){
     const rbacAccess = this.checkForRbacFeatureBasic();
     if(!rbacAccess){
@@ -2605,10 +2633,18 @@ showConfirmationModal(modalContent, primaryActionContent, primaryAction) {
     const since = new Date(new Date(new Date().setDate(until.getDate() - 30)).setHours(0, 0, 0, 0));
     return { title: "Last 30 days", alias: "last30days", period: { since, until } };
   },
+  // Selected accounts default to "All time" in Atlas and Argus; undefined for everyone else.
+  getAllTimeRangeForAccounts(){
+    const allTimeAccs = [1669322524, 1784850613];
+    if (!(isAgenticSecurityCategory() || isEndpointSecurityCategory()) || !allTimeAccs.includes(Number(window.ACTIVE_ACCOUNT))) return undefined;
+    return values.ranges.find((r) => r.alias === "allTime");
+  },
   // Atlas (Endpoint Security) and Argus (Agentic Security) default to 30 days; every other product keeps `fallback`.
   // Heavy accounts keep `fallback` too (their data volume makes a 30-day default slow).
   getDefaultDateRange(fallback){
-    const accs = [1745303931, 1768175789];
+    const allTime = this.getAllTimeRangeForAccounts();
+    if (allTime) return allTime;
+    const accs = [1745303931, 1768175789, 1758787662];
     if (accs.includes(Number(window.ACTIVE_ACCOUNT))) return fallback;
     return (isAgenticSecurityCategory() || isEndpointSecurityCategory()) ? this.getLast30DaysRange() : fallback;
   },
@@ -2766,6 +2802,11 @@ showConfirmationModal(modalContent, primaryActionContent, primaryAction) {
 
     isAktoUser(){
       return !!window?.USER_NAME && window.USER_NAME.toLowerCase().indexOf("@akto.io") > 0;
+    },
+
+    isDastAllowedUser(){
+      const email = (window?.USER_NAME || "").toLowerCase();
+      return ["umesh@akto.io", "ankush@akto.io"].includes(email) || ["@tapestry.com", "@mongodb.com"].some(domain => email.endsWith(domain));
     },
 
     isTempAccount(){

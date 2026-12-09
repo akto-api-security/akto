@@ -34,6 +34,28 @@ export default {
         return resp
     },
 
+    async saveGuardrailPolicyDraft(policyData) {
+        const resp = await request({
+            url: '/api/saveGuardrailPolicyDraft',
+            method: 'post',
+            data: policyData
+        })
+        return resp
+    },
+
+    async fetchGuardrailPolicyDrafts() {
+        const resp = await request({
+            url: '/api/fetchGuardrailPolicyDrafts',
+            method: 'post',
+            data: {}
+        })
+        return {
+            drafts: resp?.guardrailPolicyDrafts || [],
+            draftsTotal: resp?.draftsTotal ?? (resp?.guardrailPolicyDrafts || []).length,
+            draftsTruncated: !!resp?.draftsTruncated,
+        }
+    },
+
     async deleteGuardrailPolicies(policyIds) {
         const resp = await request({
             url: '/api/deleteGuardrailPolicies',
@@ -175,6 +197,79 @@ export default {
             url: '/api/deleteConfigFieldPolicies',
             method: 'post',
             data: { policyIds }
+        })
+        return resp
+    },
+
+    async fetchSummary(startTimestamp, endTimestamp, summarySection) {
+        const resp = await request({
+            url: '/api/atlas/guardrails/overview/fetchSummary',
+            method: 'post',
+            data: { startTimestamp, endTimestamp, summarySection }
+        })
+        return resp
+    },
+
+    async fetchTriageStatus(startTimestamp, endTimestamp) {
+        const resp = await request({
+            url: '/api/atlas/guardrails/overview/fetchTriageStatus',
+            method: 'post',
+            data: { startTimestamp, endTimestamp }
+        })
+        return resp
+    },
+
+    async fetchDecisionsTrend(startTimestamp, endTimestamp) {
+        const resp = await request({
+            url: '/api/atlas/guardrails/overview/fetchDecisionsTrend',
+            method: 'post',
+            data: { startTimestamp, endTimestamp }
+        })
+        return resp
+    },
+
+    async fetchViolationsByPolicy(startTimestamp, endTimestamp) {
+        const resp = await request({
+            url: '/api/atlas/guardrails/overview/fetchViolationsByPolicy',
+            method: 'post',
+            data: { startTimestamp, endTimestamp }
+        })
+        return resp
+    },
+
+    async fetchViolationsSources(startTimestamp, endTimestamp) {
+        const resp = await request({
+            url: '/api/atlas/guardrails/overview/fetchViolationsSources',
+            method: 'post',
+            data: { startTimestamp, endTimestamp }
+        })
+        return resp
+    },
+
+    async fetchTopAgenticAssets(startTimestamp, endTimestamp) {
+        const resp = await request({
+            url: '/api/atlas/guardrails/overview/fetchTopAgenticAssets',
+            method: 'post',
+            data: { startTimestamp, endTimestamp }
+        })
+        return resp
+    },
+
+    async fetchTopEmployees(startTimestamp, endTimestamp) {
+        const resp = await request({
+            url: '/api/atlas/guardrails/overview/fetchTopEmployees',
+            method: 'post',
+            data: { startTimestamp, endTimestamp }
+        })
+        return resp
+    },
+
+    async fetchAttention(startTimestamp, endTimestamp) {
+        const resp = await request({
+            url: '/api/atlas/guardrails/overview/fetchAttention',
+            method: 'post',
+            timeout: 150000,
+            data: { startTimestamp, endTimestamp }
         })
         return resp
     },

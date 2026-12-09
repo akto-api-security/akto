@@ -1,13 +1,10 @@
 import { VerticalStack, HorizontalStack, Text, FormLayout, Box, Checkbox, RadioButton, Banner, Badge } from "@shopify/polaris";
-import { useEffect, useReducer } from "react";
-import { ALL_VALUES_SENTINEL } from "../../../../components/shared/DropdownSearch";
-import AssetIcon from "../../../observe/agentic/AssetIcon";
-import { formatDisplayName } from "../../../observe/agentic/mcpClientHelper";
 import OwaspTag from "../OwaspTag";
 import RuleEnforcementDropdown from "../RuleEnforcementDropdown";
 import { isEndpointSecurityCategory } from "../../../../../main/labelHelper";
-import { ConditionRows, CountPopover, conditionsReducer, usePruneStaleConditionValues, sortSelectedFirst } from "../targeting/ConditionRows";
+import { CountPopover } from "../targeting/ConditionRows";
 import DeviceUserTargetingCard from "../targeting/DeviceUserTargetingCard";
+import AgenticAssetPicker, { buildAssetCountItems } from "../targeting/AgenticAssetPicker";
 import { scopePart, describeUserScope } from "../targeting/scopeSummary";
 
 export const ServerSettingsConfig = {
@@ -47,11 +44,6 @@ export const ServerSettingsConfig = {
         return summary;
     }
 };
-
-
-
-
-
 
 const ServerSettingsStep = ({
     applyToAllServers,
@@ -103,149 +95,57 @@ const ServerSettingsStep = ({
     skipEnterpriseAccounts,
     setSkipEnterpriseAccounts,
 }) => {
-    const isBlockMode = policyBehaviour === 'block';
     const isAtlas = isEndpointSecurityCategory();
-
-    const [agenticConditions, agenticDispatch] = useReducer(conditionsReducer, null, () => {
-        const conds = [];
-        // A negated row with zero values ("Exclude nothing") is meaningful — keep it, don't drop it on reopen
-        if ((selectedAgentServers || []).length > 0 || negatedAgentServers) conds.push({ type: 'AGENT', values: selectedAgentServers, otherValues: [], negated: negatedAgentServers });
-        if ((selectedMcpServers || []).length > 0 || negatedMcpServers) conds.push({ type: 'MCP_SERVER', values: selectedMcpServers, otherValues: [], negated: negatedMcpServers });
-        if ((selectedBrowserLlms || []).length > 0 || negatedLlmServers) conds.push({ type: 'LLM', values: selectedBrowserLlms, otherValues: [], negated: negatedLlmServers });
-        return conds;
+    const { mcpCountItems, agentCountItems, llmCountItems } = buildAssetCountItems({
+        mcpServers, agentServers, browserLlmServers, policyBehaviour,
     });
 
-    useEffect(() => {
-        setSelectedAgentServers(agenticConditions.filter(c => c.type === 'AGENT').flatMap(c => c.values).filter(Boolean));
-        setSelectedMcpServers(agenticConditions.filter(c => c.type === 'MCP_SERVER').flatMap(c => c.values).filter(Boolean));
-        setSelectedBrowserLlms(agenticConditions.filter(c => c.type === 'LLM').flatMap(c => c.values).filter(Boolean));
-        // negatedX isn't synced here — it's owned by the Include/Exclude tab; syncing it here would stomp the tab's choice on every value change
-    }, [agenticConditions]);
+    const assetHelpText = (() => {
+        const nonZeroItems = [
+            agentCountItems.length > 0 && { count: agentCountItems.length, label: "Agents", items: agentCountItems },
+            mcpCountItems.length > 0 && { count: mcpCountItems.length, label: "MCP Servers", items: mcpCountItems },
+            llmCountItems.length > 0 && { count: llmCountItems.length, label: "LLMs", items: llmCountItems },
+        ].filter(Boolean);
+        if (nonZeroItems.length === 0) return collectionsLoading ? "Loading agentic assets…" : "No agentic assets found.";
+        return (
+            <HorizontalStack gap="1" blockAlign="center" wrap>
+                <Text variant="bodyMd" tone="subdued">This includes</Text>
+                {nonZeroItems.flatMap((item, i) => [
+                    <CountPopover key={item.label} count={item.count} label={item.label} items={item.items} />,
+                    i < nonZeroItems.length - 1 && (
+                        <Text key={`sep-${i}`} variant="bodyMd" tone="subdued">
+                            {i === nonZeroItems.length - 2 ? '&' : ','}
+                        </Text>
+                    )
+                ]).filter(Boolean)}
+                <Text variant="bodyMd" tone="subdued">.</Text>
+            </HorizontalStack>
+        );
+    })();
 
-
-
-    const TYPE_PREFIXES = ['ai-agent.', 'mcp-server.', 'browser-llm.', 'skill.'];
-    const stripTypePrefix = (label) => {
-        for (const p of TYPE_PREFIXES) if (label.startsWith(p)) return label.slice(p.length);
-        return label;
-    };
-
-    const enrichOptions = (options, assetType) =>
-        options.map(opt => {
-            const svc = stripTypePrefix(opt.label);
-            return { ...opt, label: formatDisplayName(svc), media: <AssetIcon type={assetType} assetTagValue={svc} size={16} /> };
-        }).sort((a, b) => a.label.localeCompare(b.label));
-
-    const getOptionsForType = (type) => {
-        switch (type) {
-            case 'AGENT': return enrichOptions(agentOptions, 'AI Agent');
-            case 'MCP_SERVER': return enrichOptions(mcpOptions, 'MCP Server');
-            case 'LLM': return enrichOptions(llmOptions, 'LLM');
-            default: return [];
-        }
-    };
-
-
-    const compatibleMcpServers = isBlockMode ? (mcpServers || []).filter(s => s.isInline) : (mcpServers || []);
-    const compatibleAgentServers = isBlockMode ? (agentServers || []).filter(s => s.isInline) : (agentServers || []);
-    const compatibleBrowserLlmServers = isBlockMode ? (browserLlmServers || []).filter(s => s.isInline) : (browserLlmServers || []);
-
-    const hasIncompatibleServers = isBlockMode && (
-        (mcpServers || []).some(s => !s.isInline) ||
-        (agentServers || []).some(s => !s.isInline) ||
-        (browserLlmServers || []).some(s => !s.isInline)
-    );
-
-
-    // A selected/excluded value not currently in the live options list (e.g. offline right now) still needs a row so it renders checked, not silently invisible.
-    // The wildcard sentinel isn't a real value — never give it its own row.
-    const withMissingSelected = (options, selected) => {
-        const known = new Set(options.map(o => o.value));
-        const missing = (selected || []).filter(v => v !== ALL_VALUES_SENTINEL && !known.has(v)).map(v => ({ value: v, label: v }));
-        return missing.length ? [...options, ...missing] : options;
-    };
-
-    // Atlas: filterCollections() already groups by service/platform key — use directly.
-    // Argus: raw per-device list with disabled state for block mode.
-    const mcpOptions = isAtlas
-        ? sortSelectedFirst(withMissingSelected(mcpServers || [], selectedMcpServers), selectedMcpServers)
-        : sortSelectedFirst(
-            withMissingSelected(isBlockMode ? (mcpServers || []).map(s => ({ ...s, disabled: !s.isInline })) : (mcpServers || []), selectedMcpServers),
-            selectedMcpServers
-          );
-    const agentOptions = isAtlas
-        ? sortSelectedFirst(withMissingSelected(agentServers || [], selectedAgentServers), selectedAgentServers)
-        : sortSelectedFirst(
-            withMissingSelected(isBlockMode ? (agentServers || []).map(s => ({ ...s, disabled: !s.isInline })) : (agentServers || []), selectedAgentServers),
-            selectedAgentServers
-          );
-    const llmOptions = isAtlas
-        ? sortSelectedFirst(withMissingSelected(browserLlmServers || [], selectedBrowserLlms), selectedBrowserLlms)
-        : sortSelectedFirst(
-            withMissingSelected(isBlockMode ? (browserLlmServers || []).map(s => ({ ...s, disabled: !s.isInline })) : (browserLlmServers || []), selectedBrowserLlms),
-            selectedBrowserLlms
-          );
-
-    // Agentic Assets: AI Agents / MCP Servers / LLMs.
-    usePruneStaleConditionValues(
-        isAtlas,
-        agentOptions.length + mcpOptions.length + llmOptions.length > 0,
-        agenticConditions, agenticDispatch,
-        {
-            AGENT: new Set(agentOptions.map(o => o.value)),
-            MCP_SERVER: new Set(mcpOptions.map(o => o.value)),
-            LLM: new Set(llmOptions.map(o => o.value)),
-        }
-    );
-
-
-    const agenticTypeOptions = [
-        { label: `${agentOptions.length > 1 ? 'AI Agents' : 'AI Agent'} [${agentOptions.length}]`, value: 'AGENT', disabled: agentOptions.length === 0 },
-        { label: `${mcpOptions.length > 1 ? 'MCP Servers' : 'MCP Server'} [${mcpOptions.length}]`, value: 'MCP_SERVER', disabled: mcpOptions.length === 0 },
-        { label: `LLM${llmOptions.length > 1 ? 's' : ''} [${llmOptions.length}]`, value: 'LLM', disabled: llmOptions.length === 0 },
-    ];
-
-
-    // Include/Exclude is independent per row (see negatedAgentServers/negatedMcpServers/negatedLlmServers on GuardrailPolicies); an empty Exclude row is the one case it can't stay type-scoped
-    const agenticNegationProps = (type) => {
-        switch (type) {
-            case 'AGENT': return { negated: negatedAgentServers, onToggle: setNegatedAgentServers };
-            case 'MCP_SERVER': return { negated: negatedMcpServers, onToggle: setNegatedMcpServers };
-            case 'LLM': return { negated: negatedLlmServers, onToggle: setNegatedLlmServers };
-            default: return null;
-        }
-    };
-
-
-
-
-    // Count items for "Apply to all" helpText — use same grouping as the dropdowns, with enriched display names.
-    // Atlas: filterCollections() already produces one entry per service/platform key.
-    // Argus: use compatible servers (filtered by inline for block mode).
-    const mcpCountItems = enrichOptions(isAtlas ? (mcpServers || []) : compatibleMcpServers, 'MCP Server');
-    const agentCountItems = enrichOptions(isAtlas ? (agentServers || []) : compatibleAgentServers, 'AI Agent');
-    const llmCountItems = enrichOptions(isAtlas ? (browserLlmServers || []) : compatibleBrowserLlmServers, 'LLM');
-
-    useEffect(() => {
-        // Atlas uses app-level groups — per-device inline filtering doesn't apply
-        if (!isBlockMode || isAtlas) return;
-        // Guard: don't run until options have loaded — an empty options list would
-        // incorrectly clear every pre-selected value from a loaded policy.
-        if (!(mcpServers?.length || agentServers?.length || browserLlmServers?.length)) return;
-        // The Include wildcard sentinel isn't a real server value — never filter it out here.
-        if (selectedMcpServers?.length > 0) {
-            const compatible = selectedMcpServers.filter(val => val === ALL_VALUES_SENTINEL || (mcpServers || []).find(s => s.value === val && s.isInline));
-            if (compatible.length !== selectedMcpServers.length) setSelectedMcpServers(compatible);
-        }
-        if (selectedAgentServers?.length > 0) {
-            const compatible = selectedAgentServers.filter(val => val === ALL_VALUES_SENTINEL || (agentServers || []).find(s => s.value === val && s.isInline));
-            if (compatible.length !== selectedAgentServers.length) setSelectedAgentServers(compatible);
-        }
-        if (selectedBrowserLlms?.length > 0) {
-            const compatible = selectedBrowserLlms.filter(val => val === ALL_VALUES_SENTINEL || (browserLlmServers || []).find(s => s.value === val && s.isInline));
-            if (compatible.length !== selectedBrowserLlms.length) setSelectedBrowserLlms(compatible);
-        }
-    }, [policyBehaviour, mcpServers?.length, agentServers?.length, browserLlmServers?.length]);
+    const assetPicker = !applyToAllServers ? (
+        <Box paddingInlineStart="6">
+            <AgenticAssetPicker
+                selectedMcpServers={selectedMcpServers}
+                setSelectedMcpServers={setSelectedMcpServers}
+                selectedAgentServers={selectedAgentServers}
+                setSelectedAgentServers={setSelectedAgentServers}
+                selectedBrowserLlms={selectedBrowserLlms}
+                setSelectedBrowserLlms={setSelectedBrowserLlms}
+                negatedAgentServers={negatedAgentServers}
+                setNegatedAgentServers={setNegatedAgentServers}
+                negatedMcpServers={negatedMcpServers}
+                setNegatedMcpServers={setNegatedMcpServers}
+                negatedLlmServers={negatedLlmServers}
+                setNegatedLlmServers={setNegatedLlmServers}
+                mcpServers={mcpServers}
+                agentServers={agentServers}
+                browserLlmServers={browserLlmServers}
+                policyBehaviour={policyBehaviour}
+                showConditionError={showConditionError}
+            />
+        </Box>
+    ) : null;
 
     return (
         <VerticalStack gap="4">
@@ -272,28 +172,7 @@ const ServerSettingsStep = ({
                                         id="apply_to_all_assets"
                                         name="agenticTargeting"
                                         onChange={() => setApplyToAllServers(true)}
-                                        helpText={(() => {
-                                            const nonZeroItems = [
-                                                agentCountItems.length > 0 && { count: agentCountItems.length, label: "Agents", items: agentCountItems },
-                                                mcpCountItems.length > 0 && { count: mcpCountItems.length, label: "MCP Servers", items: mcpCountItems },
-                                                llmCountItems.length > 0 && { count: llmCountItems.length, label: "LLMs", items: llmCountItems },
-                                            ].filter(Boolean);
-                                            if (nonZeroItems.length === 0) return collectionsLoading ? "Loading agentic assets…" : "No agentic assets found.";
-                                            return (
-                                                <HorizontalStack gap="1" blockAlign="center" wrap>
-                                                    <Text variant="bodyMd" tone="subdued">This includes</Text>
-                                                    {nonZeroItems.flatMap((item, i) => [
-                                                        <CountPopover key={item.label} count={item.count} label={item.label} items={item.items} />,
-                                                        i < nonZeroItems.length - 1 && (
-                                                            <Text key={`sep-${i}`} variant="bodyMd" tone="subdued">
-                                                                {i === nonZeroItems.length - 2 ? '&' : ','}
-                                                            </Text>
-                                                        )
-                                                    ]).filter(Boolean)}
-                                                    <Text variant="bodyMd" tone="subdued">.</Text>
-                                                </HorizontalStack>
-                                            );
-                                        })()}
+                                        helpText={assetHelpText}
                                     />
                                     <RadioButton
                                         label="Select Agentic Assets"
@@ -303,11 +182,7 @@ const ServerSettingsStep = ({
                                         onChange={() => setApplyToAllServers(false)}
                                         helpText="Choose specific Agents, MCP Servers & LLMs."
                                     />
-                                    {!applyToAllServers && (
-                                        <Box paddingInlineStart="6">
-                                            <ConditionRows conditions={agenticConditions} typeOptions={agenticTypeOptions} dispatch={agenticDispatch} operator="OR" showError={showConditionError} getNegationProps={agenticNegationProps} getOptionsForType={getOptionsForType} />
-                                        </Box>
-                                    )}
+                                    {assetPicker}
                                 </VerticalStack>
                             </VerticalStack>
                         </Box>
@@ -398,28 +273,7 @@ const ServerSettingsStep = ({
                                         id="apply_to_all"
                                         name="scopeTargeting"
                                         onChange={() => setApplyToAllServers(true)}
-                                        helpText={(() => {
-                                            const nonZeroItems = [
-                                                agentCountItems.length > 0 && { count: agentCountItems.length, label: "Agents", items: agentCountItems },
-                                                mcpCountItems.length > 0 && { count: mcpCountItems.length, label: "MCP Servers", items: mcpCountItems },
-                                                llmCountItems.length > 0 && { count: llmCountItems.length, label: "LLMs", items: llmCountItems },
-                                            ].filter(Boolean);
-                                            if (nonZeroItems.length === 0) return collectionsLoading ? "Loading agentic assets…" : "No agentic assets found.";
-                                            return (
-                                                <HorizontalStack gap="1" blockAlign="center" wrap>
-                                                    <Text variant="bodyMd" tone="subdued">This includes</Text>
-                                                    {nonZeroItems.flatMap((item, i) => [
-                                                        <CountPopover key={item.label} count={item.count} label={item.label} items={item.items} />,
-                                                        i < nonZeroItems.length - 1 && (
-                                                            <Text key={`sep-${i}`} variant="bodyMd" tone="subdued">
-                                                                {i === nonZeroItems.length - 2 ? '&' : ','}
-                                                            </Text>
-                                                        )
-                                                    ]).filter(Boolean)}
-                                                    <Text variant="bodyMd" tone="subdued">.</Text>
-                                                </HorizontalStack>
-                                            );
-                                        })()}
+                                        helpText={assetHelpText}
                                     />
                                     <RadioButton
                                         label="Advance Configuration"
@@ -429,23 +283,13 @@ const ServerSettingsStep = ({
                                         onChange={() => setApplyToAllServers(false)}
                                         helpText="Choose specific Agents, MCP Servers, or LLMs to apply this guardrail to."
                                     />
-                                    {!applyToAllServers && (
-                                        <Box paddingInlineStart="6">
-                                            <ConditionRows conditions={agenticConditions} typeOptions={agenticTypeOptions} dispatch={agenticDispatch} operator="OR" showError={showConditionError} getNegationProps={agenticNegationProps} getOptionsForType={getOptionsForType} />
-                                            {hasIncompatibleServers && (
-                                                <Banner tone="info">
-                                                    Some agentic assets are disabled. Block mode requires servers running in inline (sync) mode.
-                                                </Banner>
-                                            )}
-                                        </Box>
-                                    )}
+                                    {assetPicker}
                                 </VerticalStack>
                             </VerticalStack>
                         </Box>
                     </Box>
                 )}
 
-                {/* Rule enforcement */}
                 <Box padding="4" borderColor="border" borderWidth="1" borderRadius="2" background="bg-surface">
                     <VerticalStack gap="3">
                         <RuleEnforcementDropdown
@@ -456,7 +300,6 @@ const ServerSettingsStep = ({
                     </VerticalStack>
                 </Box>
 
-                {/* Application settings */}
                 <Box padding="4" borderColor="border" borderWidth="1" borderRadius="2" background="bg-surface">
                     <VerticalStack gap="3">
                         <Text variant="headingSm">Application Settings</Text>

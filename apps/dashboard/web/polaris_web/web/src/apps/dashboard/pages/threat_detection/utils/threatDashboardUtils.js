@@ -1,6 +1,7 @@
 import { flags } from "../components/flags/index.mjs";
 import SessionStore from "../../../../main/SessionStore";
 import PersistStore from "../../../../main/PersistStore";
+import LocalStore from "../../../../main/LocalStorageStore";
 import { getDashboardCategory, categoryToShortName, isEndpointSecurityCategory } from "../../../../main/labelHelper";
 import values from "@/util/values";
 import GUARDRAIL_RULE_DEFINITIONS from "../constants/guardrailRuleDefinitions";
@@ -15,6 +16,16 @@ const getCategoryParam = () => categoryToShortName[getDashboardCategory()];
 // both destination pages resolve ?range= before the timestamp params.
 const allTimeRange = values.ranges.find((r) => r.alias === "allTime");
 const allTimeStartTs = allTimeRange ? Math.floor(allTimeRange.period.since.getTime() / 1000) : 1;
+
+export const ACTIVITY_TAB = {
+    ACTIVE: "ACTIVE",
+    UNDER_REVIEW: "UNDER_REVIEW",
+    IGNORED: "IGNORED",
+    SKILLS_EVALUATIONS: "skills_evaluations",
+    MISCONFIGURED_SETTINGS: "misconfigured_settings",
+};
+export const CRITICAL_SEVERITY = "CRITICAL";
+export const SKILL_URL_PREFIX = "/skills/";
 
 const setTimeRangeParams = (params, filters, startKey, endKey) => {
     if (!filters.startTimestamp || !filters.endTimestamp) return;
@@ -169,10 +180,15 @@ export const applyThreatActivityTableFilter = (filterKey, filterValue) => {
 const isMisconfigurationCategory = (filterId) =>
     isEndpointSecurityCategory() && /_(config|settings)_risk$/i.test(filterId || "");
 
-const openActivityPage = (path, filters) => {
+const activityLink = (path, filters) => {
     const params = new URLSearchParams();
     const filterParts = [];
     if (filters.host) filterParts.push(`host__${filters.host}`);
+    // An Atlas discovered tool; the page narrows to its hosts.
+    if (filters.atlasTool) {
+        params.set("tool", filters.atlasTool);
+        if (filters.atlasToolName) params.set("toolName", filters.atlasToolName);
+    }
     let resolvedFilterId = null;
     if (filters.latestAttack) {
         resolvedFilterId = subCategoryToFilterId(filters.latestAttack);
@@ -183,21 +199,94 @@ const openActivityPage = (path, filters) => {
     if (filters.severity) filterParts.push(`severity__${filters.severity}`);
     if (filterParts.length > 0) params.set("filters", filterParts.join("&"));
     const eventStatus = filters.eventStatus
-        || (isMisconfigurationCategory(resolvedFilterId) ? "misconfigured_settings" : null);
+        || (isMisconfigurationCategory(resolvedFilterId) ? ACTIVITY_TAB.MISCONFIGURED_SETTINGS : null);
     if (eventStatus) params.set("eventStatus", eventStatus);
     setTimeRangeParams(params, filters, "startTimestamp", "endTimestamp");
     const categoryParam = getCategoryParam();
     if (categoryParam) params.set("category", categoryParam);
-    const url = `${window.location.origin}${path}?${params.toString()}`;
-    window.open(url, "_blank");
+    return `${path}?${params.toString()}`;
 };
+
+const openActivityPage = (path, filters) => window.open(`${window.location.origin}${activityLink(path, filters)}`, "_blank");
 
 export const openThreatActivityPage = (filters = {}) =>
     openActivityPage("/dashboard/protection/threat-activity", filters);
 
 // Guardrail Activity is the same table on its own route (see LeftNav), so it takes the same filters.
+export const GUARDRAIL_ACTIVITY_PATH = "/dashboard/guardrails/activity";
+
 export const openGuardrailActivityPage = (filters = {}) =>
-    openActivityPage("/dashboard/guardrails/activity", filters);
+    openActivityPage(GUARDRAIL_ACTIVITY_PATH, filters);
+
+export const GUARDRAIL_VIOLATIONS_PATH = "/dashboard/guardrails/violations";
+
+export const openGuardrailActivityForTrace = (traceId) => {
+    const path = LocalStore.getState().guardrailViolationsNewLayout ? GUARDRAIL_VIOLATIONS_PATH : THREAT_ACTIVITY_PATH;
+    window.open(`${window.location.origin}${path}?${new URLSearchParams({ traceId })}`, "_blank");
+};
+
+// In-app link to Guardrail Activity, for a same-tab navigate.
+export const guardrailActivityLink = (filters = {}) => activityLink(GUARDRAIL_ACTIVITY_PATH, filters);
+
+// Drops the filters saved for an activity page (every tab), so a link into it starts from only its own filters.
+export const clearSavedActivityFilters = (path) => {
+    const { filtersMap, setFiltersMap } = PersistStore.getState();
+    setFiltersMap(Object.fromEntries(Object.entries(filtersMap || {}).filter(([pageKey]) => !pageKey.startsWith(`${path}/`))));
+};
+
+// Same-tab link into Guardrail Activity with the filters applied. The table ignores the filters in the URL once the
+// page has been reloaded (the browser keeps that navigation type for every in-app move after it), so they are also
+// saved under the table's own page key, which it reads every time it opens.
+export const goToGuardrailActivity = (navigate, filters = {}) => {
+    clearSavedActivityFilters(GUARDRAIL_ACTIVITY_PATH);
+    const link = guardrailActivityLink(filters);
+    const urlFilters = new URLSearchParams(link.split("?")[1]).get("filters") || "";
+    const saved = urlFilters.split("&").filter(Boolean).map((part) => {
+        const [key, values = ""] = part.split("__");
+        return { key, value: values.split(",").filter(Boolean) };
+    });
+    if (saved.length > 0) {
+        const { filtersMap, setFiltersMap } = PersistStore.getState();
+        setFiltersMap({ ...filtersMap, [`${GUARDRAIL_ACTIVITY_PATH}/`]: { filters: saved, sort: [] } });
+    }
+    navigate(link);
+};
+
+// A date range from ?since= and ?until= (epoch seconds), or null when the link has none.
+export const dateRangeFromSearchParams = (searchParams) => {
+    const sinceTs = parseInt(searchParams.get("since"), 10);
+    const untilTs = parseInt(searchParams.get("until"), 10);
+    if (Number.isNaN(sinceTs) || Number.isNaN(untilTs)) return null;
+    return { title: "Custom", alias: "custom", period: { since: new Date(sinceTs * 1000), until: new Date(untilTs * 1000) } };
+};
+
+// Same-tab link into Guardrail Violations: policies and agent hosts as comma lists, a severity, and the date range.
+export const goToGuardrailViolations = (navigate, filters = {}) => {
+    // The page sends people back to the activity page unless the new layout is on.
+    LocalStore.getState().setGuardrailViolationsNewLayout(true);
+    const params = new URLSearchParams();
+    if (filters.latestAttack) params.set("policy", filters.latestAttack.split(",").map(subCategoryToFilterId).join(","));
+    if (filters.host) params.set("host", filters.host);
+    if (filters.severity) params.set("severity", filters.severity);
+    if (filters.startTimestamp && filters.endTimestamp) {
+        params.set("since", String(filters.startTimestamp));
+        params.set("until", String(filters.endTimestamp));
+    }
+    const query = params.toString();
+    navigate(`/dashboard/guardrails/violations${query ? `?${query}` : ""}`);
+};
+
+// The Agentic Guardrail Activity page (charts and table); its saved filters live under this path.
+export const THREAT_ACTIVITY_PATH = "/dashboard/protection/threat-activity";
+
+// In-app link to Agentic Guardrail Activity, for a same-tab navigate.
+export const threatActivityLink = (filters = {}) => activityLink(THREAT_ACTIVITY_PATH, filters);
+
+// Active-tab row count for one Atlas tool, same query as the tab; null on failure.
+export const fetchActiveToolViolationCount = (atlasToolKey, startTimestamp, endTimestamp) =>
+    api.fetchSuspectSampleData(0, [], [], [], [], {}, startTimestamp, endTimestamp, [], 1, "ACTIVE", undefined, undefined, undefined, undefined, undefined, false, [], "exclude", "exclude", undefined, undefined, undefined, false, { atlasToolKey })
+        .then((resp) => resp?.total ?? null)
+        .catch(() => null);
 
 export const openThreatActorsPage = (filters = {}) => {
     const params = new URLSearchParams();
@@ -222,13 +311,14 @@ export const fetchEndpointViolationCounts = async (startTimestamp, endTimestamp)
         api.fetchSuspectSampleData(0, [], [], [], [], {}, startTimestamp, endTimestamp, [], 1, status, undefined, undefined, undefined, undefined, undefined, false, [], skillEvaluationMode, configEvaluationMode)
             .then((resp) => resp?.total ?? null)
             .catch(() => null);
-    const [active, skillsEvaluations, misconfiguredSettings, underReview, ignored] = await Promise.all([
+    const [active, skillsEvaluations, misconfiguredSettings, underReview, ignored, vulnerableApps] = await Promise.all([
         countRows("ACTIVE", "exclude", "exclude"),
         countRows("ACTIVE", "only", undefined),
         countRows("ACTIVE", undefined, "only"),
         countRows("UNDER_REVIEW"),
         countRows("IGNORED"),
+        countRows("ACTIVE", undefined, "vulnApps"),
     ]);
-    const total = [active, skillsEvaluations, misconfiguredSettings, underReview, ignored].reduce((sum, c) => sum + (c || 0), 0);
-    return { active, skillsEvaluations, misconfiguredSettings, underReview, ignored, total };
+    const total = [active, skillsEvaluations, misconfiguredSettings, underReview, ignored, vulnerableApps].reduce((sum, c) => sum + (c || 0), 0);
+    return { active, skillsEvaluations, misconfiguredSettings, underReview, ignored, vulnerableApps, total };
 };

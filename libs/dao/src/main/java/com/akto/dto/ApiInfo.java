@@ -50,6 +50,14 @@ public class ApiInfo {
     public static final String RISK_SCORE = "riskScore";
     private float riskScore;
 
+    public static final String RISK_SCORE_FACTORS = "riskScoreFactors";
+    private List<RiskScoreFactor> riskScoreFactors;
+
+    public static final String RISK_SCORE_FACTORS_SCORE = "riskScoreFactorsScore";
+    private float riskScoreFactorsScore;
+    /** True when {@link #riskScoreFactorsScore} was present on the loaded document (vs default 0). */
+    private transient boolean riskScoreFactorsScorePresent;
+
     public static final String LAST_CALCULATED_TIME = "lastCalculatedTime";
     private int lastCalculatedTime;
 
@@ -86,11 +94,17 @@ public class ApiInfo {
     private float threatScore;
     public static final String THREAT_SCORE = "threatScore";
 
+    public static final String THREAT_ACTIVITY_NAMES = "threatActivityNames";
+    private List<String> threatActivityNames;
+
     public static final String AGENT_PROXY_GUARDRAIL_ENABLED = "agentProxyGuardrailEnabled";
     private boolean agentProxyGuardrailEnabled;
 
     public static final String IS_SKILL_BLOCKED = "isSkillBlocked";
     private boolean isSkillBlocked;
+
+    public static final String IS_CONNECTION_STRING = "isConnectionString";
+    private boolean isConnectionString;
 
     public static final String TAGS_LIST = "tagsList";
     // private List<ApiInfoTag> tagsList;
@@ -105,6 +119,45 @@ public class ApiInfo {
 
         private String key;
         private String value;
+    }
+
+    public static class RiskScoreFactor {
+        private float points;
+        private String label;
+        private String detail;
+
+        public RiskScoreFactor() {
+        }
+
+        public RiskScoreFactor(float points, String label, String detail) {
+            this.points = points;
+            this.label = label;
+            this.detail = detail;
+        }
+
+        public float getPoints() {
+            return points;
+        }
+
+        public void setPoints(float points) {
+            this.points = points;
+        }
+
+        public String getLabel() {
+            return label;
+        }
+
+        public void setLabel(String label) {
+            this.label = label;
+        }
+
+        public String getDetail() {
+            return detail;
+        }
+
+        public void setDetail(String detail) {
+            this.detail = detail;
+        }
     }
 
     public static class MessageFieldEntry {
@@ -398,13 +451,22 @@ public class ApiInfo {
         }
         this.isSensitive = that.isSensitive || this.isSensitive;
         this.severityScore = this.severityScore + that.severityScore;
-        this.riskScore = Math.max(this.riskScore, that.riskScore);
-        this.threatScore = Math.max(this.threatScore, that.threatScore);
+        if (that.riskScore > this.riskScore) {
+            this.riskScore = that.riskScore;
+            this.riskScoreFactors = that.riskScoreFactors;
+            this.riskScoreFactorsScore = that.riskScoreFactorsScore;
+            this.riskScoreFactorsScorePresent = that.riskScoreFactorsScorePresent;
+        }
+        if (that.threatScore > this.threatScore) {
+            this.threatScore = that.threatScore;
+            this.threatActivityNames = that.threatActivityNames;
+        } else {
+            this.threatScore = Math.max(this.threatScore, that.threatScore);
+        }
 
         if (that.lastCalculatedTime > this.lastCalculatedTime) {
             this.lastCalculatedTime = that.lastCalculatedTime;
         }
-        
 
         for (String k: that.violations.keySet()) {
             if (this.violations.get(k) == null || that.violations.get(k) > this.violations.get(k)) {
@@ -436,6 +498,8 @@ public class ApiInfo {
 
         // Merge rateLimitConfidence - take the maximum confidence
         this.rateLimitConfidence = Math.max(this.rateLimitConfidence, that.rateLimitConfidence);
+
+        this.isConnectionString = this.isConnectionString || that.isConnectionString;
 
         // Merge tagsList — union; compare on keyName+value only (ignore timestamp/source)
         if (that.tagsList != null && !that.tagsList.isEmpty()) {
@@ -680,6 +744,30 @@ public class ApiInfo {
         this.riskScore = riskScore;
     }
 
+    public List<RiskScoreFactor> getRiskScoreFactors() {
+        return riskScoreFactors;
+    }
+
+    public void setRiskScoreFactors(List<RiskScoreFactor> riskScoreFactors) {
+        this.riskScoreFactors = riskScoreFactors;
+    }
+
+    public float getRiskScoreFactorsScore() {
+        return riskScoreFactorsScore;
+    }
+
+    public void setRiskScoreFactorsScore(float riskScoreFactorsScore) {
+        this.riskScoreFactorsScore = riskScoreFactorsScore;
+    }
+
+    public boolean isRiskScoreFactorsScorePresent() {
+        return riskScoreFactorsScorePresent;
+    }
+
+    public void setRiskScoreFactorsScorePresent(boolean riskScoreFactorsScorePresent) {
+        this.riskScoreFactorsScorePresent = riskScoreFactorsScorePresent;
+    }
+
     public int getLastCalculatedTime() {
         return lastCalculatedTime;
     }
@@ -768,6 +856,14 @@ public class ApiInfo {
         return threatScore;
     }
 
+    public List<String> getThreatActivityNames() {
+        return threatActivityNames;
+    }
+
+    public void setThreatActivityNames(List<String> threatActivityNames) {
+        this.threatActivityNames = threatActivityNames;
+    }
+
     public boolean isAgentProxyGuardrailEnabled() {
         return agentProxyGuardrailEnabled;
     }
@@ -778,6 +874,9 @@ public class ApiInfo {
 
     public boolean getIsSkillBlocked() { return isSkillBlocked; }
     public void setIsSkillBlocked(boolean isSkillBlocked) { this.isSkillBlocked = isSkillBlocked; }
+
+    public boolean getIsConnectionString() { return isConnectionString; }
+    public void setIsConnectionString(boolean isConnectionString) { this.isConnectionString = isConnectionString; }
 
     public GuardrailSchema getGuardrailSchema() { return guardrailSchema; }
     public void setGuardrailSchema(GuardrailSchema guardrailSchema) { this.guardrailSchema = guardrailSchema; }

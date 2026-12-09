@@ -1,6 +1,10 @@
 package com.akto.action.monitoring;
 
 import com.akto.utils.ArgusCollectionScope;
+import com.akto.dao.RBACDao;
+import com.akto.dto.RBAC.Role;
+import com.akto.service.user_analysis.TrafficUserNames;
+import com.akto.service.user_analysis.UserSummaryService;
 import com.akto.action.UserAction;
 import com.akto.dao.agentic_sessions.UserAnalysisDataDao;
 import com.akto.dao.monitoring.EndpointShieldLogsDao;
@@ -474,12 +478,45 @@ public class EndpointShieldAgentAction extends UserAction {
             return SUCCESS.toUpperCase();
         }
 
+        // summaryRefs hold prompt-derived titles and summaries, which only fetchUserSummaries releases (to admins).
         userAnalysis = UserAnalysisDataDao.instance.findOne(
             Filters.and(
                 Filters.eq(UserAnalysisData.USER_NAME, this.username)
-            )
+            ),
+            Projections.exclude(UserAnalysisData.SUMMARY_REFS)
         );
 
+        return SUCCESS.toUpperCase();
+    }
+
+    @Getter
+    private Map<String, Object> userSummaries;
+
+    /**
+     * Per-app summaries of one user for the People flyout, each with the traces it cites. The summary
+     * text keeps the visibility the stored summary always had; the cited traces' text is admin-only.
+     */
+    public String fetchUserSummaries() {
+        if (this.username == null || this.username.trim().isEmpty() || this.username.length() > 256) {
+            addActionError("A username of up to 256 characters is required");
+            return ERROR.toUpperCase();
+        }
+        // Users limited to specific collections (Argus): devices/users are not attributable to their collections, so none are shown
+        if (ArgusCollectionScope.isLimited(getSUser())) {
+            userSummaries = UserSummaryService.build(new ArrayList<>(), false);
+            return SUCCESS.toUpperCase();
+        }
+        try {
+            boolean admin = RBACDao.getCurrentRoleForUser(getSUser().getId(), Context.accountId.get()) == Role.ADMIN;
+            List<UserAnalysisData> docs = UserAnalysisDataDao.instance.findSummariesForUser(
+                TrafficUserNames.lookup(this.username), deviceId == null || deviceId.isEmpty() ? null : deviceId,
+                UserAnalysisDataDao.MAX_SUMMARY_DOCS_PER_USER);
+            userSummaries = UserSummaryService.build(docs, admin);
+        } catch (Exception e) {
+            loggerMaker.error("fetchUserSummaries error: " + e.getMessage());
+            addActionError("Could not load user summaries");
+            return ERROR.toUpperCase();
+        }
         return SUCCESS.toUpperCase();
     }
 

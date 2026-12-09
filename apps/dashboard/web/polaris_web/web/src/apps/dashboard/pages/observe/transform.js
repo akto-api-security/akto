@@ -1,14 +1,15 @@
 import func from "@/util/func";
 import { Badge, Box, Button, HorizontalStack, Icon, Text, Tooltip } from "@shopify/polaris";
 import PersistStore from "../../../main/PersistStore";
+import RiskScoreTooltipContent from "./RiskScoreTooltipContent";
 import TooltipText from "../../components/shared/TooltipText";
 import StyledEndpoint from "./api_collections/component/StyledEndpoint"
 import CopyEndpoint from "./api_collections/component/CopyEndpoint"
 import { SearchMinor, InfoMinor, LockMinor, ClockMinor, PasskeyMinor, LinkMinor, DynamicSourceMinor, GlobeMinor, LocationsMinor, PriceLookupMinor, ArrowUpMinor, ArrowDownMinor } from "@shopify/polaris-icons"
-import api from "./api";
 import GetPrettifyEndpoint, { MethodBox } from "./GetPrettifyEndpoint";
 import ShowListInBadge from "../../components/shared/ShowListInBadge";
-import { CATEGORY_ENDPOINT_SECURITY, getDashboardCategory, isMCPSecurityCategory, isAgenticSecurityCategory, isEndpointSecurityCategory, isApiSecurityCategory, isDastCategory } from "../../../main/labelHelper";
+import CollectionTagsList from "./api_collections/component/CollectionTagsList";
+import { CATEGORY_ENDPOINT_SECURITY, getDashboardCategory, isAgenticSecurityCategory, isApiSecurityCategory, isDastCategory, isEndpointSecurityCategory, isMCPSecurityCategory, mapLabel } from "../../../main/labelHelper";
 import { CollectionIcon } from "../../components/shared/CollectionIcon";
 
 const standardHeaders = [
@@ -52,7 +53,7 @@ const apiDetailsHeaders = [
         value: 'apiCollectionName',
         itemOrder: 3,
         icon: DynamicSourceMinor,
-        iconTooltip: "Api collection name"
+        iconTooltip: mapLabel('Api', getDashboardCategory()) + " collection name"
     },
     {
         text: 'Tags',
@@ -71,7 +72,7 @@ const apiDetailsHeaders = [
         itemOrder: 3,
         value: 'hostName',
         icon: GlobeMinor,
-        iconTooltip: "Hostname of the api collection"
+        iconTooltip: "Hostname of the " + mapLabel('API', getDashboardCategory()) + " collection"
     },
     {
         text: 'Last Seen',
@@ -86,7 +87,7 @@ const apiDetailsHeaders = [
         icon: InfoMinor,
         itemOrder: 3,
         showFilter: true, 
-        iconTooltip: "Access type of the API"
+        iconTooltip: "Access type of the " + mapLabel('API', getDashboardCategory())
     },
     {
         text: 'Auth Type',
@@ -94,21 +95,21 @@ const apiDetailsHeaders = [
         icon: LockMinor,
         itemOrder: 3,
         showFilter: true,
-        iconTooltip: "Auth type of the API"
+        iconTooltip: "Auth type of the " + mapLabel('API', getDashboardCategory())
     },
     {
         text: "Discovered",
         value: 'added',
         icon: ClockMinor,
         itemOrder: 3,
-        iconTooltip: "Discovered time of API"
+        iconTooltip: "Discovered time of " + mapLabel('API', getDashboardCategory())
     },
     {
         text: 'Changes',
         value: 'changes',
         icon: InfoMinor,
         itemOrder: 3,
-        iconTooltip: "Changes in API"
+        iconTooltip: "Changes in " + mapLabel('API', getDashboardCategory())
     },
     {
         text: "",
@@ -422,10 +423,23 @@ const transform = {
         }
     },
 
-    // Suppressed when either score is 0/falsy — a "0" risk-score badge showing a non-zero base
-    // score (or vice versa) in its tooltip reads as contradictory, so both have to be meaningfully
-    // non-zero before the extra context is worth surfacing.
-    wrapRiskScoreTooltip(badge, riskScore, baseRiskScore, baseRiskScoreReason){
+    // Prefer riskScoreFactors saved with the score when present. Fall back to the older
+    // baseRiskScoreReason string used on inventory / collection pages.
+    wrapRiskScoreTooltip(badge, riskScore, baseRiskScore, baseRiskScoreReason, riskScoreFactors, scope = "asset"){
+        if (riskScore && Array.isArray(riskScoreFactors) && riskScoreFactors.length > 0) {
+            return (
+                <Tooltip dismissOnMouseOut content={
+                    <RiskScoreTooltipContent
+                        riskScore={Number(riskScore)}
+                        status={transform.getStatus(Number(riskScore))}
+                        factors={riskScoreFactors}
+                        scope={scope}
+                    />
+                }>
+                    {badge}
+                </Tooltip>
+            );
+        }
         if(!baseRiskScoreReason || !riskScore || !baseRiskScore) return badge;
         return (
             <Tooltip dismissOnMouseOut content={
@@ -457,7 +471,7 @@ const transform = {
         )
     },
 
-    getCollectionTypeList(envType, maxItems, wrap){
+    getCollectionTypeList(envType, maxItems, wrap, expandable = false){
         if(envType == null || envType.length === 0){
             return <></>
         }
@@ -475,6 +489,17 @@ const transform = {
             if (bKey === 'privatecloud.agoda.com/service') return 1;
             return 0;
         });
+
+        if (expandable) {
+            return (
+                <CollectionTagsList
+                    itemsArr={sortedEnvType}
+                    maxItems={maxItems}
+                    wrap={wrap}
+                    getItemStatus={(item) => item.split('=')[0] === aiAgentEmailKey ? 'success' : 'info'}
+                />
+            )
+        }
 
         return (
             <ShowListInBadge
@@ -599,7 +624,7 @@ const transform = {
             const riskScoreBadge = <Badge key={c?.id} status={this.getStatus(c.riskScore)} size="small">{c.riskScore}</Badge>;
             const riskScoreComp = isUntrackedTab
                 ? <Text></Text>
-                : (isLoading ? loadingComp : this.wrapRiskScoreTooltip(riskScoreBadge, c.riskScore, c.baseRiskScore, c.baseRiskScoreReason));
+                : (isLoading ? loadingComp : this.wrapRiskScoreTooltip(riskScoreBadge, c.riskScore, c.baseRiskScore, c.baseRiskScoreReason, c.riskScoreFactors));
 
             // Create iconComp for collections if not already present
             const showIcon = isMCPSecurityCategory() || isAgenticSecurityCategory() || isEndpointSecurityCategory() || ((isApiSecurityCategory() || isDastCategory()) && c.hostName);
@@ -631,7 +656,7 @@ const transform = {
                 riskScore: c.riskScore,
                 deactivatedRiskScore: c.deactivated ? (c.riskScore - 10 ) : c.riskScore,
                 activatedRiskScore: -1 * (c.deactivated ? c.riskScore : (c.riskScore - 10 )),
-                envTypeComp: isLoading ? loadingComp : this.getCollectionTypeList(c.envType, 1, false),
+                envTypeComp: isLoading ? loadingComp : this.getCollectionTypeList(c.envType, 1, false, true),
                 sensitiveSubTypesVal: c?.sensitiveInRespTypes.join(" ") ||  "-"
             }
         })
@@ -779,7 +804,14 @@ const transform = {
                 methodComp: <MethodBox method={url.method} url={url.endpoint} apiType={url.apiType} methodBoxWidth="48px" />,
                 endpointComp: <GetPrettifyEndpoint method={url.method} url={url.endpoint} apiType={url.apiType} isNew={this.isNewEndpoint(url.lastSeenTs)} guardrailEnabled={guardrailEnabled} isMalicious={url.isMalicious || false} isMisconfigured={url.isMisconfigured || false} skillTags={url.skillTags || []} />,
                 sensitiveTagsComp: this.prettifySubtypes(url.sensitiveTags),
-                riskScoreComp: <Badge status={this.getStatus(url.riskScore)} size="small">{url?.riskScore.toString()}</Badge>,
+                riskScoreComp: this.wrapRiskScoreTooltip(
+                    <Badge status={this.getStatus(url.riskScore)} size="small">{url?.riskScore.toString()}</Badge>,
+                    url.riskScore,
+                    null,
+                    null,
+                    url.riskScoreFactors,
+                    "row",
+                ),
                 isNew: this.isNewEndpoint(url.lastSeenTs),
                 sensitiveDataTags: url?.sensitiveTags.join(" "),
                 codeAnalysisEndpoint: false,

@@ -5,7 +5,11 @@ import { LANGUAGE_SAFETY_DESCRIPTIONS } from "../../guardrailDescriptions";
 import Store from "../../../../store";
 
 // nginx-demo and ironheart accounts
-const LANGUAGE_SAFETY_BETA_ACCOUNT_IDS = ['1726615470', '1000000', '1669322524'];
+export const LANGUAGE_SAFETY_BETA_ACCOUNT_IDS = ['1726615470', '1000000', '1669322524'];
+
+export function isLanguageSafetyBetaEnabled(activeAccount) {
+    return LANGUAGE_SAFETY_BETA_ACCOUNT_IDS.includes(String(activeAccount));
+}
 
 export const LanguageSafetyConfig = {
     number: 3,
@@ -37,7 +41,7 @@ const LanguageSafetyStep = ({
     setEnableMultiLingualBlock,
 }) => {
     const activeAccount = Store(state => state.activeAccount);
-    const isBetaEnabled = LANGUAGE_SAFETY_BETA_ACCOUNT_IDS.includes(String(activeAccount));
+    const isBetaEnabled = isLanguageSafetyBetaEnabled(activeAccount);
 
     return (
         <VerticalStack gap="4">

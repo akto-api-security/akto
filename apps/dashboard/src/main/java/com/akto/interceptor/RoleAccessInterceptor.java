@@ -84,6 +84,13 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
         return collectionScope;
     }
 
+    static void addActionError(Object action, String message) {
+        // Plain Struts actions need not support validation; they must still be denied.
+        if (action instanceof ActionSupport) {
+            ((ActionSupport) action).addActionError(message);
+        }
+    }
+
     // Error for users limited to specific collections, or null if the request is allowed
     private String checkCollectionScope(Object action, User user, int accountId) {
         return collectionScopeError(collectionScope, action, user, accountId);
@@ -245,7 +252,7 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
             if (!isOnboardingRequest && userRoleRecord.equals(Role.NO_ACCESS)) {
                 HttpServletResponse response = (HttpServletResponse) ServletActionContext.getResponse();
                 response.setHeader("X-No-Access-Error", "true");
-                ((ActionSupport) invocation.getAction()).addActionError(RBACDao.hasMissingRole(userId, sessionAccId)
+                addActionError(invocation.getAction(), RBACDao.hasMissingRole(userId, sessionAccId)
                         ? "Your role was removed. Ask an admin to give you a new role."
                         : "You don't have access to this product. Ask an admin for access, or switch to another product.");
 
@@ -286,7 +293,7 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
                         logger.errorAndAddToDb(e, "Failed to send Slack alert for NO_ACCESS denial: " + e.getMessage());
                     }
                 }  else {
-                    logger.infoAndAddToDb("Skipped duplicate Slack alert for user " + user.getLogin() + " (cached)");
+                    logger.debug("Skipped duplicate Slack alert for user " + user.getLogin() + " (cached)");
                 }
 
                 // Block the request - return FORBIDDEN instead of invoking
@@ -314,7 +321,7 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
             if (accessError != null) {
                 // app log only (no DB write), so a page repeatedly calling an API it cannot use adds no load
                 logger.info("RBAC denied api: " + invocation.getProxy().getActionName() + " userId: " + userId + " role: " + userRole + " feature: " + featureLabel + " " + accessType);
-                ((ActionSupport) invocation.getAction()).addActionError(accessError);
+                addActionError(invocation.getAction(), accessError);
                 return FORBIDDEN;
             }
 
@@ -400,7 +407,7 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
             String error = "Error in RoleInterceptor for api: " + api + " ERROR: " + e.getMessage() + (deny ? " (denied)" : " (allowed, report-only)");
             loggerMaker.errorAndAddToDb(e, error);
             if (deny) {
-                ((ActionSupport) invocation.getAction()).addActionError("Unable to verify your access. Please try again or contact your admin.");
+                addActionError(invocation.getAction(), "Unable to verify your access. Please try again or contact your admin.");
                 return FORBIDDEN;
             }
         }

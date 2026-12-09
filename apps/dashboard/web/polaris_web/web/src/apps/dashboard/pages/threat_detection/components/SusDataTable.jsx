@@ -1,19 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import GithubServerTable from "../../../components/tables/GithubServerTable";
 import api from "../api";
 import { CellType } from "../../../components/tables/rows/GithubRow";
 import GetPrettifyEndpoint from "../../observe/GetPrettifyEndpoint";
 import PersistStore from "../../../../main/PersistStore";
 import func from "../../../../../util/func";
-import { Badge, IndexFiltersMode, Avatar, Box, Button, ChoiceList, HorizontalStack, Modal, Text, TextField, VerticalStack } from "@shopify/polaris";
+import { Badge, IndexFiltersMode, Avatar, Box, Button, ChoiceList, HorizontalStack, Modal, Tag, Text, TextField, VerticalStack } from "@shopify/polaris";
 import { ActivityGroupBadges, ActivityGroupingToggle, expandToGroupEvents, showsActivityGrouping } from "../utils/activityGroups";
 import SessionStore from "../../../../main/SessionStore";
-import { labelMap } from "../../../../main/labelHelperMap";
 import { formatActorId, extractRuleViolated, extractBehaviour, isBackfillRefId, getBehaviourTone, resolveComplianceClauseMap, mergePolicyComplianceMap, parseStoredRiskScore, parseStoredReason, truncateToWords, truncateToChars } from "../utils/formatUtils";
 import threatDetectionRequests from "../api";
 import { LABELS } from "../constants";
-import { isAgenticSecurityCategory, isEndpointSecurityCategory, isApiSecurityCategory } from "../../../../main/labelHelper";
+import { isAgenticSecurityCategory, isApiSecurityCategory, isEndpointSecurityCategory, mapLabel } from "../../../../main/labelHelper";
 import { fetchEndpointShieldUsernameMap, getUsernameForCollection, getBrowserExtensionActorEmail } from "../../observe/api_collections/endpointShieldHelper";
 import IpReputationScore from "./IpReputationScore";
 import guardrailApi from "../../guardrails/api";
@@ -124,9 +123,9 @@ const getHeaders = () => {
       title: "Severity",
     },
     {
-      text: labelMap[PersistStore.getState().dashboardCategory]["API endpoint"],
+      text: mapLabel("API endpoint", PersistStore.getState().dashboardCategory),
       value: "endpointComp",
-      title: labelMap[PersistStore.getState().dashboardCategory]["API endpoint"],
+      title: mapLabel("API endpoint", PersistStore.getState().dashboardCategory),
     },
     {
       text: "Host",
@@ -171,7 +170,7 @@ const getHeaders = () => {
   baseHeaders.push({
     text: "Filter",
     value: "filterId",
-    title: labelMap[PersistStore.getState().dashboardCategory]["Attack type"],
+    title: mapLabel("Attack type", PersistStore.getState().dashboardCategory),
   });
 
   // Only show detection type for Agentic Security (Argus) and Endpoint Security (Atlas), not for API Security
@@ -284,6 +283,18 @@ const HUMAN_RESPONSE = { PENDING: "PENDING", APPROVED: "APPROVED", BLOCKED: "BLO
 
 function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABELS.THREAT, initialTab, onRegisterPayloadSearch, onRegisterExport, refreshNonce = 0 }) {
   const location = useLocation();
+  const navigate = useNavigate();
+  // An Atlas tool picked on the discovery overview; its events only.
+  const searchParams = new URLSearchParams(location.search);
+  const atlasToolKey = searchParams.get("tool") || "";
+  const atlasToolName = searchParams.get("toolName") || atlasToolKey;
+  const traceIdFilter = searchParams.get("traceId") || "";
+  const clearAtlasTool = () => {
+    const params = new URLSearchParams(location.search);
+    params.delete("tool");
+    params.delete("toolName");
+    navigate({ search: params.toString(), hash: location.hash }, { replace: true });
+  };
   const { canCall } = usePermissions();
   const getTimeEpoch = (key) => {
     return Math.floor(Date.parse(currDateRange.period[key]) / 1000);
@@ -307,7 +318,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   const guardrailApprovedByPolicy = SessionStore((state) => state.guardrailApprovedByPolicy);
   const setGuardrailApprovedByPolicy = SessionStore((state) => state.setGuardrailApprovedByPolicy);
   const needsGuardrailCompliance = label === LABELS.GUARDRAIL || isAgenticSecurityCategory() || isEndpointSecurityCategory();
-  const tabIndexMap = { active: 0, under_review: 1, ignored: 2, needs_approval: 3, human_approval: 3, training: 4, skills_evaluations: 4, misconfigured_settings: 5 };
+  const tabIndexMap = { active: 0, under_review: 1, ignored: 2, needs_approval: 3, human_approval: 3, training: 4, vulnerable_apps: 4, skills_evaluations: 5, misconfigured_settings: 6 };
   const resolvedInitialTab = initialTab || 'active';
   const [currentTab, setCurrentTab] = useState(resolvedInitialTab);
   const [selected, setSelected] = useState(tabIndexMap[resolvedInitialTab] || 0)
@@ -544,6 +555,17 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       index: 4
     });
   }
+  // "Vulnerable Apps" — one event per device whose installed apps carry known CVEs (latestApiEndpoint "/vulnerable-apps/..."), filtered server-side with the "vulnApps" mode. Endpoint (Atlas) only, right after Needs Approval.
+  const vulnAppsExtraTabs = [];
+  if (isEndpointSecurityCategory()) {
+    vulnAppsExtraTabs.push({
+      content: 'Vulnerable Apps',
+      badge: 'Beta',
+      onAction: () => { setCurrentTab('vulnerable_apps'); },
+      id: 'vulnerable_apps',
+      index: baseTabs.length + guardrailExtraTabs.length
+    });
+  }
   // "Skills Evaluations" — events with filterId == "skill_evaluation", filtered server-side.
   // Endpoint (Atlas) only. Positioned after the guardrail extra tabs.
   const skillsExtraTabs = [];
@@ -553,7 +575,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       badge: 'Beta',
       onAction: () => { setCurrentTab('skills_evaluations'); },
       id: 'skills_evaluations',
-      index: baseTabs.length + guardrailExtraTabs.length
+      index: baseTabs.length + guardrailExtraTabs.length + vulnAppsExtraTabs.length
     });
   }
   // "Misconfigured Settings" — events whose latestApiEndpoint contains "/config/" (config-scanner
@@ -566,10 +588,10 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       badge: 'Beta',
       onAction: () => { setCurrentTab('misconfigured_settings'); },
       id: 'misconfigured_settings',
-      index: baseTabs.length + guardrailExtraTabs.length + skillsExtraTabs.length
+      index: baseTabs.length + guardrailExtraTabs.length + vulnAppsExtraTabs.length + skillsExtraTabs.length
     });
   }
-  const tableTabs = [...baseTabs, ...guardrailExtraTabs, ...skillsExtraTabs, ...configExtraTabs]
+  const tableTabs = [...baseTabs, ...guardrailExtraTabs, ...vulnAppsExtraTabs, ...skillsExtraTabs, ...configExtraTabs]
 
   const handleSelectedTab = (selectedIndex) => {
     setLoading(true)
@@ -581,6 +603,12 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
 
   // Helper function to validate filter requirements for bulk operations
   const validateFiltersForBulkOperation = (operationType = 'operation') => {
+    // Filter-based bulk calls cannot carry the tool filter, so they would reach rows outside it.
+    if (atlasToolKey) {
+      func.setToast(true, true, 'Remove the Tool filter to run bulk actions on filtered events. Select rows to act on them directly.');
+      return false;
+    }
+
     // Check if both URL and Attack Type filters are present
     if (!currentFilters.url || currentFilters.url.length === 0 ||
         !currentFilters.latestAttack || currentFilters.latestAttack.length === 0) {
@@ -925,7 +953,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       actions.push(createAction(label, type, validationType, warning));
     });
 
-    if (isEndpointSecurityCategory() && (currentTab === 'skills_evaluations' || currentTab === 'misconfigured_settings')) {
+    if (isEndpointSecurityCategory() && (currentTab === 'skills_evaluations' || currentTab === 'misconfigured_settings' || currentTab === 'vulnerable_apps')) {
       actions.push(createAction('Mark for Review', 'markForReview'));
       actions.push(createAction('Ignore', 'ignore', 'ignore', true));
     }
@@ -958,13 +986,14 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
     const isHumanApproval = currentTab === 'human_approval';
     const isSkillsEvaluations = currentTab === 'skills_evaluations';
     const isMisconfiguredSettings = currentTab === 'misconfigured_settings';
+    const isVulnerableApps = currentTab === 'vulnerable_apps';
     // Needs Approval is a client-side view (fetch a big page, filter after mapping). Skills
-    // Evaluations / Misconfigured Settings are SERVER-paginated. Human Approval is also
+    // Evaluations / Misconfigured Settings / Vulnerable Apps are SERVER-paginated. Human Approval is also
     // server-paginated, isolated by status=HUMAN_APPROVAL (same pattern as Training Data).
     const isClientSideView = isNeedsApproval;
     const effectiveStatus = isHumanApproval
       ? 'HUMAN_APPROVAL'
-      : ((isNeedsApproval || isSkillsEvaluations || isMisconfiguredSettings) ? 'ACTIVE' : currentTab.toUpperCase());
+      : ((isNeedsApproval || isSkillsEvaluations || isMisconfiguredSettings || isVulnerableApps) ? 'ACTIVE' : currentTab.toUpperCase());
     const effectiveSkip = isClientSideView ? 0 : skip;
     const effectiveLimit = isClientSideView ? 200 : limit;
     // Skills Evaluations / Misconfigured Settings: excluded on plain Active, not once severity/host/actor is filtered.
@@ -973,7 +1002,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       ? (isSkillsEvaluations ? 'only' : (currentTab === 'active' && !hasAuxiliaryFilter ? 'exclude' : undefined))
       : undefined;
     const configEvaluationMode = isEndpointSecurityCategory()
-      ? (isMisconfiguredSettings ? 'only' : (currentTab === 'active' && !hasAuxiliaryFilter ? 'exclude' : undefined))
+      ? (isVulnerableApps ? 'vulnApps' : isMisconfiguredSettings ? 'only' : (currentTab === 'active' && !hasAuxiliaryFilter ? 'exclude' : undefined))
       : undefined;
     let sourceIpsFilter = [],
       apiCollectionIdsFilter = [],
@@ -1059,7 +1088,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       riskScoreFilterType,
       riskScoreFilterValue,
       isNeedsApproval,
-      caseFilters: caseFilterRequestParams(currentTab, filters),
+      caseFilters: { ...caseFilterRequestParams(currentTab, filters), atlasToolKey: atlasToolKey || undefined, traceId: traceIdFilter || undefined },
     };
 
     const res = await api.fetchSuspectSampleData(
@@ -1069,8 +1098,8 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       matchingUrlFilter,
       typeFilter,
       sort,
-      startTimestamp,
-      endTimestamp,
+      traceIdFilter ? undefined : startTimestamp,
+      traceIdFilter ? undefined : endTimestamp,
       latestAttack,
       effectiveLimit,
       effectiveStatus,
@@ -1087,7 +1116,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       riskScoreFilterValue,
       undefined,
       !groupActivities,
-      caseFilterRequestParams(currentTab, filters)
+      { ...caseFilterRequestParams(currentTab, filters), atlasToolKey: atlasToolKey || undefined, traceId: traceIdFilter || undefined }
     );
 
     // Store the total count for filtered results
@@ -1311,8 +1340,8 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       p.matchingUrlFilter,
       p.typeFilter,
       p.sort,
-      startTimestamp,
-      endTimestamp,
+      traceIdFilter ? undefined : startTimestamp,
+      traceIdFilter ? undefined : endTimestamp,
       p.latestAttack,
       exportLimit,
       p.effectiveStatus,
@@ -1412,7 +1441,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       },
       {
         key: 'latestAttack',
-        label: labelMap[PersistStore.getState().dashboardCategory]["Latest attack sub-category"],
+        label: mapLabel("Latest attack sub-category", PersistStore.getState().dashboardCategory),
         type: 'select',
         choices: attackTypeChoices,
         multiple: true
@@ -1495,7 +1524,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   // Recompute rows once the async guardrail compliance map has loaded (same pattern as usernameMapLoaded).
   const guardrailComplianceLoaded = !needsGuardrailCompliance || Object.keys(guardrailComplianceMap).length > 0;
   // Owners' names fill the Owner column, so the Under Review tab refetches once they have loaded (as for usernames).
-  const key = startTimestamp + endTimestamp + currentTab + (usernameMapLoaded ? '_u' : '') + (guardrailComplianceLoaded ? '_gc' : '') + (currentTab === 'under_review' && caseOwnersLoaded ? '_co' : '');
+  const key = startTimestamp + endTimestamp + currentTab + (usernameMapLoaded ? '_u' : '') + (guardrailComplianceLoaded ? '_gc' : '') + (currentTab === 'under_review' && caseOwnersLoaded ? '_co' : '') + atlasToolKey + traceIdFilter;
   const headers = getHeaders();
   // Under Review is where cases live: its table also shows each case's owner and notes.
   if (currentTab === 'under_review') {
@@ -1559,7 +1588,18 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
             />
           </HorizontalStack>
         }
-        searchBelow={advancedFilters.length > 0 ? (
+        searchBelow={atlasToolKey ? (
+          <HorizontalStack gap="2" blockAlign="center">
+            <Tag onRemove={clearAtlasTool}>{`Tool: ${atlasToolName}`}</Tag>
+            {advancedFilters.length > 0 && (
+              <AdvancedPayloadSearch
+                filters={advancedFilters}
+                onChange={handleAdvancedFiltersChange}
+                showButton={false}
+              />
+            )}
+          </HorizontalStack>
+        ) : advancedFilters.length > 0 ? (
           <AdvancedPayloadSearch
             filters={advancedFilters}
             onChange={handleAdvancedFiltersChange}

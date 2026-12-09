@@ -9,7 +9,7 @@ import {
 } from "@shopify/polaris";
 import OwaspTag from "../OwaspTag";
 
-const ANOMALY_CATEGORIES = [
+export const ANOMALY_CATEGORIES = [
     "Statistical Anomalies",
     "Structural Anomalies",
     "Behavioral Anomalies"
@@ -33,6 +33,35 @@ const intSetter = (setter, min, max) => (val) => {
     if (isNaN(parsed)) return;
     setter(Math.min(max, Math.max(min, parsed)));
 };
+
+/** Tool-call and error limit fields for statistical anomaly detection. */
+export function AnomalyLimitsFields({
+    anomalyToolCallLimit,
+    setAnomalyToolCallLimit,
+    anomalyErrorLimit,
+    setAnomalyErrorLimit,
+}) {
+    return (
+        <VerticalStack gap="4">
+            <TextField
+                label="Tool call limit (per session)"
+                type="number"
+                value={anomalyToolCallLimit != null ? String(anomalyToolCallLimit) : ""}
+                onChange={intSetter(setAnomalyToolCallLimit, 1, 100000)}
+                helpText="Total tool calls allowed per session before triggering an anomaly."
+                autoComplete="off"
+            />
+            <TextField
+                label="Error limit (per session)"
+                type="number"
+                value={anomalyErrorLimit != null ? String(anomalyErrorLimit) : ""}
+                onChange={intSetter(setAnomalyErrorLimit, 1, 100000)}
+                helpText="Total errors (4xx/5xx) per session before triggering an anomaly."
+                autoComplete="off"
+            />
+        </VerticalStack>
+    );
+}
 
 const AnomalyDetectionStep = ({
     enableAnomalyDetection, setEnableAnomalyDetection,
@@ -68,24 +97,12 @@ const AnomalyDetectionStep = ({
                             />
                             {enableAnomalyDetection && (
                                 <Box paddingInlineStart="7">
-                                    <VerticalStack gap="4">
-                                        <TextField
-                                            label="Tool call limit (per session)"
-                                            type="number"
-                                            value={anomalyToolCallLimit != null ? String(anomalyToolCallLimit) : ""}
-                                            onChange={intSetter(setAnomalyToolCallLimit, 1, 100000)}
-                                            helpText="Total tool calls allowed per session before triggering an anomaly."
-                                            autoComplete="off"
-                                        />
-                                        <TextField
-                                            label="Error limit (per session)"
-                                            type="number"
-                                            value={anomalyErrorLimit != null ? String(anomalyErrorLimit) : ""}
-                                            onChange={intSetter(setAnomalyErrorLimit, 1, 100000)}
-                                            helpText="Total errors (4xx/5xx) per session before triggering an anomaly."
-                                            autoComplete="off"
-                                        />
-                                    </VerticalStack>
+                                    <AnomalyLimitsFields
+                                        anomalyToolCallLimit={anomalyToolCallLimit}
+                                        setAnomalyToolCallLimit={setAnomalyToolCallLimit}
+                                        anomalyErrorLimit={anomalyErrorLimit}
+                                        setAnomalyErrorLimit={setAnomalyErrorLimit}
+                                    />
                                 </Box>
                             )}
                         </VerticalStack>

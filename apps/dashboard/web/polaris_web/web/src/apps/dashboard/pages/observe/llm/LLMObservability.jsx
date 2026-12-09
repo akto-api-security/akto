@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
-import { Box, Card, Divider, HorizontalGrid, HorizontalStack, Modal, Text } from "@shopify/polaris";
+import { Box, Card, Divider, HorizontalGrid, HorizontalStack, LegacyTabs, Text, VerticalStack } from "@shopify/polaris";
 import { produce } from "immer";
 
 import DateRangeFilter from "../../../components/layouts/DateRangeFilter";
@@ -15,16 +15,27 @@ import "../../../components/layouts/style.css";
 import api from "./api";
 import { formatSparklineLabels } from "./utils";
 import { formatCompact, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
-import { ARGUS_TRACE_COL_DEFS } from "./columns";
 import SessionsView from "./SessionsView";
+import UnifiedArgusView from "./UnifiedArgusView";
+import MessagesView from "./MessagesView";
+import { ARGUS_SPAN_COL_DEFS } from "./columns";
 import SessionFlyout from "./SessionFlyout";
 import ArgusTraceFlyout from "./ArgusTraceFlyout";
-import MessagesView from "./MessagesView";
+import usePromptRevealGate from "./usePromptRevealGate";
 import { NO_ACCESS_MESSAGE } from "./LLMCellRenderers";
 import { fetchGuardrailPolicyNamesCached } from "../../guardrails/topicGuardrailUtils";
 import { CATEGORY_ENDPOINT_SECURITY, CATEGORY_AGENTIC_SECURITY } from "../../../../main/labelHelper";
 
 const SERVICE_COLORS = ["#9642FC", "#4285F4", "#10A37F", "#EAB308", "#F97316", "#DC2626"];
+
+// Argus Traces tabs, always in this order. Spans is the flat list of every record, as the page
+// was before session grouping; Traces folds a conversation into one row beside the records
+// that carry no session.
+const ARGUS_TABS = [
+    { id: "spans",  content: "Spans",  panelID: "argus-spans-panel" },
+    { id: "traces", content: "Traces", panelID: "argus-traces-panel" },
+];
+const ARGUS_TAB_SPANS = 0;
 
 
 export default function LLMObservability() {
@@ -56,10 +67,12 @@ export default function LLMObservability() {
         func.getDefaultDateRange(values.ranges[2])
     );
     const [selectedSession, setSelectedSession] = useState(null);
+    const [deepLinkedTrace, setDeepLinkedTrace] = useState(null);
     const [selectedTrace, setSelectedTrace]     = useState(null);
+    const [argusTabIdx, setArgusTabIdx] = useState(ARGUS_TAB_SPANS);
     // Prompt content is admin-only; admins confirm per row that opening it is recorded in audit data.
     const isAdmin = func.isUserAdmin();
-    const [pendingReveal, setPendingReveal] = useState(null);
+    const { requestReveal, revealModal } = usePromptRevealGate();
     const [argusStats, setArgusStats] = useState(null);
     // Aggregated stats from the dedicated endpoint (accurate, not 500-capped)
     const [sessionStats, setSessionStats] = useState(null);
@@ -70,12 +83,29 @@ export default function LLMObservability() {
     // so opening one from anywhere else must force the category over, same technique urlFilters
     // above uses for the Atlas/username-topic-subTopic case, just pointed the other way.
     const [initialTraceId] = useState(() => new URLSearchParams(window.location.search).get("traceId"));
+    const [isEndpointTraceLink] = useState(() => new URLSearchParams(window.location.search).get("contextSource") === "ENDPOINT");
     useEffect(() => {
-        if (!initialTraceId) return;
+        if (!initialTraceId || isEndpointTraceLink) return;
         setDashboardCategory(CATEGORY_AGENTIC_SECURITY);
-        if (!func.isUserAdmin()) { func.setToast(true, true, NO_ACCESS_MESSAGE); return; }
-        setPendingReveal({ open: () => setSelectedTrace({ traceId: initialTraceId }), traceId: initialTraceId });
-    }, [initialTraceId, setDashboardCategory]);
+        requestReveal(() => setSelectedTrace({ traceId: initialTraceId }));
+    }, [initialTraceId, setDashboardCategory, isEndpointTraceLink, requestReveal]);
+
+    // An endpoint trace link names only the trace, so its session is looked up first and the session
+    // flyout opens on that trace. Non-admins are refused before the lookup, not after it.
+    useEffect(() => {
+        if (!initialTraceId || !isEndpointTraceLink) return undefined;
+        setDashboardCategory(CATEGORY_ENDPOINT_SECURITY);
+        if (!isAdmin) { func.setToast(true, true, NO_ACCESS_MESSAGE); return undefined; }
+        let cancelled = false;
+        api.fetchTraceDetail(initialTraceId).then(spans => {
+            if (cancelled) return;
+            const span = (spans || []).find(s => s.sessionIdentifier);
+            if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
+            const session = { sessionIdentifier: span.sessionIdentifier, userName: span.userName, serviceId: span.serviceId, deviceId: span.deviceId };
+            requestReveal(() => { setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier }); setSelectedSession(session); });
+        }).catch(() => { if (!cancelled) func.setToast(true, true, "Could not load this trace."); });
+        return () => { cancelled = true; };
+    }, [initialTraceId, isEndpointTraceLink, isAdmin, setDashboardCategory, requestReveal]);
 
     useEffect(() => {
         fetchGuardrailPolicyNamesCached();
@@ -109,22 +139,9 @@ export default function LLMObservability() {
         return () => { cancelled = true; };
     }, [epochs, isArgus]);
 
-    const openSession = useCallback((row) => {
-        if (!isAdmin) { func.setToast(true, true, NO_ACCESS_MESSAGE); return; }
-        setPendingReveal({ open: () => setSelectedSession(row), sessionId: row?.sessionIdentifier });
-    }, [isAdmin]);
+    const openSession = useCallback((row) => requestReveal(() => setSelectedSession(row)), [requestReveal]);
 
-    const openTrace = useCallback((row) => {
-        if (!isAdmin) { func.setToast(true, true, NO_ACCESS_MESSAGE); return; }
-        setPendingReveal({ open: () => setSelectedTrace(row), traceId: row?.traceId, sessionId: row?.sessionIdentifier });
-    }, [isAdmin]);
-
-    // Opening the flyout fetches the content, and that fetch is what gets recorded in audit data.
-    const confirmReveal = useCallback(() => {
-        if (!pendingReveal) return;
-        pendingReveal.open();
-        setPendingReveal(null);
-    }, [pendingReveal]);
+    const openTrace = useCallback((row) => requestReveal(() => setSelectedTrace(row)), [requestReveal]);
 
     // ─── Atlas graph data (sessions) ─────────────────────────────────────────
 
@@ -362,38 +379,48 @@ export default function LLMObservability() {
                         </Box>
                     ) : topCards,
                     isArgus ? (
-                        <MessagesView key="traces-table" currDateRange={currDateRange} columnDefs={ARGUS_TRACE_COL_DEFS} onRowClicked={p => p.data && openTrace(p.data)} />
+                        <VerticalStack key="argus-tabs" gap="2">
+                            {/* Fitted: each tab takes an equal share of the width, underlined rather than a pill. */}
+                            <LegacyTabs tabs={ARGUS_TABS} selected={argusTabIdx} onSelect={setArgusTabIdx} fitted />
+                            {argusTabIdx === ARGUS_TAB_SPANS ? (
+                                <MessagesView
+                                    key="argus-spans"
+                                    currDateRange={currDateRange}
+                                    columnDefs={ARGUS_SPAN_COL_DEFS}
+                                    onRowClicked={p => p.data && openTrace(p.data)}
+                                />
+                            ) : (
+                                // A conversation is a row, and so is an invocation that never
+                                // carried a session. The click target follows the row's kind.
+                                <UnifiedArgusView
+                                    key="unified-table"
+                                    currDateRange={currDateRange}
+                                    onOpenSession={openSession}
+                                    onOpenTrace={openTrace}
+                                />
+                            )}
+                        </VerticalStack>
                     ) : (
                         <SessionsView key="sessions-table" currDateRange={currDateRange} onOpenSession={openSession} initialFilters={urlFilters} />
                     ),
                 ]}
             />
-            {isArgus ? (
+            {isArgus && (
                 <ArgusTraceFlyout
                     trace={selectedTrace}
                     onClose={() => setSelectedTrace(null)}
                 />
-            ) : (
-                <SessionFlyout
-                    session={selectedSession}
-                    currDateRange={currDateRange}
-                    onClose={() => setSelectedSession(null)}
-                />
             )}
-            <Modal
-                open={!!pendingReveal}
-                onClose={() => setPendingReveal(null)}
-                title="Show prompt content?"
-                primaryAction={{ content: "Show content", onAction: confirmReveal }}
-                secondaryActions={[{ content: "Cancel", onAction: () => setPendingReveal(null) }]}
-            >
-                <Modal.Section>
-                    <Text variant="bodyMd">
-                        Prompts and responses can contain sensitive data. Your email, IP address and the time of
-                        this access will be recorded in audit data.
-                    </Text>
-                </Modal.Section>
-            </Modal>
+            {/* Both categories can open a session now - Atlas from its sessions table, Argus from
+                the session cell on a trace row - and the flyout renders nothing until one is
+                selected, so it is mounted for both rather than branched on. */}
+            <SessionFlyout
+                session={selectedSession}
+                currDateRange={currDateRange}
+                initialTraceId={deepLinkedTrace && deepLinkedTrace.sessionIdentifier === selectedSession?.sessionIdentifier ? deepLinkedTrace.traceId : undefined}
+                onClose={() => { setSelectedSession(null); setDeepLinkedTrace(null); }}
+            />
+            {revealModal}
         </>
     );
 }

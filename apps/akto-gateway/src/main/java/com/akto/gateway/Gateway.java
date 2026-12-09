@@ -22,8 +22,12 @@ public class Gateway {
     // Optional request payload to validate instead of requestPayload, e.g. only the newest user
     // turn of a long conversation. requestPayload is still what gets ingested.
     public static final String GUARDRAILS_REQUEST_PAYLOAD = "guardrailsRequestPayload";
+    public static final String GUARDRAILS_RESPONSE_PAYLOAD = "guardrailsResponsePayload";
     // Optional comma-separated policy names the guardrails service narrows its policies to.
     public static final String GUARDRAILS_POLICY_NAME = "policyName";
+    // The request side's result alone, next to the merged guardrailsResult, for callers that judge
+    // a response after the fact and only record it: their allow/deny must not depend on it.
+    public static final String REQUEST_GUARDRAILS_RESULT = "requestGuardrailsResult";
     private static Gateway instance;
     private final GuardrailsClient guardrailsClient;
     private DataPublisher dataPublisher;
@@ -78,7 +82,9 @@ public class Gateway {
                 Map<String, Object> guardrailsResult = null;
 
                 if (runRequestGuardrails) {
-                    guardrailsResult = mergeGuardrailsResults(guardrailsResult, callGuardrails(requestData, false));
+                    Map<String, Object> requestResult = callGuardrails(requestData, false);
+                    result.put(REQUEST_GUARDRAILS_RESULT, requestResult);
+                    guardrailsResult = mergeGuardrailsResults(guardrailsResult, requestResult);
                 }
                 if (runResponseGuardrails) {
                     guardrailsResult = mergeGuardrailsResults(guardrailsResult, callGuardrails(requestData, true));
@@ -97,7 +103,7 @@ public class Gateway {
             if ("true".equalsIgnoreCase(ingestData)) {
                 long kafkaStart = System.currentTimeMillis();
                 ingestData(requestData);
-                loggerMaker.infoAndAddToDb("Kafka ingestion completed - path: {}, latencyMs: {}",
+                loggerMaker.infoAndAddToDb("Ingestion publish step completed - path: {}, latencyMs: {}",
                     requestData.get("path"), System.currentTimeMillis() - kafkaStart);
             }
 
@@ -167,6 +173,15 @@ public class Gateway {
      * apart from one that was never checked. The key names are the wire contract with mini-runtime.
      * Errors are only logged: a bad verdict must never stop traffic from being ingested.
      */
+    /**
+     * Ingests traffic whose guardrails verdict was reached outside processHttpProxy (validate/file),
+     * so its trace carries that verdict as an http-proxy call that ran guardrails would.
+     */
+    public void ingestWithVerdict(Map<String, Object> requestData, Map<String, Object> verdict) {
+        recordGuardrailVerdict(requestData, verdict);
+        ingestData(requestData);
+    }
+
     private void recordGuardrailVerdict(Map<String, Object> requestData, Map<String, Object> guardrailsResult) {
         if (requestData == null || guardrailsResult == null) return;
         try {
@@ -180,9 +195,11 @@ public class Gateway {
 
             Object metaObj = verdict.get("Metadata") != null ? verdict.get("Metadata") : verdict.get("metadata");
             if (metaObj instanceof Map) {
-                Map<?, ?> meta = (Map<?, ?>) metaObj;
-                putIfNotBlank(out, "guardrailPolicy", asString(meta.get("policyName")));
-                putIfNotBlank(out, "guardrailRule", asString(meta.get("ruleViolated")));
+                // guardrails-service writes these snake_case (types.ThreatMetadata); camelCase kept for older senders.
+                @SuppressWarnings("unchecked")
+                Map<String, Object> meta = (Map<String, Object>) metaObj;
+                putIfNotBlank(out, "guardrailPolicy", firstNonBlank(meta, "policy_name", "policyName"));
+                putIfNotBlank(out, "guardrailRule", firstNonBlank(meta, "rule_violated", "ruleViolated"));
             }
 
             requestData.put(GUARDRAIL_FIELD, objectMapper.writeValueAsString(out));
@@ -232,7 +249,12 @@ public class Gateway {
         putIfNotNull(validateRequest, requestData, "requestHeaders");
         putIfNotNull(validateRequest, requestData, "responseHeaders");
         putIfNotNull(validateRequest, requestData, "method");
-        putIfNotNull(validateRequest, requestData, "responsePayload");
+        Object verdictResponse = requestData.get(GUARDRAILS_RESPONSE_PAYLOAD);
+        if (verdictResponse != null) {
+            validateRequest.put("responsePayload", verdictResponse);
+        } else {
+            putIfNotNull(validateRequest, requestData, "responsePayload");
+        }
         putIfNotNull(validateRequest, requestData, "ip");
         putIfNotNull(validateRequest, requestData, "destIp");
         putIfNotNull(validateRequest, requestData, "time");
@@ -294,7 +316,8 @@ public class Gateway {
         if (dataPublisher != null) {
             try {
                 dataPublisher.publish(batch);
-                loggerMaker.infoAndAddToDb("Data ingested to Kafka - path: {}, method: {}",
+                // Delivery outcome (queued vs dropped) is logged by the DataPublisher implementation.
+                loggerMaker.infoAndAddToDb("Data handed to publisher - path: {}, method: {}",
                     requestData.get("path"), requestData.get("method"));
             } catch (Exception e) {
                 loggerMaker.errorAndAddToDb(e, "Error publishing data to Kafka: {}", e.getMessage());

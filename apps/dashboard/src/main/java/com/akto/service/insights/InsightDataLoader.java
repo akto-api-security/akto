@@ -78,7 +78,7 @@ public class InsightDataLoader {
     // threat-backend calls, see below) — sized to fit that without queueing, since every one of
     // them is I/O-bound (waiting on Mongo/HTTP, not CPU), not the "one thread per CPU core" case.
     private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(16);
-    private static final int EXTERNAL_CALL_TIMEOUT_SECONDS = 8;
+    private static final int EXTERNAL_CALL_TIMEOUT_SECONDS = 15;
 
     // Row caps and other constants for the lazy API_POSTURE/TESTING_POSTURE reads now live on
     // InsightLazySources itself, next to the code that uses them.
@@ -111,7 +111,8 @@ public class InsightDataLoader {
                         ApiCollection.SKILLS, ApiCollection.START_TS, ApiCollection.BASE_RISK_SCORE,
                         ApiCollection.BASE_RISK_SCORE_REASON, ApiCollection.DESCRIPTION, ApiCollection._DEACTIVATED,
                         ApiCollection.POSTURE_SCORE, ApiCollection.POSTURE_SUB_SCORES, ApiCollection.POSTURE_GAPS,
-                        ApiCollection.POSTURE_SCORE_CALCULATED_AT));
+                        ApiCollection.POSTURE_SCORE_CALCULATED_AT,
+                        ApiCollection.IS_OUT_OF_TESTING_SCOPE, ApiCollection.ACCESS_TYPE));
         logStep("collections (findAll, unbounded)", t0, collections.size());
         Map<String, List<ApiCollection>> collectionsByServiceName = indexByServiceName(collections);
 
@@ -235,8 +236,9 @@ public class InsightDataLoader {
         }
     }
 
-    /** AGENTIC reads only sensitiveByCollection — the Sensitive Data KPI and the sensitive-data,
-     *  protection-coverage and agent drills are its only bundle-level consumers. The Argus insight
+    /** AGENTIC reads sensitiveByCollection (the Sensitive Data KPI and the sensitive-data,
+     *  protection-coverage and agent drills) and auditRows (the discovery overview's reviewed/unreviewed split);
+     *  those are its only bundle-level consumers. The Argus insight
      *  cards read testing_run_issues/malicious_events/ElasticSearch directly, independent of this
      *  bundle. Everything else EndpointContextReader loads is ENDPOINT-only and deliberately not
      *  pulled in here — those are unbounded findAlls with no Argus consumer. */
@@ -247,8 +249,11 @@ public class InsightDataLoader {
             Future<Map<Integer, List<String>>> sensitiveByCollectionFuture = loader.submitTimed(accountId, userId, contextSource,
                     "sensitiveByCollection (3x SingleTypeInfoDao scans + per-collection lookup)",
                     () -> loader.loadSensitiveByCollection(collections), Map::size);
+            Future<List<McpAuditInfo>> auditRowsFuture = loader.submitTimed(accountId, userId, contextSource,
+                    "auditRows (limit 5000)", () -> loader.loadAuditRows(contextSource), List::size);
 
             out.sensitiveByCollection = loader.getOrEmpty(sensitiveByCollectionFuture, Collections.emptyMap(), "sensitiveByCollection");
+            out.auditRows = loader.getOrEmpty(auditRowsFuture, Collections.emptyList(), "auditRows");
         }
     }
 
@@ -415,7 +420,8 @@ public class InsightDataLoader {
 
     private List<UserAnalysisData> loadUserAnalysis() {
         try {
-            return UserAnalysisDataDao.instance.findAll(Filters.empty());
+            // summaryRefs is display-only and up to 20 entries per document; none of the insight providers read it.
+            return UserAnalysisDataDao.instance.findAll(Filters.empty(), Projections.exclude(UserAnalysisData.SUMMARY_REFS));
         } catch (Exception e) {
             logger.error("InsightDataLoader: loadUserAnalysis failed: " + e.getMessage());
             return Collections.emptyList();

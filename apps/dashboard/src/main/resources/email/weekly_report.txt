@@ -1,0 +1,13 @@
+Hi ${firstName},
+
+Please find attached your ${productName} weekly security report for ${accountName}, covering ${period}.
+
+The report covers how your AI agents fared this week, with the key findings and recommended next steps.
+
+For full details, visit the ${shortName} dashboard in Akto: ${dashboardUrl}
+If you have any questions, reach out to us at support@akto.io.
+
+Best regards,
+The Akto Team
+
+© ${year} Akto - Agentic AI Security™, 95 Third Street, San Francisco, CA 94103, United States

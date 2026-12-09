@@ -14,6 +14,9 @@ import com.akto.dto.testing.GenericTestResult;
 import com.akto.dto.testing.MultiExecTestResult;
 import com.akto.dto.testing.TestResult;
 import com.akto.dto.testing.TestingRunResult;
+import com.akto.dto.testing.WorkflowNodeDetails;
+import com.akto.dto.testing.WorkflowTestResult.NodeResult;
+import com.akto.dto.testing.YamlNodeDetails;
 import com.akto.gpt.handlers.gpt_prompts.FalsePositiveVerifierPromptHandler;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -24,6 +27,7 @@ import com.mongodb.BasicDBObject;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Projections;
+import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
 import org.bson.conversions.Bson;
 import org.bson.types.ObjectId;
@@ -38,7 +42,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.regex.Pattern;
 
 /**
  * "Verify with AI" on the test run and issues pages: asks the LLM about every vulnerable result and
@@ -58,16 +61,11 @@ public class AiVerificationAction extends UserAction {
     public static final String AI_VERDICT_FILTER = "aiVerdict";
     private static final String VERDICT_NOT_VERIFIED = "NOT_VERIFIED";
     // Passive tests (e.g. sensitive data exposure) send no attack: the finding is in the captured
-    // traffic itself, so they are recorded as true positives without asking the AI.
-    private static final Pattern PASSIVE_TEST = Pattern.compile("(?m)^\\s*type:\\s*passive\\s*$");
+    // traffic itself, so they are recorded as true positives without asking the AI. Every other test
+    // is sent to the AI, whose verdict and confidence are recorded as given.
     private static final int PASSIVE_CONFIDENCE = 90;
-    private static final String PASSIVE_REASON = "Passive test: the finding comes from the captured traffic itself and "
-        + "no attack was sent, so it is kept as reported.";
-    // Tests the AI cannot judge from the stored request/response, so they are never sent to it:
-    // multi-step tests are judged across steps the stored attempts do not fully show, and some tests
-    // prove the finding through an out-of-band callback (ssrf_url_hit) or response timing, which are not stored.
-    private static final Pattern NOT_VERIFIABLE_TEST = Pattern.compile(
-        "(?m)^\\s*type:\\s*(multiple|graph)\\s*$|ssrf_url_hit|response_time|median_response|compare_greater|\\.stats\\.");
+    private static final String PASSIVE_REASON = "Found in the API's captured traffic. Evidence: the finding comes from a real "
+        + "request and response observed in traffic; no attack request was sent, so there is nothing to disprove.";
 
     // One background job per test run at a time; jobs run here, LLM calls in a separate pool so a
     // job waiting on its calls cannot starve them.
@@ -201,7 +199,10 @@ public class AiVerificationAction extends UserAction {
         return targets;
     }
 
-    /** For each OPEN issue, the vulnerable result from the latest test run that found it. */
+    /**
+     * For each OPEN issue, its vulnerable result from the issue's latest test run, or, when that run did not
+     * flag it (e.g. a later run tested the endpoint without this test), from the most recent run that did.
+     */
     private static List<Target> targetsForIssues(Bson openIssuesFilter) {
         List<TestingRunIssues> issues = TestingRunIssuesDao.instance.findAll(openIssuesFilter,
             Projections.include(TestingRunIssues.DESCRIPTION, TestingRunIssues.LATEST_TESTING_RUN_SUMMARY_ID));
@@ -214,21 +215,27 @@ public class AiVerificationAction extends UserAction {
                 ObjectId summaryId = issue.getLatestTestingRunSummaryId();
                 TestingIssuesId id = issue.getId();
                 ApiInfoKey apiInfoKey = id == null ? null : id.getApiInfoKey();
-                if (summaryId == null || apiInfoKey == null || apiInfoKey.getMethod() == null
+                if (apiInfoKey == null || apiInfoKey.getMethod() == null
                     || apiInfoKey.getUrl() == null || id.getTestSubCategory() == null) {
                     skipped++;
                     continue;
                 }
-                boolean inVuln = inVulnerableCollection.computeIfAbsent(summaryId,
-                    s -> VulnerableTestingRunResultDao.instance.isStoredInVulnerableCollection(s, true));
-                TestingRunResult result = resultCollection(inVuln).find(Filters.and(
-                    Filters.eq(TestingRunResult.TEST_RUN_RESULT_SUMMARY_ID, summaryId),
-                    Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.API_COLLECTION_ID, apiInfoKey.getApiCollectionId()),
-                    Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.URL, apiInfoKey.getUrl()),
-                    Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.METHOD, apiInfoKey.getMethod().name()),
-                    Filters.eq(TestingRunResult.TEST_SUB_TYPE, id.getTestSubCategory()),
-                    Filters.eq(TestingRunResult.VULNERABLE, true)
-                )).first();
+                TestingRunResult result = null;
+                if (summaryId != null) {
+                    boolean inVuln = inVulnerableCollection.computeIfAbsent(summaryId,
+                        s -> VulnerableTestingRunResultDao.instance.isStoredInVulnerableCollection(s, true));
+                    result = resultCollection(inVuln).find(Filters.and(
+                        Filters.eq(TestingRunResult.TEST_RUN_RESULT_SUMMARY_ID, summaryId),
+                        Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.API_COLLECTION_ID, apiInfoKey.getApiCollectionId()),
+                        Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.URL, apiInfoKey.getUrl()),
+                        Filters.eq(TestingRunResult.API_INFO_KEY + "." + ApiInfoKey.METHOD, apiInfoKey.getMethod().name()),
+                        Filters.eq(TestingRunResult.TEST_SUB_TYPE, id.getTestSubCategory()),
+                        Filters.eq(TestingRunResult.VULNERABLE, true)
+                    )).first();
+                }
+                if (result == null) {
+                    result = latestVulnerableResult(apiInfoKey, id.getTestSubCategory());
+                }
                 if (result == null) {
                     skipped++;
                     continue;
@@ -241,9 +248,25 @@ public class AiVerificationAction extends UserAction {
         }
         if (skipped > 0) {
             loggerMaker.infoAndAddToDb("AI verification skipped " + skipped + " of " + issues.size()
-                + " issues with no vulnerable result in their latest test run");
+                + " issues with no vulnerable result in any test run");
         }
         return targets;
+    }
+
+    /**
+     * The most recent vulnerable result for this endpoint and test in any run. The whole apiInfoKey is matched,
+     * as on the issue page, so the {apiInfoKey, testSubType} index is used. Older runs kept vulnerable results
+     * in testing_run_results, which is checked second.
+     */
+    private static TestingRunResult latestVulnerableResult(ApiInfoKey apiInfoKey, String testSubType) {
+        Bson filter = Filters.and(
+            Filters.eq(TestingRunResult.API_INFO_KEY, apiInfoKey),
+            Filters.eq(TestingRunResult.TEST_SUB_TYPE, testSubType),
+            Filters.eq(TestingRunResult.VULNERABLE, true)
+        );
+        Bson newestFirst = Sorts.descending(TestingRunResult.END_TIMESTAMP);
+        TestingRunResult result = VulnerableTestingRunResultDao.instance.getMCollection().find(filter).sort(newestFirst).first();
+        return result != null ? result : TestingRunResultDao.instance.getMCollection().find(filter).sort(newestFirst).first();
     }
 
     /**
@@ -288,13 +311,9 @@ public class AiVerificationAction extends UserAction {
         int passive = 0;
         for (Target target : targets) {
             String template = templates.get(target.result.getTestSubType());
-            if (template != null && PASSIVE_TEST.matcher(template).find()) {
+            if (FalsePositiveVerifierPromptHandler.isPassiveTest(template)) {
                 writeVerdict(target.issue, false, PASSIVE_CONFIDENCE, PASSIVE_REASON);
                 passive++;
-                continue;
-            }
-            if (template != null && NOT_VERIFIABLE_TEST.matcher(template).find()) {
-                notVerifiable++;
                 continue;
             }
             calls.add(LLM_EXECUTOR.submit(() -> {
@@ -345,27 +364,24 @@ public class AiVerificationAction extends UserAction {
         return templates;
     }
 
-    /** Asks the LLM about one result and writes its verdict into the issue's description. */
+    /**
+     * Asks the LLM about one result, in one call, and writes its verdict and confidence, as given, into the issue.
+     */
     private Outcome verifyResult(TestingRunIssues issue, TestingRunResult result, String template) {
-        List<TestResult> attempts = attemptsToJudge(result);
-        if (attempts.isEmpty()) return Outcome.SKIPPED;
+        String prompt = buildPrompt(result, template);
+        if (prompt == null) return Outcome.SKIPPED;
 
-        List<String> attemptMessages = new ArrayList<>();
-        for (TestResult attempt : attempts) attemptMessages.add(attempt.getMessage());
-        String prompt = FalsePositiveVerifierPromptHandler.buildPrompt(result.getTestSubType(), template,
-            attempts.get(0).getOriginalMessage(), attemptMessages);
         BasicDBObject verdict = new FalsePositiveVerifierPromptHandler().handle(new BasicDBObject("prompt", prompt));
         if (verdict.containsField("error")) {
             loggerMaker.infoAndAddToDb("AI verification skipped result " + result.getHexId() + ": " + verdict.get("error"));
             return Outcome.ERROR;
         }
-        boolean falsePositive = FalsePositiveVerifierPromptHandler.FALSE_POSITIVE.equals(
+        boolean truePositive = FalsePositiveVerifierPromptHandler.TRUE_POSITIVE.equals(
             verdict.getString(FalsePositiveVerifierPromptHandler.VERDICT));
-        Outcome outcome = falsePositive ? Outcome.FALSE_POSITIVE : Outcome.TRUE_POSITIVE;
-
-        writeVerdict(issue, falsePositive, verdict.getInt(FalsePositiveVerifierPromptHandler.CONFIDENCE),
-            verdict.getString(FalsePositiveVerifierPromptHandler.REASON));
-        return outcome;
+        int confidence = verdict.getInt(FalsePositiveVerifierPromptHandler.CONFIDENCE);
+        String reason = verdict.getString(FalsePositiveVerifierPromptHandler.REASON);
+        writeVerdict(issue, !truePositive, confidence, reason);
+        return truePositive ? Outcome.TRUE_POSITIVE : Outcome.FALSE_POSITIVE;
     }
 
     /**
@@ -395,16 +411,59 @@ public class AiVerificationAction extends UserAction {
     }
 
     /**
+     * The prompt for one result: every step of a multi-step test, otherwise its flagged attempts. Null
+     * when nothing was stored to judge.
+     */
+    private static String buildPrompt(TestingRunResult result, String template) {
+        List<GenericTestResult> testResults = result.getTestResults();
+        if (testResults == null || testResults.isEmpty()) return null;
+        if (testResults.get(0) instanceof MultiExecTestResult) {
+            List<FalsePositiveVerifierPromptHandler.Step> steps = stepsToJudge(result, (MultiExecTestResult) testResults.get(0));
+            return steps.isEmpty() ? null : FalsePositiveVerifierPromptHandler.buildStepsPrompt(result.getTestSubType(), template, steps);
+        }
+        List<TestResult> attempts = attemptsToJudge(testResults);
+        if (attempts.isEmpty()) return null;
+        List<String> attemptMessages = new ArrayList<>();
+        for (TestResult attempt : attempts) attemptMessages.add(attempt.getMessage());
+        // The attempts the scanner did not flag show how the server answers the test's other variants.
+        List<String> otherMessages = new ArrayList<>();
+        for (GenericTestResult attempt : testResults) {
+            if (attempt instanceof TestResult && !attempts.contains(attempt)) otherMessages.add(((TestResult) attempt).getMessage());
+        }
+        return FalsePositiveVerifierPromptHandler.buildPrompt(result.getTestSubType(), template,
+            attempts.get(0).getOriginalMessage(), attemptMessages, otherMessages);
+    }
+
+    /**
+     * Every step of a multi-step result, in execution order, with the requests it sent and its baseline.
+     * Empty when no step stored a request.
+     */
+    static List<FalsePositiveVerifierPromptHandler.Step> stepsToJudge(TestingRunResult result, MultiExecTestResult multi) {
+        List<FalsePositiveVerifierPromptHandler.Step> steps = new ArrayList<>();
+        Map<String, NodeResult> nodes = multi.getNodeResultMap();
+        if (nodes == null) return steps;
+        Map<String, WorkflowNodeDetails> details = result.getWorkflowTest() == null ? null
+            : result.getWorkflowTest().getMapNodeIdToWorkflowNodeDetails();
+        boolean anyRequest = false;
+        for (String nodeId : multi.getExecutionOrder()) {
+            NodeResult node = nodes.get(nodeId);
+            if (node == null) continue;
+            WorkflowNodeDetails nodeDetails = details == null ? null : details.get(nodeId);
+            String originalMessage = nodeDetails instanceof YamlNodeDetails ? ((YamlNodeDetails) nodeDetails).getOriginalMessage() : null;
+            List<String> messages = MultiExecTestResult.stepMessages(node);
+            anyRequest |= !messages.isEmpty();
+            steps.add(new FalsePositiveVerifierPromptHandler.Step(nodeId, originalMessage, messages,
+                node.isVulnerable(), node.getValidationReason()));
+        }
+        return anyRequest ? steps : new ArrayList<>();
+    }
+
+    /**
      * The attempts the scanner flagged vulnerable (up to MAX_ATTEMPTS_PER_RESULT), since those are what
      * the verdict is about. Falls back to the last attempt if none carries the vulnerable flag.
      */
-    private static List<TestResult> attemptsToJudge(TestingRunResult result) {
-        List<GenericTestResult> testResults = result.getTestResults();
+    private static List<TestResult> attemptsToJudge(List<GenericTestResult> testResults) {
         List<TestResult> picked = new ArrayList<>();
-        if (testResults == null || testResults.isEmpty()) return picked;
-        if (testResults.get(0) instanceof MultiExecTestResult) {
-            testResults = ((MultiExecTestResult) testResults.get(0)).convertToExistingTestResult(result);
-        }
         TestResult last = null;
         for (GenericTestResult attempt : testResults) {
             if (!(attempt instanceof TestResult)) continue;

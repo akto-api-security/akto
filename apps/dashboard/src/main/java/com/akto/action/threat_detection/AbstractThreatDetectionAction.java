@@ -16,10 +16,12 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import okhttp3.*;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -45,9 +47,9 @@ public class AbstractThreatDetectionAction extends UserAction {
   private static final Map<String, CachedMaliciousEventResponse> maliciousEventsCache = new ConcurrentHashMap<>();
 
   private static final class CachedMaliciousEventResponse {
-    final MaliciousEventResponse response;
+    final CompletableFuture<MaliciousEventResponse> response;
     final long loadedAtMs;
-    CachedMaliciousEventResponse(MaliciousEventResponse response, long loadedAtMs) {
+    CachedMaliciousEventResponse(CompletableFuture<MaliciousEventResponse> response, long loadedAtMs) {
       this.response = response;
       this.loadedAtMs = loadedAtMs;
     }
@@ -74,6 +76,33 @@ public class AbstractThreatDetectionAction extends UserAction {
 
   public String getBackendUrl() {
     return ThreatDetectionBackendClient.backendUrl();
+  }
+
+  /**
+   * POSTs a JSON body to one of the threat backend's dashboard endpoints and parses its proto
+   * response. Null when the call fails, or when the backend does not have the endpoint (an older
+   * backend answers 404), so a caller can tell "no data" apart from "no answer".
+   */
+  protected <T extends com.google.protobuf.Message> T postDashboardApi(String path, Map<String, Object> body, Class<T> responseClass) {
+    try {
+      String contextSourceValue = Context.contextSource.get() != null ? Context.contextSource.get().toString() : "";
+      Request request = new Request.Builder()
+          .url(String.format("%s/api/dashboard/%s", this.getBackendUrl(), path))
+          .post(RequestBody.create(objectMapper.valueToTree(body).toString(), MediaType.parse("application/json; charset=utf-8")))
+          .addHeader("Authorization", "Bearer " + this.getApiToken())
+          .addHeader("Content-Type", "application/json")
+          .addHeader("x-context-source", contextSourceValue)
+          .build();
+      try (Response resp = httpClient.newCall(request).execute()) {
+        if (!resp.isSuccessful()) {
+          return null;
+        }
+        String responseBody = resp.body() != null ? resp.body().string() : "";
+        return ProtoMessageUtils.toProtoMessage(responseClass, responseBody).orElse(null);
+      }
+    } catch (Exception e) {
+      return null;
+    }
   }
 
   /**
@@ -171,17 +200,25 @@ public class AbstractThreatDetectionAction extends UserAction {
       additionalFilters = scopedFilters;
     }
     String cacheKey = maliciousEventsCacheKey(startTimestamp, endTimestamp, limit, additionalFilters, skillEvalMode, minimalFields);
-    CachedMaliciousEventResponse cached = maliciousEventsCache.get(cacheKey);
-    if (cached != null && System.currentTimeMillis() - cached.loadedAtMs < MALICIOUS_EVENTS_CACHE_TTL_MS) {
-      return cached.response;
+    long now = System.currentTimeMillis();
+    CachedMaliciousEventResponse mine = new CachedMaliciousEventResponse(new CompletableFuture<>(), now);
+    CachedMaliciousEventResponse entry = maliciousEventsCache.compute(cacheKey,
+        (k, existing) -> existing != null && now - existing.loadedAtMs < MALICIOUS_EVENTS_CACHE_TTL_MS ? existing : mine);
+    if (entry != mine) {
+      MaliciousEventResponse shared = entry.response.join();
+      return shared != null ? shared : new MaliciousEventResponse(new ArrayList<>(), 0);
     }
-    MaliciousEventResponse fresh = fetchAllMaliciousReqUncached(startTimestamp, endTimestamp, limit, additionalFilters, skillEvalMode, minimalFields);
-    if (fresh == null) {
-      // a failed fetch is not "no events": don't cache it, so the next request tries again
-      return new MaliciousEventResponse(new ArrayList<>(), 0);
+    maliciousEventsCache.entrySet().removeIf(e -> now - e.getValue().loadedAtMs >= MALICIOUS_EVENTS_CACHE_TTL_MS);
+    MaliciousEventResponse fresh = null;
+    try {
+      fresh = fetchAllMaliciousReqUncached(startTimestamp, endTimestamp, limit, additionalFilters, skillEvalMode, minimalFields);
+    } finally {
+      if (fresh == null) {
+        maliciousEventsCache.remove(cacheKey, mine);
+      }
+      mine.response.complete(fresh);
     }
-    maliciousEventsCache.put(cacheKey, new CachedMaliciousEventResponse(fresh, System.currentTimeMillis()));
-    return fresh;
+    return fresh != null ? fresh : new MaliciousEventResponse(new ArrayList<>(), 0);
   }
 
   /** Users limited to specific collections (Argus) - see ArgusCollectionScope. */
@@ -242,7 +279,7 @@ public class AbstractThreatDetectionAction extends UserAction {
   private static String maliciousEventsCacheKey(int startTimestamp, int endTimestamp, int limit,
                                                  Map<String, Object> additionalFilters, String skillEvalMode,
                                                  boolean minimalFields) {
-    return Context.accountId.get() + "|" + startTimestamp + "|" + endTimestamp + "|" + limit
+    return Context.accountId.get() + "|" + Context.contextSource.get() + "|" + startTimestamp + "|" + endTimestamp + "|" + limit
         + "|" + additionalFilters + "|" + skillEvalMode + "|" + minimalFields;
   }
 
@@ -293,6 +330,9 @@ public class AbstractThreatDetectionAction extends UserAction {
               );
               event.setRemediation(smr.getRemediation());
               event.setHumanResponse(smr.getHumanResponse());
+              event.setCaseOwner(smr.getCaseOwner());
+              event.setBehaviour(smr.getBehaviour());
+              event.setFirstTriagedAt(smr.getFirstTriagedAt());
               return event;
             })
             .collect(Collectors.toList())
@@ -370,40 +410,52 @@ public class AbstractThreatDetectionAction extends UserAction {
    */
   protected List<com.akto.action.threat_detection.HostSeverityCount> fetchHostSeverityCounts(int startTimestamp, int endTimestamp) {
     try {
-      String url = String.format("%s/api/dashboard/get_host_severity_counts", this.getBackendUrl());
-      MediaType JSON = MediaType.parse("application/json; charset=utf-8");
-
-      Map<String, Object> body = new HashMap<String, Object>() {
-        {
-          put("start_ts", startTimestamp);
-          put("end_ts", endTimestamp);
-        }
-      };
-      String msg = objectMapper.valueToTree(body).toString();
-      String contextSourceValue = Context.contextSource.get() != null ? Context.contextSource.get().toString() : "";
-
-      RequestBody requestBody = RequestBody.create(msg, JSON);
-      Request request = new Request.Builder()
-          .url(url)
-          .post(requestBody)
-          .addHeader("Authorization", "Bearer " + this.getApiToken())
-          .addHeader("Content-Type", "application/json")
-          .addHeader("x-context-source", contextSourceValue)
-          .build();
-
-      try (Response resp = httpClient.newCall(request).execute()) {
-        String responseBody = resp.body() != null ? resp.body().string() : "";
-        return ProtoMessageUtils.<com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchHostSeverityCountsResponse>toProtoMessage(
-            com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchHostSeverityCountsResponse.class,
-            responseBody
-        ).map(m -> m.getHostCountsList().stream()
-            .map(smr -> new com.akto.action.threat_detection.HostSeverityCount(
-                smr.getHost(), smr.getCritical(), smr.getHigh(), smr.getMedium(), smr.getLow()))
-            .collect(Collectors.toList()))
-         .orElse(new ArrayList<>());
-      }
+      return fetchHostSeverityCountsOrThrow(startTimestamp, endTimestamp);
     } catch (Exception e) {
       return new ArrayList<>();
+    }
+  }
+
+  /**
+   * Same call as fetchHostSeverityCounts, but a failure (network error, non-2xx, unparseable body)
+   * throws instead of coming back as an empty list, so a caller can tell "the threat backend
+   * failed" apart from "no violations" (InsightDataLoader turns the throw into threatBackendAvailable=false).
+   */
+  protected List<com.akto.action.threat_detection.HostSeverityCount> fetchHostSeverityCountsOrThrow(int startTimestamp, int endTimestamp) throws IOException {
+    String url = String.format("%s/api/dashboard/get_host_severity_counts", this.getBackendUrl());
+    MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+
+    Map<String, Object> body = new HashMap<String, Object>() {
+      {
+        put("start_ts", startTimestamp);
+        put("end_ts", endTimestamp);
+      }
+    };
+    String msg = objectMapper.valueToTree(body).toString();
+    String contextSourceValue = Context.contextSource.get() != null ? Context.contextSource.get().toString() : "";
+
+    RequestBody requestBody = RequestBody.create(msg, JSON);
+    Request request = new Request.Builder()
+        .url(url)
+        .post(requestBody)
+        .addHeader("Authorization", "Bearer " + this.getApiToken())
+        .addHeader("Content-Type", "application/json")
+        .addHeader("x-context-source", contextSourceValue)
+        .build();
+
+    try (Response resp = httpClient.newCall(request).execute()) {
+      if (!resp.isSuccessful()) {
+        throw new IOException("get_host_severity_counts returned HTTP " + resp.code());
+      }
+      String responseBody = resp.body() != null ? resp.body().string() : "";
+      return ProtoMessageUtils.<com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchHostSeverityCountsResponse>toProtoMessage(
+          com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchHostSeverityCountsResponse.class,
+          responseBody
+      ).orElseThrow(() -> new IOException("get_host_severity_counts returned an unparseable body"))
+          .getHostCountsList().stream()
+          .map(smr -> new com.akto.action.threat_detection.HostSeverityCount(
+              smr.getHost(), smr.getCritical(), smr.getHigh(), smr.getMedium(), smr.getLow()))
+          .collect(Collectors.toList());
     }
   }
 
@@ -418,6 +470,61 @@ public class AbstractThreatDetectionAction extends UserAction {
   protected List<com.akto.action.threat_detection.ThreatCategoryCount> fetchSubcategoryWiseCounts(
       int startTimestamp, int endTimestamp, List<String> latestAttack, String statusFilter) {
     return fetchSubcategoryWiseCounts(startTimestamp, endTimestamp, latestAttack, statusFilter, null);
+  }
+
+  /**
+   * Events by type (Tool, Skill, Resource, Prompt, Config) for the window: get_type_wise_count, derived from each event's endpoint
+   * like the Violations table's Type column. category carries the type, subCategory is empty. Null when the backend rejected the
+   * host scope. Unlike fetchSubcategoryWiseCounts, a failure (network error, non-2xx such as a backend without this route, or an
+   * unparseable body) throws, so the caller can show "unavailable" instead of an empty chart.
+   */
+  protected List<com.akto.action.threat_detection.ThreatCategoryCount> fetchTypeWiseCountsOrThrow(
+      int startTimestamp, int endTimestamp, List<String> latestAttack, String statusFilter, Map<String, Object> hostScope) throws IOException {
+    String url = String.format("%s/api/dashboard/get_type_wise_count", this.getBackendUrl());
+    MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+
+    Map<String, Object> body = new HashMap<String, Object>() {
+      {
+        put("start_ts", startTimestamp);
+        put("end_ts", endTimestamp);
+        put("latestAttack", latestAttack);
+        if (statusFilter != null && !statusFilter.isEmpty()) put("status", statusFilter);
+        if (hostScope != null) put("hostScope", hostScope);
+      }
+    };
+    String msg = objectMapper.valueToTree(body).toString();
+    String contextSourceValue = Context.contextSource.get() != null ? Context.contextSource.get().toString() : "";
+
+    Request.Builder request = new Request.Builder()
+        .url(url)
+        .post(RequestBody.create(msg, JSON))
+        .addHeader("Authorization", "Bearer " + this.getApiToken())
+        .addHeader("Content-Type", "application/json")
+        .addHeader("x-context-source", contextSourceValue);
+    // Skills Evaluations / Misconfigured Settings partitions (Atlas), as on the other counts (see addEvaluationModeHeaders).
+    if (this.skillEvaluationMode != null && !this.skillEvaluationMode.isEmpty()) {
+      request.addHeader("x-skill-eval-mode", this.skillEvaluationMode);
+    }
+    if (this.configEvaluationMode != null && !this.configEvaluationMode.isEmpty()) {
+      request.addHeader("x-config-eval-mode", this.configEvaluationMode);
+    }
+
+    try (Response resp = httpClient.newCall(request.build()).execute()) {
+      if (hostScopeRejected(hostScope, resp.code())) {
+        return null;
+      }
+      if (!resp.isSuccessful()) {
+        throw new IOException("get_type_wise_count returned HTTP " + resp.code());
+      }
+      String responseBody = resp.body() != null ? resp.body().string() : "";
+      return ProtoMessageUtils.<com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ThreatCategoryWiseCountResponse>toProtoMessage(
+          com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ThreatCategoryWiseCountResponse.class,
+          responseBody
+      ).orElseThrow(() -> new IOException("get_type_wise_count returned an unparseable body"))
+          .getCategoryWiseCountsList().stream()
+          .map(c -> new com.akto.action.threat_detection.ThreatCategoryCount(c.getCategory(), c.getSubCategory(), c.getCount()))
+          .collect(Collectors.toList());
+    }
   }
 
   // hostScope: see backendHostScope(); null counts the whole account. Null result when the backend rejected the host scope.

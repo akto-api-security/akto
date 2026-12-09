@@ -4,6 +4,7 @@ import TitleWithInfo from "../../../components/shared/TitleWithInfo"
 import api from "../api"
 import collectionApi from "./api"
 import { useEffect, useMemo, useState, isValidElement } from "react"
+import { createPortal } from "react-dom"
 import func from "@/util/func"
 import GithubSimpleTable from "../../../components/tables/GithubSimpleTable";
 import {useLocation, useNavigate, useParams } from "react-router-dom"
@@ -97,7 +98,7 @@ const headings = [
         title:"Access Type",
         showFilter: true,
         type: CellType.TEXT,
-        tooltipContent: "Access type of the API. It can be public, private, partner"
+        tooltipContent: "Access type of the " + mapLabel('API', getDashboardCategory()) + ". It can be public, private, partner"
     },
     {
         text: 'Auth Type',
@@ -105,7 +106,7 @@ const headings = [
         value: 'auth_type',
         showFilter: true,
         textValue: 'authTypeTag',
-        tooltipContent: "Authentication type of the API."
+        tooltipContent: "Authentication type of the " + mapLabel('API', getDashboardCategory()) + "."
     }] : []),
     {
         text: 'Sensitive params in response',
@@ -178,7 +179,7 @@ const headings = [
         textValue: "description",
         title: "Description",
         filterKey: "description",
-        tooltipContent: "Description of the API",
+        tooltipContent: "Description of the " + mapLabel('API', getDashboardCategory()),
     },
     { title: '', type: CellType.ACTION }
 ]
@@ -270,10 +271,10 @@ function makeUploadItem(fileFormat, tooltipText, label, onFileChanged, allowed =
 }
 
 function ApiEndpoints(props) {
-    const { endpointListFromConditions, sensitiveParamsForQuery, isQueryPage } = props
+    const { endpointListFromConditions, sensitiveParamsForQuery, isQueryPage, embedded, headerSlots } = props
     const params = useParams()
     const location = useLocation()
-    const apiCollectionId = params.apiCollectionId
+    const apiCollectionId = props.apiCollectionId ?? params.apiCollectionId
     const navigate = useNavigate()
     const { canCall } = usePermissions()
 
@@ -303,7 +304,9 @@ function ApiEndpoints(props) {
     const [loading, setLoading] = useState(true)
     const [apiDetail, setApiDetail] = useState({})
     const [exportOpen, setExportOpen] = useState(false)
-    const [showSequencesFlow, setShowSequencesFlow] = useState(false)
+    // ?view=explorer&from=&to= opens the session explorer on a threat event's unusual step
+    const explorerParams = new URLSearchParams(location.search)
+    const [showSequencesFlow, setShowSequencesFlow] = useState(explorerParams.get('view') === 'explorer')
     const [showSwaggerDependenciesFlow, setShowSwaggerDependenciesFlow] = useState(false)
     const [showSchemaView, setShowSchemaView] = useState(false)
     // 'graphql' | 'rest' | null — single state prevents both being active simultaneously
@@ -909,7 +912,7 @@ function ApiEndpoints(props) {
 
     function computeApiGroup() {
         api.computeCustomCollections(pageTitle);
-        func.setToast(true, false, "API group is being computed.")
+        func.setToast(true, false, mapLabel('API group', getDashboardCategory()) + " is being computed.")
     }
 
     function redactCheckBoxClicked(){
@@ -943,9 +946,9 @@ function ApiEndpoints(props) {
     
     
         api.deleteApis(apiObjects).then(resp => {
-            func.setToast(true, false, "APIs deleted successfully. Refresh to see the changes.")
+            func.setToast(true, false, mapLabel('APIs', getDashboardCategory()) + " deleted successfully. Refresh to see the changes.")
         }).catch (err => {
-            func.setToast(true, true, "There was some error deleting the APIs. Please contact support@akto.io for assistance")
+            func.setToast(true, true, "There was some error deleting the " + mapLabel('APIs', getDashboardCategory()) + ". Please contact support@akto.io for assistance")
         })
     }
 
@@ -1254,7 +1257,7 @@ function ApiEndpoints(props) {
             };
         }
         return {
-            headingText: "Discover APIs to get started",
+            headingText: "Discover " + mapLabel('APIs', getDashboardCategory()) + " to get started",
             description: "Your " + mapLabel('API', getDashboardCategory()) + " collection is currently empty. Import " + mapLabel('APIs', getDashboardCategory()) + " from other collections now."
         };
     }
@@ -1276,7 +1279,7 @@ function ApiEndpoints(props) {
     const viewConfigs = [
         {
             key: 'sequences',
-            label: 'Display graph view',
+            label: 'Display session explorer',
             state: showSequencesFlow,
             setState: setShowSequencesFlow,
             condition: !isEndpointSecurityCategory()
@@ -1556,7 +1559,7 @@ function ApiEndpoints(props) {
         })
 
         if (mergedApis.length === 0) {
-            func.setToast(true, true, "No merged APIs selected. Only merged APIs can be de-merged.")
+            func.setToast(true, true, "No merged " + mapLabel('APIs', getDashboardCategory()) + " selected. Only merged " + mapLabel('APIs', getDashboardCategory()) + " can be de-merged.")
             return
         }
 
@@ -1579,14 +1582,14 @@ function ApiEndpoints(props) {
 
         api.bulkDeMergeApis(apiObjects).then(resp => {
             setDeMergingInProgress(false)
-            func.setToast(true, false, `Successfully de-merged ${apiObjects.length} API(s). Refresh to see the changes.`)
+            func.setToast(true, false, `Successfully de-merged ${apiObjects.length} ${mapLabel('API', getDashboardCategory())}(s). Refresh to see the changes.`)
             // Optionally refresh the data
             setTimeout(() => {
                 fetchData()
             }, 1000)
         }).catch(err => {
             setDeMergingInProgress(false)
-            func.setToast(true, true, "There was an error de-merging the APIs. Please try again or contact support@akto.io")
+            func.setToast(true, true, "There was an error de-merging the " + mapLabel('APIs', getDashboardCategory()) + ". Please try again or contact support@akto.io")
         })
     }
 
@@ -1660,7 +1663,7 @@ function ApiEndpoints(props) {
             })
         }
 
-        if (isSkillCollection) {
+        if (isSkillCollection && isEndpointSecurityCategory()) {
             const selectedSkillEndpoints = selectedResources.map(id =>
                 (endpointData["all"] || []).find(e => e.id === id)
             ).filter(e => e?.endpoint?.includes('/skills/'))
@@ -1824,7 +1827,7 @@ function ApiEndpoints(props) {
             key="redact-modal-1"
         >
             <Modal.Section>
-                <Text>When enabled, existing sample payload values for this collection will be deleted, and data in all the future payloads for this collection will be redacted. Please note that your API Inventory, Sensitive data etc. will be intact. We will simply be deleting the sample payload values.</Text>
+                <Text>When enabled, existing sample payload values for this collection will be deleted, and data in all the future payloads for this collection will be redacted. Please note that your {mapLabel('API', getDashboardCategory())} Inventory, Sensitive data etc. will be intact. We will simply be deleting the sample payload values.</Text>
             </Modal.Section>
         </Modal>
     )
@@ -1841,7 +1844,7 @@ function ApiEndpoints(props) {
             key="delete-api-modal"
         >
             <Modal.Section>
-                <Text>Are you sure you want to delete {(apis || []).length} API(s)?</Text>
+                <Text>Are you sure you want to delete {(apis || []).length} {mapLabel('API', getDashboardCategory())}(s)?</Text>
             </Modal.Section>
         </Modal>
     )
@@ -1866,7 +1869,7 @@ function ApiEndpoints(props) {
         >
             <Modal.Section>
                 <VerticalStack gap="4">
-                    <Text>Are you sure you want to de-merge {(apis || []).length} merged API(s)?</Text>
+                    <Text>Are you sure you want to de-merge {(apis || []).length} merged {mapLabel('API', getDashboardCategory())}(s)?</Text>
                     <Text variant="bodyMd" color="subdued">
                         This will split the merged endpoints back into their original forms. For example,
                         <Text as="span" fontWeight="semibold"> /api/products/INTEGER/reviews </Text>
@@ -2060,7 +2063,7 @@ function ApiEndpoints(props) {
                     endpointsList={loading ? [] : endpointData["all"]}
                 />
             ] : showEmptyScreen && !(showSequencesFlow || showSwaggerDependenciesFlow || showSchemaView) ? [
-                <AgentDiscoverGraph key="agent-discover-graph" apiCollectionId={apiCollectionId} />,
+                embedded ? null : <AgentDiscoverGraph key="agent-discover-graph" apiCollectionId={apiCollectionId} />,
                 <EmptyScreensLayout key={"emptyScreen"}
                     iconSrc={"/public/file_plus.svg"}
                     headingText={getEmptyScreenText(collectionsObj).headingText}
@@ -2070,7 +2073,7 @@ function ApiEndpoints(props) {
                     learnText={"inventory"}
                     docsUrl={ENDPOINTS_PAGE_DOCS_URL}
                 />] : showSequencesFlow ? [
-                <SequencesFlow key="sequences-flow" apiCollectionId={apiCollectionId}  />
+                <SequencesFlow key="sequences-flow" apiCollectionId={apiCollectionId} focusFrom={explorerParams.get('from')} focusTo={explorerParams.get('to')} />
             ] : showSwaggerDependenciesFlow ? [
                 <SwaggerDependenciesFlow key="swagger-dependencies-flow" apiCollectionId={apiCollectionId}  />
             ] : showSchemaView ? [
@@ -2103,7 +2106,7 @@ function ApiEndpoints(props) {
             ] : [
                 // Hide "Test your Endpoints" banner for Endpoint Security
                 (!isEndpointSecurityCategory() && (coverageInfo[apiCollectionId] === 0 || !(coverageInfo.hasOwnProperty(apiCollectionId)))) ? <TestrunsBannerComponent key={"testrunsBanner"} onButtonClick={() => setRunTests(true)} isInventory={true}  disabled={collectionsObj?.isOutOfTestingScope || false}/> : null,
-                dummyAgenticGraph ? <AgentDiscoverGraphWithDummyData key="agent-discover-graph" apiCollectionId={apiCollectionId} /> : <AgentDiscoverGraph key="agent-discover-graph" apiCollectionId={apiCollectionId} />,
+                embedded ? null : dummyAgenticGraph ? <AgentDiscoverGraphWithDummyData key="agent-discover-graph" apiCollectionId={apiCollectionId} /> : <AgentDiscoverGraph key="agent-discover-graph" apiCollectionId={apiCollectionId} />,
                 <div className="apiEndpointsTable" key="table">
                     {apiEndpointTable}
                       {/* <Modal large open={isGptScreenActive} onClose={() => setIsGptScreenActive(false)} title="Akto GPT">
@@ -2183,7 +2186,7 @@ function ApiEndpoints(props) {
 
     const handleSaveDescription = () => {
         // Check for special characters
-        const allowedChars = /^[a-zA-Z0-9\s.,!?;:'"()\-_/&]+$/;
+        const allowedChars = /^[a-zA-Z0-9\s.,!?;:'"()\-_/&@#$%*+=\[\]{}\\|^~`<>–—]+$/;
 
         if (editableDescription.length > 0 && !allowedChars.test(editableDescription)) {
             func.setToast(true, true, "Description contains invalid characters.");
@@ -2203,6 +2206,45 @@ function ApiEndpoints(props) {
                 func.setToast(true, true, "Failed to save description. Please try again.");
             })
     };
+
+    const descriptionComp = isEditingDescription ? (
+        <VerticalStack gap="1">
+            <InlineEditableText
+                textValue={editableDescription}
+                setTextValue={setEditableDescription}
+                handleSaveClick={handleSaveDescription}
+                setIsEditing={setIsEditingDescription}
+                placeholder={"Add a brief description"}
+                fitParentWidth={true}
+            />
+        </VerticalStack>
+    ) : (
+        !description ? (
+            <AllowedAction allowed={canCall('api/saveCollectionDescription')}>
+            <Button plain removeUnderline onClick={() => setIsEditingDescription(true)}>
+                Add description
+            </Button>
+            </AllowedAction>
+        ) : (
+            /*
+             Setting maxWidth to 100% to override the tooltipSpan class max-width of 63 vw and instead use the max-width of the parent HorizontalStack.
+            */
+            <Box maxWidth="100%" onClick={canCall('api/saveCollectionDescription') ? () => setIsEditingDescription(true) : undefined}>
+                <TooltipText tooltip={description} text={description} textProps={{ variant: 'bodyMd', fontWeight: "medium"}} maxLines={embedded ? 2 : undefined} />
+            </Box>
+        )
+    )
+
+    if (embedded) {
+        return (
+            <VerticalStack gap="4">
+                {components}
+                {headerSlots?.actions && !agenticView && createPortal(secondaryActionsComponent, headerSlots.actions)}
+                {headerSlots?.tags && createPortal(collectionTypeListComp, headerSlots.tags)}
+                {headerSlots?.description && createPortal(descriptionComp, headerSlots.description)}
+            </VerticalStack>
+        )
+    }
 
     return (
         <div>
@@ -2224,7 +2266,7 @@ function ApiEndpoints(props) {
                                                 <div style={{ cursor: isApiGroup && canCall('api/editCollectionName') ? 'pointer' : 'default' }} onClick={isApiGroup && canCall('api/editCollectionName') ? () => { setIsEditing(true); } : undefined}>
                                                     <TitleWithInfo
                                                         titleComp={<TooltipText tooltip={pageTitle} text={pageTitle} textProps={{ variant: 'headingLg' }} />}
-                                                        tooltipContent={isApiGroup ? "This API group is computed periodically" : null}
+                                                        tooltipContent={isApiGroup ? "This " + mapLabel('API group', getDashboardCategory()) + " is computed periodically" : null}
                                                     />
                                                 </div>
                                             }
@@ -2234,33 +2276,7 @@ function ApiEndpoints(props) {
                                         </>
                                     </HorizontalStack>
                                     <HorizontalStack gap={2}>
-                                        {isEditingDescription ? (
-                                            <VerticalStack gap="1">
-                                                <InlineEditableText
-                                                    textValue={editableDescription}
-                                                    setTextValue={setEditableDescription}
-                                                    handleSaveClick={handleSaveDescription}
-                                                    setIsEditing={setIsEditingDescription}
-                                                    placeholder={"Add a brief description"}
-                                                    fitParentWidth={true}
-                                                />
-                                            </VerticalStack>
-                                        ) : (
-                                            !description ? (
-                                                <AllowedAction allowed={canCall('api/saveCollectionDescription')}>
-                                                <Button plain removeUnderline onClick={() => setIsEditingDescription(true)}>
-                                                    Add description
-                                                </Button>
-                                                </AllowedAction>
-                                            ) : (
-                                                /*
-                                                 Setting maxWidth to 100% to override the tooltipSpan class max-width of 63 vw and instead use the max-width of the parent HorizontalStack.
-                                                */
-                                                <Box maxWidth="100%" onClick={canCall('api/saveCollectionDescription') ? () => setIsEditingDescription(true) : undefined}>
-                                                    <TooltipText tooltip={description} text={description} textProps={{ variant: 'bodyMd', fontWeight: "medium"}} />
-                                                </Box>
-                                            )
-                                        )}
+                                        {descriptionComp}
                                     </HorizontalStack>
                                 </VerticalStack>
                             </Box>

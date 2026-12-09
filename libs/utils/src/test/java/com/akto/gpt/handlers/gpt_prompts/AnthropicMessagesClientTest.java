@@ -34,6 +34,27 @@ class AnthropicMessagesClientTest {
     }
 
     @Test
+    void withoutAThinkingEffortTheRequestIsUnchanged() throws Exception {
+        assertEquals(AnthropicMessagesClient.buildRequest(haiku("k"), "p", 400).toString(),
+            AnthropicMessagesClient.buildRequest(haiku("k"), "p", 400, null).toString());
+    }
+
+    @Test
+    void aThinkingEffortLeavesThinkingOnAtThatEffort() throws Exception {
+        JSONObject r = AnthropicMessagesClient.buildRequest(haiku("k"), "the prompt", 8000, "high");
+        assertFalse(r.has("thinking"), "thinking is left to the model's default (adaptive)");
+        assertEquals("high", r.getJSONObject("output_config").getString("effort"));
+        assertEquals(8000, r.getInt("max_tokens"));
+        assertEquals("the prompt", r.getJSONArray("messages").getJSONObject(0).getString("content"));
+    }
+
+    @Test
+    void onlyTheFalsePositiveVerifierThinks() {
+        assertEquals("high", new FalsePositiveVerifierPromptHandler().getThinkingEffort());
+        assertNull(new UserQueryTopicClassifier().getThinkingEffort(), "other handlers keep thinking off");
+    }
+
+    @Test
     void textBlocksAreJoinedAndOtherBlocksIgnored() throws Exception {
         String body = "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"\"},"
                 + "{\"type\":\"text\",\"text\":\"{\\\"a\\\":1\"},{\"type\":\"text\",\"text\":\"}\"}]}";

@@ -2,6 +2,25 @@ import request from "../../../../util/request"
 
 
 export default {
+    exportSensitiveParamsCsv(sortKey, sortOrder, filters, filterOperators, startTimestamp, endTimestamp, isRequest, queryValue) {
+        return request({
+            url: '/api/exportSensitiveParamsCsv',
+            method: 'post',
+            data: {
+                sortKey,
+                sortOrder,
+                filters,
+                filterOperators,
+                startTimestamp,
+                endTimestamp,
+                sensitive: true,
+                request: isRequest,
+                searchString: queryValue
+            },
+            responseType: 'blob',
+            timeout: 600000
+        })
+    },
     async fetchChanges(sortKey, sortOrder, skip, limit, filters, filterOperators, startTimestamp, endTimestamp, sensitive, isRequest, queryValue) {
         const resp = await request({
             url: '/api/fetchChanges',
@@ -299,11 +318,13 @@ export default {
     // maliciousSkillKeys is NOT sent — AgenticObserveAction computes/caches it itself now
     // (getOrBuildSkillData) instead of requiring the whole account-wide set (14,218 entries /
     // ~500KB+ on Atlas Scale Test) to be re-POSTed on every paginated request.
-    async fetchAgenticAssetsSummary({ skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, skillViolationsByName } = {}) {
+    // aiInventory: the AI inventory (new layout) — adds tool search and per-row tools, status,
+    // employees and category. Left off by the legacy Endpoints page.
+    async fetchAgenticAssetsSummary({ skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, attributeViolations, skillViolationsByName, aiInventory, firstSeenStart, firstSeenEnd } = {}) {
         const resp = await request({
             url: '/api/fetchAgenticAssetsSummary',
             method: 'post',
-            data: { skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, skillViolationsByName },
+            data: { skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, attributeViolations, skillViolationsByName, aiInventory, firstSeenStart, firstSeenEnd },
         })
         return { rows: resp?.rows || [], total: resp?.total || 0, distinctUsernames: resp?.distinctUsernames || [] }
     },
@@ -326,6 +347,10 @@ export default {
             collectionIds: resp?.assetCollectionIds || [],
             description: resp?.assetDescription || "",
             skillCount: resp?.assetSkillCount || 0,
+            // Plugin-bundled agent definitions the Components list shows as "Agent" rows.
+            bundledAgentCount: resp?.assetBundledAgentCount || 0,
+            // The server could not count skills/agents: skillCount is then not valid — show "unknown".
+            skillCountUnavailable: !!resp?.assetSkillCountUnavailable,
             pluginNames: resp?.assetPluginNames || [],
             pluginVersion: resp?.assetPluginVersion || null,
             pluginScope: resp?.assetPluginScope || null,
@@ -364,6 +389,11 @@ export default {
             hasInlineLlm: resp?.assetHasInlineLlm || false,
             inlineToolNames: resp?.assetInlineToolNames || [],
             mcpComponentCount: resp?.assetMcpComponentCount || 0,
+            // Asset-level risk badge next to "AI Agent - Cursor" on the legacy devices page.
+            ...(resp?.assetRiskScore != null ? {
+                riskScore: resp.assetRiskScore,
+                riskScoreFactors: resp?.assetRiskScoreFactors || [],
+            } : {}),
         }
     },
     // Batch form of fetchAgenticAssetDetail, scoped to just mcpServers/mcpServerCollectionIds/
@@ -442,16 +472,19 @@ export default {
     // pass as fetchAgenticAssetsSummary, aggregated rather than paginated. Also returns trend/delta
     // for the Agentic Assets + Violations cards and the Top Used Applications / Top Assets with
     // Violations lists — all derived server-side from data already fetched at mount, no new fetch.
-    async fetchAgenticAssetsStats({ trafficMap, riskScoreMap, startTimestamp, endTimestamp, violationsByCollectionId, skillViolationsByName } = {}) {
+    // attributeViolations: the server computes per-collection violation counts for [startTimestamp, endTimestamp]
+    // itself instead of the browser uploading violationsByCollectionId (see AgenticObserveAction.attributeViolations).
+    async fetchAgenticAssetsStats({ trafficMap, riskScoreMap, startTimestamp, endTimestamp, violationsByCollectionId, attributeViolations, skillViolationsByName } = {}) {
         const resp = await request({
             url: '/api/fetchAgenticAssetsStats',
             method: 'post',
-            data: { trafficMap, riskScoreMap, startTimestamp, endTimestamp, violationsByCollectionId, skillViolationsByName },
+            data: { trafficMap, riskScoreMap, startTimestamp, endTimestamp, violationsByCollectionId, attributeViolations, skillViolationsByName },
         })
         return {
             totalAssets: resp?.totalAssets || 0,
             totalEndpoints: resp?.totalEndpoints || 0,
             countsByType: resp?.countsByType || {},
+            countsByCategory: resp?.countsByCategory || {},
             monthLabels: resp?.monthLabels || [],
             assetSparkline: resp?.assetSparkline || [],
             assetDelta: resp?.assetDelta || 0,
@@ -490,11 +523,11 @@ export default {
     },
     // Paginated top-level device rows for Endpoints' tree grid, or (when parentDeviceId is set) one
     // device's (device,service) children — see AgenticObserveAction.fetchDeviceEndpointsSummary.
-    async fetchDeviceEndpointsSummary({ parentDeviceId, skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, violationsByCollectionId, filters } = {}) {
+    async fetchDeviceEndpointsSummary({ parentDeviceId, skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, violationsByCollectionId, attributeViolations, startTimestamp, endTimestamp, filters } = {}) {
         const resp = await request({
             url: '/api/fetchDeviceEndpointsSummary',
             method: 'post',
-            data: { parentDeviceId, skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, violationsByCollectionId, filters },
+            data: { parentDeviceId, skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, violationsByCollectionId, attributeViolations, startTimestamp, endTimestamp, filters },
         })
         return { rows: resp?.rows || [], total: resp?.total || 0 }
     },
@@ -734,6 +767,16 @@ export default {
             url: '/api/fetchAgenticSkillData',
             method: 'post',
             data: {}
+        })
+    },
+    // Markdown (+ skill evidence) of ONE skill/plugin agent, resolved server-side in a single request
+    // (replaces walking every collection's fetchApiInfosForCollection + fetchSampleData in the browser).
+    // Returns {found, markdown?, evidence?, apiCollectionId?}; rejects when the lookup itself fails.
+    async fetchComponentContent({ kind, name, apiCollectionIds, hintCollectionId }) {
+        return await request({
+            url: '/api/fetchComponentContent',
+            method: 'post',
+            data: { componentKind: kind, componentName: name, apiCollectionIds, hintCollectionId }
         })
     },
     redactCollection(apiCollectionId, redacted){
@@ -1008,29 +1051,29 @@ export default {
             data: {}
         })
     },
-    scheduleTestForCollection(apiCollectionId, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds = [], selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens = -1, runAutomatedTests = false) {
+    scheduleTestForCollection(apiCollectionId, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds = [], selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens = -1, runAutomatedTests = false, automatedTestsCustomPrompt, scriptSelection = {}) {
         return request({
             url: '/api/startTest',
             method: 'post',
-            data: { apiCollectionId, type: "COLLECTION_WISE", startTimestamp, recurringDaily,  recurringWeekly, recurringMonthly,selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds, selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens, runAutomatedTests}
+            data: { apiCollectionId, type: "COLLECTION_WISE", startTimestamp, recurringDaily,  recurringWeekly, recurringMonthly,selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds, selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens, runAutomatedTests, automatedTestsCustomPrompt, ...scriptSelection}
         }).then((resp) => {
             return resp
         })
     },
-    scheduleTestForMultipleCollections(apiCollectionIds, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds = [], selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, runAutomatedTests = false) {
+    scheduleTestForMultipleCollections(apiCollectionIds, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds = [], selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, runAutomatedTests = false, automatedTestsCustomPrompt, scriptSelection = {}) {
         return request({
             url: '/api/startTest',
             method: 'post',
-            data: { apiCollectionIds, type: "MULTI_COLLECTION", startTimestamp, recurringDaily,  recurringWeekly, recurringMonthly,selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds, selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, runAutomatedTests}
+            data: { apiCollectionIds, type: "MULTI_COLLECTION", startTimestamp, recurringDaily,  recurringWeekly, recurringMonthly,selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds, selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, runAutomatedTests, automatedTestsCustomPrompt, ...scriptSelection}
         }).then((resp) => {
             return resp
         })
     },
-    scheduleTestForCustomEndpoints(apiInfoKeyList, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, source, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds = [], selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens = -1, runAutomatedTests = false) {
+    scheduleTestForCustomEndpoints(apiInfoKeyList, startTimestamp, recurringDaily, recurringWeekly, recurringMonthly, selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, source, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds = [], selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens = -1, runAutomatedTests = false, automatedTestsCustomPrompt, scriptSelection = {}) {
         return request({
             url: '/api/startTest',
             method: 'post',
-            data: {apiInfoKeyList, type: "CUSTOM", startTimestamp, recurringDaily,  recurringWeekly, recurringMonthly,selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, source, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds, selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens, runAutomatedTests}
+            data: {apiInfoKeyList, type: "CUSTOM", startTimestamp, recurringDaily,  recurringWeekly, recurringMonthly,selectedTests, testName, testRunTime, maxConcurrentRequests, overriddenTestAppUrl, source, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, testConfigsAdvancedSettings, cleanUpTestingResources, testSuiteIds, selectedMiniTestingServiceNames, selectedSlackWebhook, autoTicketingDetails, doNotMarkIssuesAsFixed, maxAgentTokens, runAutomatedTests, automatedTestsCustomPrompt, ...scriptSelection}
         }).then((resp) => {
             return resp
         })
@@ -1425,15 +1468,12 @@ export default {
         })
     },
 
-    async getApiSequences(apiCollectionId) {
-        const resp = await request({
-            url: '/api/getApiSequences',
+    async fetchSessionSteps(apiCollectionId, path) {
+        return await request({
+            url: '/api/fetchSessionSteps',
             method: 'post',
-            data: {
-                apiCollectionId: apiCollectionId
-            }
+            data: { apiCollectionId, path }
         })
-        return resp
     },
 
     async fetchMcpToolsApiCalls(apiCollectionId) {
@@ -1483,13 +1523,13 @@ export default {
     // Server-side paginated (ATLAS NHI Governance Identities page): pass skip/limit/sortKey/sortOrder/
     // queryValue/status ("Expired"/"Disabled"/omit-for-"All") to get one page. Returns {identities, total}.
     // Also used (with a small limit) to feed IdentityOverviewGraph's topology graph.
-    async fetchAllNhiIdentities(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, status } = {}) {
+    async fetchAllNhiIdentities(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory } = {}) {
         const resp = await request({
             url: '/api/fetchAllNhiIdentities',
             method: 'post',
-            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, status }
+            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory }
         })
-        return { identities: resp?.identities || [], total: resp?.total || 0 }
+        return { identities: resp?.identities || [], total: resp?.total || 0, violationCounts: resp?.violationCounts || {} }
     },
 
     // Counts-only (ATLAS NHI Governance Identities page): feeds the summary cards and tab badges
@@ -1508,6 +1548,14 @@ export default {
             expired: resp?.statExpired || 0,
             disabled: resp?.statDisabled || 0,
             withViolations: resp?.statWithViolations || 0,
+            byType: resp?.statByType || [],
+            byUsedFor: resp?.statByUsedFor || [],
+            lifecycle: resp?.statLifecycle || {},
+            ownerCategories: resp?.statOwnerCategories || {},
+            topAgents: resp?.statTopAgents || [],
+            expiringSoonCount: resp?.statExpiringSoon || 0,
+            expiringSoon: resp?.expiringSoon || [],
+            violationsBySeverity: resp?.statViolationsBySeverity || [],
         }
     },
 
@@ -1640,7 +1688,7 @@ export default {
         return resp?.success || false
     },
 
-    async fetchSuspectSampleData({ skip = 0, startTimestamp, endTimestamp, hosts = [], limit = 100000, sort, sortBySeverity, searchText, looseHostKeys = [], claudeDeviceIds = [], matchClaudeConfig } = {}) {
+    async fetchSuspectSampleData({ skip = 0, startTimestamp, endTimestamp, hosts = [], limit = 100000, sort, sortBySeverity, searchText, looseHostKeys = [], claudeDeviceIds = [], matchClaudeConfig, skillEvaluationMode } = {}) {
         return request({
             url: '/api/fetchSuspectSampleData',
             method: 'post',
@@ -1650,6 +1698,7 @@ export default {
                 ...(startTimestamp ? { startTimestamp } : {}),
                 ...(endTimestamp   ? { endTimestamp }   : {}),
                 latestAttack: [],
+                ...(skillEvaluationMode ? { skillEvaluationMode } : {}),
                 limit,
                 ...(hosts?.length  ? { hosts }          : {}),
                 ...(sortBySeverity ? { sortBySeverity }  : {}),

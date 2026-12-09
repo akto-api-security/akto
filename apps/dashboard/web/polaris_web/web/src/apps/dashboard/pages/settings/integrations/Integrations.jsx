@@ -98,6 +98,16 @@ function Integrations() {
       name:'DevRev',
       source: '/public/devrev-ai.svg'
     }
+    let linearObj={
+      id: 'linear',
+      name:'Linear',
+      source: '/public/linear.svg'
+    }
+    let portIOObj={
+      id: 'port',
+      name:'Port.io',
+      source: '/public/portio.svg'
+    }
     let jenkinsObj={
       id: `jenkins`,
       name: "Jenkins",
@@ -145,6 +155,13 @@ function Integrations() {
       source: '/public/gcp.svg'
     }
 
+    let oneLoginSsoObj={
+      id: 'onelogin_sso',
+      name: 'OneLogin SSO',
+      source: '/public/onelogin_logo.svg',
+      badge: 'Beta'
+    }
+
     let splunkObj ={
       id: 'splunk',
       name:'Splunk SIEM',
@@ -155,6 +172,12 @@ function Integrations() {
       id: 'datadog',
       name: 'Datadog',
       source: '/public/datadog-1.svg'
+    }
+
+    let qradarObj = {
+      id: 'qradar',
+      name: 'IBM QRadar',
+      source: '/public/qradar.png'
     }
 
     let agentConfigObj ={
@@ -188,12 +211,6 @@ function Integrations() {
       source: '/public/cloudflareWaf.png'
     }
 
-    let impervaObj = {
-        id: 'imperva',
-        name:'Imperva',
-        source: '/public/imperva.svg'
-    }
-
     let wizObj = {
         id: 'wiz',
         name:'Wiz',
@@ -212,7 +229,7 @@ function Integrations() {
       source: '/public/opentelemetry-logo.svg'
     }
 
-    let ssoItems = [githubSsoObj, oktaSsoObj, azureAdSsoObj, googleWorkSpaceObj]
+    let ssoItems = [githubSsoObj, oktaSsoObj, azureAdSsoObj, googleWorkSpaceObj, oneLoginSsoObj]
     const [currItems , setCurrentItems] = useState(getTabItems('all'))
     const tabs = [
         {
@@ -279,14 +296,14 @@ function Integrations() {
 
   function allTabItems(tabId) {
     const emptyItem = [];
-    const trafficItems = func.checkForFeatureSaas('IMPERVA_API_IMPORT') ? [burpSuiteObj, postmanObj, impervaObj] : [burpSuiteObj, postmanObj];
+    const trafficItems = [burpSuiteObj, postmanObj];
     const reportingItems = [githubAppObj];
     const cicdItems = [jenkinsObj, azuredevopsObj, gitlabObj, githubactionsObj, ciCdObj];
     const aiItems = [/* aktoGptObj, */ agentConfigObj, mcpRegistryObj];
     const alertsItems = [slackObj, webhooksObj, teamsWebhooksObj, gmailWebhooksObj];
-    const automationItems = [aktoApiObj, ciCdObj, jiraObj, azureBoardsObj, adxObj, serviceNowObj, devRevObj, wizObj];
+    const automationItems = [aktoApiObj, ciCdObj, jiraObj, azureBoardsObj, adxObj, serviceNowObj, devRevObj, linearObj, portIOObj, wizObj];
     const wafItems = [awsWafObj, f5WafObj, cloudflareWafObj];
-    const siemItems = [splunkObj, datadogObj];
+    const siemItems = [splunkObj, datadogObj, qradarObj];
     const monitoringItems = [newRelicObj, openTelemetryObj]
     switch (tabId) {
       case 'traffic':
@@ -334,7 +351,7 @@ function Integrations() {
         }
         return monitoringItems;
       default:
-        let allItems = [...trafficItems, ...aiItems]
+        let allItems = [...aiItems]
         if (!func.checkLocal()){
           allItems = [...allItems, ...alertsItems, ...automationItems, ...ssoItems,  ...cicdItems, ...wafItems, ...siemItems, ...monitoringItems]
         }
@@ -344,7 +361,7 @@ function Integrations() {
         if (func.isDemoAccount()) {
           allItems = [...allItems, ...wafItems, ...siemItems]
         }
-        return allItems;
+        return [...allItems, ...trafficItems];
     }
   }
 

@@ -29,8 +29,7 @@ import {
   SettingsMinor,
   ViewMajor,
   CircleAlertMajor,
-  FileMinor,
-  MagicMinor
+  FileMinor
 } from '@shopify/polaris-icons';
 import api from "../api";
 import observeApi from "../../observe/api";
@@ -51,7 +50,9 @@ import ReRunModal from "./ReRunModal";
 import TestingStore from "../testingStore";
 import { useSearchParams } from "react-router-dom";
 import TestRunResultPage from "../TestRunResultPage/TestRunResultPage";
-import { isRunAutomatedTestsEnabled } from "../TestRunResultPage/smartTestingUtils";
+import { isRunAutomatedTestsEnabled, shouldShowSmartTestingExecutionTrace } from "../TestRunResultPage/smartTestingUtils";
+import SmartTestingLive from "./SmartTestingLive";
+import RunLearningsCard from "../redteam_learnings/RunLearningsCard";
 import LocalStore from "../../../../main/LocalStorageStore";
 import { produce } from "immer"
 import GithubServerTable from "../../../components/tables/GithubServerTable";
@@ -133,16 +134,6 @@ let filterOptions = [
     title: mapLabel('API', getDashboardCategory()) + ' name',
     choices: [],
   },
-  {
-    key: 'aiVerdict',
-    label: 'AI verdict',
-    title: 'AI verdict',
-    choices: [
-      { label: 'False positive', value: 'FALSE_POSITIVE' },
-      { label: 'True positive', value: 'TRUE_POSITIVE' },
-      { label: 'Not verified', value: 'NOT_VERIFIED' }
-    ],
-  },
 ]
 
 // CSV export pages through fetchTestingRunResults in raw-result units (skip/limit count results, not
@@ -179,6 +170,7 @@ function SingleTestRunPage() {
   const [workflowTest, setWorkflowTest] = useState(false);
   const [secondaryPopover, setSecondaryPopover] = useState(false)
   const [logsModalActive, setLogsModalActive] = useState(false)
+  const [liveActive, setLiveActive] = useState(false)
   const setErrorsObject = TestingStore((state) => state.setErrorsObject)
   const setTestingEndpointsApisList = TestingStore((state) => state.setTestingEndpointsApisList)
   const currentTestingRuns = []
@@ -214,11 +206,6 @@ function SingleTestRunPage() {
   const [useLocalSubCategoryData, setUseLocalSubCategoryData] = useState(false)
   const [copyUpdateTable, setCopyUpdateTable] = useState("");
   const [confirmationModal, setConfirmationModal] = useState(false);
-  const [aiVerifyModalActive, setAiVerifyModalActive] = useState(false);
-  // Summary already sent for AI verification from this page, so the button can't be clicked twice.
-  const [aiVerifyStartedFor, setAiVerifyStartedFor] = useState(null);
-  // Result hexIds to verify; empty = every vulnerable result of the run.
-  const [aiVerifyTargets, setAiVerifyTargets] = useState([]);
   const [reopenInProgress, setReopenInProgress] = useState(false);
   const [severityModalActive, setSeverityModalActive] = useState(false);
   const [selectedTestResultItems, setSelectedTestResultItems] = useState([]);
@@ -521,8 +508,8 @@ function SingleTestRunPage() {
         limit,
         filters,
         queryValue
-      ).then(({ testingRunResults, errorEnums, issuesDescriptionMap, jiraIssuesMapForResults, devrevIssuesMapForResults }) => {
-        testRunResultsRes = transform.prepareTestRunResults(hexId, testingRunResults, localSubCategoryMap, subCategoryFromSourceConfigMap, issuesDescriptionMap, jiraIssuesMapForResults, devrevIssuesMapForResults)
+      ).then(({ testingRunResults, errorEnums, issuesDescriptionMap, jiraIssuesMapForResults, devrevIssuesMapForResults, linearIssuesMapForResults }) => {
+        testRunResultsRes = transform.prepareTestRunResults(hexId, testingRunResults, localSubCategoryMap, subCategoryFromSourceConfigMap, issuesDescriptionMap, jiraIssuesMapForResults, devrevIssuesMapForResults, linearIssuesMapForResults)
         if (selectedTab === 'domain_unreachable' || selectedTab === 'skipped' || selectedTab === 'need_configurations') {
           errorEnums['UNKNOWN_ERROR_OCCURRED'] = "OOPS! Unknown error occurred."
           setErrorsObject(errorEnums)
@@ -636,7 +623,8 @@ function SingleTestRunPage() {
     setSeverityModalActive(true);
   };
 
-  const showVerifyWithAi = !workflowTest && (testRunCountMap?.VULNERABLE || 0) > 0
+  const showSmartTestingLive = Boolean(currentSummary?.hexId)
+    && shouldShowSmartTestingExecutionTrace(testingRunResultSummariesObj?.testingRun?.runAutomatedTests)
 
   // Reopens the issues behind the selected results in the Ignored Issues tab, the same as "Reopen"
   // in the result flyout, then recounts this run so the results move back to Vulnerable.
@@ -692,16 +680,6 @@ function SingleTestRunPage() {
           }
         },
         requires: 'api/bulkUpdateIssueStatus',
-      }] : []),
-      ...(showVerifyWithAi && selectedTab === 'vulnerable' ? [{
-        content: `Verify ${totalSelectedItemsSet.size} with AI`,
-        disabled: aiVerifyStartedFor === currentSummary?.hexId,
-        onAction: () => {
-          if (totalSelectedItemsSet.size > 0) {
-            openAiVerifyModal([...totalSelectedItemsSet])
-          }
-        },
-        requires: 'api/verifyTestRunWithAi',
       }] : []),
       {
         content: 'Update severity',
@@ -967,7 +945,7 @@ function SingleTestRunPage() {
         if (!Array.isArray(res?.testingRunResults)) {
           throw new Error("Could not fetch all test results for the export")
         }
-        transform.prepareTestRunResults(hexId, res.testingRunResults, localSubCategoryMap, subCategoryFromSourceConfigMap, res.issuesDescriptionMap, res.jiraIssuesMapForResults, res.devrevIssuesMapForResults)
+        transform.prepareTestRunResults(hexId, res.testingRunResults, localSubCategoryMap, subCategoryFromSourceConfigMap, res.issuesDescriptionMap, res.jiraIssuesMapForResults, res.devrevIssuesMapForResults, res.linearIssuesMapForResults)
           .forEach((result) => {
             if (!seen.has(result.id)) {
               seen.add(result.id)
@@ -1070,25 +1048,6 @@ function SingleTestRunPage() {
           <Text>{"Are you sure you want to re-calculate issues count? This will recalculate the total number of issues based on the latest" + mapLabel('test results', getDashboardCategory()) + " and may affect the FIXED or IGNORED issues in the current testing run"}</Text>
         </Modal.Section>
       </Modal>
-      <Modal
-        open={aiVerifyModalActive}
-        onClose={() => setAiVerifyModalActive(false)}
-        title="Verify with AI"
-        primaryAction={{
-          content: 'Verify',
-          onAction: () => handleVerifyWithAi(currentSummary.hexId, aiVerifyTargets),
-        }}
-        secondaryActions={[
-          {
-            content: 'Cancel',
-            onAction: () => setAiVerifyModalActive(false),
-          },
-        ]}
-      >
-        <Modal.Section>
-          <Text>{`AI will review ${aiVerifyTargets.length > 0 ? `the ${aiVerifyTargets.length} selected result${aiVerifyTargets.length === 1 ? '' : 's'}` : 'all vulnerable results of this test run'} and add its verdict and confidence to each issue's description. Issue statuses won't change, so you can review the verdicts and mark false positives.`}</Text>
-        </Modal.Section>
-      </Modal>
     </>
   )
 
@@ -1148,7 +1107,9 @@ function SingleTestRunPage() {
 
   const components = [
     runningTestsComp, <TrendChart key={tempLoading.running} hexId={hexId} setSummary={setSummary} show={true} totalVulnerabilities={tableCountObj.vulnerable} refreshTrigger={chartRefreshCounter} />,
-    tokenRateLimitBannerComp, metadataComponent(), loading ? <SpinnerCentered key="loading" /> : (!workflowTest ? resultTable : workflowTestBuilder)];
+    tokenRateLimitBannerComp, metadataComponent(),
+    <RunLearningsCard key={`redteam-learnings-${currentSummary?.hexId || ""}`} summaryHexId={currentSummary?.hexId} />,
+    loading ? <SpinnerCentered key="loading" /> : (!workflowTest ? resultTable : workflowTestBuilder)];
 
   const openVulnerabilityReport = async (summaryMode = false) => {
     const currentPageKey = "/dashboard/testing/" + selectedTestRun?.id + "/#" + selectedTab
@@ -1189,23 +1150,6 @@ function SingleTestRunPage() {
       setSecondaryPopover(false)
       setConfirmationModal(false)
     })
-  }
-
-  const handleVerifyWithAi = async (summaryHexId, resultHexIds) => {
-    setAiVerifyModalActive(false)
-    try {
-      await api.verifyTestRunWithAi(summaryHexId, resultHexIds)
-      setAiVerifyStartedFor(summaryHexId)
-      func.setToast(true, false, "AI verification started. Refresh in a few minutes to see the verdicts in the issue descriptions.")
-    } catch (e) {
-      // request() already shows the server's error (e.g. "Verification already running") as a toast
-    }
-  }
-
-  const openAiVerifyModal = (resultHexIds) => {
-    setSecondaryPopover(false)
-    setAiVerifyTargets(resultHexIds)
-    setAiVerifyModalActive(true)
   }
 
   const EmptyData = () => {
@@ -1482,13 +1426,6 @@ function SingleTestRunPage() {
         onAction: () => { setConfirmationModal(true) },
         requires: 'api/handleRefreshTableCount'
       },
-      ...(showVerifyWithAi ? [{
-        content: aiVerifyStartedFor === currentSummary?.hexId ? 'AI verification running' : 'Verify all with AI',
-        icon: MagicMinor,
-        disabled: aiVerifyStartedFor === currentSummary?.hexId,
-        onAction: () => openAiVerifyModal([]),
-        requires: 'api/verifyTestRunWithAi'
-      }] : []),
       ...(currentSummary?.hexId ? [{
         content: 'View logs',
         icon: FileMinor,
@@ -1516,11 +1453,19 @@ function SingleTestRunPage() {
       <PageWithMultipleCards
         title={headingComp}
         primaryAction={!workflowTest ? <Box paddingInlineEnd={1}><Button primary onClick={() => exportTestRunResults()}>Export results</Button></Box> : undefined}
-        secondaryActions={!workflowTest ? moreActionsComp : undefined}
+        secondaryActions={!workflowTest ? (showSmartTestingLive ? (
+          <>
+            <Button onClick={() => setLiveActive(true)}>Live</Button>
+            {moreActionsComp}
+          </>
+        ) : moreActionsComp) : undefined}
         components={useComponents}
         backUrl={"/dashboard/testing"}
       />
       <ReRunModal selectedTestRun={selectedTestRun} shouldRefresh={false} />
+      {showSmartTestingLive ? (
+        <SmartTestingLive show={liveActive} setShow={setLiveActive} summaryHexId={currentSummary.hexId} />
+      ) : null}
       {currentSummary?.hexId ? (
         <TestRunLogs
           open={logsModalActive}
