@@ -11,6 +11,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
@@ -29,10 +31,14 @@ import org.mockito.MockedStatic;
 import com.akto.MongoBasedTest;
 import com.akto.dao.AccountsDao;
 import com.akto.dao.ConfigsDao;
+import com.akto.dao.CustomRoleDao;
+import com.akto.dao.PendingInviteCodesDao;
 import com.akto.dao.RBACDao;
 import com.akto.dao.UsersDao;
 import com.akto.dto.Account;
 import com.akto.dto.Config.OktaConfig;
+import com.akto.dto.CustomRole;
+import com.akto.dto.PendingInviteCode;
 import com.akto.dto.RBAC;
 import com.akto.dto.RBAC.Role;
 import com.akto.dto.SignupInfo;
@@ -51,6 +57,7 @@ public class TestOktaLogin extends MongoBasedTest {
         UsersDao.instance.getMCollection().deleteMany(new BasicDBObject());
         RBACDao.instance.getMCollection().deleteMany(Filters.eq(RBAC.ACCOUNT_ID, ACCOUNT_ID));
         ConfigsDao.instance.getMCollection().deleteMany(Filters.eq("_id", OktaConfig.getOktaId(ACCOUNT_ID)));
+        PendingInviteCodesDao.instance.getMCollection().deleteMany(new BasicDBObject());
         if (AccountsDao.instance.findOne(Filters.eq("_id", ACCOUNT_ID)) == null) {
             AccountsDao.instance.insertOne(new Account(ACCOUNT_ID, "Okta test account"));
         }
@@ -89,6 +96,10 @@ public class TestOktaLogin extends MongoBasedTest {
     }
 
     private static void loginThroughOkta(List<String> groups) throws Exception {
+        loginThroughOkta(groups, new BasicDBObject("accountId", String.valueOf(ACCOUNT_ID)));
+    }
+
+    private static void loginThroughOkta(List<String> groups, BasicDBObject state) throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpSession session = mock(HttpSession.class);
         when(request.getSession()).thenReturn(session);
@@ -99,8 +110,7 @@ public class TestOktaLogin extends MongoBasedTest {
         signupAction.setServletRequest(request);
         signupAction.setServletResponse(response);
         signupAction.setCode("auth-code");
-        String state = new BasicDBObject("accountId", String.valueOf(ACCOUNT_ID)).toJson();
-        signupAction.setState(Base64.getEncoder().encodeToString(state.getBytes(StandardCharsets.UTF_8)));
+        signupAction.setState(Base64.getEncoder().encodeToString(state.toJson().getBytes(StandardCharsets.UTF_8)));
 
         Map<String, Object> token = new HashMap<>();
         token.put("access_token", accessTokenWithGroups(groups));
@@ -161,5 +171,106 @@ public class TestOktaLogin extends MongoBasedTest {
 
     private static RBAC rbacOf(User user) {
         return RBACDao.instance.findOne(Filters.and(Filters.eq(RBAC.USER_ID, user.getId()), Filters.eq(RBAC.ACCOUNT_ID, ACCOUNT_ID)));
+    }
+
+    private static final int OTHER_ACCOUNT_ID = ACCOUNT_ID + 1;
+
+    private static Map<String, Map<String, String>> productWise(String group, String product, String role) {
+        return Collections.singletonMap(group, Collections.singletonMap(product, role));
+    }
+
+    private static BasicDBObject stateWithInvite(int inviteAccountId, String inviteRole) {
+        PendingInviteCode invite = new PendingInviteCode("invite-code", 1, EMAIL, Long.MAX_VALUE, inviteAccountId);
+        invite.setScopeRoleMapping(Collections.singletonMap("API", inviteRole));
+        PendingInviteCodesDao.instance.insertOne(invite);
+        return new BasicDBObject("accountId", String.valueOf(ACCOUNT_ID))
+                .append("signupInvitationCode", "invite-code").append("signupEmailId", EMAIL);
+    }
+
+    @Test
+    public void emptyGroupListWithToggleOff() throws Exception {
+        saveOktaConfig(false, Collections.singletonMap("devs", Role.DEVELOPER.name()), productWise("qa", "API", Role.ADMIN.name()));
+        User user = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+
+        loginThroughOkta(Collections.emptyList());
+
+        assertEquals(Role.MEMBER, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
+    }
+
+    @Test
+    public void emptyGroupListWithToggleOn() throws Exception {
+        saveOktaConfig(true, Collections.singletonMap("devs", Role.DEVELOPER.name()), productWise("qa", "API", Role.ADMIN.name()));
+        User user = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+
+        loginThroughOkta(Collections.emptyList());
+
+        assertEquals(Role.GUEST, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
+    }
+
+    @Test
+    public void inviteRoleWhenNoMappedGroup() throws Exception {
+        saveOktaConfig(false, new HashMap<>(), productWise("qa", "API", Role.GUEST.name()));
+        User user = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+
+        loginThroughOkta(Collections.singletonList("other"), stateWithInvite(ACCOUNT_ID, Role.DEVELOPER.name()));
+
+        assertEquals(Role.DEVELOPER, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
+    }
+
+    @Test
+    public void productWiseGroupWinsOverInvite() throws Exception {
+        saveOktaConfig(false, new HashMap<>(), productWise("qa", "API", Role.GUEST.name()));
+        User user = existingUser(Collections.singletonMap("API", Role.MEMBER.name()));
+
+        loginThroughOkta(Collections.singletonList("qa"), stateWithInvite(ACCOUNT_ID, Role.DEVELOPER.name()));
+
+        assertEquals(Role.GUEST, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
+    }
+
+    @Test
+    public void inviteToAnotherAccountIgnoresOktaMapping() throws Exception {
+        if (AccountsDao.instance.findOne(Filters.eq("_id", OTHER_ACCOUNT_ID)) == null) {
+            AccountsDao.instance.insertOne(new Account(OTHER_ACCOUNT_ID, "Other account"));
+        }
+        RBACDao.instance.getMCollection().deleteMany(Filters.eq(RBAC.ACCOUNT_ID, OTHER_ACCOUNT_ID));
+        saveOktaConfig(false, new HashMap<>(), productWise("qa", "API", Role.ADMIN.name()));
+        User user = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+
+        loginThroughOkta(Collections.singletonList("qa"), stateWithInvite(OTHER_ACCOUNT_ID, Role.DEVELOPER.name()));
+
+        RBAC other = RBACDao.instance.findOne(Filters.and(Filters.eq(RBAC.USER_ID, user.getId()), Filters.eq(RBAC.ACCOUNT_ID, OTHER_ACCOUNT_ID)));
+        assertEquals(Role.DEVELOPER, other.getRoleForScope(CONTEXT_SOURCE.API));
+        assertEquals(Role.GUEST, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
+    }
+
+    @Test
+    public void customRoleInProductWiseMapping() throws Exception {
+        CustomRoleDao.instance.getMCollection().deleteMany(Filters.eq(CustomRole._NAME, "QA_LEAD"));
+        CustomRoleDao.instance.insertOne(new CustomRole("QA_LEAD", Role.GUEST.name(), new ArrayList<>(), false, false, new ArrayList<>()));
+        try {
+            for (boolean toggle : new boolean[]{false, true}) {
+                setUp();
+                saveOktaConfig(toggle, new HashMap<>(), productWise("qa", "API", "QA_LEAD"));
+                User user = existingUser(Collections.singletonMap("API", Role.MEMBER.name()));
+
+                loginThroughOkta(Collections.singletonList("qa"));
+
+                assertEquals("toggle " + toggle, "QA_LEAD", rbacOf(user).getScopeRoleMapping().get("API"));
+            }
+        } finally {
+            CustomRoleDao.instance.getMCollection().deleteMany(Filters.eq(CustomRole._NAME, "QA_LEAD"));
+        }
+    }
+
+    @Test
+    public void builtInGroupNameOnlyCountsWithoutAMappedGroup() throws Exception {
+        saveOktaConfig(false, new HashMap<>(), productWise("qa", "API", Role.GUEST.name()));
+        User user = existingUser(Collections.singletonMap("API", Role.MEMBER.name()));
+
+        loginThroughOkta(Arrays.asList("Akto Admin", "qa"));
+        assertEquals(Role.GUEST, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
+
+        loginThroughOkta(Collections.singletonList("Akto Admin"));
+        assertEquals(Role.ADMIN, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
     }
 }
