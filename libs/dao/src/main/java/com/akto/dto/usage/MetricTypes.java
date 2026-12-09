@@ -12,6 +12,10 @@ import java.util.List;
  *  - AI_ASSET_COUNT: number of agentic (MCP / GenAI / ai-agent-caller) collections.
  *  - ENDPOINT_ASSET_COUNT: max devices running a single AI agent (agentic assets summary).
  *  - MCP_ASSET_COUNT: retired. Kept only so stored usage/entitlement documents still decode.
+ *  - ENDPOINT_SHIELD_DEVICES: endpoint shield installs (one per host and OS) that sent a heartbeat in the active window.
+ *  - BROWSER_EXTENSION_DEVICES: browser extension installs that sent a heartbeat in the active window.
+ *  - CLAUDE_COMPLIANCE_USERS: users covered by the Claude Compliance connector in the active window.
+ *  - CLAUDE_INFERENCE_HOOK_USERS: Claude inference hook users (the webhook carries no device) with traffic in the active window.
  */
 
 public enum MetricTypes {
@@ -22,7 +26,11 @@ public enum MetricTypes {
     @Deprecated
     MCP_ASSET_COUNT("feature-mcp-asset-count"),
     AI_ASSET_COUNT("feature-ai-asset-count"),
-    ENDPOINT_ASSET_COUNT("feature-endpoint-asset-count");
+    ENDPOINT_ASSET_COUNT("feature-endpoint-asset-count"),
+    ENDPOINT_SHIELD_DEVICES("feature-endpoint-shield-devices"),
+    BROWSER_EXTENSION_DEVICES("feature-browser-extension-devices"),
+    CLAUDE_COMPLIANCE_USERS("feature-claude-compliance-users"),
+    CLAUDE_INFERENCE_HOOK_USERS("feature-claude-inference-hook-users");
 
     public final String label;
 

@@ -63,6 +63,9 @@ public class UsageMetricCalculator {
 
     private static final ConcurrentHashMap<Integer, Pair<Boolean, Integer>> hasRbacFeatureEnabledMap = new ConcurrentHashMap<>();
 
+    // Agent sources (shield and extension devices, Compliance and inference hook users) count only when seen within this window.
+    public static final int AGENT_SOURCE_ACTIVE_WINDOW_SECONDS = 7 * 24 * 60 * 60;
+
     public static Set<Integer> getDeactivated() {
         int accountId = Context.accountId.get();
         if (lastDeactivatedFetchedMap.containsKey(accountId)
@@ -297,6 +300,43 @@ public class UsageMetricCalculator {
          */
         return 1;
     }
+
+    /*
+     * ENDPOINT_SHIELD_DEVICES: desktop agents with a heartbeat in the active window, one per host and OS.
+     * The per OS split goes to metadata.
+     */
+    static int calculateEndpointShieldDevices(UsageMetric usageMetric) {
+        return recordSourceCount(usageMetric, AgentSourceCounter.countEndpointShields(agentSourceActiveSince()));
+    }
+
+    /*
+     * BROWSER_EXTENSION_DEVICES: browser extension installs with a heartbeat in the active window.
+     * The per browser split goes to metadata.
+     */
+    static int calculateBrowserExtensionDevices(UsageMetric usageMetric) {
+        return recordSourceCount(usageMetric, AgentSourceCounter.countBrowserExtensions(agentSourceActiveSince()));
+    }
+
+    // CLAUDE_COMPLIANCE_USERS: users the Claude Compliance connector covered in the active window.
+    static int calculateClaudeComplianceUsers() {
+        return AgentSourceCounter.countComplianceUsers(agentSourceActiveSince()).getTotal();
+    }
+
+    // CLAUDE_INFERENCE_HOOK_USERS: Claude inference hook users with traffic in the active window.
+    static int calculateClaudeInferenceHookUsers() {
+        return AgentSourceCounter.countClaudeInferenceHookUsers(agentSourceActiveSince()).getTotal();
+    }
+
+    private static int recordSourceCount(UsageMetric usageMetric, AgentSourceCounter.SourceCount sourceCount) {
+        if (!sourceCount.getBreakdown().isEmpty()) {
+            usageMetric.setMetadata(new Gson().toJson(sourceCount.getBreakdown()));
+        }
+        return sourceCount.getTotal();
+    }
+
+    private static int agentSourceActiveSince() {
+        return Context.now() - AGENT_SOURCE_ACTIVE_WINDOW_SECONDS;
+    }
     
     /**
      * Measures the usage metric and sets its usage. Throws if the metric cannot be measured
@@ -335,6 +375,18 @@ public class UsageMetricCalculator {
                 break;
             case ACTIVE_ACCOUNTS:
                 usage = calculateActiveAccounts(usageMetric);
+                break;
+            case ENDPOINT_SHIELD_DEVICES:
+                usage = calculateEndpointShieldDevices(usageMetric);
+                break;
+            case BROWSER_EXTENSION_DEVICES:
+                usage = calculateBrowserExtensionDevices(usageMetric);
+                break;
+            case CLAUDE_COMPLIANCE_USERS:
+                usage = calculateClaudeComplianceUsers();
+                break;
+            case CLAUDE_INFERENCE_HOOK_USERS:
+                usage = calculateClaudeInferenceHookUsers();
                 break;
             default:
                 // includes the retired MCP_ASSET_COUNT
