@@ -1,12 +1,12 @@
 import React, { useState } from "react";
-import { ActionList, Badge, Box, Button, HorizontalStack, Popover, Text, VerticalStack } from "@shopify/polaris";
+import { ActionList, Box, Button, HorizontalStack, Popover, Text, VerticalStack } from "@shopify/polaris";
 import { HorizontalDotsMinor } from "@shopify/polaris-icons";
 import { withPermissions } from "@/util/permissions";
 import { formatCount } from "../atlasOverview/atlasOverviewUtils";
 import { ServersIcon, UsersIcon, SparkleIcon } from "../components/icons/GuardrailIcons";
 import GuardrailSwitch from "../components/GuardrailSwitch";
 import GuardrailTag from "../components/GuardrailTag";
-import { severityBadgeStatus, behaviourBadgeStatus } from "./policyBadges";
+import { severityTagTone, behaviourTagTone } from "./policyBadges";
 
 // Cell renderers for the policies grid. Every column's valueGetter returns the whole enriched
 // row (a fresh object whenever the table re-enriches), so AG Grid re-renders these cells when
@@ -62,7 +62,7 @@ export function PolicyCell({ data: row }) {
     <Box minWidth="0" width="100%">
       <VerticalStack gap="1" inlineAlign="start">
         <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-          <Badge status={severityBadgeStatus(row.severityKey)}>{row.severityKey}</Badge>
+          <GuardrailTag tone={severityTagTone(row.severityKey)} fontWeight="semibold">{row.severityKey}</GuardrailTag>
           <Text variant="bodyMd" fontWeight="semibold" as="span" truncate>{displayNameOf(row)}</Text>
           {row.isDraft ? <GuardrailTag tone="magic" fontWeight="semibold">Draft</GuardrailTag> : null}
           {row.isDefault ? <GuardrailTag>Akto default</GuardrailTag> : null}
@@ -113,13 +113,7 @@ export function AppliesOnCell({ data: row }) {
 
 export function ActionCell({ data: row }) {
   if (!row) return null;
-  const status = behaviourBadgeStatus(row.behaviourTone);
-  if (status) return <Badge status={status}>{row.behaviourLabel}</Badge>;
-  return (
-    <span className="gp-magic">
-      <Badge>{row.behaviourLabel}</Badge>
-    </span>
-  );
+  return <GuardrailTag tone={behaviourTagTone(row.behaviourTone)} fontWeight="semibold">{row.behaviourLabel}</GuardrailTag>;
 }
 
 export function TriggersCell({ data: row }) {

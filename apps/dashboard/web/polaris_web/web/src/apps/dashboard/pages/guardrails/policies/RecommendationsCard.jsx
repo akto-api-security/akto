@@ -12,7 +12,7 @@ import {
 import { buildCtaHref } from "@/apps/dashboard/pages/observe/agentic/insights/insightsHelpers";
 import { SparkleIcon } from "../components/icons/GuardrailIcons";
 import GuardrailTag from "../components/GuardrailTag";
-import { severityBadgeStatus, severityLabel } from "./policyBadges";
+import { severityTagTone, severityLabel } from "./policyBadges";
 import PolicySurfaceCard from "./PolicySurfaceCard";
 
 function relativeRefresh(ts) {
@@ -100,9 +100,9 @@ export default function RecommendationsCard({
                 background="bg-surface"
               >
                 <HorizontalGrid columns="auto minmax(0, 1fr) auto" gap="3" alignItems="start">
-                  <Badge status={severityBadgeStatus(insight.severity)}>
+                  <GuardrailTag tone={severityTagTone(insight.severity)} fontWeight="semibold">
                     {severityLabel(insight.severity)}
-                  </Badge>
+                  </GuardrailTag>
                   <VerticalStack gap="1" inlineAlign="start">
                     <Text variant="bodyMd" fontWeight="semibold" as="p">{insight.title}</Text>
                     {body ? (
