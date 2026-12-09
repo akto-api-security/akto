@@ -619,9 +619,9 @@ public class TestAccessChanges extends MongoBasedTest {
             assertEquals(productRoles("API", "ADMIN", "AGENTIC", "GUEST", "ENDPOINT", "NO_ACCESS"),
                     SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, productWise, Arrays.asList("sec-team"), true, true));
             assertNull(SsoRoleMapping.rolesForLogin(email(ADMIN), ACCOUNT_ID, oldStyle, productWise, Arrays.asList("sec-team"), true, true));
-            assertEquals(productRoles("AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER"),
+            assertEquals(productRoles("API", "DEVELOPER", "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER"),
                     SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, productWise, Arrays.asList("devs"), true, true));
-            assertEquals(productRoles("AGENTIC", "NO_ACCESS", "ENDPOINT", "NO_ACCESS"),
+            assertEquals(productRoles("API", "NO_ACCESS", "AGENTIC", "NO_ACCESS", "ENDPOINT", "NO_ACCESS"),
                     SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, productWise, Arrays.asList("other"), true, true));
             assertEquals(SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, Arrays.asList("devs"), true, true),
                     SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, null, Arrays.asList("devs"), true, true));

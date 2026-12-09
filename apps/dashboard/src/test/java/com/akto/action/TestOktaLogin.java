@@ -321,8 +321,7 @@ public class TestOktaLogin extends MongoBasedTest {
 
                 loginThroughOkta(Collections.singletonList("devs"));
 
-                String api = toggle ? "NO_ACCESS" : "DEVELOPER";
-                assertEquals("toggle " + toggle, roles("API", api, "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER"),
+                assertEquals("toggle " + toggle, roles("API", "DEVELOPER", "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER"),
                         effectiveRoles(user, API_ARGUS_ATLAS));
             });
         }
