@@ -257,7 +257,14 @@ export default function IdentitiesPage() {
                     </Box>
                     <Divider />
                     <Box className="agentic-stats-card-item">
-                        <AgenticStatsCard title="Violations" total={violationTotals.total} totalColor="critical" breakdown={violationBreakdown} noCard />
+                        <AgenticStatsCard
+                            title="Violations"
+                            titleTooltip="Open violations discovered in the selected date range."
+                            total={violationTotals.total}
+                            totalColor="critical"
+                            breakdown={violationBreakdown}
+                            noCard
+                        />
                     </Box>
                 </Box>
             </Card>
