@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <!--
+        Mirrors GuardrailPolicyDraftsDao.createIndicesIfAbsent for guardrail policy drafts.
+
+        - guardrail_policy_drafts holds unpublished policies from the create-policy wizard. It is separate from
+          guardrail_policies so the published collection never carries a TTL.
+        - Every draft has expireAt (a BSON Date, TTL_DAYS after the last save); the TTL index deletes it at that
+          time (expireAfterSeconds 0 = expire at the stored date).
+        - The two timestamp indexes serve the drafts list (contextSource filter, sorted by updatedTimestamp desc).
+
+        Index names and key directions match the DAO's (MCollection.generateIndexName, descending), so each is a
+        no-op where the DAO already built it. Older builds never read this collection, so rolling back only drops
+        drafts nobody can reach. guardrail_policies itself is unchanged: its indexes are in baseline-account.xml.
+    -->
+
+    <changeSet id="048-account-create-guardrail-policy-drafts" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <mongodb:collectionExists collectionName="guardrail_policy_drafts"/>
+            </not>
+        </preConditions>
+        <mongodb:createCollection collectionName="guardrail_policy_drafts"/>
+        <rollback>
+            <mongodb:dropCollection collectionName="guardrail_policy_drafts"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="048-account-guardrail-policy-drafts-updated-timestamp-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="guardrail_policy_drafts"/>
+        </preConditions>
+        <mongodb:createIndex collectionName="guardrail_policy_drafts">
+            <mongodb:keys>{ "updatedTimestamp": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "updatedTimestamp_-1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="guardrail_policy_drafts">
+                <mongodb:keys>{ "updatedTimestamp": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="048-account-guardrail-policy-drafts-context-source-updated-timestamp-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="guardrail_policy_drafts"/>
+        </preConditions>
+        <mongodb:createIndex collectionName="guardrail_policy_drafts">
+            <mongodb:keys>{ "contextSource": -1, "updatedTimestamp": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "contextSource-updatedTimesta_-1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="guardrail_policy_drafts">
+                <mongodb:keys>{ "contextSource": -1, "updatedTimestamp": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="048-account-guardrail-policy-drafts-expire-at-ttl-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="guardrail_policy_drafts"/>
+        </preConditions>
+        <mongodb:createIndex collectionName="guardrail_policy_drafts">
+            <mongodb:keys>{ "expireAt": 1 }</mongodb:keys>
+            <mongodb:options>{ "name": "expireAt_ttl", "expireAfterSeconds": 0 }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="guardrail_policy_drafts">
+                <mongodb:keys>{ "expireAt": 1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>
