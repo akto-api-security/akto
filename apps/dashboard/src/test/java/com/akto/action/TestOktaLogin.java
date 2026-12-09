@@ -45,6 +45,7 @@ import com.akto.dto.SignupInfo;
 import com.akto.dto.User;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.util.http_request.CustomHttpRequest;
+import com.akto.utils.TestAccessChanges;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
 
@@ -204,7 +205,7 @@ public class TestOktaLogin extends MongoBasedTest {
 
         loginThroughOkta(Collections.emptyList());
 
-        assertEquals(Role.GUEST, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
+        assertEquals(Role.MEMBER, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
     }
 
     @Test
@@ -272,5 +273,106 @@ public class TestOktaLogin extends MongoBasedTest {
 
         loginThroughOkta(Collections.singletonList("Akto Admin"));
         assertEquals(Role.ADMIN, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.API));
+    }
+
+    private static Map<String, String> roles(String... productRolePairs) {
+        Map<String, String> roles = new HashMap<>();
+        for (int i = 0; i < productRolePairs.length; i += 2) {
+            roles.put(productRolePairs[i], productRolePairs[i + 1]);
+        }
+        return roles;
+    }
+
+    private static Map<String, String> effectiveRoles(User user, CONTEXT_SOURCE... products) {
+        RBAC rbac = rbacOf(user);
+        Map<String, String> roles = new HashMap<>();
+        for (CONTEXT_SOURCE product : products) {
+            Role role = rbac.getRoleForScope(product);
+            roles.put(product.name(), role == null ? null : role.name());
+        }
+        return roles;
+    }
+
+    private static final CONTEXT_SOURCE[] API_ARGUS_ATLAS = {CONTEXT_SOURCE.API, CONTEXT_SOURCE.AGENTIC, CONTEXT_SOURCE.ENDPOINT};
+
+    @Test
+    public void productAddedLaterGivesNoAccessForProductWiseRows() throws Exception {
+        for (boolean toggle : new boolean[]{false, true}) {
+            setUp();
+            TestAccessChanges.withProducts(true, true, false, () -> {
+                saveOktaConfig(toggle, new HashMap<>(), productWise("qa", "API", Role.DEVELOPER.name()));
+                User user = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+
+                loginThroughOkta(Collections.singletonList("qa"));
+
+                assertEquals("toggle " + toggle, roles("API", "DEVELOPER", "AGENTIC", "NO_ACCESS", "ENDPOINT", "NO_ACCESS"),
+                        effectiveRoles(user, API_ARGUS_ATLAS));
+            });
+        }
+    }
+
+    @Test
+    public void oldStyleRowCoversProductAddedLater() throws Exception {
+        for (boolean toggle : new boolean[]{false, true}) {
+            setUp();
+            TestAccessChanges.withProducts(true, true, false, () -> {
+                saveOktaConfig(toggle, Collections.singletonMap("devs", Role.DEVELOPER.name()), new HashMap<>());
+                User user = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+
+                loginThroughOkta(Collections.singletonList("devs"));
+
+                String api = toggle ? "NO_ACCESS" : "DEVELOPER";
+                assertEquals("toggle " + toggle, roles("API", api, "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER"),
+                        effectiveRoles(user, API_ARGUS_ATLAS));
+            });
+        }
+    }
+
+    @Test
+    public void oldStyleAndProductWiseRowsWithProductAddedLater() throws Exception {
+        for (boolean toggle : new boolean[]{false, true}) {
+            setUp();
+            TestAccessChanges.withProducts(true, true, false, () -> {
+                saveOktaConfig(toggle, Collections.singletonMap("devs", Role.GUEST.name()), productWise("qa", "API", Role.DEVELOPER.name()));
+                User user = existingUser(Collections.singletonMap("API", Role.MEMBER.name()));
+
+                loginThroughOkta(Arrays.asList("devs", "qa"));
+
+                assertEquals("toggle " + toggle, roles("API", "DEVELOPER", "AGENTIC", "GUEST", "ENDPOINT", "GUEST"),
+                        effectiveRoles(user, API_ARGUS_ATLAS));
+            });
+        }
+    }
+
+    @Test
+    public void productRemovedLaterIsNotGiven() throws Exception {
+        for (boolean toggle : new boolean[]{false, true}) {
+            setUp();
+            TestAccessChanges.withProducts(false, false, false, () -> {
+                Map<String, Map<String, String>> mapping = Collections.singletonMap("qa", roles("API", Role.DEVELOPER.name(), "AGENTIC", Role.ADMIN.name()));
+                saveOktaConfig(toggle, new HashMap<>(), mapping);
+                User user = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+
+                loginThroughOkta(Collections.singletonList("qa"));
+
+                assertEquals("toggle " + toggle, roles("API", "DEVELOPER"), rbacOf(user).getScopeRoleMapping());
+            });
+        }
+    }
+
+    @Test
+    public void dastAddedLater() throws Exception {
+        TestAccessChanges.withProducts(false, false, true, () -> {
+            saveOktaConfig(false, new HashMap<>(), productWise("qa", "API", Role.DEVELOPER.name()));
+            User user = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+            loginThroughOkta(Collections.singletonList("qa"));
+            assertEquals(Role.NO_ACCESS, rbacOf(user).getRoleForScope(CONTEXT_SOURCE.DAST));
+
+            setUp();
+            saveOktaConfig(false, Collections.singletonMap("devs", Role.DEVELOPER.name()), new HashMap<>());
+            User other = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+            loginThroughOkta(Collections.singletonList("devs"));
+            assertEquals(Role.DEVELOPER, rbacOf(other).getRoleForScope(CONTEXT_SOURCE.DAST));
+        });
     }
 }

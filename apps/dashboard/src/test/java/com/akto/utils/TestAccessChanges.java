@@ -575,17 +575,11 @@ public class TestAccessChanges extends MongoBasedTest {
     }
 
     private static void withArgusAndAtlas(Runnable test) {
-        HashMap<String, FeatureAccess> features = new HashMap<>();
-        features.put(RBAC.FEATURE_SECURITY_TYPE_AGENTIC, new FeatureAccess(true));
-        features.put(RBAC.FEATURE_ENDPOINT_SECURITY, new FeatureAccess(true));
-        Organization org = new Organization("org-okta-products", "org", "admin@example.com",
-                new HashSet<>(Collections.singletonList(ACCOUNT_ID)), false);
-        org.setFeatureWiseAllowed(features);
-        OrganizationsDao.instance.insertOne(org);
         try {
-            test.run();
+            withProducts(true, true, false, test::run);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
         } finally {
-            OrganizationsDao.instance.getMCollection().deleteMany(new Document("_id", "org-okta-products"));
             ConfigsDao.instance.getMCollection().deleteMany(Filters.eq("_id", Config.OktaConfig.getOktaId(ACCOUNT_ID)));
         }
     }
@@ -684,5 +678,45 @@ public class TestAccessChanges extends MongoBasedTest {
             assertTrue(((Config.OktaConfig) ConfigsDao.instance.findOne(Filters.eq("_id", Config.OktaConfig.getOktaId(ACCOUNT_ID))))
                     .getOktaGroupToAktoScopeRoleMap().isEmpty());
         });
+    }
+
+    public interface Check {
+        void run() throws Exception;
+    }
+
+    public static void withProducts(boolean argus, boolean atlas, boolean dast, Check test) throws Exception {
+        HashMap<String, FeatureAccess> features = new HashMap<>();
+        features.put(RBAC.FEATURE_SECURITY_TYPE_AGENTIC, new FeatureAccess(argus));
+        features.put(RBAC.FEATURE_ENDPOINT_SECURITY, new FeatureAccess(atlas));
+        features.put(RBAC.FEATURE_AKTO_DAST, new FeatureAccess(dast));
+        Organization org = new Organization("org-okta-products", "org", "admin@example.com",
+                new HashSet<>(Collections.singletonList(ACCOUNT_ID)), false);
+        org.setFeatureWiseAllowed(features);
+        OrganizationsDao.instance.getMCollection().deleteMany(new Document("_id", "org-okta-products"));
+        OrganizationsDao.instance.insertOne(org);
+        try {
+            test.run();
+        } finally {
+            OrganizationsDao.instance.getMCollection().deleteMany(new Document("_id", "org-okta-products"));
+        }
+    }
+
+    @Test
+    public void testOktaSaveAfterAccountLosesAProduct() throws Exception {
+        Config.OktaConfig okta = new Config.OktaConfig(ACCOUNT_ID);
+        okta.setAccountId(ACCOUNT_ID);
+        okta.setOktaGroupToAktoScopeRoleMap(Collections.singletonMap("ai-team", productRoles("AGENTIC", "DEVELOPER")));
+        ConfigsDao.instance.insertOne(okta);
+        try {
+            withProducts(false, true, false, () -> {
+                Map<String, Map<String, String>> unchangedRowPlusNewOne = new HashMap<>();
+                unchangedRowPlusNewOne.put("ai-team", productRoles("AGENTIC", "DEVELOPER"));
+                unchangedRowPlusNewOne.put("sec-team", productRoles("API", "ADMIN"));
+                assertEquals("Your account doesn't have Akto ARGUS.", saveOkta(null, unchangedRowPlusNewOne));
+                assertEquals("SUCCESS", saveOkta(null, Collections.singletonMap("sec-team", productRoles("API", "ADMIN"))));
+            });
+        } finally {
+            ConfigsDao.instance.getMCollection().deleteMany(Filters.eq("_id", Config.OktaConfig.getOktaId(ACCOUNT_ID)));
+        }
     }
 }
