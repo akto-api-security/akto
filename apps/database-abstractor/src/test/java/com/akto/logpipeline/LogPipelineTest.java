@@ -34,6 +34,12 @@ public class LogPipelineTest {
         assertTrue(LogPipelineConfig.parseAll("1000000, *"));
     }
 
+    /** Without LOG_CONSUMER_MODE the web app must start exactly as before (no log consumer). */
+    @Test
+    public void consumerModeOffByDefault() {
+        assertFalse(LogPipelineConfig.CONSUMER_MODE);
+    }
+
     /** No account is enabled by default, and no request context never counts as enabled. */
     @Test
     public void noAccountEnabledByDefault() {
