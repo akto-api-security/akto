@@ -10,9 +10,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
+import org.bson.Document;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -21,12 +23,14 @@ import com.akto.action.ApiCollectionsAction;
 import com.akto.action.RoleAction;
 import com.akto.action.TeamAction;
 import com.akto.action.user.AzureSsoAction;
+import com.akto.action.user.OktaSsoAction;
 import com.akto.dao.CustomRoleDao;
 import com.akto.dao.PendingInviteCodesDao;
 import com.akto.dao.RBACDao;
 import com.akto.dao.SSOConfigsDao;
 import com.akto.dao.ConfigsDao;
 import com.akto.dao.UsersDao;
+import com.akto.dao.billing.OrganizationsDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.Config;
 import com.akto.dto.Config.ConfigType;
@@ -35,6 +39,8 @@ import com.akto.dto.PendingInviteCode;
 import com.akto.dto.RBAC;
 import com.akto.dto.RBAC.Role;
 import com.akto.dto.User;
+import com.akto.dto.billing.FeatureAccess;
+import com.akto.dto.billing.Organization;
 import com.akto.dto.sso.SAMLConfig;
 import com.akto.interceptor.RoleAccessInterceptor;
 import com.mongodb.client.model.Filters;
@@ -566,5 +572,117 @@ public class TestAccessChanges extends MongoBasedTest {
         PendingInviteCode noRole = new PendingInviteCode("c", ADMIN, "x@example.com", 0, ACCOUNT_ID);
         noRole.setInviteeRole(null);
         assertEquals("MEMBER", method.invoke(null, noRole));
+    }
+
+    private static void withArgusAndAtlas(Runnable test) {
+        HashMap<String, FeatureAccess> features = new HashMap<>();
+        features.put(RBAC.FEATURE_SECURITY_TYPE_AGENTIC, new FeatureAccess(true));
+        features.put(RBAC.FEATURE_ENDPOINT_SECURITY, new FeatureAccess(true));
+        Organization org = new Organization("org-okta-products", "org", "admin@example.com",
+                new HashSet<>(Collections.singletonList(ACCOUNT_ID)), false);
+        org.setFeatureWiseAllowed(features);
+        OrganizationsDao.instance.insertOne(org);
+        try {
+            test.run();
+        } finally {
+            OrganizationsDao.instance.getMCollection().deleteMany(new Document("_id", "org-okta-products"));
+            ConfigsDao.instance.getMCollection().deleteMany(Filters.eq("_id", Config.OktaConfig.getOktaId(ACCOUNT_ID)));
+        }
+    }
+
+    private static Map<String, String> productRoles(String... productRolePairs) {
+        Map<String, String> mapping = new HashMap<>();
+        for (int i = 0; i < productRolePairs.length; i += 2) {
+            mapping.put(productRolePairs[i], productRolePairs[i + 1]);
+        }
+        return mapping;
+    }
+
+    private static Map<String, Map<String, String>> oktaProductWiseMapping() {
+        Map<String, Map<String, String>> mapping = new HashMap<>();
+        mapping.put("sec-team", productRoles("API", "ADMIN", "AGENTIC", "GUEST"));
+        mapping.put("ai-team", productRoles("AGENTIC", "DEVELOPER"));
+        return mapping;
+    }
+
+    @Test
+    public void testOktaProductWiseRolesAtLogin() {
+        withArgusAndAtlas(() -> {
+            Map<String, String> oldStyle = Collections.singletonMap("devs", "DEVELOPER");
+            Map<String, Map<String, String>> productWise = oktaProductWiseMapping();
+
+            assertNull(SsoRoleMapping.productRoles(ACCOUNT_ID, oldStyle, productWise, Arrays.asList("devs"), SsoRoleMapping::highestPriorityRole));
+            assertNull(SsoRoleMapping.productRoles(ACCOUNT_ID, oldStyle, productWise, Arrays.asList("other"), SsoRoleMapping::highestPriorityRole));
+            assertNull(SsoRoleMapping.productRoles(ACCOUNT_ID, oldStyle, null, Arrays.asList("devs"), SsoRoleMapping::highestPriorityRole));
+
+            assertEquals(productRoles("API", "ADMIN", "AGENTIC", "GUEST", "ENDPOINT", "NO_ACCESS"),
+                    SsoRoleMapping.productRoles(ACCOUNT_ID, oldStyle, productWise, Arrays.asList("sec-team"), SsoRoleMapping::highestPriorityRole));
+            assertEquals(productRoles("API", "ADMIN", "AGENTIC", "DEVELOPER", "ENDPOINT", "NO_ACCESS"),
+                    SsoRoleMapping.productRoles(ACCOUNT_ID, oldStyle, productWise, Arrays.asList("ai-team", "sec-team"), SsoRoleMapping::highestPriorityRole));
+            assertEquals(productRoles("API", "ADMIN", "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER"),
+                    SsoRoleMapping.productRoles(ACCOUNT_ID, oldStyle, productWise, Arrays.asList("devs", "sec-team"), SsoRoleMapping::highestPriorityRole));
+
+            assertEquals(productRoles("API", "ADMIN", "AGENTIC", "GUEST", "ENDPOINT", "NO_ACCESS"),
+                    SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, productWise, Arrays.asList("sec-team"), true, true));
+            assertNull(SsoRoleMapping.rolesForLogin(email(ADMIN), ACCOUNT_ID, oldStyle, productWise, Arrays.asList("sec-team"), true, true));
+            assertEquals(productRoles("AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER"),
+                    SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, productWise, Arrays.asList("devs"), true, true));
+            assertEquals(productRoles("AGENTIC", "NO_ACCESS", "ENDPOINT", "NO_ACCESS"),
+                    SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, productWise, Arrays.asList("other"), true, true));
+            assertEquals(SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, Arrays.asList("devs"), true, true),
+                    SsoRoleMapping.rolesForLogin(email(GUEST), ACCOUNT_ID, oldStyle, null, Arrays.asList("devs"), true, true));
+        });
+    }
+
+    private static String saveOkta(Map<String, String> oldStyle, Map<String, Map<String, String>> productWise) {
+        OktaSsoAction action = new OktaSsoAction();
+        action.setSession(session(ADMIN));
+        action.setOktaGroupToAktoUserRoleMap(oldStyle);
+        action.setOktaGroupToAktoScopeRoleMap(productWise);
+        String result = action.saveOktaGroupRoleMapping();
+        return "SUCCESS".equals(result) ? result : firstError(action);
+    }
+
+    @Test
+    public void testOktaProductWiseMappingSaveRules() {
+        withArgusAndAtlas(() -> {
+            Config.OktaConfig okta = new Config.OktaConfig(ACCOUNT_ID);
+            okta.setAccountId(ACCOUNT_ID);
+            ConfigsDao.instance.insertOne(okta);
+            Map<String, String> oldStyle = Collections.singletonMap("devs", "MEMBER");
+
+            assertEquals("SUCCESS", saveOkta(oldStyle, oktaProductWiseMapping()));
+            Config.OktaConfig saved = (Config.OktaConfig) ConfigsDao.instance.findOne(Filters.eq("_id", Config.OktaConfig.getOktaId(ACCOUNT_ID)));
+            assertEquals(oktaProductWiseMapping(), saved.getOktaGroupToAktoScopeRoleMap());
+            assertEquals(oldStyle, saved.getOktaGroupToAktoUserRoleMap());
+
+            assertEquals("SUCCESS", saveOkta(oldStyle, Collections.singletonMap("sec-team", productRoles("API", "admin"))));
+            assertEquals("ADMIN", ((Config.OktaConfig) ConfigsDao.instance.findOne(Filters.eq("_id", Config.OktaConfig.getOktaId(ACCOUNT_ID))))
+                    .getOktaGroupToAktoScopeRoleMap().get("sec-team").get("API"));
+
+            Map<String, Map<String, String>> samePair = oktaProductWiseMapping();
+            samePair.put("other-team", productRoles("API", "ADMIN"));
+            assertTrue(saveOkta(oldStyle, samePair).contains("already mapped to the Okta group"));
+
+            assertTrue(saveOkta(oldStyle, Collections.singletonMap("sec-team", productRoles("ENDPOINT", "MEMBER"))).contains("devs"));
+
+            Map<String, Map<String, String>> sameRoleOtherProduct = oktaProductWiseMapping();
+            sameRoleOtherProduct.put("other-team", productRoles("ENDPOINT", "GUEST"));
+            assertEquals("SUCCESS", saveOkta(oldStyle, sameRoleOtherProduct));
+
+            assertTrue(saveOkta(oldStyle, Collections.singletonMap("devs", productRoles("API", "ADMIN"))).contains("already mapped"));
+            assertEquals("Pick at least one product for sec-team.", saveOkta(oldStyle, Collections.singletonMap("sec-team", new HashMap<>())));
+            assertEquals("Your account doesn't have DAST.", saveOkta(oldStyle, Collections.singletonMap("sec-team", productRoles("DAST", "ADMIN"))));
+            assertTrue(saveOkta(oldStyle, Collections.singletonMap("sec-team", productRoles("API", "NO_ACCESS"))).contains("doesn't exist"));
+            assertTrue(saveOkta(oldStyle, Collections.singletonMap("sec-team", productRoles("API", "MISSING_ROLE"))).contains("doesn't exist"));
+
+            Map<String, String> sameOldRole = new HashMap<>();
+            sameOldRole.put("devs", "DEVELOPER");
+            sameOldRole.put("devs-us", "DEVELOPER");
+            assertEquals("Each Akto role can be mapped to only one Okta group. DEVELOPER is mapped more than once.", saveOkta(sameOldRole, null));
+            assertEquals("SUCCESS", saveOkta(oldStyle, null));
+            assertTrue(((Config.OktaConfig) ConfigsDao.instance.findOne(Filters.eq("_id", Config.OktaConfig.getOktaId(ACCOUNT_ID))))
+                    .getOktaGroupToAktoScopeRoleMap().isEmpty());
+        });
     }
 }

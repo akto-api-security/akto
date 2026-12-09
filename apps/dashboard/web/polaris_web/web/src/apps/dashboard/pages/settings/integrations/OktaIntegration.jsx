@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import CopyCommand from '../../../components/shared/CopyCommand';
 import IntegrationsLayout from './IntegrationsLayout';
 import { Autocomplete, Badge, Banner, Box, Button, Checkbox, Divider, Form, FormLayout, HorizontalStack, LegacyCard, Link, Text, TextField, VerticalStack } from '@shopify/polaris';
@@ -12,6 +12,8 @@ import DeleteModal from './components/DeleteModal';
 import { rolesOptions, getRoleDisplayName } from '../roles/Roles';
 import { usePermissions } from '@/util/permissions';
 import AllowedAction from '../../../components/shared/AllowedAction';
+import ProductRolePicker from '../users/ProductRolePicker';
+import { getAvailableProductScopes } from '../users/Users';
 
 function dashboardActionError(err, fallback) {
     const list = err?.response?.data?.actionErrors
@@ -51,10 +53,11 @@ function OktaIntegration() {
     const [oktaGroupToAktoUserRoleMap, setOktaGroupToAktoUserRoleMap] = useState({})
     const [editMode, setEditMode] = useState(false)
     const [newGroupName, setNewGroupName] = useState('')
-    const [newAktoRole, setNewAktoRole] = useState('')
-    /** Text shown in Akto role Autocomplete (matches Okta group name field UX). */
-    const [aktoRoleText, setAktoRoleText] = useState('')
     const [savedOktaGroupToAktoUserRoleMap, setSavedOktaGroupToAktoUserRoleMap] = useState({})
+    const [oktaGroupToAktoScopeRoleMap, setOktaGroupToAktoScopeRoleMap] = useState({})
+    const [savedOktaGroupToAktoScopeRoleMap, setSavedOktaGroupToAktoScopeRoleMap] = useState({})
+    const [newProductRoles, setNewProductRoles] = useState({})
+    const productScopes = useMemo(() => getAvailableProductScopes(), [])
 
     /** Master on/off switch for the background sync that writes Okta groups into device tags for
      * every org user. Disabled until a Management API token exists, since the sync needs one. */
@@ -85,8 +88,7 @@ function OktaIntegration() {
 
     const resetMappingDraft = () => {
         setNewGroupName('')
-        setNewAktoRole('')
-        setAktoRoleText('')
+        setNewProductRoles({})
     }
 
     const handleSubmit = async () => {
@@ -149,6 +151,9 @@ function OktaIntegration() {
                 const grpMap = resp.oktaGroupToAktoUserRoleMap || {}
                 setOktaGroupToAktoUserRoleMap(grpMap)
                 setSavedOktaGroupToAktoUserRoleMap(grpMap)
+                const scopeMap = resp.oktaGroupToAktoScopeRoleMap || {}
+                setOktaGroupToAktoScopeRoleMap(scopeMap)
+                setSavedOktaGroupToAktoScopeRoleMap(scopeMap)
                 setSyncGroupsToUserTags(resp.syncGroupsToUserTags === true)
                 setRemoveAccessWithoutGroup(resp.removeAccessWithoutGroup === true)
                 setSavedToggles({ syncGroupsToUserTags: resp.syncGroupsToUserTags === true, removeAccessWithoutGroup: resp.removeAccessWithoutGroup === true })
@@ -161,36 +166,43 @@ function OktaIntegration() {
         }
     }
 
+    const productLabel = (product) => productScopes.find(scope => scope.value === product)?.label || product
+
+    const pairOwner = (product, role) => Object.keys(oktaGroupToAktoUserRoleMap).find(group => oktaGroupToAktoUserRoleMap[group] === role)
+        || Object.keys(oktaGroupToAktoScopeRoleMap).find(group => oktaGroupToAktoScopeRoleMap[group][product] === role)
+
     const handleAddMapping = () => {
         const trimmed = newGroupName.trim()
         if (!trimmed) {
             func.setToast(true, true, "Group name cannot be empty")
             return
         }
-        if (!newAktoRole) {
-            func.setToast(true, true, 'Select an Akto role from the suggestions or type the full role name.')
-            return
-        }
-        const usedRoles = Object.values(oktaGroupToAktoUserRoleMap)
-        if (usedRoles.includes(newAktoRole)) {
-            func.setToast(true, true, "One-to-one mapping only: this Akto role is already assigned to another Okta group.")
-            return
-        }
-        if (oktaGroupToAktoUserRoleMap[trimmed]) {
+        if (oktaGroupToAktoUserRoleMap[trimmed] || oktaGroupToAktoScopeRoleMap[trimmed]) {
             func.setToast(true, true, "This Okta group is already mapped. Remove it first to change.")
             return
         }
-        const nextMap = { ...oktaGroupToAktoUserRoleMap, [trimmed]: newAktoRole }
-        setOktaGroupToAktoUserRoleMap(nextMap)
+        if (Object.keys(newProductRoles).length === 0) {
+            func.setToast(true, true, "Pick at least one product.")
+            return
+        }
+        const taken = Object.entries(newProductRoles).find(([product, role]) => pairOwner(product, role))
+        if (taken) {
+            const [product, role] = taken
+            func.setToast(true, true, `${getRoleDisplayName(role)} in ${productLabel(product)} is already mapped to the Okta group ${pairOwner(product, role)}.`)
+            return
+        }
+        setOktaGroupToAktoScopeRoleMap(prev => ({ ...prev, [trimmed]: newProductRoles }))
         resetMappingDraft()
     }
 
     const handleRemoveGroupMapping = (name) => {
-        setOktaGroupToAktoUserRoleMap(prev => {
+        const withoutGroup = (prev) => {
             const next = { ...prev }
             delete next[name]
             return next
-        })
+        }
+        setOktaGroupToAktoUserRoleMap(withoutGroup)
+        setOktaGroupToAktoScopeRoleMap(withoutGroup)
     }
 
     const handleSaveSettings = async () => {
@@ -198,8 +210,8 @@ function OktaIntegration() {
         try {
             let toastMsg = 'Group mappings saved successfully!'
             let resp
-            const removeAccess = removeAccessWithoutGroup && Object.keys(oktaGroupToAktoUserRoleMap).length > 0
-            const baseOpts = { syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess }
+            const removeAccess = removeAccessWithoutGroup && mappingCount > 0
+            const baseOpts = { syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess, oktaGroupToAktoScopeRoleMap }
             if (!hasSavedManagementToken) {
                 const t = editApiToken.trim()
                 resp = await settingRequests.saveOktaGroupRoleMapping(
@@ -222,6 +234,7 @@ function OktaIntegration() {
             }
             setManagementApiTokenMasked(managementApiTokenMaskedFromResponse(resp))
             setSavedOktaGroupToAktoUserRoleMap({ ...oktaGroupToAktoUserRoleMap })
+            setSavedOktaGroupToAktoScopeRoleMap({ ...oktaGroupToAktoScopeRoleMap })
             setRemoveAccessWithoutGroup(removeAccess)
             setSavedToggles({ syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess })
             setEditMode(false)
@@ -237,6 +250,7 @@ function OktaIntegration() {
 
     const handleCancelEdit = () => {
         setOktaGroupToAktoUserRoleMap({ ...savedOktaGroupToAktoUserRoleMap })
+        setOktaGroupToAktoScopeRoleMap({ ...savedOktaGroupToAktoScopeRoleMap })
         setSyncGroupsToUserTags(savedToggles.syncGroupsToUserTags)
         setRemoveAccessWithoutGroup(savedToggles.removeAccessWithoutGroup)
         setEditMode(false)
@@ -249,11 +263,11 @@ function OktaIntegration() {
     const handleEditClick = async () => {
         setEditMode(true)
         setSavedOktaGroupToAktoUserRoleMap({ ...oktaGroupToAktoUserRoleMap })
+        setSavedOktaGroupToAktoScopeRoleMap({ ...oktaGroupToAktoScopeRoleMap })
         setEditApiToken(hasSavedManagementToken ? (managementApiTokenMasked || '') : '')
         setOktaGroupNames([])
         setNewGroupName('')
-        setNewAktoRole('')
-        setAktoRoleText('')
+        setNewProductRoles({})
 
         const [oktaGroupsResult, customRolesResult] = await Promise.allSettled([
             hasSavedManagementToken ? (() => { setLoadingOktaGroups(true); return settingRequests.fetchOktaGroups() })() : Promise.resolve(null),
@@ -298,10 +312,19 @@ function OktaIntegration() {
         }
     }, [editApiToken])
 
-    const hasGroupMappings = Object.keys(oktaGroupToAktoUserRoleMap).length > 0
+    const mappingCount = Object.keys(oktaGroupToAktoUserRoleMap).length + Object.keys(oktaGroupToAktoScopeRoleMap).length
+    const hasGroupMappings = mappingCount > 0
     const tokenWillBePresentInEdit = editApiToken.trim() !== ''
 
-    const mappingRows = Object.entries(oktaGroupToAktoUserRoleMap).map(([name, role], index) => (
+    const mappingEntries = [
+        ...Object.entries(oktaGroupToAktoUserRoleMap).map(([name, role]) => ({ name, badges: [getRoleDisplayName(role)] })),
+        ...Object.entries(oktaGroupToAktoScopeRoleMap).map(([name, productRoles]) => ({
+            name,
+            badges: Object.entries(productRoles).map(([product, role]) => `${productLabel(product)}: ${getRoleDisplayName(role)}`)
+        })),
+    ]
+
+    const mappingRows = mappingEntries.map(({ name, badges }, index) => (
         <React.Fragment key={name}>
             {index > 0 && <Divider />}
             <Box paddingBlockStart="2" paddingBlockEnd="2">
@@ -310,7 +333,9 @@ function OktaIntegration() {
                         <Text variant="bodyMd" fontWeight="medium">{name}</Text>
                     </Box>
                     <HorizontalStack gap="3" blockAlign="center">
-                        <Badge>{getRoleDisplayName(role)}</Badge>
+                        <HorizontalStack gap="2" align="end">
+                            {badges.map(badge => <Badge key={badge}>{badge}</Badge>)}
+                        </HorizontalStack>
                         {editMode && (
                             <Button plain destructive icon={DeleteMinor} onClick={() => handleRemoveGroupMapping(name)} accessibilityLabel="Remove mapping" />
                         )}
@@ -383,13 +408,7 @@ function OktaIntegration() {
         </VerticalStack>
     )
 
-    const allRoleOptions = [...rolesOptions, ...customRoleOptions]
-    const usedRolesForAdd = Object.values(oktaGroupToAktoUserRoleMap)
-    const availableRoleOptions = allRoleOptions.filter((r) => !usedRolesForAdd.includes(r.value))
-    const roleAutocompleteQuery = (aktoRoleText || '').trim().toLowerCase()
-    const roleAutocompleteOptions = availableRoleOptions
-        .filter((r) => !roleAutocompleteQuery || r.label.toLowerCase().includes(roleAutocompleteQuery) || r.value.toLowerCase().includes(roleAutocompleteQuery))
-        .map((r) => ({ label: r.label, value: r.value }))
+    const givableRoleOptions = [...rolesOptions, ...customRoleOptions]
 
     const editModeContent = (
         <VerticalStack gap="4">
@@ -405,11 +424,12 @@ function OktaIntegration() {
             )}
             <Text fontWeight="semibold" variant="headingXs">Add mapping</Text>
             <Text variant="bodySm" color="subdued">
-                One-to-one mapping: each Okta group maps to one Akto role, and each role can be used only once.
+                Give the Okta group a role in each product it needs. Products not picked have no access.
+                A role in a product can be mapped to only one Okta group.
                 Use the exact Okta group name (from the access token or from Okta when using the Management API).
                 {hasSavedManagementToken && oktaGroupNames.length > 0 && ' Suggestions are loaded from Okta.'}
             </Text>
-            <HorizontalStack gap="3" blockAlign="end" wrap={false}>
+            <VerticalStack gap="3">
                 <Box minWidth="200px" width="100%">
                     {hasSavedManagementToken && oktaGroupNames.length > 0 ? (
                         <Autocomplete
@@ -443,37 +463,10 @@ function OktaIntegration() {
                         />
                     )}
                 </Box>
-                <Box minWidth="200px" width="100%">
-                    <Autocomplete
-                        options={roleAutocompleteOptions}
-                        selected={newAktoRole && allRoleOptions.some((r) => r.value === newAktoRole) ? [newAktoRole] : []}
-                        onSelect={(selected) => {
-                            const v = selected.length > 0 ? selected[0] : ''
-                            setNewAktoRole(v)
-                            setAktoRoleText(v ? getRoleDisplayName(v) : '')
-                        }}
-                        textField={
-                            <Autocomplete.TextField
-                                label="Akto role"
-                                value={aktoRoleText}
-                                onChange={(v) => {
-                                    setAktoRoleText(v)
-                                    const vTrim = v.trim()
-                                    const exact = availableRoleOptions.find(
-                                        (r) => r.label.toLowerCase() === vTrim.toLowerCase()
-                                            || r.value.toLowerCase() === vTrim.toLowerCase()
-                                    )
-                                    if (exact) setNewAktoRole(exact.value)
-                                    else setNewAktoRole('')
-                                }}
-                                placeholder="Search or select Akto role"
-                                autoComplete="off"
-                            />
-                        }
-                    />
-                </Box>
-                <Box paddingBlockStart="6"><Button onClick={handleAddMapping}>Add</Button></Box>
-            </HorizontalStack>
+                <ProductRolePicker productScopes={productScopes} roleOptions={givableRoleOptions} mapping={newProductRoles}
+                    setMapping={setNewProductRoles} startingRole="GUEST" disabled={false} idPrefix="okta-role" />
+                <HorizontalStack align="end"><Button onClick={handleAddMapping}>Add</Button></HorizontalStack>
+            </VerticalStack>
             <Divider />
             <Text fontWeight="semibold" variant="headingXs">Management API token</Text>
             <Text variant="bodySm" color="subdued">
@@ -500,14 +493,14 @@ function OktaIntegration() {
             />
             <Checkbox
                 label="Manage roles from Okta groups on every login"
-                checked={removeAccessWithoutGroup && Object.keys(oktaGroupToAktoUserRoleMap).length > 0}
+                checked={removeAccessWithoutGroup && mappingCount > 0}
                 onChange={setRemoveAccessWithoutGroup}
-                disabled={Object.keys(oktaGroupToAktoUserRoleMap).length === 0}
-                helpText={Object.keys(oktaGroupToAktoUserRoleMap).length === 0
+                disabled={mappingCount === 0}
+                helpText={mappingCount === 0
                     ? "Map at least one Okta group to a role first."
-                    : "On each Okta login, users get the mapped role for every product (the most privileged if they are in several groups), and users in none of the mapped groups get no access. Admins are never changed. Off: logins work as before."}
+                    : "On each Okta login, users get the roles mapped to their groups in each product (the most privileged if they are in several groups), and users in none of the mapped groups get no access. Admins are never changed. Off: logins work as before."}
             />
-            {removeAccessWithoutGroup && Object.keys(oktaGroupToAktoUserRoleMap).length > 0 ? (
+            {removeAccessWithoutGroup && mappingCount > 0 ? (
                 <Banner status="warning">
                     <Text as="p">Users who are in none of the mapped Okta groups lose access at their next login.</Text>
                 </Banner>
