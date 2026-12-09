@@ -12,8 +12,10 @@ import {
 import { buildCtaHref } from "@/apps/dashboard/pages/observe/agentic/insights/insightsHelpers";
 import { SparkleIcon } from "../components/icons/GuardrailIcons";
 import GuardrailTag from "../components/GuardrailTag";
-import { severityBadgeStatus, severityLabel } from "./policyBadges";
+import { severityTagTone, severityLabel } from "./policyBadges";
 import PolicySurfaceCard from "./PolicySurfaceCard";
+
+const SEVERITY_COLUMNS = "56px minmax(0, 1fr) auto";
 
 function relativeRefresh(ts) {
   if (!ts) return null;
@@ -25,18 +27,20 @@ function relativeRefresh(ts) {
   return `${Math.round(hours / 24)}d ago`;
 }
 
+// HorizontalGrid, not HorizontalStack: settings.css forces `align-items: center !important` on every
+// .Polaris-HorizontalStack app-wide, so blockAlign="start" never takes effect there.
 function RecommendationsHeader({ subtitle, badge }) {
   return (
-    <HorizontalStack align="space-between" blockAlign="start" wrap>
-      <HorizontalStack gap="2" blockAlign="start">
+    <HorizontalGrid columns="minmax(0, 1fr) auto" gap="3" alignItems="start">
+      <HorizontalGrid columns="auto minmax(0, 1fr)" gap="2" alignItems="start">
         <span className="gp-recs-icon"><SparkleIcon size={18} double /></span>
         <VerticalStack gap="1">
           <Text variant="headingMd" as="h2">Atlas recommendations</Text>
           <Text variant="bodyMd" color="subdued" as="p">{subtitle}</Text>
         </VerticalStack>
-      </HorizontalStack>
+      </HorizontalGrid>
       {badge}
-    </HorizontalStack>
+    </HorizontalGrid>
   );
 }
 
@@ -99,10 +103,13 @@ export default function RecommendationsCard({
                 borderRadius="2"
                 background="bg-surface"
               >
-                <HorizontalGrid columns="auto minmax(0, 1fr) auto" gap="3" alignItems="start">
-                  <Badge status={severityBadgeStatus(insight.severity)}>
-                    {severityLabel(insight.severity)}
-                  </Badge>
+                <HorizontalGrid columns={SEVERITY_COLUMNS} gap="3" alignItems="start">
+                  {/* Fixed-width cell keeps titles aligned across rows; the tag itself hugs its text. */}
+                  <HorizontalStack>
+                    <GuardrailTag tone={severityTagTone(insight.severity)} fontWeight="semibold">
+                      {severityLabel(insight.severity)}
+                    </GuardrailTag>
+                  </HorizontalStack>
                   <VerticalStack gap="1" inlineAlign="start">
                     <Text variant="bodyMd" fontWeight="semibold" as="p">{insight.title}</Text>
                     {body ? (

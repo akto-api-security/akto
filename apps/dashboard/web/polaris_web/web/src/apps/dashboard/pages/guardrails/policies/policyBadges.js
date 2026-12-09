@@ -7,18 +7,19 @@ export function severityLabel(severity) {
   return s || '—';
 }
 
-export function severityBadgeStatus(severity) {
+// GuardrailTag tones. HIGH and CRITICAL share a tone, as they did when these were Badges.
+export function severityTagTone(severity) {
   const s = String(severity || '').toUpperCase();
   if (s === 'CRITICAL' || s === 'HIGH') return 'critical';
-  if (s === 'MEDIUM') return 'attention';
+  if (s === 'MEDIUM') return 'caution';
   if (s === 'LOW') return 'info';
-  return undefined;
+  return 'neutral';
 }
 
-export function behaviourBadgeStatus(tone) {
-  if (tone === 'alert') return 'attention';
+export function behaviourTagTone(tone) {
+  if (tone === 'alert') return 'caution';
   if (tone === 'approval') return 'info';
-  return undefined;
+  return 'magic';
 }
 
 export function strengthBadgeStatus(label) {
