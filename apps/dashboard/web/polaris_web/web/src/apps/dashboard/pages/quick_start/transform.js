@@ -475,6 +475,18 @@ const awsAgentCoreObj = {
     />
 }
 
+const alibabaCloudObj = {
+    icon: '/public/alibaba_cloud.svg',
+    label: "Alibaba Cloud",
+    text: "Import your Alibaba Cloud AI Gateway, Model Studio and AgentRun AI agents seamlessly into Akto.",
+    docsUrl: 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security/connect-akto-with-alibaba-cloud',
+    key: "ALIBABA_CLOUD",
+    component: <BannerComponent
+        content="Import your Alibaba Cloud AI Gateway, Model Studio and AgentRun AI agents seamlessly into Akto."
+        docsUrl='https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security/connect-akto-with-alibaba-cloud'
+    />
+}
+
 const amazonQuickObj = {
     icon: '/public/aws_quick.svg',
     label: "Amazon Quick",
@@ -2446,7 +2458,7 @@ const quickStartFunc = {
         ]
 
         const aiAgentConnectors = [
-            awsBedrockObj, awsAgentCoreObj, azureFoundryImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
+            awsBedrockObj, awsAgentCoreObj, alibabaCloudObj, azureFoundryImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
             n8nImportObj, langchainImportObj, snowflakeObj,
             vertexAICustomDeployedModelImportObj, salesforceImportObj
         ]
