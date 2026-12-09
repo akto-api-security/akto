@@ -15,6 +15,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -24,6 +26,7 @@ import java.util.stream.Collectors;
 
 import com.akto.bulk_update_util.ApiInfoBulkUpdate;
 import com.mongodb.WriteConcern;
+import com.mongodb.client.MongoCollection;
 import com.akto.dao.*;
 import com.akto.dao.agent_classifiers.AgentGuardCorpusDao;
 import com.akto.dao.agent_classifiers.AgentGuardCorpusQueueDao;
@@ -84,7 +87,7 @@ import com.akto.dao.testing.TestingRunResultSummariesDao;
 import com.akto.dao.testing.VulnerableTestingRunResultDao;
 import com.akto.dao.testing.WorkflowTestResultsDao;
 import com.akto.dao.testing.WorkflowTestsDao;
-import com.akto.dao.testing.config.TestScriptsDao;
+import com.akto.testing.scripts.TestScriptProviders;
 import com.akto.dao.testing.sources.TestSourceConfigsDao;
 import com.akto.dao.testing_run_findings.TestingRunIssuesDao;
 import com.akto.dao.threat_detection.ApiHitCountInfoDao;
@@ -231,6 +234,13 @@ public class DbLayer {
         );
     }
 
+    // Heartbeats are high-volume and idempotent (the next heartbeat overwrites this one), so they
+    // don't need majority acknowledgement. The cluster default is w:majority, which makes every
+    // heartbeat wait for the secondaries and stall whenever replication lags.
+    private static MongoCollection<ModuleInfo> moduleInfoHeartbeatCollection() {
+        return ModuleInfoDao.instance.getMCollection().withWriteConcern(WriteConcern.W1);
+    }
+
     public static ModuleInfo updateModuleInfo(ModuleInfo moduleInfo) {
         FindOneAndUpdateOptions updateOptions = new FindOneAndUpdateOptions();
         updateOptions.upsert(true);
@@ -277,7 +287,7 @@ public class DbLayer {
         updateList.add(Updates.setOnInsert(ModuleInfo.STARTED_TS, moduleInfo.getStartedTs()));
         updateList.add(Updates.set(ModuleInfo.CURRENT_VERSION, moduleInfo.getCurrentVersion()));
         updateList.add(Updates.setOnInsert(ModuleInfo.NAME, moduleInfo.getName()));
-        updateList.add(Updates.setOnInsert(ModuleInfo.EXPIRES_AT, new java.util.Date(System.currentTimeMillis() + ModuleInfoDao.MODULE_INFO_TTL_MS)));
+        updateList.add(expiresAtUpdate(moduleInfo.getModuleType()));
         // lastHeartbeatReceived is a primitive int, so a payload that omits it arrives as 0 —
         // skip the update in that case instead of wiping the stored timestamp.
         if (moduleInfo.getLastHeartbeatReceived() != 0) {
@@ -289,9 +299,9 @@ public class DbLayer {
         }
         updateList.addAll(buildAdditionalDataUpdates(moduleInfo.getModuleType(), moduleInfo.getAdditionalData()));
 
-        ModuleInfo result = ModuleInfoDao.instance.getMCollection().findOneAndUpdate(
+        ModuleInfo result = moduleInfoHeartbeatCollection().findOneAndUpdate(
                 Filters.eq(ModuleInfoDao.ID, moduleInfo.getId()),
-                Updates.combine(updateList),
+                withTokenId(Updates.combine(updateList)),
                 updateOptions);
 
         syncAgentUserFromModuleInfo(moduleInfo);
@@ -335,6 +345,19 @@ public class DbLayer {
     private static final String ORGANIZATION_TYPE_KEY = "organizationType";
     // Agents that predate organizationType report the same plan string as accountType.
     private static final String ACCOUNT_TYPE_KEY = "accountType";
+
+    // Stamps the id of the verified token from Context only; a tokenId in the heartbeat payload is never trusted.
+    private static Bson withTokenId(Bson updates) {
+        String tokenId = Context.tokenId.get();
+        return tokenId == null ? updates : Updates.combine(updates, Updates.set(ModuleInfo.TOKEN_ID, tokenId));
+    }
+
+    private static Bson expiresAtUpdate(ModuleInfo.ModuleType moduleType) {
+        if (moduleType == ModuleInfo.ModuleType.MCP_ENDPOINT_SHIELD) {
+            return Updates.unset(ModuleInfo.EXPIRES_AT);
+        }
+        return Updates.setOnInsert(ModuleInfo.EXPIRES_AT, new java.util.Date(System.currentTimeMillis() + ModuleInfoDao.MODULE_INFO_TTL_MS));
+    }
 
     private static void syncAgentUserFromModuleInfo(ModuleInfo moduleInfo) {
         if (moduleInfo == null) {
@@ -570,6 +593,32 @@ public class DbLayer {
         if (value != null) deviceTagUpdates.put(tagKey, Collections.singletonList(value));
     }
 
+    private static void addTrafficCollectorHeartbeat(List<WriteModel<ModuleInfo>> bulkUpdates, ModuleInfo moduleInfo) {
+        Bson podFilter = Filters.and(
+                Filters.eq(ModuleInfo.MODULE_TYPE, moduleInfo.getModuleType().name()),
+                Filters.eq(ModuleInfo.NAME, moduleInfo.getName()));
+
+        bulkUpdates.add(new UpdateOneModel<>(podFilter, Updates.combine(
+                //putting class name because updates don't put class name by default
+                Updates.setOnInsert("_t", moduleInfo.getClass().getName()),
+                Updates.setOnInsert(ModuleInfoDao.ID, moduleInfo.getId()),
+                Updates.setOnInsert(ModuleInfo.STARTED_TS, moduleInfo.getStartedTs()),
+                Updates.setOnInsert(ModuleInfo._REBOOT, false),
+                expiresAtUpdate(moduleInfo.getModuleType())
+        ), new UpdateOptions().upsert(true)));
+
+        bulkUpdates.add(new UpdateOneModel<>(
+                Filters.and(podFilter, Filters.ne(ModuleInfo._REBOOT, true)),
+                withTokenId(Updates.combine(
+                        // set on every heartbeat: the document now outlives the process that created it
+                        Updates.set(ModuleInfo.CURRENT_VERSION, moduleInfo.getCurrentVersion()),
+                        Updates.set(ModuleInfo.ADDITIONAL_DATA, moduleInfo.getAdditionalData()),
+                        Updates.set(ModuleInfo.MINI_RUNTIME_NAME, moduleInfo.getMiniRuntimeName()),
+                        Updates.set(ModuleInfo.LAST_HEARTBEAT_RECEIVED, moduleInfo.getLastHeartbeatReceived()),
+                        Updates.set(ModuleInfo.DELETE_TOPIC_AND_REBOOT, moduleInfo.isDeleteTopicAndReboot())
+                ))));
+    }
+
     public static void bulkUpdateModuleInfo(List<ModuleInfo> moduleInfoList) {
         if (moduleInfoList == null || moduleInfoList.isEmpty()) {
             return;
@@ -579,27 +628,31 @@ public class DbLayer {
         UpdateOptions updateOptions = new UpdateOptions().upsert(true);
 
         for (ModuleInfo moduleInfo : moduleInfoList) {
+            if (moduleInfo.getModuleType() == ModuleInfo.ModuleType.TRAFFIC_COLLECTOR) {
+                addTrafficCollectorHeartbeat(bulkUpdates, moduleInfo);
+                continue;
+            }
             Bson filter = Filters.and(
                 Filters.eq(ModuleInfoDao.ID, moduleInfo.getId()),
                 Filters.eq(ModuleInfo._REBOOT, false)
             );
-            Bson updates = Updates.combine(
+            Bson updates = withTokenId(Updates.combine(
                     //putting class name because findOneAndUpdate doesn't put class name by default
                     Updates.setOnInsert("_t", moduleInfo.getClass().getName()),
                     Updates.setOnInsert(ModuleInfo.MODULE_TYPE, moduleInfo.getModuleType().name()),
                     Updates.setOnInsert(ModuleInfo.STARTED_TS, moduleInfo.getStartedTs()),
                     Updates.setOnInsert(ModuleInfo.CURRENT_VERSION, moduleInfo.getCurrentVersion()),
                     Updates.setOnInsert(ModuleInfo.NAME, moduleInfo.getName()),
-                    Updates.setOnInsert(ModuleInfo.EXPIRES_AT, new java.util.Date(System.currentTimeMillis() + ModuleInfoDao.MODULE_INFO_TTL_MS)),
+                    expiresAtUpdate(moduleInfo.getModuleType()),
                     Updates.set(ModuleInfo.ADDITIONAL_DATA, moduleInfo.getAdditionalData()),
                     Updates.set(ModuleInfo.MINI_RUNTIME_NAME, moduleInfo.getMiniRuntimeName()),
                     Updates.set(ModuleInfo.LAST_HEARTBEAT_RECEIVED, moduleInfo.getLastHeartbeatReceived()),
                     Updates.set(ModuleInfo.DELETE_TOPIC_AND_REBOOT, moduleInfo.isDeleteTopicAndReboot())
-            );
+            ));
             bulkUpdates.add(new UpdateOneModel<>(filter, updates, updateOptions));
         }
 
-        ModuleInfoDao.instance.getMCollection().bulkWrite(bulkUpdates);
+        moduleInfoHeartbeatCollection().bulkWrite(bulkUpdates);
 
         for (ModuleInfo moduleInfo : moduleInfoList) {
             syncAgentUserFromModuleInfo(moduleInfo);
@@ -624,8 +677,12 @@ public class DbLayer {
             return new ArrayList<>();
         }
 
+        // Threat detection also picks up "delete topic and reboot" here; other modules handle it elsewhere
+        boolean withDeleteTopic = moduleType == ModuleInfo.ModuleType.THREAT_DETECTION;
         List<Bson> filterConditions = new ArrayList<>();
-        filterConditions.add(Filters.eq(ModuleInfo._REBOOT, true));
+        filterConditions.add(withDeleteTopic
+                ? Filters.or(Filters.eq(ModuleInfo._REBOOT, true), Filters.eq(ModuleInfo.DELETE_TOPIC_AND_REBOOT, true))
+                : Filters.eq(ModuleInfo._REBOOT, true));
         filterConditions.add(Filters.eq(ModuleInfo.MODULE_TYPE, moduleType.name()));
 
         if (miniRuntimeName != null && !miniRuntimeName.isEmpty()) {
@@ -647,7 +704,9 @@ public class DbLayer {
             }
 
             Bson updateFilter = Filters.in("_id", ids);
-            Bson updates = Updates.set(ModuleInfo._REBOOT, false);
+            Bson updates = withDeleteTopic
+                    ? Updates.combine(Updates.set(ModuleInfo._REBOOT, false), Updates.set(ModuleInfo.DELETE_TOPIC_AND_REBOOT, false))
+                    : Updates.set(ModuleInfo._REBOOT, false);
             ModuleInfoDao.instance.updateMany(updateFilter, updates);
         }
 
@@ -674,8 +733,8 @@ public class DbLayer {
             Filters.eq(ModuleInfo.MODULE_TYPE, moduleInfo.getModuleType())
         );
 
-        ModuleInfo result = ModuleInfoDao.instance.getMCollection().findOneAndUpdate(filter,
-                Updates.combine(
+        ModuleInfo result = moduleInfoHeartbeatCollection().findOneAndUpdate(filter,
+                withTokenId(Updates.combine(
                         //putting class name because findOneAndUpdate doesn't put class name by default
                         Updates.setOnInsert("_t", moduleInfo.getClass().getName()),
                         Updates.setOnInsert(ID, moduleInfo.getId()),
@@ -685,7 +744,7 @@ public class DbLayer {
                         Updates.set(ModuleInfo.NAME, moduleInfo.getName()),
                         Updates.set(ModuleInfo.ADDITIONAL_DATA, moduleInfo.getAdditionalData()),
                         Updates.set(ModuleInfo.LAST_HEARTBEAT_RECEIVED, moduleInfo.getLastHeartbeatReceived())
-                ), updateOptions);
+                )), updateOptions);
 
         // Same agent user sync updateModuleInfo/bulkUpdateModuleInfo do — a device heartbeating
         // through V2 reports the same agentLogins and must produce the same identities.
@@ -1760,10 +1819,11 @@ public class DbLayer {
         );
     }
 
+    // Log inserts are high-volume and non-critical: w:1 so they don't block on majority acks during replication lag.
     public static void insertRuntimeLog(Log log) {
         RuntimeLogsDao runtimeLogsDao = RuntimeLogsDao.instance;
         cleanupCollectionIfNeeded(runtimeLogsDao.getCollName(), runtimeLogsDao);
-        runtimeLogsDao.insertOne(log);
+        runtimeLogsDao.insertOne(log, WriteConcern.W1);
     }
 
     private static void cleanupCollectionIfNeeded(String collectionName, AccountsContextDao<?> dao) {
@@ -1821,35 +1881,35 @@ public class DbLayer {
     }
 
     public static void insertPersistentRuntimeLog(Log log) {
-        RuntimePersistentLogsDao.instance.insertOne(log);
+        RuntimePersistentLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
     public static void insertAnalyserLog(Log log) {
-        AnalyserLogsDao.instance.insertOne(log);
+        AnalyserLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
     public static void insertTestingLog(Log log) {
-        LogsDao.instance.insertOne(log);
+        LogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
     public static void insertAgenticTestingLog(Log log) {
-        AgenticTestingLogsDao.instance.insertOne(log);
+        AgenticTestingLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
     public static void insertProtectionLog(Log log) {
-        ProtectionLogsDao.instance.insertOne(log);
+        ProtectionLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
     public static void insertCyborgLog(Log log) {
-        CyborgLogsDao.instance.insertOne(log);
+        CyborgLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
     public static void insertAwsApiGatewayLog(Log log) {
-        AwsApiGatewayLogsDao.instance.insertOne(log);
+        AwsApiGatewayLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
     public static void insertGuardrailsServiceLog(Log log) {
-        GuardrailsServiceLogsDao.instance.insertOne(log);
+        GuardrailsServiceLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
     public static void insertEndpointShieldLog(LogsEndpointShield log) {
@@ -2236,6 +2296,15 @@ public class DbLayer {
 
     public static TestingRunResultSummary findPendingTestingRunResultSummary(int now, int delta, String miniTestingName,
             String leaseToken, int leaseSeconds) {
+        return findPendingTestingRunResultSummary(now, delta, miniTestingName, leaseToken, leaseSeconds, 0);
+    }
+
+    static final int DEFAULT_RECLAIM_AFTER_SECONDS = 5 * 60;
+
+    /** reclaimAfterSeconds: how old a RUNNING summary must be before it is reclaimed; non-positive means the default. */
+    public static TestingRunResultSummary findPendingTestingRunResultSummary(int now, int delta, String miniTestingName,
+            String leaseToken, int leaseSeconds, int reclaimAfterSeconds) {
+        int reclaimAfter = reclaimAfterSeconds > 0 ? reclaimAfterSeconds : DEFAULT_RECLAIM_AFTER_SECONDS;
         try {
 
             Bson filter = Filters.or(
@@ -2273,9 +2342,12 @@ public class DbLayer {
                         Filters.eq(TestingRun.STATE, TestingRun.State.RUNNING),
                         Filters.or(
                                 Filters.and(
-                                        Filters.lte(TestingRunResultSummary.START_TIMESTAMP, now - 5 * 60),
+                                        Filters.lte(TestingRunResultSummary.START_TIMESTAMP, now - reclaimAfter),
                                         Filters.gt(TestingRunResultSummary.START_TIMESTAMP, delta)),
-                                Filters.lt(TestingRunResultSummary.LEASE_EXPIRY_TS, now))
+                                // gt 0: summaries inserted by lease-unaware modules carry leaseExpiryTs=0 (int default), not a real lease
+                                Filters.and(
+                                        Filters.gt(TestingRunResultSummary.LEASE_EXPIRY_TS, 0),
+                                        Filters.lt(TestingRunResultSummary.LEASE_EXPIRY_TS, now)))
                 );
 
                 trrs = findPendingTestingRunResultSummaryBasedOnPriority(filterRunning, miniTestingName);
@@ -2879,18 +2951,25 @@ public class DbLayer {
         Map<TestingIssuesId, TestingRunResult> map = new HashMap<>();
         Map<String, TestSourceConfig> sourceConfigCache = new HashMap<>();
         for (TestingRunResult runResult : testingRunResults) {
-            String subCategory = runResult.getTestSubType();
-            TestSourceConfig config = null;
-            if (subCategory != null && subCategory.startsWith("http")) {
-                config = sourceConfigCache.computeIfAbsent(subCategory, DbLayer::findTestSourceConfig);
-            }
-            TestingIssuesId issueId = new TestingIssuesId(runResult.getApiInfoKey(), TestErrorSource.AUTOMATED_TESTING,
-                    subCategory, config != null ? config.getId() : null);
+            TestingIssuesId issueId = issueIdFor(runResult, sourceConfigCache, DbLayer::findTestSourceConfig);
             if (getIssuesIdFromMap(issueId, map) == null) {
                 map.put(issueId, runResult);
             }
         }
         return map;
+    }
+
+    /** The issue id a result is recorded under (AUTOMATED_TESTING source). Shared by issue writes and the
+     *  summary count so both resolve a result to the same TestingRunIssues document. */
+    private static TestingIssuesId issueIdFor(TestingRunResult runResult, Map<String, TestSourceConfig> sourceConfigCache,
+            Function<String, TestSourceConfig> sourceConfigLookup) {
+        String subCategory = runResult.getTestSubType();
+        TestSourceConfig config = null;
+        if (subCategory != null && subCategory.startsWith("http")) {
+            config = sourceConfigCache.computeIfAbsent(subCategory, sourceConfigLookup);
+        }
+        return new TestingIssuesId(runResult.getApiInfoKey(), TestErrorSource.AUTOMATED_TESTING,
+                subCategory, config != null ? config.getId() : null);
     }
 
     /** Linear-scan lookup of the map's canonical key equal to issuesId - see
@@ -3146,6 +3225,105 @@ public class DbLayer {
 
     }
 
+    private static final int ISSUE_COUNT_PAGE_SIZE = 1000;
+
+    /** Counts and bookkeeping of one {@link #countIssuesExcludingIgnored} pass. */
+    static final class IssueCountResult {
+        final Map<String, Integer> countIssues;
+        final int resultsExamined;
+        final int ignoredExcluded;
+
+        IssueCountResult(Map<String, Integer> countIssues, int resultsExamined, int ignoredExcluded) {
+            this.countIssues = countIssues;
+            this.resultsExamined = resultsExamined;
+            this.ignoredExcluded = ignoredExcluded;
+        }
+    }
+
+    /**
+     * Final per-severity issue count for a summary: every vulnerable result of the summary, except those
+     * whose TestingRunIssues document is IGNORED. A vulnerable result with no issue document (or none that
+     * can be derived) is still counted - nothing says it was ignored.
+     *
+     * Throws if the issue lookup fails: the caller must not write a count it could not verify, so an
+     * ignored issue is never silently counted as open.
+     */
+    public static Map<String, Integer> calcTotalCountIssuesExcludingIgnored(ObjectId summaryId) {
+        long start = System.currentTimeMillis();
+        String summaryHex = summaryId.toHexString();
+        IssueCountResult result = countIssuesExcludingIgnored(
+                (limit, skip) -> fetchLatestTestingRunResultBySummaryId(summaryHex, limit, skip),
+                DbLayer::fetchIssuesByIds,
+                DbLayer::findTestSourceConfig);
+        loggerMaker.infoAndAddToDb(String.format(
+                "Recomputed countIssues for summary %s (account %s): %s, vulnerable results examined: %d, ignored excluded: %d, took %d ms",
+                summaryHex, Context.accountId.get(), result.countIssues, result.resultsExamined,
+                result.ignoredExcluded, System.currentTimeMillis() - start), LogDb.DB_ABS);
+        return result.countIssues;
+    }
+
+    /** Pure core of {@link #calcTotalCountIssuesExcludingIgnored}; fetchers are injected so it is testable
+     *  without Mongo. One issue lookup per page of results. */
+    static IssueCountResult countIssuesExcludingIgnored(BiFunction<Integer, Integer, List<TestingRunResult>> pageFetcher,
+            Function<Set<TestingIssuesId>, List<TestingRunIssues>> issueFetcher,
+            Function<String, TestSourceConfig> sourceConfigLookup) {
+        Map<String, Integer> countIssues = new HashMap<>();
+        countIssues.put(Severity.CRITICAL.toString(), 0);
+        countIssues.put(Severity.HIGH.toString(), 0);
+        countIssues.put(Severity.MEDIUM.toString(), 0);
+        countIssues.put(Severity.LOW.toString(), 0);
+        Map<String, TestSourceConfig> sourceConfigCache = new HashMap<>();
+        int examined = 0;
+        int ignoredExcluded = 0;
+
+        int skip = 0;
+        while (true) {
+            List<TestingRunResult> page = pageFetcher.apply(ISSUE_COUNT_PAGE_SIZE, skip);
+            if (page == null || page.isEmpty()) {
+                break;
+            }
+
+            List<TestingIssuesId> pageIds = new ArrayList<>(page.size());
+            Set<TestingIssuesId> idsToLookUp = new HashSet<>();
+            for (TestingRunResult runResult : page) {
+                TestingIssuesId issueId = null;
+                if (runResult.getApiInfoKey() != null && runResult.getTestSubType() != null) {
+                    issueId = issueIdFor(runResult, sourceConfigCache, sourceConfigLookup);
+                    idsToLookUp.add(issueId);
+                }
+                pageIds.add(issueId);
+            }
+
+            // Fetched ids come back with exactly the case we queried (Mongo $in is exact), so a plain map
+            // keyed on TestingIssuesId resolves them despite equals/hashCode not agreeing on case.
+            Set<TestingIssuesId> ignoredIds = new HashSet<>();
+            if (!idsToLookUp.isEmpty()) {
+                for (TestingRunIssues issue : issueFetcher.apply(idsToLookUp)) {
+                    if (issue.getTestRunIssueStatus() == TestRunIssueStatus.IGNORED) {
+                        ignoredIds.add(issue.getId());
+                    }
+                }
+            }
+
+            for (int i = 0; i < page.size(); i++) {
+                examined++;
+                TestingIssuesId issueId = pageIds.get(i);
+                if (issueId != null && ignoredIds.contains(issueId)) {
+                    ignoredExcluded++;
+                    continue;
+                }
+                String severity = getSeverityFromTestingRunResult(page.get(i)).toString();
+                countIssues.merge(severity, 1, Integer::sum);
+            }
+
+            if (page.size() < ISSUE_COUNT_PAGE_SIZE) {
+                break;
+            }
+            skip += ISSUE_COUNT_PAGE_SIZE;
+        }
+        return new IssueCountResult(countIssues, examined, ignoredExcluded);
+    }
+
     public static List<TestRoles> fetchTestRoles() {
         return TestRolesDao.instance.findAll(new BasicDBObject());
     }
@@ -3379,6 +3557,9 @@ public class DbLayer {
     }
 
 
+    // Read once at class load; env vars don't change at runtime.
+    private static final boolean disableLogWrites = Boolean.parseBoolean(System.getenv().getOrDefault("DISABLE_LOG_WRITES", "false"));
+
     public static void ingestMetricsData(List<MetricData> metricData) {
         storeMetricsData(metricData);
         forwardMetricsData(metricData);
@@ -3394,6 +3575,11 @@ public class DbLayer {
 
     /** Persist only (cleanup + insert). The log pipeline consumer does the equivalent against the logs DB. */
     public static void storeMetricsData(List<MetricData> metricData) {
+        // When DISABLE_LOG_WRITES is set, skip the metrics_data DB writes (cleanup + insert)
+        // but keep forwarding to New Relic / OpenTelemetry below.
+        if (disableLogWrites) {
+            return;
+        }
         Consumer<List<MetricData>> override = metricsStoreOverride;
         if (override != null) {
             override.accept(metricData);
@@ -3409,7 +3595,7 @@ public class DbLayer {
             long deletedCount = MetricDataDao.instance.deleteOldMetrics();
             loggerMaker.infoAndAddToDb("Deleted " + deletedCount + " old metrics records", LogDb.DASHBOARD);
         }
-        MetricDataDao.instance.insertMany(metricData);
+        MetricDataDao.instance.insertMany(metricData, WriteConcern.W1);
     }
 
     /**
@@ -3465,10 +3651,9 @@ public class DbLayer {
     }
 
 
+    // Read-only: the postgres command write-back is unused, and this is polled every minute per mini-runtime.
     public static DataControlSettings fetchDataControlSettings(String prevResult, String prevCommand) {
-        Integer accountId = Context.accountId.get();
-        Bson updates = Updates.combine(Updates.set("postgresResult", prevResult), Updates.set("oldPostgresCommand", prevCommand));
-        return DataControlSettingsDao.instance.getMCollection().findOneAndUpdate(Filters.eq("_id", accountId), updates);
+        return DataControlSettingsDao.instance.findOne(Filters.eq("_id", Context.accountId.get()));
     }
 
     public static void bulkWriteDependencyNodes(List<DependencyNode> dependencyNodeList) {
@@ -3655,8 +3840,16 @@ public class DbLayer {
         return TestingRunResultSummariesDao.instance.count(filter);
     }
 
+    /**
+     * The default-test-{type} script (legacy store until the account is migrated), or null. A request
+     * with no type comes from a pre-2026-03-15 mini-testing build and means the pre-request script.
+     */
     public static TestScript fetchTestScript(TestScript.Type type){
-        return TestScriptsDao.instance.fetchTestScript(type);
+        return TestScriptProviders.database().findDefault(TestScript.typeForUntypedRequest(type));
+    }
+
+    public static TestScript fetchTestScriptById(String id){
+        return TestScriptProviders.served().findById(id);
     }
 
     public static List<DependencyNode> findDependencyNodes(int apiCollectionId, String url, String method, String reqMethod) {
@@ -3862,7 +4055,7 @@ public class DbLayer {
     }
 
     public static void insertDataIngestionLog(Log log) {
-        DataIngestionLogsDao.instance.insertOne(log);
+        DataIngestionLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
     public static void insertMCPAuditDataLog(McpAuditInfo auditInfo) {
@@ -4140,6 +4333,35 @@ public class DbLayer {
         updateList.add(Updates.set(McpAuditInfo.UPDATED_TIMESTAMP, Context.now()));
         Bson updates = Updates.combine(updateList.toArray(new Bson[0]));
         McpAuditInfoDao.instance.updateOneNoUpsert(filter, updates);
+    }
+
+    /** The LLM's stored assessment for this prompt hash (shared by all accounts), or null when there is none. */
+    public static SkillValidationCache fetchSkillValidationCache(String hash) {
+        if (hash == null || hash.isEmpty()) return null;
+        try {
+            return SkillValidationCacheDao.instance.findByHash(hash);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in fetchSkillValidationCache: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Stores the LLM's assessment for this prompt hash so no account sends the same skill again, until
+     * ttlSeconds have passed; model is the one that answered.
+     */
+    public static void saveSkillValidationCache(String hash, Map<String, Object> response, String model, int ttlSeconds) {
+        if (hash == null || hash.isEmpty() || response == null) return;
+        try {
+            int now = Context.now();
+            SkillValidationCacheDao.instance.updateOne(Filters.eq("_id", hash), Updates.combine(
+                    Updates.set(SkillValidationCache.RESPONSE, response),
+                    Updates.set(SkillValidationCache.MODEL, model),
+                    Updates.set(SkillValidationCache.CREATED_AT, now),
+                    Updates.set(SkillValidationCache.EXPIRES_AT, new Date((now + (long) ttlSeconds) * 1000L))));
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in saveSkillValidationCache: " + e.getMessage());
+        }
     }
 
     public static List<GuardrailPolicies> fetchGuardrailPolicies(Integer updatedAfter, CONTEXT_SOURCE contextSource) {
@@ -4769,6 +4991,24 @@ public class DbLayer {
         if (StringUtils.isNotBlank(identity.getDeviceLabel())) {
             updates.add(Updates.set(NhiIdentity.DEVICE_LABEL, identity.getDeviceLabel()));
         }
+        if (StringUtils.isNotBlank(identity.getOsUser())) {
+            updates.add(Updates.set(NhiIdentity.OS_USER, identity.getOsUser()));
+        }
+        if (StringUtils.isNotBlank(identity.getDeviceOs())) {
+            updates.add(Updates.set(NhiIdentity.DEVICE_OS, identity.getDeviceOs()));
+        }
+        if (StringUtils.isNotBlank(identity.getUsedFor())) {
+            updates.add(Updates.set(NhiIdentity.USED_FOR, identity.getUsedFor()));
+        }
+        if (StringUtils.isNotBlank(identity.getMcpServerHost())) {
+            updates.add(Updates.set(NhiIdentity.MCP_SERVER_HOST, identity.getMcpServerHost()));
+        }
+        if (identity.getMcpServerCollectionId() != null) {
+            updates.add(Updates.set(NhiIdentity.MCP_SERVER_COLLECTION_ID, identity.getMcpServerCollectionId()));
+        }
+        if (identity.getAgentCollectionId() != null) {
+            updates.add(Updates.set(NhiIdentity.AGENT_COLLECTION_ID, identity.getAgentCollectionId()));
+        }
         if (identity.getMetadata() != null && !identity.getMetadata().isEmpty()) {
             updates.add(Updates.set(NhiIdentity.METADATA, identity.getMetadata()));
         }
@@ -4780,15 +5020,24 @@ public class DbLayer {
             updates.add(Updates.setOnInsert(NhiIdentity.LAST_ROTATED_AT, now));
         }
 
-        // Owner: inferred from deviceLabel. Set on insert; backfill for older records
-        // that were created before this field was populated (owner == null).
-        if (StringUtils.isNotBlank(identity.getDeviceLabel())) {
+        // Owner: the scanner sends the signed-in user of the agent that holds the credential
+        // (email). It is the current login, so it always wins. Without an email the owner is
+        // inferred from deviceLabel: set on insert; backfill for older records that were
+        // created before this field was populated (owner == null).
+        NhiIdentity.Owner sentOwner = identity.getOwner();
+        if (sentOwner != null && StringUtils.isNotBlank(sentOwner.getEmail())) {
+            NhiIdentity.Owner o = new NhiIdentity.Owner();
+            o.setEmail(sentOwner.getEmail());
+            o.setName(StringUtils.isNotBlank(sentOwner.getName()) ? sentOwner.getName() : identity.getDeviceLabel());
+            o.setEmailCategory(sentOwner.getEmailCategory());
+            updates.add(Updates.set(NhiIdentity.OWNER, o));
+        } else if (StringUtils.isNotBlank(identity.getDeviceLabel())) {
             if (existing == null) {
-                com.akto.dto.nhi_governance.NhiIdentity.Owner o = new com.akto.dto.nhi_governance.NhiIdentity.Owner();
+                NhiIdentity.Owner o = new NhiIdentity.Owner();
                 o.setName(identity.getDeviceLabel());
                 updates.add(Updates.setOnInsert(NhiIdentity.OWNER, o));
             } else if (existing.getOwner() == null) {
-                com.akto.dto.nhi_governance.NhiIdentity.Owner o = new com.akto.dto.nhi_governance.NhiIdentity.Owner();
+                NhiIdentity.Owner o = new NhiIdentity.Owner();
                 o.setName(identity.getDeviceLabel());
                 updates.add(Updates.set(NhiIdentity.OWNER, o));
             }
@@ -4877,7 +5126,7 @@ public class DbLayer {
     }
 
     public static void writeSequenceCounts(List<SequenceCount> sequenceCounts) {
-        SequenceModelDao.instance.writeSequenceCounts(sequenceCounts);
+        ApiSequencesDao.instance.incrementSequences(sequenceCounts);
     }
 
 }

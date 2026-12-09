@@ -19,7 +19,6 @@ import com.akto.dto.type.SingleTypeInfo;
 import org.bson.conversions.Bson;
 import org.bson.types.Code;
 import org.bson.types.ObjectId;
-import org.checkerframework.checker.units.qual.s;
 import org.json.JSONObject;
 
 import com.akto.action.observe.Utils;

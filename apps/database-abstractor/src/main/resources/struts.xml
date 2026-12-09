@@ -35,6 +35,17 @@
         <action name="metrics" class="com.akto.action.InfraMetricsAction">
         </action>
 
+        <action name="api/fetchRevokedTokenIds" class="com.akto.action.TokenStatusAction" method="fetchRevokedTokenIds">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json"/>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
         <action name="api/exchangeToken" class="com.akto.action.TokenExchangeAction" method="exchangeToken">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />
@@ -130,6 +141,18 @@
         </action>
 
         <action name="api/fetchFileInspectionRules" class="com.akto.action.FileInspectionAction" method="fetchFileInspectionRules">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <param name="root">rules</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
+        <action name="api/fetchFileInspectionRulesV2" class="com.akto.action.FileInspectionAction" method="fetchFileInspectionRulesV2">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />
             <result name="SUCCESS" type="json">
@@ -436,6 +459,32 @@
             </result>
         </action>
 
+        <action name="api/fetchWebSocketApiInfos" class="com.akto.action.DbAction" method="fetchWebSocketApiInfos">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <param name="root">apiInfos</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
+        <action name="api/fetchWebSocketApiInfosWithUrls" class="com.akto.action.DbAction" method="fetchWebSocketApiInfosWithUrls">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <param name="root">webSocketInfoWithUrl</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
         <action name="api/bulkWriteTestingRunIssues" class="com.akto.action.DbAction" method="bulkWriteTestingRunIssues">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />
@@ -503,6 +552,31 @@
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />
             <result name="SUCCESS" type="json"/>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
+        <action name="api/fetchSequenceRules" class="com.akto.action.DbAction" method="fetchSequenceRules">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json"/>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
+        <action name="api/fetchKnownSequenceSteps" class="com.akto.action.DbAction" method="fetchKnownSequenceSteps">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <!-- Only what the threat client reads; full DTO rows overflow its 5 MB response limit -->
+                <param name="includeProperties">^apiSequencesList\[\d+\]\.seqKey,^apiSequencesList\[\d+\]\.order,^lastSeqKey</param>
+            </result>
             <result name="ERROR" type="json">
                 <param name="statusCode">422</param>
                 <param name="ignoreHierarchy">false</param>
@@ -2201,6 +2275,17 @@
             </result>
         </action>
 
+        <action name="api/fetchTestScriptById" class="com.akto.action.DbAction" method="fetchTestScriptById">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json"/>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
         <action name="api/fetchEditorTest" class="com.akto.action.DbAction" method="fetchCurrentTestingRunDetailsFromEditor">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />
@@ -2584,6 +2669,96 @@
         </result>
       </action>
 
+      <action name="api/storeRedteamObservations" class="com.akto.action.RedteamLearningsAction" method="storeRedteamObservations">
+        <interceptor-ref name="json"/>
+        <interceptor-ref name="defaultStack" />
+        <result name="SUCCESS" type="json">
+          <param name="root">response</param>
+        </result>
+        <result name="ERROR" type="json">
+          <param name="statusCode">422</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+        <result name="SERVER_ERROR" type="json">
+          <param name="statusCode">500</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+      </action>
+
+      <action name="api/fetchRedteamConsolidationInput" class="com.akto.action.RedteamLearningsAction" method="fetchRedteamConsolidationInput">
+        <interceptor-ref name="json"/>
+        <interceptor-ref name="defaultStack" />
+        <result name="SUCCESS" type="json">
+          <param name="root">response</param>
+        </result>
+        <result name="ERROR" type="json">
+          <param name="statusCode">422</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+        <result name="SERVER_ERROR" type="json">
+          <param name="statusCode">500</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+      </action>
+
+      <action name="api/saveRedteamProfile" class="com.akto.action.RedteamLearningsAction" method="saveRedteamProfile">
+        <interceptor-ref name="json"/>
+        <interceptor-ref name="defaultStack" />
+        <result name="SUCCESS" type="json">
+          <param name="root">response</param>
+        </result>
+        <result name="ERROR" type="json">
+          <param name="statusCode">422</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+        <result name="SERVER_ERROR" type="json">
+          <param name="statusCode">500</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+      </action>
+
+      <action name="api/fetchLatestRedteamProfile" class="com.akto.action.RedteamLearningsAction" method="fetchLatestRedteamProfile">
+        <interceptor-ref name="json"/>
+        <interceptor-ref name="defaultStack" />
+        <result name="SUCCESS" type="json">
+          <param name="root">response</param>
+        </result>
+        <result name="ERROR" type="json">
+          <param name="statusCode">422</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+        <result name="SERVER_ERROR" type="json">
+          <param name="statusCode">500</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+      </action>
+
+      <action name="api/fetchRedteamLearningsSettings" class="com.akto.action.RedteamLearningsAction" method="fetchRedteamLearningsSettings">
+        <interceptor-ref name="json"/>
+        <interceptor-ref name="defaultStack" />
+        <result name="SUCCESS" type="json">
+          <param name="root">response</param>
+        </result>
+        <result name="ERROR" type="json">
+          <param name="statusCode">422</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+        <result name="SERVER_ERROR" type="json">
+          <param name="statusCode">500</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+      </action>
+
       <action name="api/scanSettingsFile" class="com.akto.action.SettingsScanAction" method="scanSettingsFile">
         <interceptor-ref name="json"/>
         <interceptor-ref name="defaultStack"/>
@@ -2611,6 +2786,20 @@
       </action>
 
       <action name="api/validateAndReportSkillV2" class="com.akto.action.SkillValidationV2Action" method="validateAndReportSkillV2">
+        <interceptor-ref name="json"/>
+        <interceptor-ref name="defaultStack"/>
+        <result name="SUCCESS" type="json">
+          <param name="root">validationResult</param>
+        </result>
+        <result name="ERROR" type="json">
+          <param name="statusCode">422</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+      </action>
+
+      <!-- Called only by the dashboard's skill revalidation job -->
+      <action name="api/validateSkillV3" class="com.akto.action.skill_validation_v3.SkillValidationV3Action" method="validateSkillV3">
         <interceptor-ref name="json"/>
         <interceptor-ref name="defaultStack"/>
         <result name="SUCCESS" type="json">
@@ -2906,6 +3095,58 @@
             <interceptor-ref name="defaultStack" />
             <result name="SUCCESS" type="json">
                 <param name="excludeProperties">.*</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
+        <action name="api/startSmartTestingRun" class="com.akto.action.DbAction" method="startSmartTestingRun">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <param name="excludeProperties">.*</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
+        <action name="api/insertSmartTestingEvents" class="com.akto.action.DbAction" method="insertSmartTestingEvents">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <param name="excludeProperties">.*</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
+        <action name="api/finishSmartTestingRun" class="com.akto.action.DbAction" method="finishSmartTestingRun">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <param name="excludeProperties">.*</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
+        <action name="api/fetchSmartTestingMessages" class="com.akto.action.DbAction" method="fetchSmartTestingMessages">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <param name="includeProperties">^smartTestingMessages.*</param>
             </result>
             <result name="ERROR" type="json">
                 <param name="statusCode">422</param>
@@ -3300,7 +3541,20 @@
             </result>
         </action>
 
-         <action name="api/bulkInsertCorpusExamples" class="com.akto.action.GuardrailPoliciesAction" method="bulkSaveCorpusEntries">
+        <action name="api/fetchWsConnectionApiInfos" class="com.akto.action.DbAction" method="fetchWsConnectionApiInfos">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <param name="root">apiInfos</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
+        <action name="api/bulkInsertCorpusExamples" class="com.akto.action.GuardrailPoliciesAction" method="bulkSaveCorpusEntries">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />
             <result name="SUCCESS" type="json">
@@ -3313,7 +3567,7 @@
             </result>
         </action>
 
-         <action name="api/loadCorpusForAgent" class="com.akto.action.GuardrailPoliciesAction" method="loadResultsForAgent">
+        <action name="api/loadCorpusForAgent" class="com.akto.action.GuardrailPoliciesAction" method="loadResultsForAgent">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />
             <result name="SUCCESS" type="json">
