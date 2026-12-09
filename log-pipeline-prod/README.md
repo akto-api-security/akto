@@ -1,5 +1,5 @@
 # Logs pipeline on one VM (Azure D4ps_v6, Ubuntu 24.04)
-Runs: new logs Mongo (auth on) + 2 consumers (+ Kafka only if you use `--profile kafka`).
+Runs: new logs Mongo (no auth, private IP only) + consumers (the cyborg image with LOG_CONSUMER_MODE=true) (+ Kafka only if you use `--profile kafka`).
 
 1. Copy this folder to the VM:  `scp -r log-pipeline-prod ubuntu@<vm-ip>:~/`
 2. On the VM:  `cd ~/log-pipeline-prod && sudo bash setup-vm.sh`   (log out/in once)
@@ -11,7 +11,7 @@ Runs: new logs Mongo (auth on) + 2 consumers (+ Kafka only if you use `--profile
 
 Apps (cyborg/Ultron/dashboard) use:
 - `LOG_KAFKA_BROKER_URL=<vm-private-ip>:9092`
-- `LOG_MONGO_CONN=mongodb://logs_admin:<password from .env>@<vm-private-ip>:27017/?authSource=admin`
+- `LOG_MONGO_CONN=mongodb://<vm-private-ip>:27017`
 
 Notes: Docker published ports bypass ufw, so Mongo/Kafka are bound to the private IP only (see `.env` PRIVATE_IP) and Mongo needs the password. Plain-text Kafka, no SASL (not supported by the code yet).
 

@@ -29,6 +29,16 @@ public class LogPipelineConsumerMain {
     private static final Logger logger = LoggerFactory.getLogger(LogPipelineConsumerMain.class);
 
     public static void main(String[] args) throws Exception {
+        for (Thread t : start()) {
+            t.join();
+        }
+    }
+
+    /**
+     * Connects to the logs Mongo, starts the consumer worker threads and returns them without blocking.
+     * Used by {@link #main} (standalone process) and by the cyborg web app when LOG_CONSUMER_MODE=true.
+     */
+    public static List<Thread> start() {
         String mongoUri = System.getenv("AKTO_MONGO_CONN");
         if (mongoUri == null || mongoUri.isEmpty()) {
             throw new IllegalStateException("AKTO_MONGO_CONN (the NEW logs MongoDB) is required");
@@ -82,9 +92,7 @@ public class LogPipelineConsumerMain {
             }
         }));
 
-        for (Thread t : threads) {
-            t.join();
-        }
+        return threads;
     }
 
     private static void start(LogPipelineConsumerWorker w, List<LogPipelineConsumerWorker> workers, List<Thread> threads) {
