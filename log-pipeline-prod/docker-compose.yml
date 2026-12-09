@@ -87,8 +87,10 @@ services:
         done
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --list
 
+  # Same cyborg (database-abstractor) image as production; LOG_CONSUMER_MODE=true makes it run ONLY the
+  # log pipeline consumer (Kafka -> this logs Mongo). Release = bump the cyborg tag, no separate image.
   log-consumer:
-    image: ${CONSUMER_IMAGE:-log-consumer:local}
+    image: ${CONSUMER_IMAGE:-aktosecurity/akto-api-security-database-abstractor:a-feature-cyborg-release}
     restart: unless-stopped
     depends_on:
       mongo-logs:
@@ -98,16 +100,19 @@ services:
     mem_limit: ${CONSUMER_MEM_LIMIT:-1536m}
     init: true
     stop_grace_period: 30s
-    read_only: true                  # nothing is written to disk by the consumer
-    tmpfs: ["/tmp"]                  # pause file lives here: touch /tmp/log-consumer.pause
+    # not read_only: Jetty unpacks the war under /tmp (a tmpfs would count ~100MB against mem_limit).
+    # pause: docker exec <container> touch /tmp/log-consumer.pause   (rm it to resume)
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -f LogPipelineConsumerMain >/dev/null"]
+      # the JVM exits if the consumer cannot start or its workers stop, so "web app up" == "consumer up"
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/health"]
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 60s
     environment:
+      LOG_CONSUMER_MODE: "true"
       # consumer writes to the NEW logs Mongo only
       AKTO_MONGO_CONN: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongo-logs:27017/?authSource=admin
       AKTO_INSTANCE_TYPE: DATABASE_ABS
@@ -124,4 +129,3 @@ services:
       LOG_PIPELINE_ACCOUNTS: ""
       TRIGGER_MERGING_CRON: "false"
       PROMETHEUS_METRICS_ENABLED: "false"
-      JAVA_OPTS: ${CONSUMER_JAVA_OPTS:--Xmx1g}

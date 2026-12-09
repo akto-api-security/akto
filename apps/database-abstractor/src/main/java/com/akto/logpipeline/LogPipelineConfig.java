@@ -88,6 +88,11 @@ public final class LogPipelineConfig {
     public static final int BREAKER_OPEN_MS = intEnv("LOG_KAFKA_BREAKER_OPEN_MS", 30_000);
 
     // ---- consumer ----
+    /**
+     * When true, the cyborg web app runs ONLY as the log pipeline consumer (Kafka -> logs Mongo): no crons,
+     * no other Kafka consumers/producers. Lets the same cyborg image be deployed as the consumer.
+     */
+    public static final boolean CONSUMER_MODE = "true".equalsIgnoreCase(env("LOG_CONSUMER_MODE", "false"));
     public static final String GROUP_ID_LOGS = env("LOG_KAFKA_GROUP_ID_LOGS", "log-writer-logs");
     public static final String GROUP_ID_METRICS = env("LOG_KAFKA_GROUP_ID_METRICS", "log-writer-metrics");
     /** Which topics this consumer process serves: "logs", "metrics" or "logs,metrics". */
