@@ -3,10 +3,10 @@ import {
   Badge,
   Box,
   Button,
-  Card,
   HorizontalStack,
   Spinner,
   Text,
+  Tooltip,
   VerticalStack,
 } from '@shopify/polaris';
 import AgenticSearchInput from '../../../agentic/components/AgenticSearchInput';
@@ -70,9 +70,7 @@ export default function PolicyPlayground({
   const history = playgroundMessages.slice(0, -1);
 
   return (
-    <Card padding="0">
-      <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="4">
-        <div className="gw-playground">
+    <div className="gw-playground">
           <HorizontalStack align="space-between" blockAlign="center" wrap>
             <Text as="h2" variant="headingSm">Playground</Text>
             {canTest ? (
@@ -125,29 +123,30 @@ export default function PolicyPlayground({
 
           <VerticalStack gap="2">
             <Text as="p" variant="bodySm" color="subdued">Try a quick test</Text>
+            <div className="gw-quick-tests">
             <VerticalStack gap="2">
               {examples.map((sample) => {
                 const active = selectedPrompt === sample.payload
                   || playgroundInput === sample.payload;
                 return (
-                  <Button
-                    key={sample.label}
-                    fullWidth
-                    textAlign="left"
-                    pressed={active}
-                    disabled={!canTest || playgroundLoading}
-                    onClick={() => {
-                      if (!canTest || playgroundLoading) return;
-                      handleSamplePayloadClick(sample.payload);
-                    }}
-                  >
-                    <Text as="span" variant="bodySm" truncate>
+                  <Tooltip key={sample.label} content={sample.payload} activatorWrapper="div" width="wide">
+                    <Button
+                      fullWidth
+                      textAlign="left"
+                      pressed={active}
+                      disabled={!canTest || playgroundLoading}
+                      onClick={() => {
+                        if (!canTest || playgroundLoading) return;
+                        handleSamplePayloadClick(sample.payload);
+                      }}
+                    >
                       {sample.payload}
-                    </Text>
-                  </Button>
+                    </Button>
+                  </Tooltip>
                 );
               })}
             </VerticalStack>
+            </div>
             <Box paddingBlockStart="2">
               <div className="gw-playground-input">
                 <AgenticSearchInput
@@ -163,8 +162,6 @@ export default function PolicyPlayground({
               </div>
             </Box>
           </VerticalStack>
-        </div>
-      </Box>
-    </Card>
+    </div>
   );
 }

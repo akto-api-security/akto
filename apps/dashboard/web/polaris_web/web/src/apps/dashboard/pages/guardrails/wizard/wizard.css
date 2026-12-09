@@ -41,6 +41,7 @@
   --gw-sev-low: #2E90FA;
   --gw-sev-med: #F5B53D;
   --gw-sev-high: #D92D20;
+  --gw-sev-critical: #912018;
   --gw-radius-sm: 8px;
   --gw-radius-md: 10px;
   --gw-radius-lg: 14px;
@@ -90,16 +91,18 @@
 }
 
 .gw-wizard .guardrail-playground {
-  flex: 0 1 340px;
+  /* Scales with the viewport: ~32vw, never narrower than 360px or wider than 560px. */
+  flex: 0 1 clamp(360px, 32vw, 560px);
   width: auto;
-  min-width: 280px;
-  max-width: 380px;
+  min-width: 320px;
+  max-width: 560px;
   height: 100%;
   min-height: 0;
   background: #FFFFFF;
   border-left: 1px solid var(--gw-border);
   padding: 24px 20px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -190,12 +193,15 @@
 .gw-wizard .step-indicator.current {
   background: var(--gw-accent);
   color: white;
+  box-shadow: 0 0 0 4px var(--gw-accent-ring);
 }
 
 .gw-wizard .step-indicator.set,
 .gw-wizard .step-indicator.configured {
-  background: var(--gw-accent);
-  color: white;
+  background: var(--gw-accent-soft);
+  border: 1.5px solid var(--gw-accent-mid);
+  color: var(--gw-accent-deep);
+  box-sizing: border-box;
 }
 
 .gw-wizard .step-indicator.error {
@@ -226,10 +232,10 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
   text-align: left;
-  padding: 16px;
-  min-height: 186px;
+  padding: 12px;
+  min-height: 120px;
   border-radius: var(--gw-radius-lg);
   cursor: pointer;
   background: #FFFFFF;
@@ -312,8 +318,8 @@
 }
 
 .gw-blueprint-icon {
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--gw-radius-md);
   display: grid;
   place-items: center;
@@ -332,8 +338,9 @@
 
 .gw-segmented {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
   padding: 4px;
   background: var(--gw-bg-chip);
   border-radius: var(--gw-radius-md);
@@ -351,7 +358,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 34px;
+  height: 28px;
   border: 0;
   border-radius: 7px;
   cursor: pointer;
@@ -379,6 +386,7 @@
 .gw-sev-dot.low { background: var(--gw-sev-low); }
 .gw-sev-dot.medium { background: var(--gw-sev-med); }
 .gw-sev-dot.high { background: var(--gw-sev-high); }
+.gw-sev-dot.critical { background: var(--gw-sev-critical); }
 
 .gw-preview-panel {
   display: flex;
@@ -419,15 +427,6 @@
   border-radius: 14px 14px 14px 4px;
   background: #FFFFFF;
   border: 1px solid var(--gw-border);
-}
-
-.gw-toggle-card-wrap.is-off {
-  opacity: 0.85;
-}
-
-.gw-toggle-card-wrap.is-disabled {
-  opacity: 0.55;
-  pointer-events: none;
 }
 
 .gw-harm-row {
@@ -599,9 +598,8 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
+  flex: 1 0 auto;
+  min-height: 460px;
 }
 
 .gw-playground-stage {
@@ -683,22 +681,23 @@
   max-width: 100% !important;
 }
 
-@media (max-width: 1400px) {
-  .gw-wizard .guardrail-playground {
-    flex-basis: 320px;
-    max-width: 340px;
-  }
-}
-
 @media (max-width: 1200px) {
   .gw-wizard .guardrail-sidebar {
     flex-basis: 220px;
     max-width: 240px;
   }
+}
 
-  .gw-wizard .guardrail-playground {
-    flex-basis: 300px;
-    max-width: 320px;
-    min-width: 260px;
-  }
+/* Quick-test prompts: single line with ellipsis; the full text shows in a tooltip. */
+.gw-quick-tests .Polaris-Button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gw-quick-tests .Polaris-Button__Content,
+.gw-quick-tests .Polaris-Button__Text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

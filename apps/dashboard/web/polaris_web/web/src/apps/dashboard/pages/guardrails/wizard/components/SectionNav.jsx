@@ -1,4 +1,4 @@
-import { Badge, HorizontalStack, ProgressBar, Text, VerticalStack } from '@shopify/polaris';
+import { Badge, Box, HorizontalStack, ProgressBar, Text, VerticalStack } from '@shopify/polaris';
 function markFor(state) {
     if (state === 'done' || state === 'set')
         return '•';
@@ -38,17 +38,19 @@ export default function SectionNav({ groups, progressLabel, progressPct, progres
                             : 'pending';
                 return (<button key={item.id} type="button" className={className} onClick={() => onSelect(item.number)} aria-current={isCurrent ? 'step' : undefined}>
                   <span className={`step-indicator ${indicatorClass}`}>{markFor(item.state)}</span>
+                  <Box minWidth="0">
                   <VerticalStack gap="0">
-                    <HorizontalStack gap="1" blockAlign="center" wrap={false}>
+                    <HorizontalStack gap="1" blockAlign="center" wrap>
                       <Text as="span" variant="bodyMd" fontWeight={isCurrent ? 'semibold' : 'regular'}>
                         {item.label}
                       </Text>
                       {item.beta ? <Badge status="info">Beta</Badge> : null}
                     </HorizontalStack>
-                    {item.sub ? (<Text as="span" variant="bodySm" color="subdued" truncate>
+                    {item.sub ? (<Text as="span" variant="bodySm" color="subdued" breakWord>
                         {item.sub}
                       </Text>) : null}
                   </VerticalStack>
+                  </Box>
                 </button>);
             })}
           </div>))}
