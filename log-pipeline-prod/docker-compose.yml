@@ -11,9 +11,7 @@ services:
     restart: unless-stopped
     ports:
       - "${PRIVATE_IP}:27017:27017"
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+    # no auth: Mongo is published only on the VM's private IP (restrict 27017 with an NSG rule)
     command: ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "${MONGO_CACHE_GB:-4}"]
     mem_limit: ${MONGO_MEM_LIMIT:-10g}
     init: true
@@ -24,7 +22,7 @@ services:
     volumes:
       - /data/mongo:/data/db
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval 'db.adminCommand(\"ping\").ok'"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 10s
       timeout: 10s
       retries: 20
@@ -114,7 +112,7 @@ services:
     environment:
       LOG_CONSUMER_MODE: "true"
       # consumer writes to the NEW logs Mongo only
-      AKTO_MONGO_CONN: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongo-logs:27017/?authSource=admin
+      AKTO_MONGO_CONN: mongodb://mongo-logs:27017
       AKTO_INSTANCE_TYPE: DATABASE_ABS
       AKTO_LOG_LEVEL: INFO
       LOG_KAFKA_BROKER_URL: ${KAFKA_BOOTSTRAP:-kafka:19092}
