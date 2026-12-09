@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+    <!--
+        Mirrors NhiViolationDao createIndicesIfAbsent: open violations discovered in the NHI Identities page's date
+        range, by severity. Name matches the DAO, so this is a no-op where the DAO already built it.
+    -->
+    <changeSet id="048-account-nhi-violations-discovered-index" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <mongodb:collectionExists collectionName="nhi_violations"/>
+        </preConditions>
+        <mongodb:createIndex collectionName="nhi_violations">
+            <mongodb:keys>{ "contextSource": -1, "status": -1, "discoveredAt": -1, "severity": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "contex-status-discov-severi_-1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="nhi_violations">
+                <mongodb:keys>{ "contextSource": -1, "status": -1, "discoveredAt": -1, "severity": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>
