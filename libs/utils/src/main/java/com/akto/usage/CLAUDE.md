@@ -11,6 +11,10 @@ A wrong number here is billed, so a metric that cannot be measured is skipped an
 | `AI_ASSET_COUNT` | collections matching `UsersCollectionsList.agenticCollectionsFilter()` (MCP, GenAI or ai-agent-caller tag, not endpoint-source), minus demos, deactivated and the unauthenticated MCP tools group | collections |
 | `ENDPOINT_ASSET_COUNT` | the largest `endpointsCount` (distinct devices) among "AI Agent" groups, the same figure the Agentic assets page shows per row | devices |
 | `MCP_ASSET_COUNT` | retired: never computed, aggregated, reported or enforced. The enum value stays so stored documents still decode | n/a |
+| `ENDPOINT_SHIELD_DEVICES` | desktop agents (module_info `MCP_ENDPOINT_SHIELD`, not a browser extension, Claude Compliance or LiteLLM row) with a heartbeat in the active window, one per `{name, additionalData.os}`; metadata splits by OS | devices |
+| `BROWSER_EXTENSION_DEVICES` | browser extension rows (`ModuleInfoDao.browserExtensionFilter()`) with a heartbeat in the active window, one per row (per install, so Chrome and Edge for one person are 2); metadata splits by browser | devices |
+| `CLAUDE_COMPLIANCE_USERS` | `provider=claude` rows with a heartbeat in the active window, one per Anthropic user the connector covers | users |
+| `CLAUDE_INFERENCE_HOOK_USERS` | distinct first host labels of source=ENDPOINT collections tagged `inference-hooks=claude` and `username`, not deactivated, with api_info `lastSeen` in the active window (one per user: the webhook carries no device) | users |
 
 `TEST_RUNS`, `CUSTOM_TESTS` and `ACTIVE_ACCOUNTS` are unchanged. `MetricTypes.measured()` is the list the cron and
 billing iterate; it excludes `MCP_ASSET_COUNT`.
@@ -20,6 +24,9 @@ billing iterate; it excludes `MCP_ASSET_COUNT`.
 -> `recordEachMetric` over `MetricTypes.measured()` -> `UsageMetricCalculator.calculateUsageMetric` -> insert `UsageMetric`
 -> sync to the usage service -> billing `UsageCalculator.aggregateUsageForOrg` (latest per account and metric, summed)
 -> `UsageCalculator.buildStiggReport` -> Stigg.
+
+The four agent source metrics (two device, two user) run `AgentSourceCounter` over the last `UsageMetricCalculator.AGENT_SOURCE_ACTIVE_WINDOW_SECONDS`
+(7 days). Usage is the total; the per browser / OS split is stored as JSON in `UsageMetric.metadata`.
 
 `ENDPOINT_ASSET_COUNT` runs `AgenticAssetGrouping.computeMaxEndpointsPerAiAgent`: a fresh read of every collection and
 the same grouping the Agentic assets page uses (`AgenticAssetGrouping.classifyAllGroups`), with empty traffic and risk maps
@@ -41,6 +48,15 @@ Ingestion: `HttpCallParser` -> `APICatalogSync.syncWithDB` -> `SyncLimitPolicy.f
   `TestApiCollectionAgentic` compares them for every tag combination. The Mongo filter also lists the unauthenticated MCP
   tools group for the dashboard; usage and the runtime deliberately ignore it, since a group holds no endpoints.
 - Asset metrics (`AI_ASSET_COUNT`, `ENDPOINT_ASSET_COUNT`) are written only by the hourly cron, never by endpoint deltas.
+- Agent source metrics: the desktop agent sends `additionalData.os` (since 2026-06); extensions (v1.0.29+) always send
+  `browserName` (`unknown` when undetected); Claude Compliance sends `provider=claude`; LiteLLM sends `source=litellm`.
+  `browserExtensionFilter()` relies on these. Shield rows with none of them land in `ENDPOINT_SHIELD_DEVICES` as OS
+  `unknown`: desktop agents older than 2026-06, opt-in CLI hook heartbeats (`akto_heartbeat.py`, named by machine id, so a
+  machine that also runs the agent counts twice) and extensions older than v1.0.29 (deliberately not handled).
+  Installer scripts never set `lastHeartbeatReceived` (cyborg stores 0), so an install that never ran is not counted.
+  Every device query must stay on an index: module_info
+  `{moduleType, lastHeartbeatReceived}`, api_collections `{tagsList.keyName, tagsList.value}`, api_info
+  `{_id.apiCollectionId, lastSeen}` (ids in batches of 1000). Each query has a 60s max time.
 
 ## Rollout
 - Stigg first: create the `ENDPOINT_ASSET_COUNT` feature, set `StiggConfig.endpointAssetsLabel`, and re-set every plan's
@@ -49,6 +65,10 @@ Ingestion: `HttpCallParser` -> `APICatalogSync.syncWithDB` -> `SyncLimitPolicy.f
 - Deploy order: billing, cyborg and every dashboard first (they must decode the new enum value), then the dashboard that
   measures `ENDPOINT_ASSET_COUNT`. Ship the api-runtime with or before it: an old api-runtime still adds endpoint deltas to
   `AI_ASSET_COUNT`, which can push it over its limit between cron runs and block new collections.
+- Agent source metrics: deploy billing and cyborg first (same enum decode reason), then master and the jobs build in the
+  same release. Both run the usage cron under the one `usage-scheduler` dibs, and `syncWithAkto` decodes unsynced
+  `usage_metrics` into the enum, so a build without the new values that wins the dibs fails to sync that batch. They are reported to Stigg only once `StiggConfig.endpointShieldDevicesLabel`, `browserExtensionDevicesLabel`,
+  `claudeComplianceUsersLabel` or `claudeInferenceHookUsersLabel` is set; until then billing skips them.
 - No kill switch for `ENDPOINT_ASSET_COUNT`; stopping it needs a redeploy. Enforcement is switched off by setting the Stigg
   limit to -1.
 
@@ -57,6 +77,15 @@ Ingestion: `HttpCallParser` -> `APICatalogSync.syncWithDB` -> `SyncLimitPolicy.f
 - `ENDPOINT_ASSET_COUNT` is computed for every account, including ones with no agents: a full collection read plus
   grouping per account per hour. `AgenticObserveAction` records the collection read at 1-3s on a 26k-collection account;
   grouping time when uncontended is unverified.
+- The Devices page groups extensions by `{name, os}` and extensions send no `os`, so it merges one person's browsers;
+  `BROWSER_EXTENSION_DEVICES` counts each install. It also counts LiteLLM rows as desktop devices.
+  The metric and that page can differ.
+- An extension reinstall gets a new id: both rows count until the old one leaves the window. An MDM-pushed deviceId shared
+  by two browsers is one row, so one device.
+- Without an MDM deviceId the extension id lives in each browser profile's local storage, so two profiles with the
+  extension are two installs. If that storage throws, the extension sends a fresh id every heartbeat (rare, inflates).
+- An inference hook user is the email local part (`ProviderGuardrailAction` host naming), so `jane@a.com` and `jane@b.com`
+  in one account are one user.
 - Accounts listed in `aggregateIncomplete` get 0 for a metric with no document. That is an existing per-org ops override.
 - A skipped metric still marks that day's usage document as synced to Stigg. Fix the label and the next hourly aggregate
   re-reports it.
@@ -78,6 +107,6 @@ Ingestion: `HttpCallParser` -> `APICatalogSync.syncWithDB` -> `SyncLimitPolicy.f
 - Skipping `ENDPOINT_ASSET_COUNT` for accounts with no agent-tagged collection needs a check that matches every way an
   "AI Agent" group can arise, including services typed through `ai-agent-caller`.
 
-Tests: `TestUsageMetricCalculator`, `TestUsageMetricHandler`, `TestShouldSkipNewAsset` (apps/dashboard),
+Tests: `TestUsageMetricCalculator`, `TestUsageMetricHandler`, `TestShouldSkipNewAsset`, `TestAgentSourceCounter` (apps/dashboard),
 `TestUsageCalculatorStigg` (apps/billing), `TestSyncLimitPolicy` (apps/api-runtime), `TestApiCollectionAgentic` and
 `TestMetricTypes` (libs/dao).

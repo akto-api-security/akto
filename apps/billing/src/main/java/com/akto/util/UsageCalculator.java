@@ -122,6 +122,14 @@ public class UsageCalculator {
                 return stiggConfig.getAiAssetsLabel();
             case ENDPOINT_ASSET_COUNT:
                 return stiggConfig.getEndpointAssetsLabel();
+            case ENDPOINT_SHIELD_DEVICES:
+                return stiggConfig.getEndpointShieldDevicesLabel();
+            case BROWSER_EXTENSION_DEVICES:
+                return stiggConfig.getBrowserExtensionDevicesLabel();
+            case CLAUDE_COMPLIANCE_USERS:
+                return stiggConfig.getClaudeComplianceUsersLabel();
+            case CLAUDE_INFERENCE_HOOK_USERS:
+                return stiggConfig.getClaudeInferenceHookUsersLabel();
             default:
                 return null;
         }

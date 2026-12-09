@@ -179,4 +179,32 @@ public class TestUsageCalculatorStigg extends MongoBasedTest {
         assertTrue("retired metric must not be aggregated", !aggregated.containsKey("MCP_ASSET_COUNT"));
         assertTrue("an unmeasured metric must be absent, not 0", !aggregated.containsKey("ENDPOINT_ASSET_COUNT"));
     }
+
+    @Test
+    public void agentSourceMetricsAreSkippedUntilTheirLabelIsConfigured() {
+        Config.StiggConfig c = config(true);
+        assertNull(UsageCalculator.featureIdFor(MetricTypes.ENDPOINT_SHIELD_DEVICES, c));
+        assertNull(UsageCalculator.featureIdFor(MetricTypes.BROWSER_EXTENSION_DEVICES, c));
+        assertNull(UsageCalculator.featureIdFor(MetricTypes.CLAUDE_COMPLIANCE_USERS, c));
+        assertNull(UsageCalculator.featureIdFor(MetricTypes.CLAUDE_INFERENCE_HOOK_USERS, c));
+
+        UsageCalculator.StiggReport report = UsageCalculator.instance.buildStiggReport(
+                usage("BROWSER_EXTENSION_DEVICES", 4, "ACTIVE_ENDPOINTS", 5), c);
+        assertEquals(Arrays.asList("BROWSER_EXTENSION_DEVICES"), report.skipped);
+        assertEquals(1, report.updateList.size());
+        assertEquals(5, featureOf(report, "f-endpoints"));
+    }
+
+    @Test
+    public void agentSourceMetricsMapToTheirOwnFeatureIds() {
+        Config.StiggConfig c = config(true);
+        c.setEndpointShieldDevicesLabel("f-shields");
+        c.setBrowserExtensionDevicesLabel("f-browsers");
+        c.setClaudeComplianceUsersLabel("f-compliance");
+        c.setClaudeInferenceHookUsersLabel("f-hooks");
+        assertEquals("f-shields", UsageCalculator.featureIdFor(MetricTypes.ENDPOINT_SHIELD_DEVICES, c));
+        assertEquals("f-browsers", UsageCalculator.featureIdFor(MetricTypes.BROWSER_EXTENSION_DEVICES, c));
+        assertEquals("f-compliance", UsageCalculator.featureIdFor(MetricTypes.CLAUDE_COMPLIANCE_USERS, c));
+        assertEquals("f-hooks", UsageCalculator.featureIdFor(MetricTypes.CLAUDE_INFERENCE_HOOK_USERS, c));
+    }
 }

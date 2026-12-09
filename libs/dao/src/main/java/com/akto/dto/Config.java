@@ -582,6 +582,10 @@ public abstract class Config {
         private String aiAssetsLabel;
         private String mcpAssetsLabel;
         private String endpointAssetsLabel;
+        private String endpointShieldDevicesLabel;
+        private String browserExtensionDevicesLabel;
+        private String claudeComplianceUsersLabel;
+        private String claudeInferenceHookUsersLabel;
 
         public static final String CONFIG_ID = ConfigType.STIGG.name() + CONFIG_SALT;
 
@@ -684,6 +688,38 @@ public abstract class Config {
 
         public void setEndpointAssetsLabel(String endpointAssetsLabel) {
             this.endpointAssetsLabel = endpointAssetsLabel;
+        }
+
+        public String getEndpointShieldDevicesLabel() {
+            return endpointShieldDevicesLabel;
+        }
+
+        public void setEndpointShieldDevicesLabel(String endpointShieldDevicesLabel) {
+            this.endpointShieldDevicesLabel = endpointShieldDevicesLabel;
+        }
+
+        public String getBrowserExtensionDevicesLabel() {
+            return browserExtensionDevicesLabel;
+        }
+
+        public void setBrowserExtensionDevicesLabel(String browserExtensionDevicesLabel) {
+            this.browserExtensionDevicesLabel = browserExtensionDevicesLabel;
+        }
+
+        public String getClaudeComplianceUsersLabel() {
+            return claudeComplianceUsersLabel;
+        }
+
+        public void setClaudeComplianceUsersLabel(String claudeComplianceUsersLabel) {
+            this.claudeComplianceUsersLabel = claudeComplianceUsersLabel;
+        }
+
+        public String getClaudeInferenceHookUsersLabel() {
+            return claudeInferenceHookUsersLabel;
+        }
+
+        public void setClaudeInferenceHookUsersLabel(String claudeInferenceHookUsersLabel) {
+            this.claudeInferenceHookUsersLabel = claudeInferenceHookUsersLabel;
         }
     }
     @BsonDiscriminator
