@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import CopyCommand from '../../../components/shared/CopyCommand';
 import IntegrationsLayout from './IntegrationsLayout';
-import { Autocomplete, Badge, Banner, Box, Button, Checkbox, Divider, Form, FormLayout, HorizontalStack, LegacyCard, Link, Text, TextField, VerticalStack } from '@shopify/polaris';
+import { Autocomplete, Badge, Banner, Box, Button, Checkbox, Divider, Form, FormLayout, HorizontalGrid, HorizontalStack, LegacyCard, Link, Text, TextField, VerticalStack } from '@shopify/polaris';
 import { DeleteMinor, EditMinor, PlusMinor } from '@shopify/polaris-icons';
 import func from "@/util/func"
 import settingRequests from '../api';
@@ -430,42 +430,49 @@ function OktaIntegration() {
                 {hasSavedManagementToken && oktaGroupNames.length > 0 && ' Suggestions are loaded from Okta.'}
             </Text>
             <VerticalStack gap="3">
-                <Box minWidth="200px" width="100%">
-                    {hasSavedManagementToken && oktaGroupNames.length > 0 ? (
-                        <Autocomplete
-                            options={oktaGroupNames
-                                .filter((name) => {
-                                    const q = (newGroupName || '').trim().toLowerCase()
-                                    return !q || name.toLowerCase().includes(q)
-                                })
-                                .map((name) => ({ label: name, value: name }))}
-                            selected={newGroupName && oktaGroupNames.includes(newGroupName) ? [newGroupName] : []}
-                            onSelect={(selected) => setNewGroupName(selected.length > 0 ? selected[0] : '')}
-                            textField={
-                                <Autocomplete.TextField
-                                    label="Okta group name"
-                                    value={newGroupName}
-                                    onChange={setNewGroupName}
-                                    placeholder={loadingOktaGroups ? 'Loading groups…' : 'e.g. Akto Admin'}
-                                    autoComplete="off"
-                                    disabled={loadingOktaGroups}
-                                />
-                            }
-                        />
-                    ) : (
-                        <TextField
-                            label="Okta group name"
-                            placeholder={loadingOktaGroups ? 'Loading groups…' : 'e.g. Akto Admin'}
-                            value={newGroupName}
-                            onChange={setNewGroupName}
-                            autoComplete="off"
-                            disabled={loadingOktaGroups}
-                        />
-                    )}
-                </Box>
-                <ProductRolePicker productScopes={productScopes} roleOptions={givableRoleOptions} mapping={newProductRoles}
-                    setMapping={setNewProductRoles} startingRole="GUEST" disabled={false} idPrefix="okta-role" />
-                <HorizontalStack align="end"><Button onClick={handleAddMapping}>Add</Button></HorizontalStack>
+                <HorizontalGrid columns={2} gap="6" alignItems="start">
+                    <Box>
+                        {hasSavedManagementToken && oktaGroupNames.length > 0 ? (
+                            <Autocomplete
+                                options={oktaGroupNames
+                                    .filter((name) => {
+                                        const q = (newGroupName || '').trim().toLowerCase()
+                                        return !q || name.toLowerCase().includes(q)
+                                    })
+                                    .map((name) => ({ label: name, value: name }))}
+                                selected={newGroupName && oktaGroupNames.includes(newGroupName) ? [newGroupName] : []}
+                                onSelect={(selected) => setNewGroupName(selected.length > 0 ? selected[0] : '')}
+                                textField={
+                                    <Autocomplete.TextField
+                                        label="Okta group name"
+                                        value={newGroupName}
+                                        onChange={setNewGroupName}
+                                        placeholder={loadingOktaGroups ? 'Loading groups…' : 'e.g. Akto Admin'}
+                                        autoComplete="off"
+                                        disabled={loadingOktaGroups}
+                                    />
+                                }
+                            />
+                        ) : (
+                            <TextField
+                                label="Okta group name"
+                                placeholder={loadingOktaGroups ? 'Loading groups…' : 'e.g. Akto Admin'}
+                                value={newGroupName}
+                                onChange={setNewGroupName}
+                                autoComplete="off"
+                                disabled={loadingOktaGroups}
+                            />
+                        )}
+                    </Box>
+                    <Box>
+                        <VerticalStack gap="1">
+                            <Text>Products and roles</Text>
+                            <ProductRolePicker productScopes={productScopes} roleOptions={givableRoleOptions} mapping={newProductRoles}
+                                setMapping={setNewProductRoles} startingRole="GUEST" disabled={false} idPrefix="okta-role" />
+                        </VerticalStack>
+                    </Box>
+                </HorizontalGrid>
+                <HorizontalStack align="end"><Button onClick={handleAddMapping}>Add mapping</Button></HorizontalStack>
             </VerticalStack>
             <Divider />
             <Text fontWeight="semibold" variant="headingXs">Management API token</Text>
