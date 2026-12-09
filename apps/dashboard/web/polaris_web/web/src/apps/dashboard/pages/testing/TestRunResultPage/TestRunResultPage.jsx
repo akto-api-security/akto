@@ -323,13 +323,13 @@ function TestRunResultPage(props) {
     }
   }
 
-  async function fetchTestingRunConfig(testingRunHexId, suppressErrorToast = false) {
+  async function fetchTestingRunConfig(testingRunHexId) {
     if (!testingRunHexId) {
       setRunAutomatedTestsFetched(false)
       return
     }
     try {
-      const resp = await api.fetchTestingRunResultSummaries(testingRunHexId, undefined, undefined, suppressErrorToast)
+      const resp = await api.fetchTestingRunResultSummaries(testingRunHexId)
       const testingRun = resp?.testingRun
       setRunAutomatedTestsFetched(isRunAutomatedTestsEnabled(testingRun?.runAutomatedTests))
     } catch {
@@ -355,8 +355,9 @@ function TestRunResultPage(props) {
         }
         throw error;
       }
-      if (!hexId && testingRunResult?.testRunHexId) {
-        fetchTestingRunConfig(testingRunResult.testRunHexId, true)
+      if (!hexId) {
+        // aiSummaryTraces are only written by smart testing runs
+        setRunAutomatedTestsFetched(Array.isArray(testingRunResult?.aiSummaryTraces) && testingRunResult.aiSummaryTraces.length > 0)
       }
       try {
         if (runIssues === undefined) {
