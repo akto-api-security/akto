@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { produce } from "immer";
-import { Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
+import { useNavigate } from "react-router-dom";
+import { Badge, Box, Button, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
 import { SearchMinor } from "@shopify/polaris-icons";
 import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCards";
 import DateRangeFilter from "../../components/layouts/DateRangeFilter";
@@ -107,6 +108,7 @@ function shapeRow(identity, counts = {}) {
 }
 
 export default function IdentitiesPage() {
+    const navigate = useNavigate();
     const gridRef = useRef(null);
     const [stats, setStats] = useState(null);
     const [usedForTab, setUsedForTab] = useState("AI_AGENT");
@@ -257,7 +259,18 @@ export default function IdentitiesPage() {
                     </Box>
                     <Divider />
                     <Box className="agentic-stats-card-item">
-                        <AgenticStatsCard title="Violations" total={violationTotals.total} totalColor="critical" breakdown={violationBreakdown} noCard />
+                        <AgenticStatsCard
+                            title="All open violations"
+                            titleTooltip="Every open violation in this account, whatever the date range or tab."
+                            total={violationTotals.total}
+                            totalColor="critical"
+                            breakdown={violationBreakdown}
+                            noCard
+                        >
+                            <Box>
+                                <Button plain onClick={() => navigate("/dashboard/nhi/violations")}>View violations</Button>
+                            </Box>
+                        </AgenticStatsCard>
                     </Box>
                 </Box>
             </Card>
