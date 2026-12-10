@@ -159,7 +159,7 @@ service.interceptors.request.use((config) => {
   } else if (currentCategory === "Endpoint Security") {
     contextSource = "ENDPOINT";
   }
-  config.headers['x-context-source'] = contextSource;
+  config.headers['x-context-source'] = config.contextSource || contextSource;
 
 
   if (window.ACTIVE_ACCOUNT) {
