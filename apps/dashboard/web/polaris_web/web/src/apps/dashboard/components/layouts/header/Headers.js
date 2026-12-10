@@ -1,6 +1,6 @@
 import { TopBar, Icon, Text, ActionList, Modal, TextField, HorizontalStack, Box, Avatar, VerticalStack, Button, Scrollable, Popover, Spinner } from '@shopify/polaris';
 import { NotificationMajor, CustomerPlusMajor, LogOutMinor, NoteMinor, ResourcesMajor, UpdateInventoryMajor, PhoneMajor, ChatMajor, SettingsMajor, MagicMinor } from '@shopify/polaris-icons';
-import { useState, useCallback, useMemo, useEffect, lazy, Suspense } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Store from '../../../store';
 import PersistStore from '../../../../main/PersistStore';
@@ -15,16 +15,10 @@ import SessionStore from '../../../../main/SessionStore';
 import IssuesStore from '../../../pages/issues/issuesStore';
 import Dropdown from '../Dropdown';
 import Wrapped2025 from './Wrapped2025';
-import { isRewindSeason, REWIND_YEAR } from './rewind/rewindSeason';
-import './rewind/rewindLogo.css';
 import { isEndpointSecurityCategory, shortNameToCategory, CATEGORY_API_SECURITY, CATEGORY_AGENTIC_SECURITY, CATEGORY_ENDPOINT_SECURITY, CATEGORY_DAST } from '../../../../main/labelHelper';
 import insightsApi from '@/apps/dashboard/pages/observe/agentic/insights/insightsApi';
 import AskOverlayButton from '@/apps/dashboard/pages/dashboard/ask/AskOverlayButton';
 import { INSIGHT_GROUP, INSIGHT_GROUP_LABEL, INSIGHT_GROUP_ROUTE, INSIGHT_DEEP_LINK_PARAM } from '@/apps/dashboard/pages/observe/agentic/insights/insightsHelpers';
-
-// Loaded on first open so the video, three.js and the player stay out of the main bundle.
-// If that chunk can't load, the overlay just closes instead of breaking the header.
-const RewindOverlay = lazy(() => import('./rewind/RewindOverlay').catch(() => ({ default: function RewindUnavailable({ onClose }) { useEffect(() => { onClose(); }, [onClose]); return null; } })));
 
 const INSIGHT_POPOVER_GROUPS = [INSIGHT_GROUP.ATLAS_DISCOVERY, INSIGHT_GROUP.GUARDRAIL_VIOLATIONS];
 const INSIGHT_POPOVER_TOP_N = 2;
@@ -59,7 +53,6 @@ export default function Header() {
     const [newAccount, setNewAccount] = useState('')
     const [showCreateAccount, setShowCreateAccount] = useState(false)
     const [showWrapped, setShowWrapped] = useState(false);
-    const [showRewind, setShowRewind] = useState(false);
     const { currentTestsObj, clearPollingInterval } = usePolling();
     const navigate = useNavigate()
 
@@ -529,25 +522,15 @@ export default function Header() {
     const topBarMarkup = (
         <div className='topbar'>
             {showWrapped && <Wrapped2025 onClose={() => setShowWrapped(false)} />}
-            {showRewind && <Suspense fallback={null}><RewindOverlay categories={DASHBOARD_CATEGORY_ORDER.filter(c => !disabledDashboardCategories.includes(c) && !hiddenDashboardCategories.includes(c))} onClose={() => setShowRewind(false)} /></Suspense>}
             <TopBar
                 showNavigationToggle
                 userMenu={userMenuMarkup}
                 contextControl={
                     <Box paddingInlineStart={3} paddingInlineEnd={3}>
                         <HorizontalStack gap={4} wrap={false}>
-                            {isRewindSeason() ? (
-                                <div style={{ cursor: 'pointer' }} onClick={() => setShowRewind(true)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setShowRewind(true))}
-                                    className='logo akto-rewind-logo' role='button' tabIndex={0} aria-label={`Play your ${REWIND_YEAR} Rewind`}>
-                                    <img src={logoSrc} alt="Akto Logo" style={{ maxWidth: '78px' }} />
-                                    <span className='akto-rewind-tag' aria-hidden='true'><span className='akto-rewind-play' />{REWIND_YEAR} Rewind</span>
-                                    <span className='akto-rewind-tip' aria-hidden='true'>Watch your {REWIND_YEAR} with Akto</span>
-                                </div>
-                            ) : (
-                                <div style={{ cursor: 'pointer' }} onClick={() => window.location.href = "/dashboard/observe/inventory"} className='logo'>
-                                    <img src={logoSrc} alt="Akto Logo" style={{ maxWidth: '78px' }} />
-                                </div>
-                            )}
+                            <div style={{ cursor: 'pointer' }} onClick={() => window.location.href = "/dashboard/observe/inventory"} className='logo'>
+                                <img src={logoSrc} alt="Akto Logo" style={{ maxWidth: '78px' }} />
+                            </div>
 
                             <Box minWidth='170px'>
                                 <Dropdown
