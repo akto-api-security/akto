@@ -27,6 +27,7 @@ import com.akto.action.ESClientAction;
 import com.akto.dao.context.Context;
 import com.akto.listener.InfraMetricsListener;
 import com.akto.metrics.CyborgMetricsConfig;
+import com.akto.metrics.KafkaFlowMetrics;
 import io.micrometer.core.instrument.binder.kafka.KafkaClientMetrics;
 import com.akto.data_actor.DbLayer;
 import com.akto.dto.LogsEndpointShield;
@@ -190,7 +191,19 @@ public class KafkaUtils {
                             logger.info("Committing offset at position: " + lastSyncOffset);
                         }
 
-                        parseAndTriggerWrites(r.value(), shieldLogBuffer);
+                        long processStart = System.nanoTime();
+                        String type = null;
+                        Object recordAccountId = null;
+                        try {
+                            Map<String, Object> json = gson.fromJson(r.value(), Map.class);
+                            type = (String) json.get("triggerMethod");
+                            Object acc = json.get("accountId");
+                            recordAccountId = acc instanceof Number ? ((Number) acc).intValue() : acc;
+                            triggerWrites(json, shieldLogBuffer);
+                        } finally {
+                            KafkaFlowMetrics.recordConsumed(KafkaFlowMetrics.KAFKA_MAIN, r.topic(), type, recordAccountId,
+                                    System.nanoTime() - processStart, r.timestamp());
+                        }
                     } catch (Exception e) {
                         loggerMaker.errorAndAddToDb(e, "Error in parseAndTriggerWrites " + e);
                         continue;
@@ -228,6 +241,14 @@ public class KafkaUtils {
         int kafkaLingerMS = Integer.parseInt(getCachedEnv("AKTO_KAFKA_PRODUCER_LINGER_MS"));
         Integer maxRequestSize = parseOptionalPositiveInt(getCachedEnv("AKTO_KAFKA_PRODUCER_MAX_REQUEST_SIZE"));
         kafkaProducer = new Kafka(kafkaBrokerUrl, kafkaLingerMS, batchSize, maxRequestSize);
+        // Bind producer client metrics (record-send/error/byte rate per topic), like the consumer's.
+        if (CyborgMetricsConfig.isEnabled() && kafkaProducer.getProducer() != null) {
+            try {
+                new KafkaClientMetrics(kafkaProducer.getProducer()).bindTo(InfraMetricsListener.registry);
+            } catch (Exception e) {
+                loggerMaker.errorAndAddToDb(e, "Error binding main Kafka producer metrics: " + e.toString());
+            }
+        }
         logger.info("Kafka Producer Init maxRequestSize=" + (maxRequestSize == null ? "default" : maxRequestSize) + " " + Context.now());
     }
 
@@ -237,9 +258,13 @@ public class KafkaUtils {
     }
 
     public static void parseAndTriggerWrites(String message, Map<Integer, List<LogsEndpointShield>> shieldLogBuffer) throws Exception {
+        Map<String, Object> json = gson.fromJson(message, Map.class);
+        triggerWrites(json, shieldLogBuffer);
+    }
+
+    static void triggerWrites(Map<String, Object> json, Map<Integer, List<LogsEndpointShield>> shieldLogBuffer) throws Exception {
         DbAction dbAction = new DbAction();
         ESClientAction esClientAction = new ESClientAction();
-        Map<String, Object> json = gson.fromJson(message, Map.class);
         String triggerMethod = (String) json.get("triggerMethod");
         String payload = (String) json.get("payload");
         Double accIdDouble = (Double) json.get("accountId");
@@ -488,7 +513,9 @@ public class KafkaUtils {
             obj.put("accountId", accountId);
             obj.put("source", "fast-discovery");  // Mark source for identification
 
-            kafkaProducer.send(obj.toString(), topicName);
+            if (kafkaProducer.send(obj.toString(), topicName)) {
+                KafkaFlowMetrics.recordPublished(KafkaFlowMetrics.KAFKA_MAIN, topicName, triggerMethod, accountId);
+            }
             loggerMaker.infoAndAddToDb("Sent fast-discovery data to topic: " + topicName, LogDb.DB_ABS);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertFastDiscoveryData: " + e.toString(), LogDb.DB_ABS);
@@ -596,7 +623,9 @@ public class KafkaUtils {
             obj.put("triggerMethod", triggerMethod);
             obj.put("payload", payloadStr);
             obj.put("accountId", accountId);
-            kafkaProducer.send(obj.toString(), topicName);
+            if (kafkaProducer.send(obj.toString(), topicName)) {
+                KafkaFlowMetrics.recordPublished(KafkaFlowMetrics.KAFKA_MAIN, topicName, triggerMethod, accountId);
+            }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in " + errorContext + " " + e.toString());
         }

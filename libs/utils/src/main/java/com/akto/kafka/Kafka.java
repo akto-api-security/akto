@@ -29,11 +29,18 @@ public class Kafka {
         }
     }
 
-    public void send(String message,String topic) {
-        if (!this.producerReady) return;
+    /** @return true when the record was handed to the producer, false when the producer is not ready. */
+    public boolean send(String message,String topic) {
+        if (!this.producerReady) return false;
 
         ProducerRecord<String, String> record = new ProducerRecord<>(topic,message);
         producer.send(record, new DemoProducerCallback());
+        return true;
+    }
+
+    /** The underlying producer, e.g. to bind client metrics; null if creation failed. */
+    public KafkaProducer<String, String> getProducer() {
+        return producer;
     }
 
     public void close() {

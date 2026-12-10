@@ -1,5 +1,9 @@
 package com.akto.logpipeline;
 
+import io.micrometer.core.instrument.binder.kafka.KafkaClientMetrics;
+import com.akto.listener.InfraMetricsListener;
+import com.akto.metrics.CyborgMetricsConfig;
+import com.akto.metrics.KafkaFlowMetrics;
 import com.akto.dao.AgenticTestingLogsDao;
 import com.akto.dao.AnalyserLogsDao;
 import com.akto.dao.DastLogsDao;
@@ -101,6 +105,8 @@ public class LogPipelineConsumerWorker implements Runnable {
     private volatile KafkaConsumer<String, String> consumer;
     private volatile boolean running = true;
     private boolean pausedApplied = false;
+    // per-batch (type, accountId, kafka timestamp) of parsed records, for consumer metrics; single-threaded per worker
+    private final List<Object[]> batchMeta = new ArrayList<>();
 
     public LogPipelineConsumerWorker(Kind kind, int index) {
         this.kind = kind;
@@ -135,6 +141,13 @@ public class LogPipelineConsumerWorker implements Runnable {
 
         try (KafkaConsumer<String, String> c = new KafkaConsumer<>(props)) {
             this.consumer = c;
+            if (CyborgMetricsConfig.isEnabled()) {
+                try {
+                    new KafkaClientMetrics(c).bindTo(InfraMetricsListener.registry); // lag, consume rate
+                } catch (Throwable metricsErr) {
+                    logger.warn("could not bind log consumer metrics: {}", metricsErr.toString());
+                }
+            }
             c.subscribe(Collections.singletonList(topic));
             logger.info("log consumer started: kind={} topic={} group={} index={}", kind, topic, groupId, index);
 
@@ -182,6 +195,8 @@ public class LogPipelineConsumerWorker implements Runnable {
     }
 
     private void handleBatch(KafkaConsumer<String, String> c, ConsumerRecords<String, String> records) {
+        batchMeta.clear();
+        long batchStart = System.nanoTime();
         if (kind == Kind.METRICS) {
             // at-most-once: commit before write
             try {
@@ -191,6 +206,7 @@ public class LogPipelineConsumerWorker implements Runnable {
             }
             try {
                 writeMetrics(records);
+                recordBatchMetrics(batchStart);
             } catch (Throwable t) {
                 writeErrors.incrementAndGet();
                 logger.error("metrics batch write failed (batch lost, at-most-once): {}", t.toString(), t);
@@ -202,6 +218,7 @@ public class LogPipelineConsumerWorker implements Runnable {
         try {
             writeLogs(records);
             c.commitSync();
+            recordBatchMetrics(batchStart);
         } catch (Throwable t) {
             writeErrors.incrementAndGet();
             logger.error("logs batch write failed; rewinding and retrying: {}", t.toString());
@@ -219,6 +236,22 @@ public class LogPipelineConsumerWorker implements Runnable {
         }
     }
 
+    /** kafka_consumed_total / kafka_process_seconds / kafka_end_to_end_seconds for a written batch. */
+    private void recordBatchMetrics(long batchStart) {
+        try {
+            if (batchMeta.isEmpty()) {
+                return;
+            }
+            long perRecord = (System.nanoTime() - batchStart) / batchMeta.size();
+            for (Object[] m : batchMeta) {
+                KafkaFlowMetrics.recordConsumed(KafkaFlowMetrics.KAFKA_LOGS, topic, (String) m[0], m[1], perRecord, (Long) m[2]);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            batchMeta.clear();
+        }
+    }
+
     // ------------------------------------------------------------------ logs
 
     private void writeLogs(ConsumerRecords<String, String> records) {
@@ -230,6 +263,7 @@ public class LogPipelineConsumerWorker implements Runnable {
                 Map<String, Object> env = gson.fromJson(r.value(), Map.class);
                 String trigger = (String) env.get("triggerMethod");
                 int accountId = ((Number) env.get("accountId")).intValue();
+                batchMeta.add(new Object[] {trigger, accountId, r.timestamp()});
                 String payload = (String) env.get("payload");
                 boolean persist = Boolean.TRUE.equals(env.get("persist"));
                 Map<String, Object> p = gson.fromJson(payload, Map.class);
@@ -418,6 +452,7 @@ public class LogPipelineConsumerWorker implements Runnable {
                 Object trigger = env.get("triggerMethod");
                 if (LogPipeline.METRICS_DATA.equals(trigger)) {
                     int acc = ((Number) env.get("accountId")).intValue();
+                    batchMeta.add(new Object[] {LogPipeline.METRICS_DATA, acc, r.timestamp()});
                     List<MetricData> md = metricMapper.readValue((String) env.get("payload"), new TypeReference<List<MetricData>>() {});
                     metricDataByAccount.computeIfAbsent(acc, k -> new ArrayList<>()).addAll(md);
                     continue;
@@ -427,6 +462,7 @@ public class LogPipelineConsumerWorker implements Runnable {
                     continue;
                 }
                 int accountId = ((Number) env.get("accountId")).intValue();
+                batchMeta.add(new Object[] {LogPipeline.TRAFFIC_METRICS, accountId, r.timestamp()});
                 List<BulkUpdates> updates = mapper.readValue((String) env.get("payload"), new TypeReference<List<BulkUpdates>>() {});
                 Map<String, Merged> merged = perAccount.computeIfAbsent(accountId, k -> new LinkedHashMap<>());
                 for (BulkUpdates bu : updates) {

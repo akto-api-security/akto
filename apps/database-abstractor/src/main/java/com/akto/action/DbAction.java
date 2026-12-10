@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import com.akto.metrics.KafkaFlowMetrics;
 import com.akto.dao.*;
 import com.akto.dao.billing.OrganizationsDao;
 import com.akto.dto.upload.SwaggerUploadLog;
@@ -1761,12 +1762,19 @@ public class DbAction extends ActionSupport {
         return Action.SUCCESS.toUpperCase();
     }
 
+    /** log_write_seconds{api, path, account_id}: time this request spent on its log write. */
+    private static void logWrite(String api, String path, long writeStart) {
+        KafkaFlowMetrics.recordLogWrite(api, path, Context.accountId.get(), writeStart);
+    }
+
     public String bulkWriteTrafficMetrics() {
         if (disableLogWrites) {
             return Action.SUCCESS.toUpperCase();
         }
+        long writeStart = System.nanoTime();
         if (LogPipeline.isEnabledForCurrentAccount()) {
             LogPipeline.publishTrafficMetrics(Context.accountId.get(), writesForTrafficMetrics);
+            logWrite(LogPipeline.TRAFFIC_METRICS, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
             return Action.SUCCESS.toUpperCase();
         }
         if (kafkaUtils.isWriteEnabled()) {
@@ -1805,6 +1813,7 @@ public class DbAction extends ActionSupport {
                     );
                 }
                 DbLayer.bulkWriteTrafficMetrics(writes);
+                logWrite(LogPipeline.TRAFFIC_METRICS, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
             } catch (Exception e) {
                 loggerMaker.errorAndAddToDb(e, "Error in bulkWriteTrafficMetrics " + e.toString());
                 return Action.ERROR.toUpperCase();
@@ -2335,9 +2344,11 @@ public class DbAction extends ActionSupport {
             }
 
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 // Log pipeline on: hand off to Kafka (non-blocking, drops on failure). The consumer writes to the logs DB.
                 LogPipeline.publishLog(LogPipeline.RUNTIME_LOG, accId, dbLog, shouldPersistRuntimeLog(dbLog));
+                logWrite(LogPipeline.RUNTIME_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
 
@@ -2346,6 +2357,7 @@ public class DbAction extends ActionSupport {
             if(shouldPersistRuntimeLog(dbLog)){
                 DbLayer.insertPersistentRuntimeLog(dbLog);
             }
+            logWrite(LogPipeline.RUNTIME_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
 
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertRuntimeLog " + e.toString());
@@ -2381,12 +2393,16 @@ public class DbAction extends ActionSupport {
             // Producer mode: hand off to Kafka and return immediately so the API request
             // isn't blocked on a Mongo insert. The consumer service writes it to Mongo async.
             // Non-Kafka mode: fall back to a direct (w:1) Mongo write.
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 LogPipeline.publishEndpointShieldLog(Context.accountId.get(), dbLog);
+                logWrite(LogPipeline.ENDPOINT_SHIELD_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
             } else if (kafkaUtils.isWriteEnabled()) {
                 kafkaUtils.insertEndpointShieldLog(dbLog, Context.accountId.get());
+                logWrite(LogPipeline.ENDPOINT_SHIELD_LOG, KafkaFlowMetrics.PATH_MAIN_KAFKA, writeStart);
             } else {
                 DbLayer.insertEndpointShieldLog(dbLog);
+                logWrite(LogPipeline.ENDPOINT_SHIELD_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertEndpointShieldLog " + e.toString());
@@ -2462,18 +2478,22 @@ public class DbAction extends ActionSupport {
             // return; the consumer already batches these into one insertMany per
             // poll (KafkaUtils.flushEndpointShieldLogs). Otherwise write them in a
             // single round trip with the existing bulk DbLayer method.
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 int accountId = Context.accountId.get();
                 for (LogsEndpointShield dbLog : dbLogs) {
                     LogPipeline.publishEndpointShieldLog(accountId, dbLog);
                 }
+                logWrite("bulkInsertEndpointShieldLogs", KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
             } else if (kafkaUtils.isWriteEnabled()) {
                 int accountId = Context.accountId.get();
                 for (LogsEndpointShield dbLog : dbLogs) {
                     kafkaUtils.insertEndpointShieldLog(dbLog, accountId);
                 }
+                logWrite("bulkInsertEndpointShieldLogs", KafkaFlowMetrics.PATH_MAIN_KAFKA, writeStart);
             } else {
                 DbLayer.insertEndpointShieldLogs(dbLogs);
+                logWrite("bulkInsertEndpointShieldLogs", KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in bulkInsertEndpointShieldLogs " + e.toString());
@@ -2518,11 +2538,14 @@ public class DbAction extends ActionSupport {
                 return Action.SUCCESS.toUpperCase();
             }
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 LogPipeline.publishLog(LogPipeline.ANALYSER_LOG, accId, dbLog, false);
+                logWrite(LogPipeline.ANALYSER_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
             DbLayer.insertAnalyserLog(dbLog);
+            logWrite(LogPipeline.ANALYSER_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertAnalyserLog " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -3531,7 +3554,10 @@ public class DbAction extends ActionSupport {
             // Then ingest the new metrics
             // storage: legacy Mongo write, or Kafka -> logs DB when the log pipeline is on (DbLayer.metricsStoreOverride);
             // forwarding (New Relic / OTel) always runs here because it reads the integration settings from the main DB
+            long writeStart = System.nanoTime();
             DbLayer.ingestMetricsData(metricData);
+            logWrite(LogPipeline.METRICS_DATA,
+                    LogPipeline.isEnabledForCurrentAccount() ? KafkaFlowMetrics.PATH_LOG_PIPELINE : KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in ingestMetricsData: " + e.getMessage());
             return Action.ERROR.toUpperCase();
@@ -3565,11 +3591,14 @@ public class DbAction extends ActionSupport {
                 return Action.SUCCESS.toUpperCase();
             }
 
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 LogPipeline.publishLog(LogPipeline.TESTING_LOG, accId, dbLog, false);
+                logWrite(LogPipeline.TESTING_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
             DbLayer.insertTestingLog(dbLog);
+            logWrite(LogPipeline.TESTING_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertTestingLog " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -3583,11 +3612,14 @@ public class DbAction extends ActionSupport {
         }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 LogPipeline.publishLog(LogPipeline.AGENTIC_TESTING_LOG, Context.accountId.get(), dbLog, false);
+                logWrite(LogPipeline.AGENTIC_TESTING_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
             DbLayer.insertAgenticTestingLog(dbLog);
+            logWrite(LogPipeline.AGENTIC_TESTING_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertAgenticTestingLog " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -3602,11 +3634,14 @@ public class DbAction extends ActionSupport {
                 return Action.SUCCESS.toUpperCase();
             }
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 LogPipeline.publishLog(LogPipeline.PROTECTION_LOG, Context.accountId.get(), dbLog, false);
+                logWrite(LogPipeline.PROTECTION_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
             DbLayer.insertProtectionLog(dbLog);
+            logWrite(LogPipeline.PROTECTION_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertProtectionLog " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -4413,11 +4448,14 @@ public class DbAction extends ActionSupport {
         }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 LogPipeline.publishLog(LogPipeline.DATA_INGESTION_LOG, Context.accountId.get(), dbLog, false);
+                logWrite(LogPipeline.DATA_INGESTION_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
             DbLayer.insertDataIngestionLog(dbLog);
+            logWrite(LogPipeline.DATA_INGESTION_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             e.printStackTrace();
             loggerMaker.errorAndAddToDb(e, "Error insertDataIngestionLog " + e.toString());
@@ -4528,11 +4566,14 @@ public class DbAction extends ActionSupport {
         }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 LogPipeline.publishLog(LogPipeline.PUPPETEER_LOG, Context.accountId.get(), dbLog, false);
+                logWrite(LogPipeline.PUPPETEER_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
             PupeteerLogsDao.instance.insertOne(dbLog, WriteConcern.W1);
+            logWrite(LogPipeline.PUPPETEER_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertPuppeteerLog " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -4546,11 +4587,14 @@ public class DbAction extends ActionSupport {
         }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 LogPipeline.publishLog(LogPipeline.SMART_TESTING_LOG, Context.accountId.get(), dbLog, false);
+                logWrite(LogPipeline.SMART_TESTING_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
             SmartTestingLogsDao.instance.insertOne(dbLog, WriteConcern.W1);
+            logWrite(LogPipeline.SMART_TESTING_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertSmartTestingLog " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -4721,10 +4765,12 @@ public class DbAction extends ActionSupport {
         }
         try {
             int accountId = Context.accountId.get();
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 // consumer creates the capped collection in the logs DB; nothing to ensure on the main DB
                 LogPipeline.publishLog(LogPipeline.DAST_LOG, accountId,
                         new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp")), false);
+                logWrite(LogPipeline.DAST_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
             // Self-healing: guarantees dast_logs is created CAPPED (bounded size/doc count) before
@@ -4741,6 +4787,7 @@ public class DbAction extends ActionSupport {
             }
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
             DastLogsDao.instance.insertOne(dbLog, WriteConcern.W1);
+            logWrite(LogPipeline.DAST_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertDastLog " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -4757,9 +4804,11 @@ public class DbAction extends ActionSupport {
         }
         try {
             int accountId = Context.accountId.get();
+            long writeStart = System.nanoTime();
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 LogPipeline.publishLog(LogPipeline.MINI_TESTING_ORCHESTRATOR_LOG, accountId,
                         new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp")), false);
+                logWrite(LogPipeline.MINI_TESTING_ORCHESTRATOR_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
                 return Action.SUCCESS.toUpperCase();
             }
             if (miniTestingOrchestratorLogsReady.add(accountId)) {
@@ -4772,6 +4821,7 @@ public class DbAction extends ActionSupport {
             }
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
             MiniTestingOrchestratorLogsDao.instance.insertOne(dbLog, WriteConcern.W1);
+            logWrite(LogPipeline.MINI_TESTING_ORCHESTRATOR_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertMiniTestingOrchestratorLog " + e.toString());
             return Action.ERROR.toUpperCase();
