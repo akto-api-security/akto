@@ -6,7 +6,7 @@ function PageAccessRequested() {
     return (
         <Auth0Redirects
             errorText={"Thanks for your interest"}
-            bodyText={"We'll be in touch to set up your workspace. Need it sooner? Contact us."}
+            bodyText={"We'll be in touch to set up your workspace."}
             showContactSupport
         />
     )
