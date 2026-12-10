@@ -11,7 +11,7 @@ import DetailGrid from "../observe/agentic/DetailGrid";
 import observeRequests from "../observe/api";
 import { IdentityIcon } from "./nhiViolationsData";
 import { formatRelativeTime } from "./nhiUtils";
-import { accessTokenExpiry, agentDisplayName, expiryText, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
+import { accessTokenExpiry, agentDisplayName, expiryText, fingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
 import { buildIdentityFootprint, IDENTITY_FOOTPRINT_LEGEND } from "./identityFootprint";
 import "../../components/layouts/style.css";
 
@@ -45,7 +45,7 @@ function Section({ title, children }) {
 
 function detailsOf(identity) {
     const meta = identity.metadata || {};
-    const fingerprint = identity.prefix || identity.suffix ? `${identity.prefix || ""}…${identity.suffix || ""}` : "";
+    const fingerprint = fingerprintOf(identity);
     return [
         { label: "Used for", value: usedForLabel(identity) },
         { label: "Type", value: identity.identityType },

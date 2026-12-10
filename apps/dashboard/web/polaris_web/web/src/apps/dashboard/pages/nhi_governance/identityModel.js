@@ -30,12 +30,35 @@ export const agentServiceOf = (agentName) => getDomainForFavicon(agentName) || "
 // The access token's expiry, when the agent's store records it (the identity itself is the refresh token).
 export const accessTokenExpiry = (identity) => Number(identity?.metadata?.accessTokenExpiresAt) || 0;
 
+const spanText = (seconds) => (seconds < DAY ? `${Math.max(1, Math.round(seconds / 3600))}h` : `${Math.round(seconds / DAY)}d`);
+
 export function expiryText(expiryDate) {
     if (!expiryDate) return "Not recorded";
     const diff = expiryDate - nowEpoch();
-    const abs = Math.abs(diff);
-    const span = abs < DAY ? `${Math.max(1, Math.round(abs / 3600))}h` : `${Math.round(abs / DAY)}d`;
-    return diff < 0 ? `Expired ${span} ago` : `in ${span}`;
+    return diff < 0 ? `Expired ${spanText(-diff)} ago` : `in ${spanText(diff)}`;
+}
+
+// How long the credential has been known, from when it was first discovered.
+export function ageText(identity) {
+    const first = identity?.firstSeenAt || identity?.createdAt;
+    return first ? `age ${spanText(Math.max(0, nowEpoch() - first))}` : "";
+}
+
+// First and last characters of the credential; the value itself is never stored.
+export const fingerprintOf = (identity) => (identity?.prefix || identity?.suffix ? `${identity.prefix || ""}…${identity.suffix || ""}` : "");
+
+// The scope recorded with the token when it was issued ("default" means the service's own default).
+export function scopeText(identity) {
+    const scope = identity?.metadata?.scope;
+    if (!scope) return "Unknown";
+    return scope === "default" ? "Service default" : scope;
+}
+
+// Where the agent keeps the credential: the macOS Keychain, or a plain-text file at identity.source.
+export function storageOf(identity) {
+    const source = identity?.source || "";
+    if (source.startsWith("keychain:")) return { label: "macOS Keychain", detail: source.slice("keychain:".length) };
+    return source ? { label: "Plain-text file", detail: source } : { label: "-", detail: "" };
 }
 
 export function isExpiringSoon(expiryDate) {
