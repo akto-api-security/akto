@@ -1,10 +1,15 @@
 import React from 'react'
-import { Avatar, Box, Button, HorizontalStack, Page, Text, VerticalStack } from '@shopify/polaris'
+import { Avatar, Box, Button, Frame, HorizontalStack, Link, Page, Text, VerticalStack } from '@shopify/polaris'
+import { ArrowLeftMinor, ChatMajor, ClipboardMinor } from '@shopify/polaris-icons'
+import func from '@/util/func'
+import ToastComponent from './ToastComponent'
 import { useSearchParams } from 'react-router-dom' 
 import "../styles.css"
 import axios from 'axios'
 
-function Auth0Redirects({bodyText, errorText}) {
+const SUPPORT_EMAIL = "support@akto.io"
+
+function Auth0Redirects({bodyText, errorText, showContactSupport}) {
     const [searchParams, setSearchParams] = useSearchParams();
     const state = searchParams.get("state")
     const handleLogout = () => {
@@ -29,7 +34,17 @@ function Auth0Redirects({bodyText, errorText}) {
         }
     }
 
+    // the support chat is loaded on these pages by login.jsp; fall back to email if it isn't there
+    const contactSupport = () => {
+        if (window.Intercom) {
+            window.Intercom('show')
+        } else {
+            window.location.href = `mailto:${SUPPORT_EMAIL}`
+        }
+    }
+
     return (
+        <Frame>
         <Page fullWidth>
             <Box padding={"20"} paddingBlockEnd={"0"}>
                 <HorizontalStack align='center'>
@@ -59,9 +74,32 @@ function Auth0Redirects({bodyText, errorText}) {
                                     <Text alignment="center" variant="bodyMd" color="subdued">{bodyText}</Text>
                                 </VerticalStack>
                             </VerticalStack>
-                            <Button fullWidth onClick={handleLogout}>
-                                Redirect to login
-                            </Button>
+                            {showContactSupport ? (
+                                <VerticalStack gap={"5"}>
+                                    <Box background="bg-subdued" padding={"5"} borderRadius="3">
+                                        <VerticalStack gap={"4"}>
+                                            <VerticalStack gap={"1"}>
+                                                <Text variant="headingSm">Need it sooner?</Text>
+                                                <Text variant="bodyMd" color="subdued">Our team can set it up with you.</Text>
+                                            </VerticalStack>
+                                            <Button fullWidth icon={ChatMajor} onClick={contactSupport}>Chat with support</Button>
+                                            <HorizontalStack align="center" blockAlign="center" gap={"1"}>
+                                                <Text variant="bodySm" color="subdued">or email</Text>
+                                                <Link url={`mailto:${SUPPORT_EMAIL}`} monochrome>{SUPPORT_EMAIL}</Link>
+                                                <Button plain monochrome icon={ClipboardMinor} accessibilityLabel="Copy email"
+                                                    onClick={() => func.copyToClipboard(SUPPORT_EMAIL, null, "Email copied")} />
+                                            </HorizontalStack>
+                                        </VerticalStack>
+                                    </Box>
+                                    <HorizontalStack align="center">
+                                        <Button plain monochrome icon={ArrowLeftMinor} onClick={handleLogout}>Back to login</Button>
+                                    </HorizontalStack>
+                                </VerticalStack>
+                            ) : (
+                                <Button fullWidth onClick={handleLogout}>
+                                    Redirect to login
+                                </Button>
+                            )}
                         </VerticalStack>
                     </Box>
                 </HorizontalStack>
@@ -74,6 +112,8 @@ function Auth0Redirects({bodyText, errorText}) {
                 </div>
             </Box>
         </Page>
+        <ToastComponent />
+        </Frame>
     )
 }
 
