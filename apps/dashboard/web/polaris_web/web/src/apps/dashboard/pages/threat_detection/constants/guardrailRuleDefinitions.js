@@ -452,7 +452,7 @@ This event means the guardrail **successfully protected** the data - the sensiti
         overview: [
             {
                 heading: "What is this?",
-                body: "The payload contained programming code - shell commands, SQL queries, Python/JavaScript/other scripts, or command sequences. The guardrail blocked this before it could be processed or executed by the model or any connected tools."
+                body: "The payload contained source code - Python, JavaScript or other programming-language code, SQL queries, or code passed to an interpreter (e.g. python -c). Shell commands and shell scripts are not treated as code. The guardrail flagged this before it could be processed or executed by the model or any connected tools."
             },
             {
                 heading: "Why is it dangerous?",
@@ -465,7 +465,7 @@ This event means the guardrail **successfully protected** the data - the sensiti
 - Review the blocked code snippet. Determine if it's a legitimate use case (e.g., a coding assistant) or an attack probe.
 
 ### Structural fixes
-1. **Allowlist safe languages if needed** - if your application is a coding assistant, update the code detection policy to permit specific languages (e.g., Python only) while continuing to block shell commands and SQL.
+1. **Allowlist safe languages if needed** - if your application is a coding assistant, update the code detection policy to permit specific languages (e.g., Python only) while continuing to block SQL.
 2. **Sandbox all code execution** - if the agent can execute code via tools, ensure execution happens in an isolated container with no access to production systems, network, or file system.
 3. **Strip code from non-coding apps** - for general-purpose agents, configure the model to refuse code-generation requests. Strip any code blocks from model outputs using a post-processing filter before returning to users.
 4. **Validate tool parameters** - if code is passed as a tool parameter, validate all parameters against an allowlist of safe patterns before execution.
