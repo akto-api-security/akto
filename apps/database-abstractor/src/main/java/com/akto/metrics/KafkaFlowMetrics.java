@@ -5,9 +5,6 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Timer;
 
 import java.time.Duration;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -25,8 +22,8 @@ import java.util.concurrent.TimeUnit;
  * path  = "mongo_direct" | "main_kafka" | "log_pipeline".
  * The fleet (ultron/cyborg) and VM come from the Prometheus job labels, not from here.
  *
- * Cardinality: account_id is the real id only for accounts listed in METRICS_ACCOUNT_IDS
- * (comma separated); every other account is "other". Timers have a small fixed bucket set.
+ * account_id is the account id carried by the record/request ("unknown" when absent).
+ * Timers use a small fixed bucket set to keep series down.
  * Every method is a no-op when metrics are disabled and never throws.
  */
 public final class KafkaFlowMetrics {
@@ -38,7 +35,6 @@ public final class KafkaFlowMetrics {
     public static final String PATH_MAIN_KAFKA = "main_kafka";
     public static final String PATH_LOG_PIPELINE = "log_pipeline";
 
-    static final String OTHER = "other";
     private static final String UNKNOWN = "unknown";
 
     // Few buckets on purpose (cardinality): ms hand-off vs Mongo write vs stall.
@@ -46,40 +42,16 @@ public final class KafkaFlowMetrics {
             Duration.ofMillis(100), Duration.ofMillis(500), Duration.ofSeconds(1), Duration.ofSeconds(5)
     };
 
-    private static final Set<String> ACCOUNTS = parseAccounts(System.getenv("METRICS_ACCOUNT_IDS"));
-
     private KafkaFlowMetrics() {
     }
 
-    static Set<String> parseAccounts(String raw) {
-        if (raw == null || raw.trim().isEmpty()) {
-            return Collections.emptySet();
-        }
-        Set<String> ids = new HashSet<>();
-        for (String s : raw.split(",")) {
-            String t = s.trim();
-            if (!t.isEmpty()) {
-                ids.add(t);
-            }
-        }
-        return Collections.unmodifiableSet(ids);
-    }
-
-    static String accountLabel(Set<String> allowed, Object accountId) {
-        if (accountId == null) {
-            return OTHER;
-        }
-        String id = String.valueOf(accountId);
-        return allowed.contains(id) ? id : OTHER;
-    }
-
-    /** account_id label value: the id if listed in METRICS_ACCOUNT_IDS, else "other". */
+    /** account_id label value: the record's account id, or "unknown". */
     public static String accountLabelFor(Object accountId) {
-        return accountLabel(ACCOUNTS, accountId);
+        return accountId == null ? UNKNOWN : String.valueOf(accountId);
     }
 
     private static String account(Object accountId) {
-        return accountLabel(ACCOUNTS, accountId);
+        return accountLabelFor(accountId);
     }
 
     private static String nz(String v) {

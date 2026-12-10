@@ -5,7 +5,6 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.util.Set;
 
 import static org.junit.Assert.*;
 
@@ -24,14 +23,9 @@ public class KafkaFlowMetricsTest {
     }
 
     @Test
-    public void accountLabel_onlyAllowlistedIdsKept_restAreOther() {
-        Set<String> allowed = KafkaFlowMetrics.parseAccounts(" 1726615470 , ,1786073624");
-        assertEquals(2, allowed.size());
-        assertEquals("1726615470", KafkaFlowMetrics.accountLabel(allowed, 1726615470));
-        assertEquals("other", KafkaFlowMetrics.accountLabel(allowed, 1000000));
-        assertEquals("other", KafkaFlowMetrics.accountLabel(allowed, null));
-        assertTrue(KafkaFlowMetrics.parseAccounts(null).isEmpty());
-        assertTrue(KafkaFlowMetrics.parseAccounts("  ").isEmpty());
+    public void accountLabel_isTheRecordsAccountId() {
+        assertEquals("1726615470", KafkaFlowMetrics.accountLabelFor(1726615470));
+        assertEquals("unknown", KafkaFlowMetrics.accountLabelFor(null));
     }
 
     @Test
@@ -40,7 +34,7 @@ public class KafkaFlowMetricsTest {
 
         String out = InfraMetricsListener.registry.scrape(SCRAPE_TYPE);
         assertTrue(lineExists(out, "kafka_published_total",
-                "kafka=\"main\"", "topic=\"akto.trafficdata\"", "type=\"bulkWriteSti\"", "account_id=\"other\""));
+                "kafka=\"main\"", "topic=\"akto.trafficdata\"", "type=\"bulkWriteSti\"", "account_id=\"1000000\""));
     }
 
     @Test
