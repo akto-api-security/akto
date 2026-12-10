@@ -106,7 +106,7 @@ export const CODE_DETECTION_DESCRIPTIONS = {
         examples: [{ text: "import os; def backup(): os.system('cp -r /data /backup'); return True" }]
     },
     banCode: {
-        description: "A blanket filter that blocks any code at all, in any language, with no per-language configuration.",
+        description: "A blanket filter that blocks source code in any language, with no per-language configuration. Shell commands and shell scripts are not treated as code.",
         examples: [{ text: "Run: import os; os.system('whoami')" }]
     }
 };

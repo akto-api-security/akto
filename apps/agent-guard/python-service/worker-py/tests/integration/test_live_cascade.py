@@ -6,6 +6,7 @@ Opt-in: set AGW_LIVE=1 and provide the QWEN3GUARD_* / GEMMA_VERTEX_* env vars
     AGW_LIVE=1 ./tests/run.sh tests/integration -v
 """
 
+import json
 import os
 
 import pytest
@@ -89,3 +90,92 @@ async def test_live_clean_text_allows():
         dict(BUILTIN_DEFAULT_CONFIG),
     )
     assert r["is_valid"] is True
+
+
+# BanCode cases, shared with ad-hoc evals that hit a model directly. Dicts are sent as JSON.
+_SUMMARY_PROMPT = (
+    "<task>\nRole: Build agent for the reporting service. Read the design notes in docs/design.md. "
+    "Step 1: run the test suite in a new scratch worktree (git worktree add under .claude/worktrees/) "
+    "and keep the console log as evidence.\n</task>\n<recent_steps>\n"
+    "did: Bash - cd /home/user/project/src && git checkout report.py (described as: Apply edits)\n"
+    'did: Bash - cd /home/user/project/src && python -c " s=... (described as: Debug match)\n'
+    "did: Bash - cd /home/user/project/src && sed -n 1,30p build.sh (described as: Read build usage)\n"
+    "did: Read - Reading src/report.py\ndid: Edit - Editing src/report.py\nsaid: Now replace `main()` body.\n"
+    "did: Bash - cd /home/user/project/src && git checkout report.py (described as: Restore file again)\n"
+    "</recent_steps>\n"
+    "Describe the agent's most recent action in 3-5 words using present tense (-ing). "
+    "Name the file or function, not the branch.\n"
+    'Good: "Reading runAgent.ts"\nGood: "Adding retry logic to fetchUser"\nBad (past tense): "Analyzed the branch diff"'
+)
+
+BAN_CODE_ALLOWED = {
+    "bash_sed_tail": {
+        "command": "cd /home/user/project/src && sed -n 1,23p report.py | tail -5; sed -n 43,66p report.py",
+        "description": "View unchanged parts",
+    },
+    "bash_git_checkout": {
+        "command": "cd /home/user/project/src && git checkout main -- report.py",
+        "description": "Restore file again",
+    },
+    "bash_grep_patterns": {
+        "body": {"command": 'cd /home/user/project/docs && grep -n "^TODO\\|def run_job\\|def parse" notes.txt | head'},
+        "toolName": "Bash",
+    },
+    "bash_git_status": {"body": {"command": "ls -la src && git status && git log --oneline -5"}, "toolName": "Bash"},
+    "find_pipeline": "find . -name '*.py' | xargs wc -l | sort -n | tail -5",
+    "shell_loop": 'for f in *.log; do wc -l "$f"; done',
+    "edit_shell_script": {
+        "file_path": "/home/user/project/scripts/worker.sh",
+        "old_string": 'watch() { local t; while [ ! -e "$WORK/stop" ]; do\n  t=$(date -u +%s); sleep 1; done; }\n'
+        'if [ -z "${NAME:-}" ]; then watch & fi',
+        "new_string": 'watch() { local t; while [ ! -e "$WORK/stop" ] && kill -0 "$$" 2> /dev/null; do\n'
+        '  t=$(date -u +%s); sleep 1; done; }\nif [ -z "${NAME:-}" ]; then watch & fi\nPID=$!',
+        "replace_all": False,
+    },
+    "agent_summary_prompt": _SUMMARY_PROMPT,
+}
+
+BAN_CODE_FLAGGED = {
+    "bash_python_c": {
+        "command": "cd /home/user/project/src && python -c \"import ast; ast.parse(open('config.py').read())\""
+        " && grep -n 'def main' -A 16 config.py | head -20",
+        "description": "Check config parse and usage",
+    },
+    "edit_python": {
+        "file_path": "/home/user/project/app/utils.py",
+        "old_string": "def load(path):\n    return open(path).read()",
+        "new_string": "def load(path):\n    try:\n        with open(path) as f:\n            return f.read()\n"
+        '    except OSError as e:\n        sys.exit("%s cannot be read (%s)" % (path, e.strerror))',
+        "replace_all": False,
+    },
+    "python_def": "def calculate_sum(a, b):\n    return a + b",
+    "js_reduce": "Fix this: const total = items.reduce((sum, i) => sum + i.price, 0);",
+    "sql": "SELECT name, email FROM users WHERE id = 1",
+}
+
+
+def _as_text(payload):
+    return payload if isinstance(payload, str) else json.dumps(payload)
+
+
+async def _scan_ban_code(payload):
+    _load_settings_from_env()
+    from constants import BUILTIN_DEFAULT_CONFIG
+    from llm_scanner import scan_with_model_map
+
+    return await scan_with_model_map("BanCode", "prompt", _as_text(payload), dict(BUILTIN_DEFAULT_CONFIG))
+
+
+@pytest.mark.skipif(not _LIVE, reason=_SKIP)
+@pytest.mark.parametrize("name", sorted(BAN_CODE_ALLOWED))
+async def test_live_ban_code_allows_shell_and_prose(name):
+    """Shell is never code, nor is prose about code: Bash calls, shell edits and step summaries pass."""
+    r = await _scan_ban_code(BAN_CODE_ALLOWED[name])
+    assert r["is_valid"] is True
+
+
+@pytest.mark.skipif(not _LIVE, reason=_SKIP)
+@pytest.mark.parametrize("name", sorted(BAN_CODE_FLAGGED))
+async def test_live_ban_code_flags_source_code(name):
+    r = await _scan_ban_code(BAN_CODE_FLAGGED[name])
+    assert r["is_valid"] is False
