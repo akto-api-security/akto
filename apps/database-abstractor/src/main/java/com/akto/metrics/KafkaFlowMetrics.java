@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
  * kafka_consumed_total{kafka, topic, type, account_id}      record processed by a consumer
  * kafka_process_seconds{kafka, type, account_id}            consumer time to process one record
  * kafka_end_to_end_seconds{kafka, type, account_id}         record publish time -> processed
- * log_write_seconds{api, path, account_id}                  time the API spent writing one log call, by path
+ * log_write_seconds{type, path, account_id}                 time the API spent writing, by path (type = triggerMethod)
  * </pre>
  *
  * kafka = "main" (each VM's traffic Kafka) or "logs" (the log pipeline Kafka).
@@ -137,15 +137,15 @@ public final class KafkaFlowMetrics {
         }
     }
 
-    /** Time one log API spent on its write, by the path it took. */
-    public static void recordLogWrite(String api, String path, Object accountId, long startNanos) {
+    /** Time one log API spent on its write, by the path it took. type = the record's triggerMethod. */
+    public static void recordLogWrite(String type, String path, Object accountId, long startNanos) {
         if (!CyborgMetricsConfig.isEnabled()) {
             return;
         }
         try {
             Timer.builder("log_write")
                     .description("Time a log API spent writing, by write path")
-                    .tag("api", nz(api))
+                    .tag("type", nz(type))
                     .tag("path", nz(path))
                     .tag("account_id", account(accountId))
                     .serviceLevelObjectives(SLOS)

@@ -1762,9 +1762,12 @@ public class DbAction extends ActionSupport {
         return Action.SUCCESS.toUpperCase();
     }
 
-    /** log_write_seconds{api, path, account_id}: time this request spent on its log write. */
-    private static void logWrite(String api, String path, long writeStart) {
-        KafkaFlowMetrics.recordLogWrite(api, path, Context.accountId.get(), writeStart);
+    /**
+     * log_write_seconds{type, path, account_id}: time this request spent on its log write.
+     * type = the triggerMethod the record carries in Kafka, so it lines up with kafka_published_total{type}.
+     */
+    private static void logWrite(String type, String path, long writeStart) {
+        KafkaFlowMetrics.recordLogWrite(type, path, Context.accountId.get(), writeStart);
     }
 
     public String bulkWriteTrafficMetrics() {
@@ -2484,16 +2487,16 @@ public class DbAction extends ActionSupport {
                 for (LogsEndpointShield dbLog : dbLogs) {
                     LogPipeline.publishEndpointShieldLog(accountId, dbLog);
                 }
-                logWrite("bulkInsertEndpointShieldLogs", KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
+                logWrite(LogPipeline.ENDPOINT_SHIELD_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
             } else if (kafkaUtils.isWriteEnabled()) {
                 int accountId = Context.accountId.get();
                 for (LogsEndpointShield dbLog : dbLogs) {
                     kafkaUtils.insertEndpointShieldLog(dbLog, accountId);
                 }
-                logWrite("bulkInsertEndpointShieldLogs", KafkaFlowMetrics.PATH_MAIN_KAFKA, writeStart);
+                logWrite(LogPipeline.ENDPOINT_SHIELD_LOG, KafkaFlowMetrics.PATH_MAIN_KAFKA, writeStart);
             } else {
                 DbLayer.insertEndpointShieldLogs(dbLogs);
-                logWrite("bulkInsertEndpointShieldLogs", KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
+                logWrite(LogPipeline.ENDPOINT_SHIELD_LOG, KafkaFlowMetrics.PATH_MONGO_DIRECT, writeStart);
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in bulkInsertEndpointShieldLogs " + e.toString());

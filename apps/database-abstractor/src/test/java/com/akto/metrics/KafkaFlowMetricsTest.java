@@ -65,11 +65,11 @@ public class KafkaFlowMetricsTest {
     }
 
     @Test
-    public void recordLogWrite_emitsTimerByApiAndPath() {
+    public void recordLogWrite_emitsTimerByTypeAndPath() {
         KafkaFlowMetrics.recordLogWrite("insertRuntimeLog", KafkaFlowMetrics.PATH_MONGO_DIRECT, 1, System.nanoTime());
 
         String out = InfraMetricsListener.registry.scrape(SCRAPE_TYPE);
-        assertTrue(lineExists(out, "log_write_seconds_count", "api=\"insertRuntimeLog\"", "path=\"mongo_direct\""));
+        assertTrue(lineExists(out, "log_write_seconds_count", "type=\"insertRuntimeLog\"", "path=\"mongo_direct\""));
     }
 
     @Test
