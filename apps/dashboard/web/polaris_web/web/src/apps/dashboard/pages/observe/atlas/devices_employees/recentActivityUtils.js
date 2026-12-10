@@ -1,5 +1,6 @@
 // Pure helpers for the Recent activity tab, kept apart from the component so the grouping rules
 // (the part that is easy to get subtly wrong) read on their own.
+import func from "@/util/func"
 
 export const ACTIVITY_WINDOW_DAYS = 7;
 export const ACTIVITY_PAGE_SIZE = 20;
@@ -62,7 +63,8 @@ export function conversationGuardrail(conversation) {
 // Window sent to the API: the last ACTIVITY_WINDOW_DAYS ending now, in epoch seconds.
 export function activityWindow(nowMs = Date.now()) {
     const endTime = Math.floor(nowMs / 1000);
-    return { startTime: endTime - ACTIVITY_WINDOW_DAYS * 86400, endTime };
+    const stTime = func.isDemoAccount() ? 500: ACTIVITY_WINDOW_DAYS
+    return { startTime: endTime - stTime * 86400, endTime };
 }
 
 // The window SessionFlyout loads a session's traces in: a day either side of the cited trace,
