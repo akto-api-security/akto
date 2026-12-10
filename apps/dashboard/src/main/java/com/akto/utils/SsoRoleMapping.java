@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BiFunction;
 
 import javax.servlet.http.HttpServletRequest;
 
@@ -54,16 +55,7 @@ public class SsoRoleMapping {
      */
     public static Map<String, String> rolesForLogin(String userEmail, int accountId, Map<String, String> groupRoleMapping,
                                                     Collection<String> groups, boolean removeAccessWithoutGroup, boolean groupsComplete) {
-        if (groupRoleMapping == null || groupRoleMapping.isEmpty() || isExistingAdmin(userEmail, accountId)) {
-            return null;
-        }
-        // custom roles are stored in the account's db
-        Context.accountId.set(accountId);
-        String role = highestPriorityRole(groupRoleMapping, groups);
-        if (role != null) {
-            return sameRoleEverywhere(accountId, role);
-        }
-        return removeAccessWithoutGroup && groupsComplete ? sameRoleEverywhere(accountId, Role.NO_ACCESS.name()) : null;
+        return rolesForLogin(userEmail, accountId, groupRoleMapping, null, groups, removeAccessWithoutGroup, groupsComplete);
     }
 
     /*
@@ -203,5 +195,55 @@ public class SsoRoleMapping {
             UsersCollectionsList.deleteCollectionIdsFromCache(user.getId(), accountId);
         }
         RbacCacheVersionDao.accessChanged(accountId);
+    }
+
+    public static Map<String, String> rolesForLogin(String userEmail, int accountId, Map<String, String> groupRoleMapping,
+                                                    Map<String, Map<String, String>> groupProductRoleMapping, Collection<String> groups,
+                                                    boolean removeAccessWithoutGroup, boolean groupsComplete) {
+        boolean noMapping = (groupRoleMapping == null || groupRoleMapping.isEmpty())
+                && (groupProductRoleMapping == null || groupProductRoleMapping.isEmpty());
+        if (noMapping || isExistingAdmin(userEmail, accountId)) {
+            return null;
+        }
+        Context.accountId.set(accountId);
+        Map<String, String> productRoles = productRoles(accountId, groupRoleMapping, groupProductRoleMapping, groups, SsoRoleMapping::highestPriorityRole);
+        if (productRoles != null) {
+            return productRoles;
+        }
+        String role = highestPriorityRole(groupRoleMapping, groups);
+        if (role != null) {
+            return sameRoleEverywhere(accountId, role);
+        }
+        return removeAccessWithoutGroup && groupsComplete ? sameRoleEverywhere(accountId, Role.NO_ACCESS.name()) : null;
+    }
+
+    public static Map<String, String> productRoles(int accountId, Map<String, String> groupRoleMapping,
+                                                   Map<String, Map<String, String>> groupProductRoleMapping, Collection<String> groups,
+                                                   BiFunction<Map<String, String>, List<String>, String> highestRole) {
+        if (groupProductRoleMapping == null || groups == null) {
+            return null;
+        }
+        List<String> groupList = new ArrayList<>(groups);
+        boolean productWise = false;
+        for (String group : groupList) {
+            productWise = productWise || groupProductRoleMapping.containsKey(group);
+        }
+        if (!productWise) {
+            return null;
+        }
+        Map<String, String> scopeRoleMapping = new HashMap<>();
+        for (String product : RoleAssignment.productScopes(accountId)) {
+            Map<String, String> groupRoles = new HashMap<>();
+            for (String group : groupList) {
+                Map<String, String> rolesOfGroup = groupProductRoleMapping.get(group);
+                String role = rolesOfGroup != null ? rolesOfGroup.get(product) : groupRoleMapping == null ? null : groupRoleMapping.get(group);
+                if (role != null) {
+                    groupRoles.put(group, role);
+                }
+            }
+            String role = highestRole.apply(groupRoles, groupList);
+            scopeRoleMapping.put(product, role != null ? role : Role.NO_ACCESS.name());
+        }
+        return scopeRoleMapping;
     }
 }

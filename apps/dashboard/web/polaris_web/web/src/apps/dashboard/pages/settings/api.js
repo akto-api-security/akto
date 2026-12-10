@@ -419,6 +419,7 @@ const settingRequests = {
         const data = {
             oktaGroupToAktoUserRoleMap,
             syncGroupsToUserTags: opts.syncGroupsToUserTags === true,
+            oktaGroupToAktoScopeRoleMap: opts.oktaGroupToAktoScopeRoleMap || {},
         }
         if (Object.prototype.hasOwnProperty.call(opts, 'removeAccessWithoutGroup')) {
             data.removeAccessWithoutGroup = opts.removeAccessWithoutGroup === true

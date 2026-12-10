@@ -6,6 +6,7 @@ import com.akto.dto.audit_logs.Resource;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +15,7 @@ import java.util.Set;
 import org.bson.conversions.Bson;
 
 import com.akto.action.SignupAction;
+import com.akto.action.TeamAction;
 import com.akto.action.UserAction;
 import com.akto.dao.ConfigsDao;
 import com.akto.dao.CustomRoleDao;
@@ -23,6 +25,8 @@ import com.akto.dto.Config.OktaConfig;
 import com.akto.dto.CustomRole;
 import com.akto.dto.RBAC;
 import com.akto.util.Constants;
+import com.akto.utils.RoleAssignment;
+import com.akto.utils.SsoRoleMapping;
 import com.akto.utils.sso.SsoUtils;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
@@ -37,6 +41,7 @@ public class OktaSsoAction extends UserAction {
     private String redirectUri;
     private String managementApiToken;
     private Map<String, String> oktaGroupToAktoUserRoleMap;
+    private Map<String, Map<String, String>> oktaGroupToAktoScopeRoleMap;
     private boolean syncGroupsToUserTags;
     // null keeps the saved value (some saves, e.g. token edits, do not send it)
     private Boolean removeAccessWithoutGroup;
@@ -119,8 +124,10 @@ public class OktaSsoAction extends UserAction {
     // audit: the Okta group mapping before this request and what was asked for
     public String auditOktaMapping() {
         OktaConfig existing = (OktaConfig) ConfigsDao.instance.findOne(Constants.ID, OktaConfig.getOktaId(Context.accountId.get()));
-        String before = existing == null ? "none" : existing.getOktaGroupToAktoUserRoleMap() + " removeAccessWithoutGroup=" + existing.isRemoveAccessWithoutGroup();
-        return "before=" + before + " requested=" + oktaGroupToAktoUserRoleMap + " removeAccessWithoutGroup=" + removeAccessWithoutGroup;
+        String before = existing == null ? "none" : existing.getOktaGroupToAktoUserRoleMap() + " productWise=" + existing.getOktaGroupToAktoScopeRoleMap()
+                + " removeAccessWithoutGroup=" + existing.isRemoveAccessWithoutGroup();
+        return "before=" + before + " requested=" + oktaGroupToAktoUserRoleMap + " productWise=" + oktaGroupToAktoScopeRoleMap
+                + " removeAccessWithoutGroup=" + removeAccessWithoutGroup;
     }
 
     @Audit(description = "User changed the Okta group to role mapping", resource = Resource.SSO_CONFIG, operation = Operation.UPDATE, metadataGenerators = {"auditOktaMapping"})
@@ -134,9 +141,22 @@ public class OktaSsoAction extends UserAction {
         String incomingToken = this.managementApiToken;
         Map<String, String> activeMapping = new java.util.HashMap<>();
         if (oktaGroupToAktoUserRoleMap != null) {
-            oktaGroupToAktoUserRoleMap.forEach((group, role) -> activeMapping.put(group, com.akto.utils.RoleAssignment.normalizeRoleName(role)));
+            oktaGroupToAktoUserRoleMap.forEach((group, role) -> activeMapping.put(group, RoleAssignment.normalizeRoleName(role)));
+        }
+        Map<String, Map<String, String>> activeScopeMapping = new HashMap<>();
+        if (oktaGroupToAktoScopeRoleMap != null) {
+            oktaGroupToAktoScopeRoleMap.forEach((group, productRoles) -> {
+                Map<String, String> normalized = new HashMap<>();
+                if (productRoles != null) {
+                    productRoles.forEach((product, role) -> normalized.put(product, RoleAssignment.normalizeRoleName(role)));
+                }
+                activeScopeMapping.put(group, normalized);
+            });
         }
         String validationError = validateRoleMappingValues(activeMapping);
+        if (validationError == null) {
+            validationError = validateScopeRoleMapping(activeMapping, activeScopeMapping, RoleAssignment.productScopes(accountId));
+        }
         if (validationError != null) {
             addActionError(validationError);
             return ERROR.toUpperCase();
@@ -162,16 +182,18 @@ public class OktaSsoAction extends UserAction {
 
         List<Bson> bsonUpdates = new ArrayList<>();
         bsonUpdates.add(Updates.set("oktaGroupToAktoUserRoleMap", activeMapping));
+        bsonUpdates.add(Updates.set(OktaConfig.OKTA_GROUP_TO_AKTO_SCOPE_ROLE_MAP, activeScopeMapping));
         bsonUpdates.add(Updates.unset("groupRoleMapping"));
         bsonUpdates.add(Updates.unset("oktaRoleMapping"));
         bsonUpdates.add(Updates.set(OktaConfig.SYNC_GROUPS_TO_USER_TAGS, syncGroupsToUserTags));
-        if (Boolean.TRUE.equals(removeAccessWithoutGroup) && activeMapping.isEmpty()) {
+        boolean noMapping = activeMapping.isEmpty() && activeScopeMapping.isEmpty();
+        if (Boolean.TRUE.equals(removeAccessWithoutGroup) && noMapping) {
             addActionError("Map at least one Okta group to a role before managing roles from Okta.");
             return ERROR.toUpperCase();
         }
         if (removeAccessWithoutGroup != null) {
             bsonUpdates.add(Updates.set(OktaConfig.REMOVE_ACCESS_WITHOUT_GROUP, removeAccessWithoutGroup));
-        } else if (activeMapping.isEmpty()) {
+        } else if (noMapping) {
             bsonUpdates.add(Updates.set(OktaConfig.REMOVE_ACCESS_WITHOUT_GROUP, false));
         }
         if (incomingToken != null) {
@@ -225,6 +247,7 @@ public class OktaSsoAction extends UserAction {
             this.authorisationServerId = oktaConfig.getAuthorisationServerId();
             this.redirectUri = oktaConfig.getRedirectUri();
             this.oktaGroupToAktoUserRoleMap = oktaConfig.getOktaGroupToAktoUserRoleMap();
+            this.oktaGroupToAktoScopeRoleMap = oktaConfig.getOktaGroupToAktoScopeRoleMap();
             this.syncGroupsToUserTags = oktaConfig.isSyncGroupsToUserTags();
             this.removeAccessWithoutGroup = oktaConfig.isRemoveAccessWithoutGroup();
             this.managementApiToken = hasStoredOktaApiToken(oktaConfig) ? Constants.ASTERISK : null;
@@ -300,6 +323,42 @@ public class OktaSsoAction extends UserAction {
 
     public List<String> getOktaGroupNames() {
         return oktaGroupNames != null ? oktaGroupNames : Collections.<String>emptyList();
+    }
+
+    public Map<String, Map<String, String>> getOktaGroupToAktoScopeRoleMap() {
+        return oktaGroupToAktoScopeRoleMap;
+    }
+    public void setOktaGroupToAktoScopeRoleMap(Map<String, Map<String, String>> oktaGroupToAktoScopeRoleMap) {
+        this.oktaGroupToAktoScopeRoleMap = oktaGroupToAktoScopeRoleMap;
+    }
+
+    private String validateScopeRoleMapping(Map<String, String> groupRoleMapping, Map<String, Map<String, String>> groupScopeRoleMapping, Set<String> products) {
+        Map<String, String> pairOwners = new HashMap<>();
+        for (Map.Entry<String, Map<String, String>> entry : groupScopeRoleMapping.entrySet()) {
+            String group = entry.getKey();
+            if (groupRoleMapping.containsKey(group)) {
+                return "The Okta group " + group + " is already mapped. Remove it first to change.";
+            }
+            if (entry.getValue().isEmpty()) {
+                return "Pick at least one product for " + group + ".";
+            }
+            for (Map.Entry<String, String> productRole : entry.getValue().entrySet()) {
+                String product = productRole.getKey();
+                String role = productRole.getValue();
+                if (!products.contains(product)) {
+                    return "Your account doesn't have " + TeamAction.getScopeDisplayLabel(product) + ".";
+                }
+                String roleError = SsoRoleMapping.validateGroupRoleMapping(Collections.singletonMap(group, role), null);
+                if (roleError != null) {
+                    return roleError;
+                }
+                String owner = pairOwners.put(product + " " + role, group);
+                if (owner != null) {
+                    return role + " in " + TeamAction.getScopeDisplayLabel(product) + " is already mapped to the Okta group " + owner + ".";
+                }
+            }
+        }
+        return null;
     }
 
 }

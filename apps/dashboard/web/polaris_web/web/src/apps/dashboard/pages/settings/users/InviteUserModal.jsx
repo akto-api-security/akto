@@ -1,9 +1,9 @@
-import { Banner, Box, Checkbox, Divider, Form, HorizontalStack, InlineError, Modal, Text, TextField, VerticalStack } from "@shopify/polaris"
+import { Banner, Box, Form, InlineError, Modal, Text, TextField, VerticalStack } from "@shopify/polaris"
 import { useEffect, useRef, useState } from "react"
 import func from "@/util/func"
 import settingRequests from "../api"
 import CopyCommand from "../../../components/shared/CopyCommand"
-import Dropdown from "../../../components/layouts/Dropdown"
+import ProductRolePicker from "./ProductRolePicker"
 
 const EMAIL_PATTERN = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
 
@@ -101,31 +101,8 @@ const InviteUserModal = ({ open, onClose, productScopes, roleOptions, defaultInv
                             <Text variant="headingSm" as="h3">Products</Text>
                             <Text variant="bodySm" color="subdued">Pick a role for each product they need. Other products have no access.</Text>
                         </VerticalStack>
-                        <VerticalStack gap="3">
-                            {productScopes.map((scope, index) => {
-                                const checked = scope.value in mapping
-                                return (
-                                    <VerticalStack gap="3" key={scope.value}>
-                                        {index > 0 ? <Divider /> : null}
-                                        <HorizontalStack align="space-between" blockAlign="center" gap="4" wrap={false}>
-                                            <Checkbox label={scope.label} checked={checked} disabled={givable.length === 0}
-                                                onChange={(value) => setMapping(prev => {
-                                                    const next = { ...prev }
-                                                    if (value) next[scope.value] = startingRole
-                                                    else delete next[scope.value]
-                                                    return next
-                                                })} />
-                                            {checked ? (
-                                                <Box minWidth="240px">
-                                                    <Dropdown id={`invite-role-${scope.value}`} menuItems={givable} initial={mapping[scope.value]}
-                                                        selected={(role) => setMapping(prev => ({ ...prev, [scope.value]: role }))} />
-                                                </Box>
-                                            ) : <Text color="subdued">No access</Text>}
-                                        </HorizontalStack>
-                                    </VerticalStack>
-                                )
-                            })}
-                        </VerticalStack>
+                        <ProductRolePicker productScopes={productScopes} roleOptions={givable} mapping={mapping} setMapping={setMapping}
+                            startingRole={startingRole} disabled={givable.length === 0} idPrefix="invite-role" />
                         {triedSend && noProduct ? <InlineError message="Pick at least one product." fieldID="invite-products" /> : null}
                     </VerticalStack>
                 </Form>

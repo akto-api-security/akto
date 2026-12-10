@@ -617,15 +617,22 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
              * group mapping the same way as every other SSO provider. Off (default), Okta logins work exactly as before.
              */
             Map<String, String> groupScopeRoleMapping = null;
+            Map<String, Map<String, String>> oktaGroupToAktoScopeRoleMap = oktaConfig.getOktaGroupToAktoScopeRoleMap();
             if (oktaConfig.isRemoveAccessWithoutGroup() && accountId == oktaConfig.getAccountId() && oktaGroups != null) {
-                groupScopeRoleMapping = SsoRoleMapping.rolesForLogin(email, accountId, oktaGroupToAktoUserRoleMap, oktaGroups,
-                        true, !oktaGroups.isEmpty());
+                groupScopeRoleMapping = SsoRoleMapping.rolesForLogin(email, accountId, oktaGroupToAktoUserRoleMap, oktaGroupToAktoScopeRoleMap,
+                        oktaGroups, true, !oktaGroups.isEmpty());
+            } else if (!oktaConfig.isRemoveAccessWithoutGroup() && accountId == oktaConfig.getAccountId()) {
+                Context.accountId.set(accountId);
+                groupScopeRoleMapping = SsoRoleMapping.productRoles(accountId, oktaGroupToAktoUserRoleMap, oktaGroupToAktoScopeRoleMap,
+                        oktaGroups, (mapping, groups) -> resolveHighestPriorityRole(groups, mapping));
             }
             if (groupScopeRoleMapping != null) {
                 boolean rolesChanged = SsoRoleMapping.auditRoleChange(email, accountId, groupScopeRoleMapping, "authorization-code/callback", servletRequest);
                 this.scopeRoleMapping = groupScopeRoleMapping;
                 createUserAndRedirect(email, username, new SignupInfo.OktaSignupInfo(accessToken, username), accountId, Config.ConfigType.OKTA.toString(), null, groupScopeRoleMapping);
                 if (rolesChanged) SsoRoleMapping.clearUserCache(email, accountId);
+            } else if (oktaConfig.isRemoveAccessWithoutGroup() && accountId == oktaConfig.getAccountId() && SsoRoleMapping.isExistingAdmin(email, accountId)) {
+                createUserAndRedirect(email, username, new SignupInfo.OktaSignupInfo(accessToken, username), accountId, Config.ConfigType.OKTA.toString(), null, null);
             } else {
                 createUserAndRedirect(email, username, new SignupInfo.OktaSignupInfo(accessToken, username), accountId, Config.ConfigType.OKTA.toString(), resolvedRole, this.scopeRoleMapping);
             }
