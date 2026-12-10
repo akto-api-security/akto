@@ -2,6 +2,7 @@ package com.akto.action;
 
 import static com.akto.action.SignupAction.BUSINESS_EMAIL_URI;
 import static com.akto.action.SignupAction.CHECK_INBOX_URI;
+import static com.akto.action.SignupAction.ACCESS_REQUESTED_URI;
 import static com.akto.action.SignupAction.SSO_URL;
 import static com.akto.filter.UserDetailsFilter.LOGIN_URI;
 
@@ -135,6 +136,7 @@ public class HomeAction implements Action, SessionAware, ServletResponseAware, S
 
         if(servletRequest.getRequestURI().equals(CHECK_INBOX_URI) ||
             servletRequest.getRequestURI().contains(BUSINESS_EMAIL_URI) ||
+            servletRequest.getRequestURI().contains(ACCESS_REQUESTED_URI) ||
             servletRequest.getRequestURI().contains(SSO_URL)
             ) {
             return "SUCCESS";

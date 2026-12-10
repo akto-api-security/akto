@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import "../styles.css"
 import axios from 'axios'
 
-function Auth0Redirects({bodyText, errorText}) {
+function Auth0Redirects({bodyText, errorText, showContactSupport}) {
     const [searchParams, setSearchParams] = useSearchParams();
     const state = searchParams.get("state")
     const handleLogout = () => {
@@ -26,6 +26,15 @@ function Auth0Redirects({bodyText, errorText}) {
                 }
                 window.location.href = "/login"
             });
+        }
+    }
+
+    // the support chat is loaded on these pages by login.jsp; fall back to email if it isn't there
+    const contactSupport = () => {
+        if (window.Intercom) {
+            window.Intercom('show')
+        } else {
+            window.location.href = "mailto:support@akto.io"
         }
     }
 
@@ -59,9 +68,16 @@ function Auth0Redirects({bodyText, errorText}) {
                                     <Text alignment="center" variant="bodyMd" color="subdued">{bodyText}</Text>
                                 </VerticalStack>
                             </VerticalStack>
-                            <Button fullWidth onClick={handleLogout}>
-                                Redirect to login
-                            </Button>
+                            {showContactSupport ? (
+                                <VerticalStack gap={"3"}>
+                                    <Button fullWidth primary onClick={contactSupport}>Contact support</Button>
+                                    <Button fullWidth plain onClick={handleLogout}>Back to login</Button>
+                                </VerticalStack>
+                            ) : (
+                                <Button fullWidth onClick={handleLogout}>
+                                    Redirect to login
+                                </Button>
+                            )}
                         </VerticalStack>
                     </Box>
                 </HorizontalStack>

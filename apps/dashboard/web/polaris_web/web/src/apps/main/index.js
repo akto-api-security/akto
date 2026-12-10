@@ -35,7 +35,7 @@ if (
 }
 
 // Bypass FreeApp for signup/login related pages
-const signupPages = ['/check-inbox', '/business-email', '/domain-not-allowed', '/signup', '/sso-login', '/addUserToAccount', '/login'];
+const signupPages = ['/check-inbox', '/business-email', '/access-requested', '/signup', '/sso-login', '/addUserToAccount', '/login'];
 const currentPath = window.location.pathname;
 const isSignupPage = signupPages.some(page => currentPath.startsWith(page));
 const isWhitelisted = func.isWhiteListedOrganization();
