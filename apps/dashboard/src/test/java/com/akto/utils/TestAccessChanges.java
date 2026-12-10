@@ -2,6 +2,7 @@ package com.akto.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -723,6 +724,23 @@ public class TestAccessChanges extends MongoBasedTest {
             });
         } finally {
             ConfigsDao.instance.getMCollection().deleteMany(Filters.eq("_id", Config.OktaConfig.getOktaId(ACCOUNT_ID)));
+        }
+    }
+
+    @Test
+    public void testDeletingARoleUsedInOktaProductWiseRow() {
+        TestRoleAssignment.insertRole("QA_TESTER", "GUEST", Arrays.asList(11), null);
+        Config.OktaConfig okta = new Config.OktaConfig(ACCOUNT_ID);
+        okta.setOktaGroupToAktoScopeRoleMap(Collections.singletonMap("qa", Collections.singletonMap("API", "QA_TESTER")));
+        ConfigsDao.instance.insertOne(okta);
+        try {
+            RoleAction mapped = roleAction(ADMIN, "QA_TESTER");
+            assertEquals("ERROR", mapped.deleteCustomRole());
+            assertEquals("The Okta group mapping uses this role. Remove it from the SSO settings first.", firstError(mapped));
+            assertNotNull(CustomRoleDao.instance.findRoleByName("QA_TESTER"));
+        } finally {
+            ConfigsDao.instance.getMCollection().deleteMany(Filters.eq("_id", Config.OktaConfig.getOktaId(ACCOUNT_ID)));
+            CustomRoleDao.instance.getMCollection().deleteMany(Filters.eq(CustomRole._NAME, "QA_TESTER"));
         }
     }
 }

@@ -425,6 +425,10 @@ public class RoleAction extends UserAction {
                 if (mapping != null && mapping.containsValue(roleName)) {
                     return "Okta";
                 }
+                Map<String, Map<String, String>> productWise = ((OktaConfig) okta).getOktaGroupToAktoScopeRoleMap();
+                if (productWise != null && productWise.values().stream().anyMatch(roles -> roles != null && roles.containsValue(roleName))) {
+                    return "Okta";
+                }
             }
             OneLoginOidcConfig oneLoginOidc = OneLoginOidcConfig.findByAccountId(accountId);
             if (oneLoginOidc != null && oneLoginOidc.getGroupRoleMapping() != null && oneLoginOidc.getGroupRoleMapping().containsValue(roleName)) {
