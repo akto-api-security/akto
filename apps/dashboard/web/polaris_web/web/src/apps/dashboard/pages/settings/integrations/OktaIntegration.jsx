@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import CopyCommand from '../../../components/shared/CopyCommand';
 import IntegrationsLayout from './IntegrationsLayout';
 import { Autocomplete, Badge, Banner, Box, Button, Checkbox, Divider, Form, FormLayout, HorizontalGrid, HorizontalStack, LegacyCard, Link, Text, TextField, VerticalStack } from '@shopify/polaris';
-import { DeleteMinor, EditMinor, PlusMinor } from '@shopify/polaris-icons';
+import { DeleteMinor, EditMinor } from '@shopify/polaris-icons';
 import func from "@/util/func"
 import settingRequests from '../api';
 import SpinnerCentered from "../../../components/progress/SpinnerCentered"
@@ -525,7 +525,7 @@ function OktaIntegration() {
         <LegacyCard>
             <LegacyCard.Section>
                 <VerticalStack gap="3">
-                    <HorizontalStack align="space-between" blockAlign="center" wrap={false}>
+                    <HorizontalStack align="space-between" blockAlign="center" wrap={false} gap="6">
                         <VerticalStack gap="1">
                             <Text fontWeight="semibold" variant="headingSm">Group mapping &amp; API access</Text>
                             <Text variant="bodyMd" color="subdued">
@@ -533,10 +533,10 @@ function OktaIntegration() {
                             </Text>
                         </VerticalStack>
                         {!editMode && (
-                            <Box flexShrink={0}>
+                            <Box minWidth="max-content">
                                 <AllowedAction allowed={canCall('api/saveOktaGroupRoleMapping')}>
                                 <Button
-                                    icon={hasGroupMappings || hasSavedManagementToken ? EditMinor : PlusMinor}
+                                    icon={hasGroupMappings || hasSavedManagementToken ? EditMinor : undefined}
                                     onClick={handleEditClick} primary size="medium"
                                 >
                                     {hasGroupMappings || hasSavedManagementToken ? 'Edit' : 'Set up'}
