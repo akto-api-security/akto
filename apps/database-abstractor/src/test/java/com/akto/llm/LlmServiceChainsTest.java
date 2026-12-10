@@ -38,6 +38,8 @@ public class LlmServiceChainsTest {
     public void tearDown() {
         LlmServiceChains.reset();
         LlmServiceChains.loader = LlmServiceConfigDao.instance::findByService;
+        LlmServiceChains.accountModelLoader = com.akto.dao.agents.AgentModelDao.instance::findByName;
+        com.akto.dao.context.Context.accountId.remove();
         LlmServiceChains.clock = System::currentTimeMillis;
         LlmServiceChains.refresher = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "llm-chain-refresh");
@@ -165,5 +167,108 @@ public class LlmServiceChainsTest {
         fakeClock.addAndGet(LlmServiceChains.CONFIG_TTL_MS); // the next lookup reloads the config
 
         assertEquals("ANTHROPIC:claude-haiku-5-5", LlmServiceChains.primaryModelId("svc-g", ModelTier.GPT_4O_MINI));
+    }
+
+    @Test
+    public void parse_openAiEntryIsUsedAheadOfAnthropicThenAzureDefault() {
+        Model anthropic = new Model("a", ModelType.ANTHROPIC,
+                mapOf(Model.PARAM_MODEL, "claude-haiku-5-5", Model.PARAM_API_KEY, "key"));
+        Model openai = new Model("o", ModelType.OPENAI,
+                mapOf(Model.PARAM_MODEL, "gpt-5-mini", Model.PARAM_API_KEY, "key"));
+        List<Model> chain = LlmServiceChains.parse("svc-o",
+                new LlmServiceConfig("svc-o", java.util.Arrays.asList(anthropic, openai)),
+                Collections.singletonList(new Model(ModelTier.GPT_4O_MINI.name(), ModelType.AZURE_OPENAI,
+                        Collections.singletonMap(Model.PARAM_TIER, ModelTier.GPT_4O_MINI.name()))));
+
+        assertEquals(2, chain.size());
+        assertEquals(ModelType.OPENAI, chain.get(0).getType());
+        assertEquals(ModelType.AZURE_OPENAI, chain.get(1).getType());
+    }
+
+    @Test
+    public void parse_openAiEntryWithoutKeyIsIgnored() {
+        Model openai = new Model("o", ModelType.OPENAI, Collections.singletonMap(Model.PARAM_MODEL, "gpt-5-mini"));
+        List<Model> defaults = Collections.singletonList(new Model(ModelTier.GPT_4O_MINI.name(), ModelType.AZURE_OPENAI,
+                Collections.singletonMap(Model.PARAM_TIER, ModelTier.GPT_4O_MINI.name())));
+        assertEquals(defaults, LlmServiceChains.parse("svc-o",
+                new LlmServiceConfig("svc-o", Collections.singletonList(openai)), defaults));
+    }
+
+    @Test
+    public void firstConfigured_walksWholeChainForTheEntryCalledFirst() {
+        Model badAnthropic = new Model("bad", ModelType.ANTHROPIC, Collections.singletonMap(Model.PARAM_MODEL, "claude-haiku-5-5"));
+        Model anthropic = new Model("a", ModelType.ANTHROPIC,
+                mapOf(Model.PARAM_MODEL, "claude-haiku-5-5", Model.PARAM_API_KEY, "key"));
+        Model openai = new Model("o", ModelType.OPENAI,
+                mapOf(Model.PARAM_MODEL, "gpt-5-mini", Model.PARAM_API_KEY, "key"));
+
+        assertEquals("o", LlmServiceChains.firstConfigured("svc",
+                new LlmServiceConfig("svc", java.util.Arrays.asList(badAnthropic, anthropic, openai))).getName());
+        assertEquals("a", LlmServiceChains.firstConfigured("svc",
+                new LlmServiceConfig("svc", java.util.Arrays.asList(badAnthropic, anthropic))).getName());
+        assertNull(LlmServiceChains.firstConfigured("svc",
+                new LlmServiceConfig("svc", Collections.singletonList(badAnthropic))));
+        assertNull(LlmServiceChains.firstConfigured("svc", null));
+    }
+
+    @Test
+    public void categoryOf_mapsServiceKeysToAgentModelCategories() {
+        assertEquals("insights-analysis", LlmServiceChains.categoryOf("llm_response_v2"));
+        assertEquals("insights-analysis", LlmServiceChains.categoryOf("agent-base-risk-score"));
+        assertEquals("insights-analysis", LlmServiceChains.categoryOf("mini-testing-test-editor"));
+        for (String s : new String[] {"endpoint-shield-settings-scan", "endpoint-shield-skill-validation",
+                "ai-agent-shield-session-summary", "ai-agent-shield-schema-discovery",
+                "endpoint-shield-mcp-metadata-validator"}) {
+            assertEquals("guardrails", LlmServiceChains.categoryOf(s));
+        }
+        assertNull(LlmServiceChains.categoryOf("endpoint-shield-rule-evaluation"));
+        assertNull(LlmServiceChains.categoryOf(null));
+    }
+
+    @Test
+    public void accountCategoryModelGoesFirstThenAzureBackup_notTheConfiguredChain() throws Exception {
+        Model own = new Model("guardrails", ModelType.OPENAI, mapOf(Model.PARAM_MODEL, "gpt-5-mini", Model.PARAM_API_KEY, "k"));
+        Model akto = new Model("akto", ModelType.ANTHROPIC, mapOf(Model.PARAM_MODEL, "claude-haiku-5-5", Model.PARAM_API_KEY, "k"));
+        configs.put("endpoint-shield-skill-validation",
+                new LlmServiceConfig("endpoint-shield-skill-validation", Collections.singletonList(akto)));
+        Map<String, Model> accountModels = new HashMap<>();
+        accountModels.put("guardrails", own);
+        LlmServiceChains.accountModelLoader = accountModels::get;
+        com.akto.dao.context.Context.accountId.set(1000);
+
+        java.util.List<String> tried = new java.util.ArrayList<>();
+        String result = LlmServiceChains.call("endpoint-shield-skill-validation", ModelTier.GPT_4O_MINI, target -> {
+            tried.add(target.getName() + ":" + LlmServiceChains.isAccountModel(target));
+            if (target.getType() == ModelType.OPENAI) throw LlmCallException.provider("down");
+            return "azure";
+        });
+
+        assertEquals("azure", result);
+        assertEquals(java.util.Arrays.asList("guardrails:true", "GPT_4O_MINI:false"), tried);
+    }
+
+    @Test
+    public void noAccountCategoryModel_usesServiceKeyChain() throws Exception {
+        Model akto = new Model("akto", ModelType.ANTHROPIC, mapOf(Model.PARAM_MODEL, "claude-haiku-5-5", Model.PARAM_API_KEY, "k"));
+        configs.put("llm_response_v2", new LlmServiceConfig("llm_response_v2", Collections.singletonList(akto)));
+        Model unusable = new Model("insights-analysis", ModelType.OPENAI, Collections.singletonMap(Model.PARAM_MODEL, "gpt-5-mini"));
+        LlmServiceChains.accountModelLoader = name -> "insights-analysis".equals(name) ? unusable : null;
+        com.akto.dao.context.Context.accountId.set(1000);
+        LlmServiceChains.chainFor("llm_response_v2", ModelTier.GPT_4O_MINI);
+
+        String result = LlmServiceChains.call("llm_response_v2", ModelTier.GPT_4O_MINI, Model::getName);
+
+        assertEquals("akto", result);
+    }
+
+    @Test
+    public void firstCallForAService_usesItsConfiguredChain_notJustTheAzureDefault() throws Exception {
+        Model gpt = new Model("gpt", ModelType.OPENAI, mapOf(Model.PARAM_MODEL, "gpt-5.4-nano", Model.PARAM_API_KEY, "k"));
+        configs.put("svc-first", new LlmServiceConfig("svc-first", Collections.singletonList(gpt)));
+        LlmServiceChains.refresher = r -> { }; // a background refresh would never run: the load must be inline
+
+        String result = LlmServiceChains.call("svc-first", ModelTier.GPT_4O_MINI, Model::getName);
+
+        assertEquals("gpt", result);
     }
 }
