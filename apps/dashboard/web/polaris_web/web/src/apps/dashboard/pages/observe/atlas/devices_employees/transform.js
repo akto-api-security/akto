@@ -138,7 +138,7 @@ const faviconUrl = (name, agent) => {
     return domain ? `https://www.google.com/s2/favicons?domain=${domain}&sz=64` : undefined;
 };
 
-const deviceIcon = (device) => (device.extension
+export const deviceIcon = (device) => (device.extension
     ? BROWSER_ICONS[device.browser] || GENERIC_BROWSER_ICON
     : OS_ICON_KEYS[device.os] ? `/public/os-${OS_ICON_KEYS[device.os]}.svg` : undefined);
 
