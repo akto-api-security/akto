@@ -321,8 +321,9 @@ public class TestOktaLogin extends MongoBasedTest {
 
                 loginThroughOkta(Collections.singletonList("devs"));
 
-                assertEquals("toggle " + toggle, roles("API", "DEVELOPER", "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER"),
-                        effectiveRoles(user, API_ARGUS_ATLAS));
+                Map<String, String> expected = toggle ? roles("API", "NO_ACCESS", "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER")
+                        : roles("API", "DEVELOPER", "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER");
+                assertEquals("toggle " + toggle, expected, effectiveRoles(user, API_ARGUS_ATLAS));
             });
         }
     }
@@ -373,5 +374,22 @@ public class TestOktaLogin extends MongoBasedTest {
             loginThroughOkta(Collections.singletonList("devs"));
             assertEquals(Role.DEVELOPER, rbacOf(other).getRoleForScope(CONTEXT_SOURCE.DAST));
         });
+    }
+
+    @Test
+    public void oldStyleOnlyUserInConfigWithProductWiseRows() throws Exception {
+        for (boolean toggle : new boolean[]{false, true}) {
+            setUp();
+            TestAccessChanges.withProducts(true, true, false, () -> {
+                saveOktaConfig(toggle, Collections.singletonMap("devs", Role.DEVELOPER.name()), productWise("qa", "AGENTIC", Role.MEMBER.name()));
+                User user = existingUser(Collections.singletonMap("API", Role.GUEST.name()));
+
+                loginThroughOkta(Collections.singletonList("devs"));
+
+                Map<String, String> expected = toggle ? roles("API", "NO_ACCESS", "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER")
+                        : roles("API", "DEVELOPER", "AGENTIC", "DEVELOPER", "ENDPOINT", "DEVELOPER");
+                assertEquals("toggle " + toggle, expected, effectiveRoles(user, API_ARGUS_ATLAS));
+            });
+        }
     }
 }

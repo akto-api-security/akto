@@ -144,7 +144,7 @@ public class SsoRoleMapping {
 
     private static Map<String, String> sameRoleEverywhere(int accountId, String role) {
         Map<String, String> scopeRoleMapping = new HashMap<>();
-        for (String scope : RoleAssignment.productScopes(accountId)) {
+        for (String scope : RBAC.getEnabledScopesForAccount(accountId)) {
             scopeRoleMapping.put(scope, role);
         }
         return scopeRoleMapping;
