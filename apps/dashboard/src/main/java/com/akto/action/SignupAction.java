@@ -616,6 +616,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                 groupScopeRoleMapping = SsoRoleMapping.rolesForLogin(email, accountId, oktaGroupToAktoUserRoleMap, oktaGroupToAktoScopeRoleMap,
                         oktaGroups, true, !oktaGroups.isEmpty());
             } else if (!oktaConfig.isRemoveAccessWithoutGroup() && accountId == oktaConfig.getAccountId()) {
+                Context.accountId.set(accountId);
                 groupScopeRoleMapping = SsoRoleMapping.productRoles(accountId, oktaGroupToAktoUserRoleMap, oktaGroupToAktoScopeRoleMap,
                         oktaGroups, (mapping, groups) -> resolveHighestPriorityRole(groups, mapping));
             }
