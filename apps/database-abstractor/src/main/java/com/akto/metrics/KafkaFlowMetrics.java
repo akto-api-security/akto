@@ -41,11 +41,9 @@ public final class KafkaFlowMetrics {
     static final String OTHER = "other";
     private static final String UNKNOWN = "unknown";
 
+    // Few buckets on purpose (cardinality): ms hand-off vs Mongo write vs stall.
     private static final Duration[] SLOS = new Duration[] {
-            Duration.ofMillis(5), Duration.ofMillis(10), Duration.ofMillis(25), Duration.ofMillis(50),
-            Duration.ofMillis(100), Duration.ofMillis(250), Duration.ofMillis(500), Duration.ofSeconds(1),
-            Duration.ofMillis(2500), Duration.ofSeconds(5), Duration.ofSeconds(10), Duration.ofSeconds(30),
-            Duration.ofSeconds(60), Duration.ofSeconds(300)
+            Duration.ofMillis(100), Duration.ofMillis(500), Duration.ofSeconds(1), Duration.ofSeconds(5)
     };
 
     private static final Set<String> ACCOUNTS = parseAccounts(System.getenv("METRICS_ACCOUNT_IDS"));
