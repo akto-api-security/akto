@@ -49,6 +49,34 @@ _PLUGINS = [
 ]
 
 
+_HEX_HIT = "Hex High Entropy String"
+# Key words that label a hex value as a hash or an identifier rather than a credential.
+_HASH_OR_ID_WORD = re.compile(r"sha\d*|md5|hash|digest|checksum|commit|etag|uuid|guid|id")
+# A key naming a credential is never a hash/id label, e.g. "secret_hash", "session_id".
+_CREDENTIAL_WORD = re.compile(
+    r"(?i)secret|token|passw|pwd|api_?key|private|auth|credential|signing|hmac|salt|session|cookie"
+)
+_KEY_BEFORE_VALUE = re.compile(r"([A-Za-z0-9_.-]+)[\"']?\s*[:=]\s*[\"']?$")
+_KEY_WORD_SPLIT = re.compile(r"[_.-]|(?<=[a-z0-9])(?=[A-Z])")
+
+
+def _labels_hash_or_id(key: str) -> bool:
+    if _CREDENTIAL_WORD.search(key):
+        return False
+    return any(_HASH_OR_ID_WORD.fullmatch(w.lower()) for w in _KEY_WORD_SPLIT.split(key) if w)
+
+
+def _is_labelled_hash_or_id(line: str, value: str) -> bool:
+    """True when every occurrence of a hex hit on its line sits under a hash/id key, e.g. "sha256": "<hex>"."""
+    found = False
+    for m in re.finditer(re.escape(value), line):
+        key = _KEY_BEFORE_VALUE.search(line[: m.start()])
+        if not key or not _labels_hash_or_id(key.group(1)):
+            return False
+        found = True
+    return found
+
+
 def _redact(text: str, values: list[str]) -> str:
     """Mask each detected secret.
 
@@ -86,9 +114,13 @@ def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]
             secrets.scan_file(tmp.name)
 
         hits = []  # (type, line, value)
+        lines = text.split("\n")
         for f in secrets.files:
             for s in secrets[f]:
                 if s.secret_value is None:
+                    continue
+                line = lines[s.line_number - 1] if 0 < s.line_number <= len(lines) else ""
+                if s.type == _HEX_HIT and _is_labelled_hash_or_id(line, s.secret_value):
                     continue
                 hits.append((s.type, s.line_number, s.secret_value))
     finally:
