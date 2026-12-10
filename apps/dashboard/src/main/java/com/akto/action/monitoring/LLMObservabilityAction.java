@@ -260,7 +260,8 @@ public class LLMObservabilityAction extends UserAction {
         }
         long end = endTime > 0 ? endMs() : System.currentTimeMillis();
         long start = startTime > 0 ? startMs() : end - UserActivityService.DEFAULT_WINDOW_MS;
-        if (start >= end || end - start > UserActivityService.MAX_WINDOW_MS) {
+        long diff = Context.accountId.get() == 1669322524 ? UserActivityService.DEMO_ACCOUNT_TS : UserActivityService.MAX_WINDOW_MS;
+        if (start >= end || end - start > diff) {
             addActionError("The time window must be positive and at most 30 days");
             return ERROR.toUpperCase();
         }

@@ -21,6 +21,7 @@ public final class UserActivityService {
     public static final int MAX_LIMIT = 50;
     public static final long MAX_WINDOW_MS = 30L * 24 * 60 * 60 * 1000;
     public static final long DEFAULT_WINDOW_MS = 7L * 24 * 60 * 60 * 1000;
+    public static final long DEMO_ACCOUNT_TS = 501L * 24 * 60 * 60 * 1000;
 
     private UserActivityService() {}
 
