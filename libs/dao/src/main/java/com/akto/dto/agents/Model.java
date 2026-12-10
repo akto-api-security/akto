@@ -27,6 +27,8 @@ public class Model {
     // Akto's own service chains instead of an explicit endpoint/key.
     public final static String PARAM_TIER = "tier";
     public final static String PARAM_AZURE_OPENAI_ENDPOINT = "azureOpenAIEndpoint";
+    // OpenAI, from the Agents page only: chat completions URL; Akto's default US URL when absent.
+    public final static String PARAM_CHAT_COMPLETIONS_URL = "chatCompletionsUrl";
     public final static String PARAM_OLLAMA_ENDPOINT = "ollamaAIEndpoint";
     public final static String PARAM_DATABRICKS_ENDPOINT = "databricksEndpoint";
     public final static String PARAM_GITHUB_TOKEN = "githubToken";

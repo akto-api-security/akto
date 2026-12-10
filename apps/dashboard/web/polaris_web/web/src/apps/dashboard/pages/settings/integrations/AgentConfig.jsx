@@ -1,11 +1,10 @@
-import { Button, Combobox, LegacyCard, Listbox, Modal, ResourceItem, ResourceList, Text, TextField, VerticalStack } from "@shopify/polaris";
+import { Badge, Box, Button, Combobox, HorizontalGrid, HorizontalStack, LegacyCard, Listbox, Modal, Tag, Text, TextField, VerticalStack } from "@shopify/polaris";
 import IntegrationsLayout from "./IntegrationsLayout";
 import { useEffect, useState } from "react";
 import Dropdown from "../../../components/layouts/Dropdown";
 import api from "../../../pages/agent_team/api";
 import func from "../../../../../util/func";
-import { usePermissions, whenAllowed } from "@/util/permissions";
-import AllowedAction from "../../../components/shared/AllowedAction";
+import { usePermissions } from "@/util/permissions";
 
 const MODEL_TYPES = {
   ANTHROPIC: "ANTHROPIC",
@@ -115,10 +114,72 @@ const MODEL_PLACEHOLDERS = {
   [MODEL_TYPES.BEDROCK]: "e.g. us.anthropic.claude-haiku-4-5-20251001-v1:0",
 }
 
-// Red teaming has a default model for these providers, so the model may be left empty.
-const MODEL_OPTIONAL_TYPES = [MODEL_TYPES.ANTHROPIC, MODEL_TYPES.BEDROCK, MODEL_TYPES.VERTEX_AI]
+const MODEL_TYPE_LABELS = {
+  [MODEL_TYPES.OPENAI]: "OpenAI",
+  [MODEL_TYPES.ANTHROPIC]: "Anthropic",
+  [MODEL_TYPES.AZURE_OPENAI]: "Azure OpenAI",
+  [MODEL_TYPES.OLLAMA]: "OLLAMA",
+  [MODEL_TYPES.DATABRICKS]: "Databricks",
+  [MODEL_TYPES.GITHUB_COPILOT]: "GitHub Copilot",
+  [MODEL_TYPES.GEMINI]: "Gemini",
+  [MODEL_TYPES.CLOUDFLARE]: "Cloudflare",
+  [MODEL_TYPES.VERTEX_AI]: "Vertex AI",
+  [MODEL_TYPES.BEDROCK]: "AWS Bedrock",
+}
 
-const RESERVED_NAMES_HELP = "Name a model \"smart-testing\" to use it for smart testing, or \"red-teaming\" to use it for red teaming."
+const ALL_PROVIDERS = Object.values(MODEL_TYPES)
+
+/*
+ * Default model categories. Each one uses Akto's default model until the user sets their own,
+ * which is saved as an agent model named `reservedName`.
+ */
+const AGENT_CATEGORIES = [
+  {
+    key: "ask-akto",
+    title: "Ask Akto",
+    description: "Answers and suggestions in Ask Akto.",
+    reservedName: "ask-akto",
+    providers: ALL_PROVIDERS,
+    features: ["Ask Akto", "Suggested questions"],
+  },
+  {
+    key: "insights-analysis",
+    title: "Insights & analysis",
+    description: "AI that summarises activity, explains findings and checks test results.",
+    reservedName: "insights-analysis",
+    providers: ALL_PROVIDERS,
+    features: ["Insights and posture narratives", "Profile and activity summaries", "Test editor AI", "Analyze vulnerability"],
+  },
+  {
+    key: "red-teaming",
+    title: "Red teaming",
+    description: "Attacks AI agents and LLM apps to find unsafe behaviour.",
+    reservedName: "red-teaming",
+    providers: ALL_PROVIDERS,
+    // Red teaming has a default model for these providers, and a fast model for its quick steps.
+    modelOptionalFor: [MODEL_TYPES.ANTHROPIC, MODEL_TYPES.BEDROCK, MODEL_TYPES.VERTEX_AI],
+    fastModel: true,
+    features: ["Red teaming", "Prompt hardening"],
+  },
+  {
+    key: "guardrails",
+    title: "Guardrails",
+    description: "Checks prompts, responses and tools against your policies.",
+    reservedName: "guardrails",
+    providers: ALL_PROVIDERS,
+    features: ["Guardrail suggestions and compliance", "Agent Guard labelling", "MCP tool maliciousness", "Conversation continuity"],
+  },
+  {
+    key: "smart-testing",
+    title: "Smart testing",
+    description: "AI pentesting that plans and runs tests against your APIs.",
+    reservedName: "smart-testing",
+    providers: ALL_PROVIDERS,
+    features: ["API Pentesting"],
+  },
+]
+
+const RESERVED_NAMES_HELP = "Each category uses Akto's default model until you set your own."
 
 function getApiKeyField(type) {
   let title = "API Key"
@@ -179,34 +240,33 @@ function ModelComboField({ label, placeholder, helpText, value, suggestions, onC
   )
 }
 
-function getModelSections(type, data, setData) {
-  let sections = []
+function isModelOptional(category, type) {
+  return (category.modelOptionalFor || []).includes(type)
+}
 
-  sections.push({
-    title: "Name",
-    id: "name",
-    placeholder: "Model name",
-    helpText: RESERVED_NAMES_HELP,
-  })
+function getModelSections(type, data, setData, category) {
+  let sections = []
 
   sections.push(getApiKeyField(type))
 
-  const modelOptional = MODEL_OPTIONAL_TYPES.includes(type)
+  const modelOptional = isModelOptional(category, type)
   sections.push({
     title: modelOptional ? "Model (Optional)" : "Model",
     id: "model",
     suggestions: MODEL_SUGGESTIONS[type] || [],
     placeholder: MODEL_PLACEHOLDERS[type],
-    helpText: modelOptional ? "If empty, red teaming uses its default model. Smart testing needs a model." : undefined,
+    helpText: modelOptional ? `If empty, ${category.title.toLowerCase()} uses its default ${MODEL_TYPE_LABELS[type]} model.` : undefined,
   })
 
-  sections.push({
-    title: "Fast model (Optional)",
-    id: "fastModel",
-    suggestions: MODEL_SUGGESTIONS[type] || [],
-    placeholder: "Cheaper/faster model id for quick sub-tasks",
-    helpText: "Used by red teaming for its quick steps; defaults to the model above.",
-  })
+  if (category.fastModel) {
+    sections.push({
+      title: "Fast model (Optional)",
+      id: "fastModel",
+      suggestions: MODEL_SUGGESTIONS[type] || [],
+      placeholder: "Cheaper/faster model id for quick sub-tasks",
+      helpText: "Used for quick steps; defaults to the model above.",
+    })
+  }
 
   switch (type) {
     case MODEL_TYPES.CLOUDFLARE:
@@ -221,6 +281,14 @@ function getModelSections(type, data, setData) {
         title: "Databricks Model Serving Endpoint or AI Gateway Endpoint",
         id: "databricksEndpoint",
         placeholder: "The URL for your Databricks model serving or AI Gateway endpoint",
+      })
+      break;
+    case MODEL_TYPES.OPENAI:
+      sections.push({
+        title: "Chat completions URL (Optional)",
+        id: "chatCompletionsUrl",
+        placeholder: "https://us.api.openai.com/v1/chat/completions",
+        helpText: "If empty, https://us.api.openai.com/v1/chat/completions is used.",
       })
       break;
     case MODEL_TYPES.AZURE_OPENAI:
@@ -290,10 +358,11 @@ function AgentConfig() {
   const { canCall } = usePermissions()
   let cardContent = "Configure agents to unlock the magical power of LLMs and make your security team more efficient. Akto's agents can be used to look for false positives, analyze traffic and much more."
 
-  const [addModelPopOverActive, setAddModelPopOverActive] = useState(false)
+  const [modalCategory, setModalCategory] = useState(null)
   const [data, setData] = useState({})
   const [modelType, setModelType] = useState(MODEL_TYPES.OPENAI)
   const [modelList, setModelList] = useState([])
+  const [saving, setSaving] = useState(false)
 
   async function fetchModels() {
     await api.getAgentModels().then((res) => {
@@ -305,158 +374,161 @@ function AgentConfig() {
 
   useEffect(() => {
     fetchModels()
-  }, [addModelPopOverActive])
+  }, [])
 
-  async function deleteModel(name) {
-    await api.deleteAgentModel({ name })
-    func.setToast(true, false, "Successfully deleted model")
+  function findCategoryModel(category) {
+    return modelList.find((m) => m.name === category.reservedName)
+  }
+
+  function typeOf(model) {
+    return model?.type?._name || model?.type
+  }
+
+  function openModal(category) {
+    const custom = findCategoryModel(category)
+    const currentType = typeOf(custom)
+    // Start from the current provider when it is allowed here, else the category's first one.
+    setModelType(category.providers.includes(currentType) ? currentType : category.providers[0])
+    setData({})
+    setModalCategory(category)
+  }
+
+  function closeModal() {
+    setData({})
+    setModalCategory(null)
+  }
+
+  const modelMissing = modalCategory && !isModelOptional(modalCategory, modelType) && !(data.model || "").trim()
+
+  async function saveModel() {
+    const category = modalCategory
+    setSaving(true)
+    try {
+      // Names are unique, so an existing custom model for this category is replaced.
+      if (findCategoryModel(category)) {
+        await api.deleteAgentModel({ name: category.reservedName })
+      }
+      await api.saveAgentModel({ type: modelType, ...data, name: category.reservedName })
+      func.setToast(true, false, `Model set for ${category.title}`)
+      closeModal()
+    } finally {
+      setSaving(false)
+      await fetchModels()
+    }
+  }
+
+  async function useAktoDefault(category) {
+    await api.deleteAgentModel({ name: category.reservedName })
+    func.setToast(true, false, `${category.title} now uses Akto's default model`)
     await fetchModels()
   }
 
-
-  function renderItem(item) {
-    const { name, type } = item;
+  function renderCategory(category) {
+    const custom = findCategoryModel(category)
+    const typeName = typeOf(custom)
+    const providerLabel = custom ? (MODEL_TYPE_LABELS[typeName] || typeName) : null
+    const modelText = custom ? (custom.params?.model || `Default ${providerLabel} model`) : "Akto managed"
     return (
-      <ResourceItem id={name}
-        shortcutActions={[
-          {
-            content: "Delete",
-            destructive: true,
-            onClick: () => deleteModel(name),
-            ...whenAllowed(canCall('api/deleteAgentModel')),
-          },
-        ]}
-        persistActions
-      >
-        <Text fontWeight="medium">
-          {`${name} ( ${type._name} )`}
-        </Text>
-      </ResourceItem>
-    );
+      <LegacyCard key={category.key}>
+        <HorizontalGrid columns={{ xs: "1fr", md: "1fr 300px" }}>
+          <Box padding="5">
+            <VerticalStack gap="3">
+              <HorizontalStack gap="2" blockAlign="center">
+                <Text variant="headingMd" as="h3">{category.title}</Text>
+                {custom ? <Badge status="success">Custom</Badge> : <Badge>Akto default</Badge>}
+              </HorizontalStack>
+              <Text color="subdued">{category.description}</Text>
+              <HorizontalStack gap="2">
+                {category.features.map((f) => <Tag key={f}>{f}</Tag>)}
+              </HorizontalStack>
+            </VerticalStack>
+          </Box>
+          <Box padding="5" background="bg-subdued" borderInlineStartWidth="1" borderColor="border-subdued">
+            <VerticalStack gap="4">
+              <VerticalStack gap="1">
+                <Text color="subdued" variant="bodySm" fontWeight="medium">MODEL IN USE</Text>
+                <Text variant="headingSm" as="p" breakWord>{modelText}</Text>
+                <Text color="subdued" variant="bodySm">{custom ? providerLabel : "No setup needed"}</Text>
+              </VerticalStack>
+              <VerticalStack gap="2" inlineAlign="start">
+                <Button
+                  primary
+                  onClick={() => openModal(category)}
+                  disabled={!canCall('api/saveAgentModel') || (custom && !canCall('api/deleteAgentModel'))}
+                >
+                  {custom ? "Change model" : "Use own model"}
+                </Button>
+                {custom ? (
+                  <Button
+                    plain
+                    monochrome
+                    removeUnderline
+                    onClick={() => func.showConfirmationModal(
+                      `${category.title} will stop using your ${providerLabel} model and go back to Akto's default model.`,
+                      "Reset",
+                      () => useAktoDefault(category)
+                    )}
+                    disabled={!canCall('api/deleteAgentModel')}
+                  >
+                    Reset to default
+                  </Button>
+                ) : null}
+              </VerticalStack>
+            </VerticalStack>
+          </Box>
+        </HorizontalGrid>
+      </LegacyCard>
+    )
   }
 
   const Card = (
-    <LegacyCard>
-      {
-        modelList.length > 0 ?
-          <ResourceList
-            resourceName={{ singular: 'model', plural: 'models' }}
-            showHeader={true}
-            renderItem={renderItem}
-            items={modelList}
-          /> : <LegacyCard.Section>
-            <Text color="subdued">
-              No models available
-            </Text>
-          </LegacyCard.Section>
-      }
-      <Modal
-        open={addModelPopOverActive}
-        onClose={() => {
-          setData({})
-          setAddModelPopOverActive(false)
-        }}
-        title="Add model"
-        primaryAction={{
-          content: 'Add',
-          onAction: async () => {
-            await api.saveAgentModel({ type: modelType, ...data })
-            setData({})
-            func.setToast(true, false, "Successfully added model")
-            setAddModelPopOverActive(false)
-          },
-          ...whenAllowed(canCall('api/saveAgentModel')),
-        }}
-        secondaryActions={[
-          {
-            content: 'Cancel',
-            onAction: () => {
-              setData({})
-              setAddModelPopOverActive(false)
-            },
-          },
-        ]}
-      >
-        <Modal.Section>
-          <Dropdown
-            id={`model-type`}
-            key={`model-type`}
-            menuItems={[{
-              label: 'OpenAI',
-              value: MODEL_TYPES.OPENAI
-            },
-            {
-              label: 'Anthropic',
-              value: MODEL_TYPES.ANTHROPIC
-            },
-            {
-              label: 'Azure OpenAI',
-              value: MODEL_TYPES.AZURE_OPENAI
-            },
-            {
-              label: 'OLLAMA',
-              value: MODEL_TYPES.OLLAMA
-            },
-            {
-              label: 'Databricks',
-              value: MODEL_TYPES.DATABRICKS
-            },
-            {
-              label: 'GitHub Copilot',
-              value: MODEL_TYPES.GITHUB_COPILOT
-            },
-            {
-              label: 'Gemini',
-              value: MODEL_TYPES.GEMINI
-            },
-            {
-              label: 'Cloudflare',
-              value: MODEL_TYPES.CLOUDFLARE
-            },
-            {
-              label: 'Vertex AI',
-              value: MODEL_TYPES.VERTEX_AI
-            },
-            {
-              label: 'AWS Bedrock',
-              value: MODEL_TYPES.BEDROCK
-            }
-            ]}
-            initial={modelType}
-            selected={(value) => {
-              setModelType(value)
-              setData({})
-            }} />
-        </Modal.Section>
-        <Modal.Section>
-          <VerticalStack gap="2">
-            {
-              getModelSections(modelType, data, setData).map((section) => {
-                return section.component
-              })
-            }
-          </VerticalStack>
-        </Modal.Section>
-      </Modal>
-    </LegacyCard>
-  )
-
-  const secondaryAction = (
-    <AllowedAction allowed={canCall('api/saveAgentModel')}>
-    <Button onClick={() => {
-      setData({})
-      setAddModelPopOverActive(true)
-    }} primary>
-      Add model
-    </Button>
-    </AllowedAction>
+    <VerticalStack gap="3">
+      <VerticalStack gap="1">
+        <Text variant="headingMd" as="h2">Models by feature</Text>
+        <Text color="subdued">{RESERVED_NAMES_HELP}</Text>
+      </VerticalStack>
+      <VerticalStack gap="3">
+        {AGENT_CATEGORIES.map(renderCategory)}
+      </VerticalStack>
+      {modalCategory ? (
+        <Modal
+          open
+          onClose={closeModal}
+          title={`Use own model for ${modalCategory.title}`}
+          primaryAction={{
+            content: 'Save',
+            onAction: saveModel,
+            loading: saving,
+            disabled: modelMissing || !canCall('api/saveAgentModel'),
+          }}
+          secondaryActions={[{ content: 'Cancel', onAction: closeModal }]}
+        >
+          <Modal.Section>
+            <Dropdown
+              id={`model-type-${modalCategory.key}`}
+              key={`model-type-${modalCategory.key}`}
+              label="Provider"
+              menuItems={modalCategory.providers.map((t) => ({ label: MODEL_TYPE_LABELS[t], value: t }))}
+              initial={modelType}
+              selected={(value) => {
+                setModelType(value)
+                setData({})
+              }} />
+          </Modal.Section>
+          <Modal.Section>
+            <VerticalStack gap="2">
+              {getModelSections(modelType, data, setData, modalCategory).map((section) => section.component)}
+            </VerticalStack>
+          </Modal.Section>
+        </Modal>
+      ) : null}
+    </VerticalStack>
   )
 
   return (
     <IntegrationsLayout title="Agents configuration"
       cardContent={cardContent}
       component={Card}
-      secondaryAction={secondaryAction}
       readOnly={!canCall('api/saveAgentModel')}
     />
   )

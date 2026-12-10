@@ -23,6 +23,7 @@ public class ModelAction extends UserAction {
     String fastModel;
     String apiKey;
     String azureOpenAIEndpoint;
+    String chatCompletionsUrl;
     String ollamaAIEndpoint;
     String databricksEndpoint;
     String cloudflareAccountId;
@@ -75,6 +76,9 @@ public class ModelAction extends UserAction {
         if (isBlank(apiKey) && !apiKeyOptional) {
             return type == ModelType.VERTEX_AI ? "Please add the service account JSON" : "Please add a apiKey";
         }
+        if (type == ModelType.OPENAI && !isBlank(chatCompletionsUrl) && !chatCompletionsUrl.trim().startsWith("https://")) {
+            return "Chat completions URL must start with https://";
+        }
         if (type == ModelType.AZURE_OPENAI && isBlank(azureOpenAIEndpoint)) {
             return "Please add azureOpenAIEndpoint";
         }
@@ -103,6 +107,9 @@ public class ModelAction extends UserAction {
         putIfPresent(params, Model.PARAM_FAST_MODEL, fastModel);
         putIfPresent(params, Model.PARAM_API_KEY, apiKey);
         switch (type) {
+            case OPENAI:
+                putIfPresent(params, Model.PARAM_CHAT_COMPLETIONS_URL, chatCompletionsUrl);
+                break;
             case AZURE_OPENAI:
                 putIfPresent(params, Model.PARAM_AZURE_OPENAI_ENDPOINT, azureOpenAIEndpoint);
                 break;
@@ -186,6 +193,14 @@ public class ModelAction extends UserAction {
     // Write-only: no getter, so the JSON result never echoes the key back.
     public void setApiKey(String apiKey) {
         this.apiKey = apiKey;
+    }
+
+    public String getChatCompletionsUrl() {
+        return chatCompletionsUrl;
+    }
+
+    public void setChatCompletionsUrl(String chatCompletionsUrl) {
+        this.chatCompletionsUrl = chatCompletionsUrl;
     }
 
     public String getAzureOpenAIEndpoint() {

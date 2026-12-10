@@ -291,8 +291,11 @@ public class AgentAction extends UserAction {
     List<Model> models;
 
     public String getAgentModels() {
-        // Do not send the api key etc params, once saved.
-        models = AgentModelDao.instance.findAll(Filters.empty(), Projections.exclude(Model._PARAMS));
+        // Do not send the api key etc params, once saved: only the (non-secret) model ids.
+        models = AgentModelDao.instance.findAll(Filters.empty(), Projections.include(
+            Model._NAME, "type",
+            Model._PARAMS + "." + Model.PARAM_MODEL,
+            Model._PARAMS + "." + Model.PARAM_FAST_MODEL));
         models.add(Constants.AKTO_AGENT_MODEL);
         return Action.SUCCESS.toUpperCase();
     }
