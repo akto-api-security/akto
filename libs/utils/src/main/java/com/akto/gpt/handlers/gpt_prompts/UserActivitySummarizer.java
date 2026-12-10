@@ -41,7 +41,7 @@ public class UserActivitySummarizer extends AzureOpenAIPromptHandler {
     }
 
     @Override
-    protected String getServiceKey() { return "user-activity-summary"; }
+    protected String getServiceKey() { return "query-topic"; }
 
     @Override
     protected ModelTier getModelTier() { return ModelTier.GPT_5_NANO; }
