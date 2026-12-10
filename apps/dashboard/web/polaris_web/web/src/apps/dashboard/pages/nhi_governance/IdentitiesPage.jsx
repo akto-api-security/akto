@@ -14,7 +14,7 @@ import AgenticTopListCard from "../observe/agentic/AgenticTopListCard";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import observeRequests from "../observe/api";
 import { formatRelativeTime } from "./nhiUtils";
-import { IdentityIcon, ViolationBubbles } from "./nhiViolationsData";
+import { ViolationBubbles } from "./nhiViolationsData";
 import { ageText, agentDisplayName, agentServiceOf, expiryText, fingerprintOf, isExpiringSoon, mcpServerOf, OS_LABELS, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
@@ -67,7 +67,7 @@ const OWNER_CATEGORY_LABELS = Object.fromEntries(OWNER_CATEGORIES.map((c) => [c.
 
 // What it is: credential type and fingerprint, with the agent holding it underneath.
 const identityCell = ({ data }) => data
-    ? twoLine(<IdentityIcon name={data.identityName} />, [data.identityType || "Credential", fingerprintOf(data)].filter(Boolean).join(" · "),
+    ? twoLine(<AssetIcon assetTagValue={data.agentName} />, [data.identityType || "Credential", fingerprintOf(data)].filter(Boolean).join(" · "),
         data.agentName ? `held by ${agentDisplayName(data.agentName)}` : "", true)
     : null;
 // Who owns it: the account the agent is signed in with, and whether it is a company or personal one.

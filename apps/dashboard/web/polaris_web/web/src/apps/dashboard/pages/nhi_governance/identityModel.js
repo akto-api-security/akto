@@ -54,10 +54,12 @@ export function scopeText(identity) {
     return scope === "default" ? "Service default" : scope;
 }
 
-// Where the agent keeps the credential: the macOS Keychain, or a plain-text file at identity.source.
+// Where the agent keeps the credential: a macOS Keychain item (source "<home>#keychain:<service>"), or a
+// plain-text file at identity.source.
 export function storageOf(identity) {
     const source = identity?.source || "";
-    if (source.startsWith("keychain:")) return { label: "macOS Keychain", detail: source.slice("keychain:".length) };
+    const keychain = source.match(/(?:^|#)keychain:(.+)$/);
+    if (keychain) return { label: "macOS Keychain", detail: keychain[1] };
     return source ? { label: "Plain-text file", detail: source } : { label: "-", detail: "" };
 }
 
