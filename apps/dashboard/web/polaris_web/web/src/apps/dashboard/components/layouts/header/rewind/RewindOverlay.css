@@ -1,0 +1,132 @@
+.akto-rewind-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    background: #08041A;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.akto-rewind-stage {
+    width: min(100vw, calc(100vh * 16 / 9));
+    aspect-ratio: 16 / 9;
+}
+
+.akto-rewind-close {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    z-index: 2;
+    width: 44px;
+    height: 44px;
+    border: none;
+    border-radius: 22px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    font-size: 26px;
+    line-height: 44px;
+    cursor: pointer;
+}
+
+.akto-rewind-close:hover,
+.akto-rewind-close:focus-visible {
+    background: rgba(255, 255, 255, 0.28);
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
+
+.akto-rewind-status {
+    color: #E4DBFF;
+    font-family: 'Bricolage Grotesque', sans-serif;
+    font-weight: 700;
+    font-size: 28px;
+    letter-spacing: -0.02em;
+    text-align: center;
+}
+
+/* "Start" card: shown only when the browser won't start sound without a tap */
+.akto-rewind-start {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 32px;
+    background: #08041A;
+}
+
+.akto-rewind-start-title {
+    color: #fff;
+    font-family: 'Bricolage Grotesque', sans-serif;
+    font-weight: 800;
+    font-size: clamp(40px, 7vw, 96px);
+    letter-spacing: -0.03em;
+    line-height: 1;
+    text-align: center;
+    animation: akto-rewind-rise 600ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
+}
+
+/* "Watch again" and "Close", over the final card */
+.akto-rewind-actions {
+    position: absolute;
+    left: 50%;
+    bottom: max(32px, 6vh);
+    z-index: 1;
+    display: flex;
+    gap: 12px;
+    transform: translateX(-50%);
+    animation: akto-rewind-rise 500ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
+}
+
+.akto-rewind-button {
+    min-width: 140px;
+    padding: 14px 28px;
+    border: none;
+    border-radius: 999px;
+    background: #fff;
+    color: #2A0080;
+    font-family: 'Bricolage Grotesque', sans-serif;
+    font-weight: 700;
+    font-size: 20px;
+    cursor: pointer;
+    transition: transform 160ms cubic-bezier(0.2, 0, 0, 1), background 160ms ease;
+}
+
+.akto-rewind-button:hover {
+    transform: scale(1.04);
+}
+
+.akto-rewind-button:active {
+    transform: scale(0.97);
+}
+
+.akto-rewind-button:focus-visible {
+    outline: 3px solid #B79CFF;
+    outline-offset: 3px;
+}
+
+.akto-rewind-button-quiet {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+}
+
+@keyframes akto-rewind-rise {
+    from { opacity: 0; transform: translate(var(--tx, 0), 16px); }
+    to { opacity: 1; transform: translate(var(--tx, 0), 0); }
+}
+
+.akto-rewind-actions {
+    --tx: -50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .akto-rewind-start-title,
+    .akto-rewind-actions,
+    .akto-rewind-button {
+        animation: none;
+        transition: none;
+    }
+}
