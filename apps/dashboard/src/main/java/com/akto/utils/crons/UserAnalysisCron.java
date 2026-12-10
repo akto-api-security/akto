@@ -281,15 +281,8 @@ public class UserAnalysisCron {
             }
         }
 
-        // Step 5b: trace titles/summaries and cited user rollups. These run after the records are
-        // marked processed (at-most-once: a crash loses a summary rather than double counting), and
-        // a failure here never blocks the aggregates below.
-        boolean summaryEnabled = isSummaryEnabled(accountId);
-        // The TTL and timeline indexes of trace_summaries: DaoInit.createIndices does not run for every
-        // account in every deployment. Background and idempotent, so it never delays this tick.
-        if (summaryEnabled) TraceSummaryDao.instance.ensureIndexesAsync(accountId);
-        Map<AggregateKey, UserSummaryUpdate> userUpdates = summaryEnabled
-            ? runSummaryStages(classifiedRecords, topicByRecord, accountId) : new HashMap<>();
+        TraceSummaryDao.instance.ensureIndexesAsync(accountId);
+        Map<AggregateKey, UserSummaryUpdate> userUpdates =  runSummaryStages(classifiedRecords, topicByRecord, accountId);
 
         // Step 6: One upsertAggregates per unique AggregateKey
         for (AggregateKey key : aggTokens.keySet()) {
@@ -297,9 +290,7 @@ public class UserAnalysisCron {
             // null summary means keep the stored one. With summaries on, only the cited rollup may
             // replace it: the per-record sentence would overwrite a better summary.
             UserSummaryUpdate userUpdate = userUpdates.get(key);
-            String summaryToWrite = summaryEnabled
-                ? (userUpdate != null ? userUpdate.summary : null)
-                : aggSummaries.get(key);
+            String summaryToWrite = userUpdate != null ? userUpdate.summary : aggSummaries.get(key);
             try {
                 UserAnalysisDataDao.instance.upsertAggregates(
                     key.serviceId, key.deviceId,
@@ -314,17 +305,6 @@ public class UserAnalysisCron {
             } catch (Exception e) {
                 loggerMaker.error("UserAnalysisCron: upsert failed for (" + key.serviceId + ", " + key.deviceId + "): " + e.getMessage());
             }
-        }
-    }
-
-    private static boolean isSummaryEnabled(int accountId) {
-        try {
-            FeatureAccess access = UsageMetricUtils.getFeatureAccessSaas(accountId, SUMMARY_FEATURE);
-            return access != null && access.getIsGranted();
-        } catch (Exception e) {
-            loggerMaker.error("UserAnalysisCron: feature check failed for accountId " + accountId
-                + ", summaries skipped: " + e.getMessage());
-            return false;
         }
     }
 

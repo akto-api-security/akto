@@ -15,6 +15,8 @@ public class UserQueryTopicClassifier extends AzureOpenAIPromptHandler {
     public static final String RESPONSE_PAYLOAD = "responsePayload";
     public static final String EXISTING_SUMMARY = "existingSummary";
 
+    private static final String RESULT_INDEX = "index";
+
     private static final int MAX_QUERY_CHARS    = 2000;
     private static final int MAX_RESPONSE_CHARS = 1500;
     private static final int MAX_SUMMARY_CHARS  = 500;
@@ -84,8 +86,13 @@ public class UserQueryTopicClassifier extends AzureOpenAIPromptHandler {
 
     /**
      * Classifies a batch of records in a single Azure OpenAI call.
-     * Returns one result per input in the same order.
-     * Falls back to individual calls if the result count mismatches.
+     * Returns one entry per input in the same order; an entry is null only when that record could not
+     * be classified even by an individual call.
+     *
+     * Results are matched back to inputs by the "index" the model echoes, not by position, because the
+     * model sometimes drops one of several near-identical queries. Records the batch missed are re-asked
+     * individually; if half or more were missed (or the call itself failed) the whole batch is redone
+     * one call per record.
      */
     public List<BasicDBObject> handleBatch(List<BasicDBObject> inputs) {
         if (inputs == null || inputs.isEmpty()) return new ArrayList<>();
@@ -98,13 +105,44 @@ public class UserQueryTopicClassifier extends AzureOpenAIPromptHandler {
             return fallbackToIndividual(inputs);
         }
 
-        List<BasicDBObject> results = parseResultsArray(rawResponse);
-        if (results.size() != inputs.size()) {
-            logger.error("UserQueryTopicClassifier: expected " + inputs.size()
-                + " results but got " + results.size() + ", falling back");
+        List<BasicDBObject> results = matchResultsToInputs(parseResultsArray(rawResponse), inputs.size());
+        int missing = 0;
+        for (BasicDBObject r : results) if (r == null) missing++;
+
+        if (missing * 2 >= inputs.size()) {
+            logger.error("UserQueryTopicClassifier: matched only " + (inputs.size() - missing) + " of "
+                + inputs.size() + " results, falling back");
             return fallbackToIndividual(inputs);
         }
+        if (missing > 0) {
+            // The cron moves its cursor past this window, so a record left null here is never classified
+            // (nor summarised). Re-ask only for the missing ones, not the whole batch.
+            logger.warn("UserQueryTopicClassifier: " + missing + " of " + inputs.size()
+                + " results missing, retrying just those individually");
+            for (int i = 0; i < results.size(); i++) {
+                if (results.get(i) == null) results.set(i, classifyOne(inputs.get(i)));
+            }
+        }
         return results;
+    }
+
+    /**
+     * Aligns parsed results to input positions. When every result carries a valid, unique 1-based
+     * "index" within range, results are placed by that index and absent positions stay null. Otherwise
+     * (model ignored the index) results are only usable positionally, i.e. when the count is exact.
+     */
+    private static List<BasicDBObject> matchResultsToInputs(List<BasicDBObject> parsed, int inputCount) {
+        List<BasicDBObject> aligned = new ArrayList<>(Collections.nCopies(inputCount, (BasicDBObject) null));
+        boolean indexed = !parsed.isEmpty();
+        for (BasicDBObject r : parsed) {
+            int idx = r.getInt(RESULT_INDEX, -1);
+            if (idx < 1 || idx > inputCount || aligned.get(idx - 1) != null) { indexed = false; break; }
+            aligned.set(idx - 1, r);
+        }
+        if (indexed) return aligned;
+
+        if (parsed.size() == inputCount) return new ArrayList<>(parsed);
+        return new ArrayList<>(Collections.nCopies(inputCount, (BasicDBObject) null));
     }
 
     /**
@@ -138,7 +176,9 @@ public class UserQueryTopicClassifier extends AzureOpenAIPromptHandler {
           .append("Also produce a 'summary' field: 1-2 sentences describing what this user is doing.\n\n")
           .append("Return a JSON object with a 'results' array containing exactly ")
           .append(inputs.size()).append(" object(s), one per query:\n")
-          .append("{\"results\":[{\"domain\":\"technology\",\"subDomain\":\"frontend\",\"harmful\":false,")
+          .append("Each result's \"index\" is the 1-based number of the query it describes. Return one result ")
+          .append("for every query, even when queries are identical or near-identical.\n")
+          .append("{\"results\":[{\"index\":1,\"domain\":\"technology\",\"subDomain\":\"frontend\",\"harmful\":false,")
           .append("\"harmfulCategory\":\"\",\"harmfulReason\":\"\",\"summary\":\"...\"}]}\n\n");
 
         if (inputs.size() == 1) {
@@ -180,6 +220,7 @@ public class UserQueryTopicClassifier extends AzureOpenAIPromptHandler {
 
     private static BasicDBObject parseItem(JSONObject json) {
         BasicDBObject resp = new BasicDBObject();
+        if (json.has(RESULT_INDEX)) resp.put(RESULT_INDEX, json.optInt(RESULT_INDEX, -1));
         resp.put("domain",          normalizeLabel(json.optString("domain",          "")));
         resp.put("subDomain",       normalizeLabel(json.optString("subDomain",       "")));
         resp.put("harmful",         json.optBoolean("harmful",         false));
@@ -193,17 +234,18 @@ public class UserQueryTopicClassifier extends AzureOpenAIPromptHandler {
     // going through handle() to avoid any recursive loop.
     private List<BasicDBObject> fallbackToIndividual(List<BasicDBObject> inputs) {
         List<BasicDBObject> results = new ArrayList<>();
-        for (BasicDBObject input : inputs) {
-            try {
-                String rawResponse = call(buildPrompt(Collections.singletonList(input)));
-                List<BasicDBObject> single = parseResultsArray(rawResponse);
-                results.add(single.isEmpty() ? null : single.get(0));
-            } catch (Exception e) {
-                logger.error("UserQueryTopicClassifier: individual fallback error: " + e.getMessage());
-                results.add(null);
-            }
-        }
+        for (BasicDBObject input : inputs) results.add(classifyOne(input));
         return results;
+    }
+
+    private BasicDBObject classifyOne(BasicDBObject input) {
+        try {
+            List<BasicDBObject> single = parseResultsArray(call(buildPrompt(Collections.singletonList(input))));
+            return single.isEmpty() ? null : single.get(0);
+        } catch (Exception e) {
+            logger.error("UserQueryTopicClassifier: individual fallback error: " + e.getMessage());
+            return null;
+        }
     }
 
     private static String normalizeLabel(String s) {
