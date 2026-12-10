@@ -168,8 +168,7 @@ function OktaIntegration() {
 
     const productLabel = (product) => productScopes.find(scope => scope.value === product)?.label || product
 
-    const pairOwner = (product, role) => Object.keys(oktaGroupToAktoUserRoleMap).find(group => oktaGroupToAktoUserRoleMap[group] === role)
-        || Object.keys(oktaGroupToAktoScopeRoleMap).find(group => oktaGroupToAktoScopeRoleMap[group][product] === role)
+    const pairOwner = (product, role) => Object.keys(oktaGroupToAktoScopeRoleMap).find(group => oktaGroupToAktoScopeRoleMap[group][product] === role)
 
     const handleAddMapping = () => {
         const trimmed = newGroupName.trim()

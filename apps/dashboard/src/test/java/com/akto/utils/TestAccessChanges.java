@@ -665,7 +665,7 @@ public class TestAccessChanges extends MongoBasedTest {
             samePair.put("other-team", productRoles("API", "ADMIN"));
             assertTrue(saveOkta(oldStyle, samePair).contains("already mapped to the Okta group"));
 
-            assertTrue(saveOkta(oldStyle, Collections.singletonMap("sec-team", productRoles("ENDPOINT", "MEMBER"))).contains("devs"));
+            assertEquals("SUCCESS", saveOkta(oldStyle, Collections.singletonMap("sec-team", productRoles("ENDPOINT", "MEMBER"))));
 
             Map<String, Map<String, String>> sameRoleOtherProduct = oktaProductWiseMapping();
             sameRoleOtherProduct.put("other-team", productRoles("ENDPOINT", "GUEST"));

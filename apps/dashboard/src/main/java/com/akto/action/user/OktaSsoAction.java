@@ -334,7 +334,6 @@ public class OktaSsoAction extends UserAction {
 
     private String validateScopeRoleMapping(Map<String, String> groupRoleMapping, Map<String, Map<String, String>> groupScopeRoleMapping, Set<String> products) {
         Map<String, String> pairOwners = new HashMap<>();
-        groupRoleMapping.forEach((group, role) -> products.forEach(product -> pairOwners.put(product + " " + role, group)));
         for (Map.Entry<String, Map<String, String>> entry : groupScopeRoleMapping.entrySet()) {
             String group = entry.getKey();
             if (groupRoleMapping.containsKey(group)) {
