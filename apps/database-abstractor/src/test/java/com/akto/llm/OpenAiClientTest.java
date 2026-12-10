@@ -21,6 +21,7 @@ public class OpenAiClientTest {
 
         assertEquals("gpt-5-mini", request.getString("model"));
         assertFalse(request.getBoolean("store"));
+        assertEquals("none", request.getString("reasoning_effort"));
         assertEquals(1, request.getJSONArray("messages").length());
         assertEquals("user", request.getJSONArray("messages").getJSONObject(0).getString("role"));
         assertEquals("Hello", request.getJSONArray("messages").getJSONObject(0).getString("content"));

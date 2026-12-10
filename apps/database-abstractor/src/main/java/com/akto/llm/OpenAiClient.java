@@ -56,10 +56,12 @@ public class OpenAiClient {
     // No max tokens / temperature: reasoning models (gpt-5) reject temperature and spend the token
     // cap on hidden reasoning, so a handler-sized cap would truncate the answer.
     // store=false: OpenAI must not keep the prompt or the completion.
+    // reasoning_effort=none: no thinking, like the Anthropic path (thinking disabled).
     static JSONObject buildRequest(String modelName, String prompt) {
         return new JSONObject()
                 .put("model", modelName)
                 .put("store", false)
+                .put("reasoning_effort", "none")
                 .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", prompt)));
     }
 
