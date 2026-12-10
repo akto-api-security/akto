@@ -383,4 +383,24 @@ public class TrpcUtilsTest {
         assertEquals("input=" + enc("{\"x\":2}"), request.getQueryParams());
         assertEquals("https://app.example.com/trpc/acme/a.one", request.getUrl());
     }
+
+    @Test
+    public void detectsTrpcEndpointsForMerging() {
+        assertTrue(TrpcUtils.isTrpcEndpoint("/trpc/login"));
+        assertTrue(TrpcUtils.isTrpcEndpoint("/trpc/xk9f/matter.list"));
+        assertTrue(TrpcUtils.isTrpcEndpoint("/_/sow/trpc/xk9f/matter.list,user.getCurrentUser"));
+        assertTrue(TrpcUtils.isTrpcEndpoint("/api/TRPC/user.get"));
+        assertTrue(TrpcUtils.isTrpcEndpoint("/trpc/STRING/matter.list"));
+        assertTrue(TrpcUtils.isTrpcEndpoint("trpc/xk9f/matter.list/"));
+        assertTrue(TrpcUtils.isTrpcEndpoint("https://app.example.com/trpc/xk9f/matter.list"));
+
+        assertFalse(TrpcUtils.isTrpcEndpoint("/api/users/123"));
+        assertFalse(TrpcUtils.isTrpcEndpoint("/trpc"));
+        assertFalse("trpc as the last segment is not a mount", TrpcUtils.isTrpcEndpoint("/api/trpc"));
+        assertFalse("last segment is not a procedure", TrpcUtils.isTrpcEndpoint("/trpc/xk9f/123"));
+        assertFalse("dangling comma", TrpcUtils.isTrpcEndpoint("/trpc/xk9f/a.one,"));
+        assertFalse("not the mount segment", TrpcUtils.isTrpcEndpoint("/trpcs/xk9f/matter.list"));
+        assertFalse(TrpcUtils.isTrpcEndpoint(""));
+        assertFalse(TrpcUtils.isTrpcEndpoint(null));
+    }
 }

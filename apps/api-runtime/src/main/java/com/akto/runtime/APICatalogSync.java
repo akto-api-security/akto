@@ -37,6 +37,7 @@ import com.akto.types.CappedSet;
 import com.akto.usage.UsageMetricCalculator;
 import com.akto.usage.UsageMetricHandler;
 import com.akto.util.JSONUtils;
+import com.akto.util.trpc.TrpcUtils;
 import com.akto.utils.RedactSampleData;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
@@ -781,6 +782,10 @@ public class APICatalogSync {
             return null; // Don't merge GraphQL endpoints
         }
 
+        if (TrpcUtils.isTrpcEndpoint(newUrl.getUrl())) {
+            return null; // Don't merge tRPC endpoints, the procedure is the identity of the endpoint
+        }
+
         if (isUrlMerged(newUrl.getUrl(), newUrl.getMethod().name())) {
             return null; // URL was flagged demerge:true by an advanced traffic filter
         }
@@ -845,6 +850,10 @@ public class APICatalogSync {
 
         if(HttpResponseParams.isGraphQLEndpoint(dbUrl.getUrl()) || HttpResponseParams.isGraphQLEndpoint(newUrl.getUrl())) {
             return null; // Don't merge GraphQL endpoints
+        }
+
+        if(TrpcUtils.isTrpcEndpoint(dbUrl.getUrl()) || TrpcUtils.isTrpcEndpoint(newUrl.getUrl())) {
+            return null; // Don't merge tRPC endpoints, the procedure is the identity of the endpoint
         }
 
         if (isUrlMerged(dbUrl.getUrl(), dbUrl.getMethod().name()) || isUrlMerged(newUrl.getUrl(), newUrl.getMethod().name())) {
