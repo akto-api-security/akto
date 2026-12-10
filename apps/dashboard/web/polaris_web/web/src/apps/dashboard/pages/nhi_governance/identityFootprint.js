@@ -1,6 +1,7 @@
 import { assetIconSrc } from "../observe/agentic/AssetIcon";
 import MCPIcon from "@/assets/MCP_Icon.svg";
-import { agentDisplayName, agentServiceOf, isMcpCredential, mcpServerOf, ownerOf, OS_LABELS, statusOf } from "./identityModel";
+import { osLabel } from "../observe/atlas/devices_employees/peopleConstants";
+import { agentDisplayName, agentServiceOf, isMcpCredential, mcpServerOf, osKeyOf, ownerOf, statusOf } from "./identityModel";
 
 // Footprint of one identity, in the AI Inventory's column layout, read as a sentence: the OS user on
 // this device uses this AI agent (signed in with its account), which holds this identity, which reaches
@@ -27,7 +28,7 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
     const account = ownerOf(identity);
     const meta = identity.metadata || {};
     if (identity.osUser) add("User", { id: "user", category: "external", label: identity.osUser, sub: "OS user" });
-    if (identity.deviceLabel) add("Device", { id: "device", category: "device", label: identity.deviceLabel, sub: OS_LABELS[identity.deviceOs] || "Device" });
+    if (identity.deviceLabel) add("Device", { id: "device", category: "device", label: identity.deviceLabel, sub: osLabel(osKeyOf(identity)) || "Device" });
     if (identity.agentName) add("AI agent", { id: "agent", category: "agent", label: agent, sub: account ? `Signed in as ${account}` : "AI agent", iconSrc: assetIconSrc(null, identity.agentName) || undefined });
 
     const status = statusOf(identity);

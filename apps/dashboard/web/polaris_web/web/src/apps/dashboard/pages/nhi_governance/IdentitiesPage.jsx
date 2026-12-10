@@ -15,7 +15,10 @@ import AssetIcon from "../observe/agentic/AssetIcon";
 import observeRequests from "../observe/api";
 import { formatRelativeTime } from "./nhiUtils";
 import { ViolationBubbles } from "./nhiViolationsData";
-import { ageText, agentDisplayName, agentServiceOf, expiryText, fingerprintOf, isExpiringSoon, mcpServerOf, OS_LABELS, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
+import AgGridRow from "@/apps/dashboard/components/tables/rows/AgGridRow";
+import { OsIcon } from "../observe/agentic/DeviceEndpoints";
+import { OS_ICON_KEYS } from "../observe/atlas/devices_employees/peopleConstants";
+import { ageText, agentDisplayName, agentServiceOf, expiryText, fingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
 
@@ -81,9 +84,9 @@ const accessCell = ({ data }) => {
     if (!service) return twoLine(null, USED_FOR_LABELS[data.usedFor] || "-", scopeText(data));
     return twoLine(<AssetIcon assetTagValue={service} />, service, scopeText(data));
 };
-// Where it is: the device, and the OS user and OS on it.
+// Where it is: the device, drawn like the Devices tab (atlas DeviceCellRenderer). The OS user is in the flyout.
 const deviceCell = ({ data }) => data
-    ? twoLine(null, data.deviceLabel || "-", [data.osUser, OS_LABELS[data.deviceOs]].filter(Boolean).join(" · "))
+    ? <AgGridRow icon={<OsIcon os={OS_ICON_KEYS[osKeyOf(data)]} />} label={data.deviceLabel || "-"} isBold />
     : null;
 const expiresCell = ({ data }) => {
     if (!data) return null;

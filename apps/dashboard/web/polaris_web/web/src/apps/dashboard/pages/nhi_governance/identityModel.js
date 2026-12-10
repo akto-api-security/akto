@@ -71,4 +71,6 @@ export function isExpiringSoon(expiryDate) {
 // The account the agent is signed in with (e.g. the Claude account email), not the OS user.
 export const ownerOf = (identity) => identity?.owner?.email || "";
 
-export const OS_LABELS = { darwin: "macOS", linux: "Linux", windows: "Windows" };
+// deviceOs is Go's runtime.GOOS; the Devices tab's OS keys (peopleConstants OS_ICON_KEYS, osLabel) call macOS "macos".
+const OS_KEYS = { darwin: "macos", linux: "linux", windows: "windows" };
+export const osKeyOf = (identity) => OS_KEYS[identity?.deviceOs] || "";
