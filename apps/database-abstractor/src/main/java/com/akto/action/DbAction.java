@@ -25,6 +25,9 @@ import io.swagger.v3.parser.core.models.SwaggerParseResult;
 import com.akto.dao.context.Context;
 import com.akto.dao.test_editor.CommonTemplateDao;
 import com.akto.dao.test_editor.YamlTemplateDao;
+import com.akto.dao.testing.SmartTestingEventDao;
+import com.akto.dao.testing.SmartTestingMessageDao;
+import com.akto.dao.testing.SmartTestingRunDao;
 import com.akto.dao.testing.TestRolesDao;
 import com.akto.dao.testing.TestingRunConfigDao;
 import com.akto.dao.testing.TestingRunDao;
@@ -32,6 +35,8 @@ import com.akto.dao.traffic_collector.TrafficCollectorInfoDao;
 import com.akto.dao.traffic_collector.TrafficCollectorMetricsDao;
 import com.akto.dao.ApiSequencesDao;
 import com.akto.data_actor.DbLayer;
+import com.akto.action.skill_validation_v3.SkillThreatReporterV3;
+import com.akto.utils.endpoint_vuln.EndpointVulnReporter;
 import com.akto.dto.*;
 import com.akto.dto.notifications.CustomWebhook;
 import com.akto.dto.ApiInfo.ApiInfoKey;
@@ -50,6 +55,7 @@ import com.akto.dto.agentic_sessions.AgentQueryData;
 import com.akto.dto.agentic_sessions.SessionDocument;
 import com.akto.dto.notifications.SlackWebhook;
 import com.akto.dto.runtime_filters.RuntimeFilter;
+import com.akto.dto.settings.ApiGatewayRoleRegions;
 import com.akto.dto.settings.DataControlSettings;
 import com.akto.dto.test_editor.TestingRunPlayground;
 import com.akto.dto.test_editor.YamlTemplate;
@@ -63,6 +69,7 @@ import com.akto.dto.tracing.Span;
 import com.akto.dto.tracing.Trace;
 import com.akto.dto.traffic.CollectionTags;
 import com.akto.dto.traffic.SampleData;
+import com.akto.dto.traffic.SensitiveDataCount;
 import com.akto.dto.traffic.SuspectSampleData;
 import com.akto.dto.traffic.TrafficInfo;
 import com.akto.dto.traffic_collector.TrafficCollectorMetrics;
@@ -73,15 +80,16 @@ import com.akto.dto.type.URLMethods;
 import com.akto.dto.type.URLMethods.Method;
 import com.akto.dto.usage.MetricTypes;
 import com.akto.dto.ApiSequences;
+import com.akto.dto.SequenceCount;
 import com.akto.dto.DeviceDomainConfig;
 import com.akto.log.LoggerMaker;
+import com.akto.logpipeline.LogPipeline;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.notifications.slack.APITestStatusAlert;
 import com.akto.notifications.slack.NewIssuesModel;
 import com.akto.notifications.slack.SlackAlerts;
 import com.akto.notifications.slack.SlackSender;
 import com.akto.notifications.slack.TestingFailureSlackCopy;
-import com.akto.testing.TestExecutor;
 import com.akto.trafficFilter.HostFilter;
 import com.akto.trafficFilter.ParamFilter;
 import com.akto.usage.UsageMetricCalculator;
@@ -95,6 +103,7 @@ import com.akto.utils.RedactAlert;
 import com.akto.utils.SampleDataLogs;
 import com.akto.utils.StiCountAlert;
 import com.akto.utils.TrafficCollectorAlert;
+import com.akto.utils.EndpointShieldInstallAlert;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -102,6 +111,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.gson.Gson;
 import com.mongodb.BasicDBList;
 import com.mongodb.BasicDBObject;
+import com.mongodb.WriteConcern;
 import com.mongodb.client.model.*;
 import org.apache.struts2.action.Action;
 import org.apache.struts2.ActionSupport;
@@ -121,7 +131,6 @@ public class DbAction extends ActionSupport {
     private static final Set<String> IGNORED_SUB_TYPES = new HashSet<>(Arrays.asList(
         "GENERIC", "FLOAT", "NULL", "INTEGER_32", "FALSE", "TRUE", "INTEGER_64", "UUID", "DICT"
     ));
-
     // Accounts for which tagsList is filtered to only relevant keys
     private static final Set<Integer> TAGS_FILTER_ACCOUNTS = new HashSet<>(Arrays.asList(1736798101, 1718042191, 1759692400));
     private static final Set<String> ALLOWED_TAG_KEYS = new HashSet<>(Arrays.asList(
@@ -161,6 +170,7 @@ public class DbAction extends ActionSupport {
     DeviceDomainConfig deviceDomainConfig;
     List<BasicDBObject> apiInfoList;
     List<ApiSequences> apiSequencesList;
+    List<SequenceCount> sequenceCounts;
     List<BulkUpdates> writesForFilterSampleData;
     List<BulkUpdates> writesForSti;
     List<BulkUpdates> writesForSampleData;
@@ -172,6 +182,8 @@ public class DbAction extends ActionSupport {
     List<BulkUpdates> writesForSuspectSampleData;
     List<BulkUpdates> writesForOverageInfo;
     List<DependencyNode> dependencyNodeList;
+    List<SensitiveDataCount> sensitiveDataCounts;
+    String idempotencyKey;
     TestScript testScript;
     @Getter @Setter
     String testScriptType;
@@ -388,6 +400,16 @@ public class DbAction extends ActionSupport {
     List<String> hostNames;
     String hostName;
     BasicDBObject log;
+    List<BasicDBObject> logs;
+    // Live smart-testing runs (startSmartTestingRun / insertSmartTestingEvents / finishSmartTestingRun / fetchSmartTestingMessages)
+    BasicDBObject smartTestingRun;
+    String runKey;
+    List<BasicDBObject> smartTestingEvents;
+    String smartTestingRunStatus;
+    String smartTestingRunStatusReason;
+    int messagesAfter;
+    String smartTestingSummaryId;
+    List<BasicDBObject> smartTestingMessages;
     boolean isHybridSaas;
     Setup setup;
     Organization organization;
@@ -409,7 +431,7 @@ public class DbAction extends ActionSupport {
     Set<MergedUrls> mergedUrls;
     List<TestingRunResultSummary> currentlyRunningTests;
     String state;
-    Bson filter;
+    int sinceTimestamp;
 
     String operator;
 
@@ -453,6 +475,14 @@ public class DbAction extends ActionSupport {
     Map<String, Integer> totalCountIssues;
     int testInitiatedCount;
     int testResultsCount;
+    String leaseToken;
+    int leaseSeconds;
+    int reclaimAfterSeconds;
+    // Domain outcome (APPLIED/REJECTED) named directly by the server, not a boolean the client has
+    // to re-derive. No leaseHeld predecessor to stay compatible with - this contract and its only
+    // client (feat/stateless-mini-testing) ship together, unreleased. Named leaseStatus, not
+    // status - a distinct "status" field already exists on this action for crawler-run reporting.
+    String leaseStatus;
     Map<String, String> metadata;
     Bson completedUpdate;
     int totalApiCount;
@@ -557,11 +587,20 @@ public class DbAction extends ActionSupport {
     @Setter
     private List<Map<String, Object>> accountMappings;
 
+    // Per-role regions for the API Gateway connector. Returned next to
+    // awsAccountIds, which older connectors still read on its own.
+    @Getter
+    @Setter
+    private List<ApiGatewayRoleRegions> awsApiGConnectorRoleRegions;
+
     public String fetchAwsAccountIdsForApiGatewayLogging() {
 
         AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
         if (accountSettings != null && accountSettings.getAwsAccountIdsForApiGatewayLogging() != null) {
             awsAccountIds = accountSettings.getAwsAccountIdsForApiGatewayLogging();
+        }
+        if (accountSettings != null && accountSettings.getAwsApiGConnectorRoleRegions() != null) {
+            awsApiGConnectorRoleRegions = accountSettings.getAwsApiGConnectorRoleRegions();
         }
 
         return Action.SUCCESS.toUpperCase();
@@ -659,7 +698,10 @@ public class DbAction extends ActionSupport {
         try {
             // Dashboard rows come from this heartbeat (lastHeartbeat + username), not from install logs.
             logEndpointShieldModuleIngest("updateModuleInfoForHeartbeat", moduleInfo);
+            // read before DbLayer swaps moduleInfo for the stored document, which still holds installedApps from earlier heartbeats
+            EndpointVulnReporter.DeviceApps deviceApps = EndpointVulnReporter.captureDeviceApps(moduleInfo);
             moduleInfo = DbLayer.updateModuleInfo(moduleInfo);
+            EndpointVulnReporter.submitAppVulnerabilities(deviceApps, SkillThreatReporterV3.requestAuthToken());
             // TODO: in case of modules with fixed names, reset reboot value, if reboot true;
             StiCountAlert.checkStiCount();
         } catch (Exception e) {
@@ -671,12 +713,18 @@ public class DbAction extends ActionSupport {
 
     public String bulkUpdateModuleInfo() {
         try {
+            // a null list is an empty bulk here, as it is in DbLayer and the alerts below
+            List<EndpointVulnReporter.DeviceApps> deviceApps = moduleInfoList == null ? Collections.emptyList()
+                    : moduleInfoList.stream().map(EndpointVulnReporter::captureDeviceApps).filter(Objects::nonNull).collect(Collectors.toList());
             DbLayer.bulkUpdateModuleInfo(moduleInfoList);
+            String authToken = SkillThreatReporterV3.requestAuthToken();
+            deviceApps.forEach(device -> EndpointVulnReporter.submitAppVulnerabilities(device, authToken));
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "error in bulkUpdateModuleInfo " + e.toString());
             return Action.ERROR.toUpperCase();
         }
         TrafficCollectorAlert.checkOnHeartbeat(moduleInfoList);
+        EndpointShieldInstallAlert.checkOnHeartbeat(moduleInfoList);
         return Action.SUCCESS.toUpperCase();
     }
 
@@ -703,13 +751,16 @@ public class DbAction extends ActionSupport {
     public String updateModuleInfoForHeartbeatV2() {
         try {
             logEndpointShieldModuleIngest("updateModuleInfoForHeartbeatV2", moduleInfo);
+            EndpointVulnReporter.DeviceApps deviceApps = EndpointVulnReporter.captureDeviceApps(moduleInfo);
             moduleInfo = DbLayer.updateModuleInfoForHeartbeatV2(moduleInfo);
+            EndpointVulnReporter.submitAppVulnerabilities(deviceApps, SkillThreatReporterV3.requestAuthToken());
             StiCountAlert.checkStiCount();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "error in updateModuleInfoForHeartbeat " + e.toString());
             return Action.ERROR.toUpperCase();
         }
         TrafficCollectorAlert.checkOnHeartbeat(Collections.singletonList(moduleInfo));
+        EndpointShieldInstallAlert.checkOnHeartbeat(Collections.singletonList(moduleInfo));
         return Action.SUCCESS.toUpperCase();
     }
 
@@ -857,6 +908,71 @@ public class DbAction extends ActionSupport {
         return Action.SUCCESS.toUpperCase();
     }
 
+    public String fetchWebSocketApiInfos() {
+        try {
+            List<ApiInfo> allApiInfos = DbLayer.fetchApiInfosByCollection(apiCollectionId);
+            apiInfos = allApiInfos.stream()
+                .filter(ApiInfo::getIsConnectionString)
+                .collect(Collectors.toList());
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "error in fetchWebSocketApiInfos " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    @Getter @Setter
+    private Map<String, Object> webSocketInfoWithUrl;
+
+    public String fetchWebSocketApiInfosWithUrls() {
+        try {
+            List<ApiInfo> allApiInfos = DbLayer.fetchApiInfosByCollection(apiCollectionId);
+            List<ApiInfo> wsApiInfos = allApiInfos.stream()
+                .filter(ApiInfo::getIsConnectionString)
+                .collect(Collectors.toList());
+            
+            if (wsApiInfos.isEmpty()) {
+                return Action.SUCCESS.toUpperCase();
+            }
+            
+            ApiCollection apiCollection = DbLayer.fetchApiCollectionMeta(apiCollectionId);
+            String hostName = apiCollection != null ? apiCollection.getHostName() : "";
+            
+            ApiInfo wsInfo = wsApiInfos.get(0);
+            webSocketInfoWithUrl = new HashMap<>();
+            webSocketInfoWithUrl.put("apiInfo", wsInfo);
+            webSocketInfoWithUrl.put("url", wsInfo.getId().getUrl());
+            webSocketInfoWithUrl.put("method", wsInfo.getId().getMethod());
+            webSocketInfoWithUrl.put("apiCollectionId", wsInfo.getId().getApiCollectionId());
+            
+            String fullUrl = buildFullUrl(hostName, wsInfo.getId().getUrl());
+            webSocketInfoWithUrl.put("connectionUrl", fullUrl);
+            webSocketInfoWithUrl.put("hostName", hostName);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "error in fetchWebSocketApiInfosWithUrls " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    private String buildFullUrl(String hostName, String path) {
+        if (hostName == null || hostName.isEmpty()) {
+            return path;
+        }
+        
+        // Prefer wss:// (secure WebSocket) as default for localhost testing
+        String protocol = "wss://";
+        if (hostName.contains("https") || hostName.contains("wss")) {
+            protocol = "wss://";
+            hostName = hostName.replace("https://", "").replace("wss://", "");
+        } else if (hostName.contains("http") || hostName.contains("ws://")) {
+            // Only use ws:// if explicitly specified
+            protocol = "ws://";
+            hostName = hostName.replace("http://", "").replace("ws://", "");
+        }
+        
+        return protocol + hostName + path;
+    }
 
     TrafficCollectorMetrics trafficCollectorMetrics = null;
     public String updateTrafficCollectorMetrics() {
@@ -870,6 +986,11 @@ public class DbAction extends ActionSupport {
             TrafficCollectorInfoDao.instance.updateHeartbeat(trafficCollectorMetrics.getId(), trafficCollectorMetrics.getRuntimeId());
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error while updating heartbeat: " + e);
+        }
+
+        // Heartbeat above is always kept; the metrics write below is skipped when DISABLE_LOG_WRITES is set.
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
         }
 
         // update metrics
@@ -1008,6 +1129,50 @@ public class DbAction extends ActionSupport {
             ApiSequencesDao.instance.getMCollection().bulkWrite(writeModels, new BulkWriteOptions().ordered(false));
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "error in writeApiSequences: " + e.getMessage());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String writeSequenceCounts() {
+        if (sequenceCounts == null || sequenceCounts.isEmpty()) {
+            return Action.SUCCESS.toUpperCase();
+        }
+        try {
+            ApiSequencesDao.instance.incrementSequences(sequenceCounts);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "error in writeSequenceCounts: " + e.getMessage());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String fetchSequenceRules() {
+        try {
+            apiSequencesList = ApiSequencesDao.instance.findSequenceRules();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "error in fetchSequenceRules: " + e.getMessage());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    // Paging for fetchKnownSequenceSteps: rows of sequenceOrder after lastSeqKey; lastSeqKey comes back null after the last page
+    @Getter @Setter
+    private int sequenceOrder;
+    @Getter @Setter
+    private String lastSeqKey;
+
+    public String fetchKnownSequenceSteps() {
+        try {
+            List<ApiSequences> page = ApiSequencesDao.instance.findKnownStepsPage(sequenceOrder, lastSeqKey);
+            lastSeqKey = page.size() < ApiSequencesDao.KNOWN_STEPS_PAGE_SIZE ? null : page.get(page.size() - 1).getSeqKey();
+            apiSequencesList = new ArrayList<>();
+            for (ApiSequences row : page) {
+                if (ApiSequencesDao.isKnownStep(row)) apiSequencesList.add(row);
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "error in fetchKnownSequenceSteps: " + e.getMessage());
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
@@ -1267,7 +1432,40 @@ public class DbAction extends ActionSupport {
     public String bulkWriteSampleData() {
         int accId = Context.accountId.get();
         if (kafkaUtils.isWriteEnabled()) {
-            kafkaUtils.insertData(writesForSampleData, "bulkWriteSampleData", accId);
+            try {
+                Set<Integer> indicesToDelete = new HashSet<>();
+                int i = 0;
+                for (BulkUpdates bulkUpdate : writesForSampleData) {
+                    Map<String, Object> mObj = (Map) bulkUpdate.getFilters().get("_id");
+                    if (mObj != null) {
+                        int apiCollectionId = Integer.valueOf(mObj.get("apiCollectionId").toString());
+                        String url = (String) mObj.get("url");
+                        String method = (String) mObj.get("method");
+                        if (url != null && method != null && !ParamFilter.isNewEntry(accId, apiCollectionId, url,
+                                method, ParamFilter.BLOOM_PARAM_SAMPLE_DATA)) {
+                            indicesToDelete.add(i);
+                        }
+                    }
+                    i++;
+                }
+                if (writesForSampleData != null && !writesForSampleData.isEmpty() && !indicesToDelete.isEmpty()) {
+                    int size = writesForSampleData.size();
+                    List<BulkUpdates> tempWrites = new ArrayList<>();
+                    for (int index = 0; index < size; index++) {
+                        if (!indicesToDelete.contains(index)) {
+                            tempWrites.add(writesForSampleData.get(index));
+                        }
+                    }
+                    writesForSampleData = tempWrites;
+                    loggerMaker.infoAndAddToDb(
+                            String.format("Original writes: %d Final writes: %d", size, writesForSampleData.size()));
+                }
+            } catch (Exception e) {
+                loggerMaker.errorAndAddToDb(e, "error in ignore sample data updates " + e.toString());
+            }
+            if (writesForSampleData != null && !writesForSampleData.isEmpty()) {
+                kafkaUtils.insertData(writesForSampleData, "bulkWriteSampleData", accId);
+            }
         } else {
             try {
                 loggerMaker.infoAndAddToDb("bulkWriteSampleData called");
@@ -1368,7 +1566,57 @@ public class DbAction extends ActionSupport {
     public String bulkWriteSensitiveSampleData() {
         int accId = Context.accountId.get();
         if (kafkaUtils.isWriteEnabled()) {
-            kafkaUtils.insertData(writesForSensitiveSampleData, "bulkWriteSensitiveSampleData", accId);
+            try {
+                Set<Integer> indicesToDelete = new HashSet<>();
+                int i = 0;
+                for (BulkUpdates bulkUpdate : writesForSensitiveSampleData) {
+                    boolean isDeleteWrite = false;
+                    for (String payload : bulkUpdate.getUpdates()) {
+                        Map<String, Object> json = gson.fromJson(payload, Map.class);
+                        if ("delete".equalsIgnoreCase((String) json.get("op"))) {
+                            isDeleteWrite = true;
+                            break;
+                        }
+                    }
+                    if (!isDeleteWrite) {
+                        int apiCollectionId = 0;
+                        String url = null;
+                        String method = null;
+                        for (Map.Entry<String, Object> entry : bulkUpdate.getFilters().entrySet()) {
+                            if (entry.getKey().equalsIgnoreCase("_id.apiCollectionId")) {
+                                apiCollectionId = Integer.valueOf(entry.getValue().toString());
+                            } else if (entry.getKey().equalsIgnoreCase("_id.url")) {
+                                url = entry.getValue().toString();
+                            } else if (entry.getKey().equalsIgnoreCase("_id.method")) {
+                                method = entry.getValue().toString();
+                            }
+                        }
+                        if (url != null && method != null && apiCollectionId != 0 && !ParamFilter.isNewEntry(accId,
+                                apiCollectionId, url, method, ParamFilter.BLOOM_PARAM_SENSITIVE_SAMPLE_DATA)) {
+                            indicesToDelete.add(i);
+                        }
+                    }
+                    i++;
+                }
+                if (writesForSensitiveSampleData != null && !writesForSensitiveSampleData.isEmpty()
+                        && !indicesToDelete.isEmpty()) {
+                    int size = writesForSensitiveSampleData.size();
+                    List<BulkUpdates> tempWrites = new ArrayList<>();
+                    for (int index = 0; index < size; index++) {
+                        if (!indicesToDelete.contains(index)) {
+                            tempWrites.add(writesForSensitiveSampleData.get(index));
+                        }
+                    }
+                    writesForSensitiveSampleData = tempWrites;
+                    loggerMaker.infoAndAddToDb(String.format("Original writes: %d Final writes: %d", size,
+                            writesForSensitiveSampleData.size()));
+                }
+            } catch (Exception e) {
+                loggerMaker.errorAndAddToDb(e, "error in ignore sensitive sample data updates " + e.toString());
+            }
+            if (writesForSensitiveSampleData != null && !writesForSensitiveSampleData.isEmpty()) {
+                kafkaUtils.insertData(writesForSensitiveSampleData, "bulkWriteSensitiveSampleData", accId);
+            }
         } else {
             try {
                 loggerMaker.infoAndAddToDb("bulkWriteSensitiveSampleData called");
@@ -1514,6 +1762,13 @@ public class DbAction extends ActionSupport {
     }
 
     public String bulkWriteTrafficMetrics() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
+        if (LogPipeline.isEnabledForCurrentAccount()) {
+            LogPipeline.publishTrafficMetrics(Context.accountId.get(), writesForTrafficMetrics);
+            return Action.SUCCESS.toUpperCase();
+        }
         if (kafkaUtils.isWriteEnabled()) {
             // int accId = Context.accountId.get();
             // kafkaUtils.insertDataTraffic(writesForTrafficMetrics, "bulkWriteTrafficMetrics", accId);
@@ -1710,11 +1965,14 @@ public class DbAction extends ActionSupport {
 //    }
 
     private String lastStiId = null;
+    // request input only (setter, no getter), so it is never echoed in responses. Clients that predate it do not send
+    // it and get every STI, as before
+    private int lastSeenGte = 0;
     public String fetchStiBasedOnHostHeaders() {
         long startTime = System.currentTimeMillis();
         try {
             ObjectId lastTsObjectId = lastStiId != null ? new ObjectId(lastStiId) : null;
-            stis = DbLayer.fetchStiBasedOnHostHeaders(lastTsObjectId);
+            stis = DbLayer.fetchStiBasedOnHostHeaders(lastTsObjectId, lastSeenGte);
 
             long duration = System.currentTimeMillis() - startTime;
             if (duration > 5000) {
@@ -1724,6 +1982,17 @@ public class DbAction extends ActionSupport {
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in fetchStiBasedOnHostHeaders " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    // -1 when the count can't be known cheaply, see DbLayer.countStiBasedOnHostHeaders
+    public String fetchStiCountBasedOnHostHeaders() {
+        try {
+            count = DbLayer.countStiBasedOnHostHeaders();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in fetchStiCountBasedOnHostHeaders " + e.toString());
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
@@ -1788,6 +2057,8 @@ public class DbAction extends ActionSupport {
 
     private static final List<Integer> HIGHER_STI_LIMIT_ACCOUNT_IDS = Arrays.asList(1736798101, 1718042191);
     private static final int STI_LIMIT = 20_000_000;
+    // When true, log-insert and metrics APIs return success without writing to Kafka/DB.
+    public static final boolean disableLogWrites = Boolean.parseBoolean(System.getenv().getOrDefault("DISABLE_LOG_WRITES", "false"));
     private static final int higherStiLimit = Integer.parseInt(System.getenv().getOrDefault("HIGHER_STI_LIMIT", String.valueOf(5_000_000)));
 
     public String fetchEstimatedDocCount() {
@@ -2048,6 +2319,9 @@ public class DbAction extends ActionSupport {
 
     public String insertRuntimeLog() {
         try {
+            if (disableLogWrites) {
+                return Action.SUCCESS.toUpperCase();
+            }
             int accId = Context.accountId.get();
             if (accId == 1733164172) {
                 return Action.SUCCESS.toUpperCase();
@@ -2061,6 +2335,12 @@ public class DbAction extends ActionSupport {
             }
 
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                // Log pipeline on: hand off to Kafka (non-blocking, drops on failure). The consumer writes to the logs DB.
+                LogPipeline.publishLog(LogPipeline.RUNTIME_LOG, accId, dbLog, shouldPersistRuntimeLog(dbLog));
+                return Action.SUCCESS.toUpperCase();
+            }
+
             DbLayer.insertRuntimeLog(dbLog);
 
             if(shouldPersistRuntimeLog(dbLog)){
@@ -2076,6 +2356,9 @@ public class DbAction extends ActionSupport {
 
     public String insertEndpointShieldLog() {
         try {
+            if (disableLogWrites) {
+                return Action.SUCCESS.toUpperCase();
+            }
             LogsEndpointShield dbLog = new LogsEndpointShield(
                 log.getString("agentId"),
                 log.getString("deviceId"),
@@ -2098,13 +2381,102 @@ public class DbAction extends ActionSupport {
             // Producer mode: hand off to Kafka and return immediately so the API request
             // isn't blocked on a Mongo insert. The consumer service writes it to Mongo async.
             // Non-Kafka mode: fall back to a direct (w:1) Mongo write.
-            if (kafkaUtils.isWriteEnabled()) {
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                LogPipeline.publishEndpointShieldLog(Context.accountId.get(), dbLog);
+            } else if (kafkaUtils.isWriteEnabled()) {
                 kafkaUtils.insertEndpointShieldLog(dbLog, Context.accountId.get());
             } else {
                 DbLayer.insertEndpointShieldLog(dbLog);
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertEndpointShieldLog " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    // Upper bound on entries accepted per bulk request. Endpoint-shield clients
+    // send a few hundred lines at most (an install log, a diagnostic report, one
+    // shipper batch); the cap stops a misbehaving client from turning one request
+    // into an unbounded insert. Excess entries are rejected, not silently dropped,
+    // so the client can split and retry.
+    private static final int MAX_ENDPOINT_SHIELD_LOGS_PER_BULK = 2000;
+
+    /**
+     * Bulk counterpart of {@link #insertEndpointShieldLog()}: one request, many
+     * log entries, each stored as its own row.
+     *
+     * Exists because the single-entry API forced clients to choose between one
+     * HTTP round trip per log line (an installer diagnostic is ~1,000 lines, so
+     * minutes at a few hundred ms per request) and concatenating many lines into
+     * one record — which is what the agent's log shipper and the installers did,
+     * and why the dashboard showed one timestamp and one level for up to 64 lines.
+     *
+     * Entries are inserted in request order: in Kafka mode they are produced in
+     * order on the request thread; otherwise a single insertMany is used, whose
+     * driver-assigned ObjectIds follow list order even though the write itself is
+     * unordered. The dashboard sorts by _id, so lines read back in sequence.
+     */
+    public String bulkInsertEndpointShieldLogs() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
+        if (logs == null || logs.isEmpty()) {
+            return Action.SUCCESS.toUpperCase();
+        }
+        if (logs.size() > MAX_ENDPOINT_SHIELD_LOGS_PER_BULK) {
+            addActionError("too many logs in one request: " + logs.size() + " > " + MAX_ENDPOINT_SHIELD_LOGS_PER_BULK);
+            return Action.ERROR.toUpperCase();
+        }
+        try {
+            List<LogsEndpointShield> dbLogs = new ArrayList<>(logs.size());
+            for (BasicDBObject entry : logs) {
+                if (entry == null) {
+                    continue;
+                }
+                LogsEndpointShield dbLog = new LogsEndpointShield(
+                    entry.getString("agentId"),
+                    entry.getString("deviceId"),
+                    entry.getString("key"),
+                    entry.getString("level"),
+                    entry.getString("log"),
+                    entry.getInt("timestamp")
+                );
+                // Same debug hook as the single-entry path, so a bulk sender is
+                // not invisible to it.
+                if (matchesVetPartnersDebug(dbLog.getAgentId(), dbLog.getDeviceId(), dbLog.getLog())) {
+                    loggerMaker.infoAndAddToDb(
+                            "bulkInsertEndpointShieldLogs accountId=" + Context.accountId.get()
+                                    + " agentId=" + dbLog.getAgentId()
+                                    + " deviceId=" + dbLog.getDeviceId()
+                                    + " key=" + dbLog.getKey()
+                                    + " line=" + truncateForDebugLog(dbLog.getLog(), ENDPOINT_SHIELD_LOG_PREVIEW_CHARS),
+                            LogDb.DB_ABS);
+                }
+                dbLogs.add(dbLog);
+            }
+            if (dbLogs.isEmpty()) {
+                return Action.SUCCESS.toUpperCase();
+            }
+            // Producer mode mirrors insertEndpointShieldLog: hand off to Kafka and
+            // return; the consumer already batches these into one insertMany per
+            // poll (KafkaUtils.flushEndpointShieldLogs). Otherwise write them in a
+            // single round trip with the existing bulk DbLayer method.
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                int accountId = Context.accountId.get();
+                for (LogsEndpointShield dbLog : dbLogs) {
+                    LogPipeline.publishEndpointShieldLog(accountId, dbLog);
+                }
+            } else if (kafkaUtils.isWriteEnabled()) {
+                int accountId = Context.accountId.get();
+                for (LogsEndpointShield dbLog : dbLogs) {
+                    kafkaUtils.insertEndpointShieldLog(dbLog, accountId);
+                }
+            } else {
+                DbLayer.insertEndpointShieldLogs(dbLogs);
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in bulkInsertEndpointShieldLogs " + e.toString());
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
@@ -2137,12 +2509,19 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertAnalyserLog() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             int accId = Context.accountId.get();
             if (accId == 1733164172) {
                 return Action.SUCCESS.toUpperCase();
             }
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                LogPipeline.publishLog(LogPipeline.ANALYSER_LOG, accId, dbLog, false);
+                return Action.SUCCESS.toUpperCase();
+            }
             DbLayer.insertAnalyserLog(dbLog);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertAnalyserLog " + e.toString());
@@ -2185,7 +2564,7 @@ public class DbAction extends ActionSupport {
 
     public String createTRRSummaryIfAbsent() {
         try {
-            trrs = DbLayer.createTRRSummaryIfAbsent(testingRunHexId, start);
+            trrs = DbLayer.createTRRSummaryIfAbsent(testingRunHexId, start, leaseToken, leaseSeconds);
             trrs.setTestingRunHexId(trrs.getTestingRunId().toHexString());
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in createTRRSummaryIfAbsent " + e.toString());
@@ -2233,7 +2612,7 @@ public class DbAction extends ActionSupport {
 
     public String findPendingTestingRunResultSummary() {
         try {
-            trrs = DbLayer.findPendingTestingRunResultSummary(now, delta, miniTestingName);
+            trrs = DbLayer.findPendingTestingRunResultSummary(now, delta, miniTestingName, leaseToken, leaseSeconds, reclaimAfterSeconds);
             if (trrs != null) {
                 trrs.setTestingRunHexId(trrs.getTestingRunId().toHexString());
             }
@@ -2728,6 +3107,16 @@ public class DbAction extends ActionSupport {
 
     public String insertTestingRunResultSummary() {
         try {
+            // ObjectIds don't survive JSON binding; restore them from the hex strings sent by the client
+            if (summaryId != null) {
+                trrs.setId(new ObjectId(summaryId));
+            }
+            if (trrs.getTestingRunHexId() != null) {
+                trrs.setTestingRunId(new ObjectId(trrs.getTestingRunHexId()));
+            }
+            if (trrs.getOriginalTestingRunResultSummaryHexId() != null) {
+                trrs.setOriginalTestingRunResultSummaryId(new ObjectId(trrs.getOriginalTestingRunResultSummaryHexId()));
+            }
             DbLayer.insertTestingRunResultSummary(trrs);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertTestingRunResultSummary " + e.toString());
@@ -2822,7 +3211,8 @@ public class DbAction extends ActionSupport {
             for (BasicDBObject raw : testingRunResultsForRecord) {
                 results.add(buildTestingRunResultFromPayload(raw));
             }
-            DbLayer.bulkRecordTestingRunResults(results, rerunDeleteIds, doNotMarkIssuesAsFixed);
+            leaseStatus = DbLayer.bulkRecordTestingRunResults(results, rerunDeleteIds, doNotMarkIssuesAsFixed, leaseToken, leaseSeconds)
+                    ? "APPLIED" : "REJECTED";
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in bulkRecordTestingRunResults " + e.toString());
             if (kafkaUtils.isWriteEnabled()) {
@@ -2855,8 +3245,12 @@ public class DbAction extends ActionSupport {
                 loggerMaker.errorAndAddToDb(ex, "markTestRunResultSummaryFailed: could not load prior test results");
             }
 
-            trrs = DbLayer.markTestRunResultSummaryFailed(testingRunResultSummaryId);
-            trrs.setTestingRunHexId(trrs.getTestingRunId().toHexString());
+            trrs = DbLayer.markTestRunResultSummaryFailed(testingRunResultSummaryId, leaseToken);
+            if (trrs == null) {
+                loggerMaker.errorAndAddToDb("No matching RUNNING summary found for markTestRunResultSummaryFailed, testingRunResultSummaryId=" + testingRunResultSummaryId);
+                return Action.ERROR.toUpperCase();
+            }
+            trrs.setTestingRunHexId(trrs.getTestingRunHexId());
             int accountId = Context.accountId.get();
             String runHex = trrs.getTestingRunId() != null ? trrs.getTestingRunId().toHexString() : null;
             TestingFailureSlackCopy.TitleAndDetail slack = TestingFailureSlackCopy.forMarkTestRunSummaryFailed(
@@ -2902,8 +3296,8 @@ public class DbAction extends ActionSupport {
                 summaryObjectId = new ObjectId(summaryId);
             }
             if((operator == null || operator.isEmpty()) && summaryId != null){
-                totalCountIssues = TestExecutor.calcTotalCountIssues(summaryObjectId);
-                trrs = DbLayer.updateIssueCountInSummary(summaryId, totalCountIssues);
+                totalCountIssues = DbLayer.calcTotalCountIssuesExcludingIgnored(summaryObjectId);
+                trrs = DbLayer.updateIssueCountInSummaryFenced(summaryId, totalCountIssues, leaseToken);
             }else{
                 trrs = DbLayer.updateIssueCountInSummary(summaryId, totalCountIssues, operator);
             }
@@ -2986,9 +3380,26 @@ public class DbAction extends ActionSupport {
 
     public String updateTestResultsCountInTestSummary() {
         try {
-            DbLayer.updateTestResultsCountInTestSummary(summaryId, testResultsCount);
+            leaseStatus = DbLayer.updateTestResultsCountInTestSummary(summaryId, testResultsCount, leaseToken, leaseSeconds)
+                    ? "APPLIED" : "REJECTED";
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in updateTestResultsCountInTestSummary " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    /*
+     * leaseHeld is deliberately carried in the response body rather than signalled with a non-2xx.
+     * Losing a lease is a normal domain outcome, not a transport failure, and struts maps an action
+     * ERROR to 422 - a client cannot tell that apart from the abstractor being unwell, which is
+     * exactly the conflation that turned an earlier NPE here into an indefinitely stuck test run.
+     */
+    public String markProducerDone() {
+        try {
+            leaseStatus = DbLayer.markProducerDone(summaryId, leaseToken) ? "APPLIED" : "REJECTED";
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in markProducerDone " + e.toString());
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
@@ -3118,6 +3529,8 @@ public class DbAction extends ActionSupport {
     public String ingestMetricsData() {
         try {
             // Then ingest the new metrics
+            // storage: legacy Mongo write, or Kafka -> logs DB when the log pipeline is on (DbLayer.metricsStoreOverride);
+            // forwarding (New Relic / OTel) always runs here because it reads the integration settings from the main DB
             DbLayer.ingestMetricsData(metricData);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in ingestMetricsData: " + e.getMessage());
@@ -3128,6 +3541,9 @@ public class DbAction extends ActionSupport {
 
     public String insertTestingLog() {
         try {
+            if (disableLogWrites) {
+                return Action.SUCCESS.toUpperCase();
+            }
             int accId = Context.accountId.get();
             if (accId == 1733164172) {
                 return Action.SUCCESS.toUpperCase();
@@ -3149,6 +3565,10 @@ public class DbAction extends ActionSupport {
                 return Action.SUCCESS.toUpperCase();
             }
 
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                LogPipeline.publishLog(LogPipeline.TESTING_LOG, accId, dbLog, false);
+                return Action.SUCCESS.toUpperCase();
+            }
             DbLayer.insertTestingLog(dbLog);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertTestingLog " + e.toString());
@@ -3158,8 +3578,15 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertAgenticTestingLog() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                LogPipeline.publishLog(LogPipeline.AGENTIC_TESTING_LOG, Context.accountId.get(), dbLog, false);
+                return Action.SUCCESS.toUpperCase();
+            }
             DbLayer.insertAgenticTestingLog(dbLog);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertAgenticTestingLog " + e.toString());
@@ -3171,10 +3598,29 @@ public class DbAction extends ActionSupport {
 
     public String insertProtectionLog() {
         try {
+            if (disableLogWrites) {
+                return Action.SUCCESS.toUpperCase();
+            }
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                LogPipeline.publishLog(LogPipeline.PROTECTION_LOG, Context.accountId.get(), dbLog, false);
+                return Action.SUCCESS.toUpperCase();
+            }
             DbLayer.insertProtectionLog(dbLog);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertProtectionLog " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String bulkIncSensitiveDataCounts() {
+        // Written straight to Mongo even when kafka write mode is on: it is a handful of small upserts
+        // per runtime per minute, not the bulk volume that mode exists for.
+        try {
+            DbLayer.bulkIncSensitiveDataCounts(idempotencyKey, sensitiveDataCounts);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error bulkIncSensitiveDataCounts: " + e.getMessage());
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
@@ -3205,6 +3651,9 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertRuntimeMetricsData() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             DbLayer.insertRuntimeMetricsData(metricsData);
         } catch (Exception e) {
@@ -3293,7 +3742,7 @@ public class DbAction extends ActionSupport {
         try {
             if (summaryId != null) {
                 ObjectId summaryObjectId = new ObjectId(summaryId);
-                totalCountIssues = TestExecutor.calcTotalCountIssues(summaryObjectId);
+                totalCountIssues = DbLayer.calcTotalCountIssuesExcludingIgnored(summaryObjectId);
             }
             trrs = DbLayer.updateIssueCountAndStateInSummary(summaryId, totalCountIssues, state);
             if (trrs != null && trrs.getTestingRunId() != null) {
@@ -3540,6 +3989,11 @@ public class DbAction extends ActionSupport {
                     loggerMaker.errorAndAddToDb(e, "Error creating or inserting MCP audit info: " + e.toString());
                 }
             }
+            boolean isBrowserLlm = tagsList != null
+                && tagsList.stream().anyMatch(t -> Constants.AKTO_BROWSER_LLM_TAG.equals(t.getKeyName()));
+            if (isBrowserLlm) {
+                insertBrowserLlmAuditInfo(host);
+            }
             if (mcpServerCollectionInfo != null) {
                 try {
                     DbLayer.upsertEndpointMcpConfig(mcpServerCollectionInfo);
@@ -3552,6 +4006,31 @@ public class DbAction extends ActionSupport {
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
+    }
+
+    // Same grouping as the Agentic assets LLMs tab (AgenticObserveAction.extractServiceNameForGrouping), so both tabs list the same sites.
+    private static final Set<String> BROWSER_LLM_SUFFIX_TLDS = new HashSet<>(Arrays.asList(
+            "io", "com", "net", "org", "cloud", "dev", "app", "ai", "co"));
+
+    private static String browserLlmSite(String hostName) {
+        if (hostName == null || hostName.trim().isEmpty() || hostName.contains("not-attached")) return null;
+        String host = hostName.toLowerCase();
+        String[] parts = host.split("\\.");
+        if (parts.length < 3 || BROWSER_LLM_SUFFIX_TLDS.contains(parts[2])) return host;
+        return String.join(".", Arrays.copyOfRange(parts, 2, parts.length));
+    }
+
+    // One mcp_audit_info row per browser LLM site (<user>.<browser>.<site> -> site) for Audit Data -> LLMs.
+    private void insertBrowserLlmAuditInfo(String host) {
+        String site = browserLlmSite(host);
+        if (site == null) return;
+        try {
+            McpAuditInfo auditInfo = new McpAuditInfo(Context.now(), "", Constants.AKTO_BROWSER_LLM_TAG, 0, site, "", null, 0, null, null);
+            auditInfo.setContextSource(GlobalEnums.CONTEXT_SOURCE.ENDPOINT.name());
+            DbLayer.insertMCPAuditDataLog(auditInfo);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error inserting browser LLM audit info for host " + host + ": " + e.toString());
+        }
     }
 
     public String createCollectionForServiceTag() {
@@ -3684,7 +4163,12 @@ public class DbAction extends ActionSupport {
     }
 
     public String countTestingRunResultSummaries() {
-        count = DbLayer.countTestingRunResultSummaries(filter);
+        try {
+            count = DbLayer.countTestingRunResultSummaries(testingRunHexId, sinceTimestamp, TestingRun.State.valueOf(state));
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in countTestingRunResultSummaries " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
         return Action.SUCCESS.toUpperCase();
     }
 
@@ -3758,6 +4242,22 @@ public class DbAction extends ActionSupport {
             testScript = DbLayer.fetchTestScript(type);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in fetchTestScript " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    @Setter
+    String testScriptId;
+    public String fetchTestScriptById() {
+        if (testScriptId == null || testScriptId.isEmpty()) {
+            addActionError("testScriptId is required");
+            return Action.ERROR.toUpperCase();
+        }
+        try {
+            testScript = DbLayer.fetchTestScriptById(testScriptId);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in fetchTestScriptById " + testScriptId);
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
@@ -3908,8 +4408,15 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertDataIngestionLog() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                LogPipeline.publishLog(LogPipeline.DATA_INGESTION_LOG, Context.accountId.get(), dbLog, false);
+                return Action.SUCCESS.toUpperCase();
+            }
             DbLayer.insertDataIngestionLog(dbLog);
         } catch (Exception e) {
             e.printStackTrace();
@@ -4016,9 +4523,16 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertPuppeteerLog() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
-            PupeteerLogsDao.instance.insertOne(dbLog);
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                LogPipeline.publishLog(LogPipeline.PUPPETEER_LOG, Context.accountId.get(), dbLog, false);
+                return Action.SUCCESS.toUpperCase();
+            }
+            PupeteerLogsDao.instance.insertOne(dbLog, WriteConcern.W1);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertPuppeteerLog " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -4027,11 +4541,170 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertSmartTestingLog() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
-            SmartTestingLogsDao.instance.insertOne(dbLog);
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                LogPipeline.publishLog(LogPipeline.SMART_TESTING_LOG, Context.accountId.get(), dbLog, false);
+                return Action.SUCCESS.toUpperCase();
+            }
+            SmartTestingLogsDao.instance.insertOne(dbLog, WriteConcern.W1);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertSmartTestingLog " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    static final int MAX_SMART_TESTING_EVENTS_PER_CALL = 200;
+    static final int MAX_SMART_TESTING_EVENT_CONTENT = 20000;
+    static final int MAX_SMART_TESTING_STATUS_REASON = 1000;
+    static final int MAX_SMART_TESTING_MESSAGES_PER_FETCH = 50;
+
+    private static String cutTo(String value, int max) {
+        if (value == null || value.length() <= max) return value;
+        return value.substring(0, max);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    public String startSmartTestingRun() {
+        try {
+            String key = smartTestingRun == null ? null : smartTestingRun.getString(SmartTestingRun.RUN_KEY);
+            if (isBlank(key)) {
+                addActionError("smartTestingRun.runKey is required");
+                return Action.ERROR.toUpperCase();
+            }
+            int now = Context.now();
+            SmartTestingRunDao.instance.updateOne(
+                Filters.eq(SmartTestingRun.RUN_KEY, key),
+                Updates.combine(
+                    Updates.set(SmartTestingRun.TESTING_RUN_RESULT_SUMMARY_ID, smartTestingRun.getString(SmartTestingRun.TESTING_RUN_RESULT_SUMMARY_ID)),
+                    Updates.set("apiCollectionId", smartTestingRun.getInt("apiCollectionId", 0)),
+                    Updates.set("method", smartTestingRun.getString("method")),
+                    Updates.set("url", smartTestingRun.getString("url")),
+                    Updates.set("testSubType", smartTestingRun.getString("testSubType")),
+                    Updates.set(SmartTestingRun.STATUS, SmartTestingRun.Status.RUNNING.name()),
+                    Updates.set(SmartTestingRun.STARTED_TS, now),
+                    Updates.set(SmartTestingRun.UPDATED_TS, now)
+                )
+            );
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in startSmartTestingRun " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String insertSmartTestingEvents() {
+        try {
+            if (isBlank(runKey)) {
+                addActionError("runKey is required");
+                return Action.ERROR.toUpperCase();
+            }
+            if (smartTestingEvents != null && smartTestingEvents.size() > MAX_SMART_TESTING_EVENTS_PER_CALL) {
+                addActionError("too many smartTestingEvents in one request: " + smartTestingEvents.size() + " > " + MAX_SMART_TESTING_EVENTS_PER_CALL);
+                return Action.ERROR.toUpperCase();
+            }
+            int now = Context.now();
+            List<SmartTestingEvent> events = new ArrayList<>();
+            if (smartTestingEvents != null) {
+                for (BasicDBObject obj : smartTestingEvents) {
+                    if (obj == null) continue;
+                    SmartTestingEvent event = new SmartTestingEvent();
+                    event.setRunKey(runKey);
+                    event.setSeq(obj.getInt(SmartTestingEvent.SEQ, 0));
+                    event.setPhase(obj.getString(SmartTestingEvent.PHASE));
+                    event.setAttempt(obj.getInt(SmartTestingEvent.ATTEMPT, 0));
+                    event.setContent(cutTo(obj.getString(SmartTestingEvent.CONTENT), MAX_SMART_TESTING_EVENT_CONTENT));
+                    event.setTimestamp(now); // stored time, not the sender's: the live view reads new events by this time
+                    events.add(event);
+                }
+            }
+            if (!events.isEmpty()) {
+                try {
+                    SmartTestingEventDao.instance.getMCollection().insertMany(events, new InsertManyOptions().ordered(false));
+                } catch (com.mongodb.MongoBulkWriteException e) {
+                    // A retried call re-sends events already stored (unique runKey+seq): those duplicates are fine.
+                    for (com.mongodb.bulk.BulkWriteError error : e.getWriteErrors()) {
+                        if (error.getCode() != 11000) throw e;
+                    }
+                }
+            }
+            SmartTestingRunDao.instance.updateOneNoUpsert(
+                Filters.eq(SmartTestingRun.RUN_KEY, runKey),
+                Updates.set(SmartTestingRun.UPDATED_TS, now)
+            );
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in insertSmartTestingEvents " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String finishSmartTestingRun() {
+        try {
+            if (isBlank(runKey)) {
+                addActionError("runKey is required");
+                return Action.ERROR.toUpperCase();
+            }
+            SmartTestingRun.Status status;
+            try {
+                status = SmartTestingRun.Status.valueOf(smartTestingRunStatus);
+            } catch (Exception e) {
+                status = null;
+            }
+            if (status == null || status == SmartTestingRun.Status.RUNNING) {
+                addActionError("unknown smartTestingRunStatus: " + smartTestingRunStatus);
+                return Action.ERROR.toUpperCase();
+            }
+            int now = Context.now();
+            SmartTestingRunDao.instance.updateOneNoUpsert(
+                Filters.eq(SmartTestingRun.RUN_KEY, runKey),
+                Updates.combine(
+                    Updates.set(SmartTestingRun.STATUS, status.name()),
+                    Updates.set("statusReason", cutTo(smartTestingRunStatusReason, MAX_SMART_TESTING_STATUS_REASON)),
+                    Updates.set(SmartTestingRun.ENDED_TS, now),
+                    Updates.set(SmartTestingRun.UPDATED_TS, now)
+                )
+            );
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in finishSmartTestingRun " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String fetchSmartTestingMessages() {
+        try {
+            if (isBlank(runKey)) {
+                addActionError("runKey is required");
+                return Action.ERROR.toUpperCase();
+            }
+            List<SmartTestingMessage> found = SmartTestingMessageDao.instance.findAll(
+                Filters.and(
+                    // this run's own messages, and those sent to its whole test run
+                    isBlank(smartTestingSummaryId)
+                        ? Filters.eq(SmartTestingMessage.RUN_KEY, runKey)
+                        : Filters.in(SmartTestingMessage.RUN_KEY, runKey, SmartTestingMessage.summaryRunKey(smartTestingSummaryId)),
+                    Filters.gt(SmartTestingMessage.TIMESTAMP, messagesAfter)
+                ),
+                0, MAX_SMART_TESTING_MESSAGES_PER_FETCH, Sorts.ascending(SmartTestingMessage.TIMESTAMP)
+            );
+            smartTestingMessages = new ArrayList<>();
+            for (SmartTestingMessage message : found) {
+                BasicDBObject obj = new BasicDBObject();
+                obj.put(SmartTestingMessage.KIND, message.getKind() == null ? null : message.getKind().name());
+                obj.put(SmartTestingMessage.TEXT, message.getText());
+                obj.put(SmartTestingMessage.TIMESTAMP, message.getTimestamp());
+                smartTestingMessages.add(obj);
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in fetchSmartTestingMessages " + e.toString());
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
@@ -4043,8 +4716,17 @@ public class DbAction extends ActionSupport {
     private static final Set<Integer> dastLogsCappedCollectionReady = ConcurrentHashMap.newKeySet();
 
     public String insertDastLog() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             int accountId = Context.accountId.get();
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                // consumer creates the capped collection in the logs DB; nothing to ensure on the main DB
+                LogPipeline.publishLog(LogPipeline.DAST_LOG, accountId,
+                        new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp")), false);
+                return Action.SUCCESS.toUpperCase();
+            }
             // Self-healing: guarantees dast_logs is created CAPPED (bounded size/doc count) before
             // the first write for this account, whether the account is brand new (also covered by
             // DaoInit.createIndices()) or predates this endpoint — an uncapped collection here would
@@ -4058,7 +4740,7 @@ public class DbAction extends ActionSupport {
                 }
             }
             Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
-            DastLogsDao.instance.insertOne(dbLog);
+            DastLogsDao.instance.insertOne(dbLog, WriteConcern.W1);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertDastLog " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -4066,7 +4748,41 @@ public class DbAction extends ActionSupport {
         return Action.SUCCESS.toUpperCase();
     }
 
+    // Same once-per-account capped-collection guarantee as dast_logs, for the orchestrator's logs.
+    private static final Set<Integer> miniTestingOrchestratorLogsReady = ConcurrentHashMap.newKeySet();
+
+    public String insertMiniTestingOrchestratorLog() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
+        try {
+            int accountId = Context.accountId.get();
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                LogPipeline.publishLog(LogPipeline.MINI_TESTING_ORCHESTRATOR_LOG, accountId,
+                        new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp")), false);
+                return Action.SUCCESS.toUpperCase();
+            }
+            if (miniTestingOrchestratorLogsReady.add(accountId)) {
+                try {
+                    MiniTestingOrchestratorLogsDao.instance.createIndicesIfAbsent();
+                } catch (Exception e) {
+                    miniTestingOrchestratorLogsReady.remove(accountId);
+                    loggerMaker.errorAndAddToDb(e, "Error ensuring logs_mini_testing_orchestrator capped collection for accountId=" + accountId);
+                }
+            }
+            Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+            MiniTestingOrchestratorLogsDao.instance.insertOne(dbLog, WriteConcern.W1);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in insertMiniTestingOrchestratorLog " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
     public String insertAwsApiGatewayLog() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             // Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
             // AwsApiGatewayLogsDao.instance.insertOne(dbLog);
@@ -4078,6 +4794,9 @@ public class DbAction extends ActionSupport {
     }
 
     public String insertGuardrailsServiceLog() {
+        if (disableLogWrites) {
+            return Action.SUCCESS.toUpperCase();
+        }
         try {
             // Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
             // GuardrailsServiceLogsDao.instance.insertOne(dbLog);
@@ -4254,13 +4973,31 @@ public class DbAction extends ActionSupport {
     }
 
     @Getter @Setter
-    private Map<String, Map<String, Object>> deviceClaudeDesktopInfoMap;
+    private Map<String, Map<String, Map<String, Object>>> deviceClaudeInfoMap;
 
-    public String fetchDeviceClaudeDesktopInfoMap() {
+    public String fetchDeviceClaudeInfoMap() {
         try {
-            deviceClaudeDesktopInfoMap = DbLayer.fetchDeviceClaudeDesktopInfoMap();
+            deviceClaudeInfoMap = DbLayer.fetchDeviceClaudeInfoMap();
         } catch (Exception e) {
-            loggerMaker.errorAndAddToDb(e, "Error in fetchDeviceClaudeDesktopInfoMap " + e.toString());
+            loggerMaker.errorAndAddToDb(e, "Error in fetchDeviceClaudeInfoMap " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    // organizationUuid -> "<organizationName>__<organizationType>"
+    @Getter @Setter
+    private Map<String, String> endpointAgentOrganizationsMap;
+
+    // Optional filter, eg "claude-cli". Left out, every agent's orgs are returned.
+    @Getter @Setter
+    private String agentType;
+
+    public String fetchEndpointAgentOrganizations() {
+        try {
+            endpointAgentOrganizationsMap = DbLayer.fetchEndpointAgentOrganizations(agentType);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in fetchEndpointAgentOrganizations " + e.toString());
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
@@ -5023,6 +5760,46 @@ public class DbAction extends ActionSupport {
         this.log = log;
     }
 
+    public void setSmartTestingRun(BasicDBObject smartTestingRun) {
+        this.smartTestingRun = smartTestingRun;
+    }
+
+    public void setRunKey(String runKey) {
+        this.runKey = runKey;
+    }
+
+    public void setSmartTestingEvents(List<BasicDBObject> smartTestingEvents) {
+        this.smartTestingEvents = smartTestingEvents;
+    }
+
+    public void setSmartTestingRunStatus(String smartTestingRunStatus) {
+        this.smartTestingRunStatus = smartTestingRunStatus;
+    }
+
+    public void setSmartTestingRunStatusReason(String smartTestingRunStatusReason) {
+        this.smartTestingRunStatusReason = smartTestingRunStatusReason;
+    }
+
+    public void setSmartTestingSummaryId(String smartTestingSummaryId) {
+        this.smartTestingSummaryId = smartTestingSummaryId;
+    }
+
+    public void setMessagesAfter(int messagesAfter) {
+        this.messagesAfter = messagesAfter;
+    }
+
+    public List<BasicDBObject> getSmartTestingMessages() {
+        return smartTestingMessages;
+    }
+
+    public List<BasicDBObject> getLogs() {
+        return logs;
+    }
+
+    public void setLogs(List<BasicDBObject> logs) {
+        this.logs = logs;
+    }
+
     public boolean getIsHybridSaas() {
         return isHybridSaas;
     }
@@ -5384,6 +6161,34 @@ public class DbAction extends ActionSupport {
         this.testResultsCount = testResultsCount;
     }
 
+    public String getLeaseToken() {
+        return leaseToken;
+    }
+
+    public void setLeaseToken(String leaseToken) {
+        this.leaseToken = leaseToken;
+    }
+
+    public int getLeaseSeconds() {
+        return leaseSeconds;
+    }
+
+    public void setLeaseSeconds(int leaseSeconds) {
+        this.leaseSeconds = leaseSeconds;
+    }
+
+    public int getReclaimAfterSeconds() {
+        return reclaimAfterSeconds;
+    }
+
+    public void setReclaimAfterSeconds(int reclaimAfterSeconds) {
+        this.reclaimAfterSeconds = reclaimAfterSeconds;
+    }
+
+    public String getLeaseStatus() {
+        return leaseStatus;
+    }
+
     public Bson getCompletedUpdate() {
         return completedUpdate;
     }
@@ -5588,12 +6393,32 @@ public class DbAction extends ActionSupport {
         this.lastStiId = lastStiId;
     }
 
+    public void setLastSeenGte(int lastSeenGte) {
+        this.lastSeenGte = lastSeenGte;
+    }
+
     public List<DependencyNode> getDependencyNodeList() {
         return dependencyNodeList;
     }
 
     public void setDependencyNodeList(List<DependencyNode> dependencyNodeList) {
         this.dependencyNodeList = dependencyNodeList;
+    }
+
+    public List<SensitiveDataCount> getSensitiveDataCounts() {
+        return sensitiveDataCounts;
+    }
+
+    public void setSensitiveDataCounts(List<SensitiveDataCount> sensitiveDataCounts) {
+        this.sensitiveDataCounts = sensitiveDataCounts;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 
     public int getStartTimestamp() {
@@ -5793,8 +6618,12 @@ public class DbAction extends ActionSupport {
         this.removeZeroLevel = removeZeroLevel;
     }
 
-    public void setFilter(Bson filter) {
-        this.filter = filter;
+    public int getSinceTimestamp() {
+        return sinceTimestamp;
+    }
+
+    public void setSinceTimestamp(int sinceTimestamp) {
+        this.sinceTimestamp = sinceTimestamp;
     }
 
     public TestScript getTestScript() {
@@ -6107,7 +6936,7 @@ public class DbAction extends ActionSupport {
 
     public String updateStartTsTestRunResultSummary() {
         try {
-            DbLayer.updateStartTsTestRunResultSummary(testingRunResultSummaryId);
+            DbLayer.updateStartTsTestRunResultSummary(testingRunResultSummaryId, leaseToken);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error in updateStartTsTestRunResultSummary: " + e, LogDb.DB_ABS);
             return ERROR.toUpperCase();
@@ -6225,10 +7054,34 @@ public class DbAction extends ActionSupport {
         this.remarksList = remarksList;
     }
 
+    // Resolves a block's tags / devices to device ids like guardrail policies, and tags to emails for browser traffic.
+    private static void resolveAuditScopes(List<McpAuditInfo> rows) {
+        if (rows == null) return;
+        // A server block cascades its scope to every tool row, so each distinct scope is resolved once.
+        Map<List<Object>, McpAuditInfo> resolved = new HashMap<>();
+        for (McpAuditInfo row : rows) {
+            boolean hasTags = row.getTargetTags() != null && !row.getTargetTags().isEmpty();
+            boolean hasDevices = row.getTargetDeviceIds() != null && !row.getTargetDeviceIds().isEmpty();
+            if (!hasTags && !hasDevices) continue;
+            List<Object> scopeKey = Arrays.asList(row.getTargetTags(), row.getNegatedTargetTags(), row.getTargetDeviceIds(), row.isNegatedTargetDeviceIds());
+            McpAuditInfo same = resolved.get(scopeKey);
+            if (same != null) {
+                row.setApplyToDeviceIds(same.getApplyToDeviceIds());
+                row.setApplyToUserEmails(same.getApplyToUserEmails());
+                continue;
+            }
+            row.setApplyToDeviceIds(DbLayer.findDeviceIdsByTags(row.getTargetTags(), row.getNegatedTargetTags(), row.getTargetDeviceIds(), row.isNegatedTargetDeviceIds()));
+            // Emails only for tag-only scopes, since picked devices narrow the tag match.
+            row.setApplyToUserEmails(hasDevices ? new ArrayList<>() : DbLayer.findUserEmailsByTags(row.getTargetTags(), row.getNegatedTargetTags()));
+            resolved.put(scopeKey, row);
+        }
+    }
+
     public String fetchMcpAuditInfo() {
         try {
             loggerMaker.infoAndAddToDb("Fetching MCP audit info with updatedAfter: " + updatedAfter + ", remarksList: " + remarksList, LogDb.DB_ABS);
             this.mcpAuditInfoList = DbLayer.fetchMcpAuditInfo(updatedAfter, remarksList);
+            resolveAuditScopes(this.mcpAuditInfoList);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in fetchMcpAuditInfo: " + e.toString());
             return Action.ERROR.toUpperCase();
@@ -6564,6 +7417,14 @@ public class DbAction extends ActionSupport {
 
     public void setApiSequencesList(List<ApiSequences> apiSequencesList) {
         this.apiSequencesList = apiSequencesList;
+    }
+
+    public List<SequenceCount> getSequenceCounts() {
+        return sequenceCounts;
+    }
+
+    public void setSequenceCounts(List<SequenceCount> sequenceCounts) {
+        this.sequenceCounts = sequenceCounts;
     }
 
     McpServerCollectionInfo mcpServerCollectionInfo;

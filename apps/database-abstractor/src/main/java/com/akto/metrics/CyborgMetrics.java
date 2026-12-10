@@ -2,6 +2,7 @@ package com.akto.metrics;
 
 import com.akto.listener.InfraMetricsListener;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Tag;
 import io.micrometer.core.instrument.Timer;
 
@@ -15,7 +16,7 @@ import java.util.concurrent.TimeUnit;
  * wiring live here; callers just pass the tag values and the measurements.
  *
  * Cardinality discipline: account_id is attached ONLY to the request counter (1 series per combo);
- * the latency histogram stays tenant-agnostic and uses explicit SLO buckets (25ms..5s), with no
+ * the latency histogram stays tenant-agnostic and uses explicit SLO buckets (100ms..30s), with no
  * client-side percentiles (Grafana computes them via histogram_quantile over the buckets).
  */
 public class CyborgMetrics {
@@ -23,9 +24,14 @@ public class CyborgMetrics {
     public static final String UNKNOWN = "unknown";
 
     private static final Duration[] LATENCY_SLOS = new Duration[] {
-            Duration.ofMillis(25), Duration.ofMillis(100), Duration.ofMillis(250),
-            Duration.ofMillis(500), Duration.ofSeconds(1), Duration.ofMillis(2500),
-            Duration.ofSeconds(5)
+            Duration.ofMillis(100), Duration.ofMillis(500), Duration.ofSeconds(1),
+            Duration.ofSeconds(3), Duration.ofSeconds(5), Duration.ofSeconds(10),
+            Duration.ofSeconds(15), Duration.ofSeconds(20), Duration.ofSeconds(30)
+    };
+
+    // Response body size buckets: 1KB, 10KB, 50KB, 100KB, 500KB, 1MB, 5MB.
+    private static final double[] RESPONSE_SIZE_SLOS = new double[] {
+            1_024, 10_240, 51_200, 102_400, 512_000, 1_048_576, 5_242_880
     };
 
     private CyborgMetrics() {
@@ -61,10 +67,33 @@ public class CyborgMetrics {
                 .description("HTTP request duration")
                 .tags(baseTags)
                 .serviceLevelObjectives(LATENCY_SLOS)
-                .minimumExpectedValue(Duration.ofMillis(25))
-                .maximumExpectedValue(Duration.ofSeconds(5))
+                .minimumExpectedValue(Duration.ofMillis(100))
+                .maximumExpectedValue(Duration.ofSeconds(30))
                 .register(InfraMetricsListener.registry)
                 .record(durationMs, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Record the response body size of one HTTP request as a size histogram (by uri/method/status).
+     * Tenant-agnostic like the latency histogram; _sum/_count give total bytes and request count.
+     *
+     * @param uri           request URI (bounded /api/<action> set)
+     * @param method        HTTP method
+     * @param status        HTTP status code as string
+     * @param responseBytes number of bytes written to the response body
+     */
+    public static void recordHttpResponseSize(String uri, String method, String status, long responseBytes) {
+        DistributionSummary.builder("http_response_size")
+                .description("HTTP response body size")
+                .baseUnit("bytes")
+                .tags(Arrays.asList(
+                        Tag.of("uri", uri),
+                        Tag.of("method", method),
+                        Tag.of("status", status)
+                ))
+                .serviceLevelObjectives(RESPONSE_SIZE_SLOS)
+                .register(InfraMetricsListener.registry)
+                .record(responseBytes);
     }
 
     /**
@@ -92,8 +121,8 @@ public class CyborgMetrics {
                 .description("Outbound HTTP request duration")
                 .tags(tags)
                 .serviceLevelObjectives(LATENCY_SLOS)
-                .minimumExpectedValue(Duration.ofMillis(25))
-                .maximumExpectedValue(Duration.ofSeconds(5))
+                .minimumExpectedValue(Duration.ofMillis(100))
+                .maximumExpectedValue(Duration.ofSeconds(30))
                 .register(InfraMetricsListener.registry)
                 .record(durationMs, TimeUnit.MILLISECONDS);
     }

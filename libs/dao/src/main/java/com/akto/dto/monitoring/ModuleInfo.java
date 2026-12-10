@@ -26,6 +26,11 @@ public class ModuleInfo {
     @Getter @Setter
     private String miniRuntimeName;
 
+    // id of the auth token the module heartbeats with, stamped by cyborg from the verified token
+    public static final String TOKEN_ID = "tokenId";
+    @Getter @Setter
+    private String tokenId;
+
     @Getter @Setter
     private boolean reboot;
     public static final String _REBOOT = "reboot";
@@ -118,7 +123,9 @@ public class ModuleInfo {
         AGENTIC_TESTING,
         GUARDRAIL,
         SMART_TESTING,
-        ACCOUNT_JOB_EXECUTOR
+        ACCOUNT_JOB_EXECUTOR,
+        // autoscaler for MINI_TESTING pods; heartbeats from mini-testing-orchestrator
+        MINI_TESTING_ORCHESTRATOR
     }
 
 }

@@ -43,11 +43,20 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
         MCollection.createIndexIfAbsent(getDBName(), getCollName(),
                 new String[] { ModuleInfo.MODULE_TYPE, ModuleInfo._REBOOT, ModuleInfo.MINI_RUNTIME_NAME }, false);
         
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(),
+                new String[] { ModuleInfo.LAST_HEARTBEAT_RECEIVED }, true);
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(),
+                new String[] { ModuleInfo.MODULE_TYPE, ModuleInfo.NAME }, true);
+
         Bson ttlIndex = Indexes.ascending(ModuleInfo.EXPIRES_AT);
         IndexOptions ttlOptions = new IndexOptions()
                 .name("expiresAt_ttl")
                 .expireAfter(0L, java.util.concurrent.TimeUnit.SECONDS);
         MCollection.createIndexIfAbsent(getDBName(), getCollName(), ttlIndex, ttlOptions);
+
+        // the admin token list finds the modules of a token by tokenId; sparse since most rows have none
+        MCollection.createIndexIfAbsent(getDBName(), getCollName(), Indexes.ascending(ModuleInfo.TOKEN_ID),
+                new IndexOptions().name("tokenId_1").sparse(true));
     }
 
     @Override
@@ -69,6 +78,22 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
             String deviceId = m.getName() == null ? "" : m.getName().trim();
             if (username.isEmpty() || deviceId.isEmpty()) continue;
             result.computeIfAbsent(username, k -> new HashSet<>()).add(deviceId);
+        }
+        return result;
+    }
+
+    // Ported from the dashboard: each username's reported email.
+    public Map<String, String> fetchUsernameToEmailForEndpointShield() {
+        List<ModuleInfo> modules = findAll(Filters.eq(ModuleInfo.MODULE_TYPE, ModuleType.MCP_ENDPOINT_SHIELD),
+            Projections.include(ModuleInfo.ADDITIONAL_DATA));
+        Map<String, String> result = new HashMap<>();
+        for (ModuleInfo m : modules) {
+            Map<String, Object> ad = m.getAdditionalData();
+            if (ad == null || ad.get("username") == null || ad.get("email") == null) continue;
+            String username = String.valueOf(ad.get("username")).trim();
+            String email = String.valueOf(ad.get("email")).trim();
+            if (username.isEmpty() || email.isEmpty()) continue;
+            result.putIfAbsent(username, email);
         }
         return result;
     }

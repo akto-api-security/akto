@@ -11,21 +11,30 @@ import org.slf4j.LoggerFactory;
 
 import com.akto.DaoInit;
 import com.akto.dao.AccountsDao;
+import com.akto.dao.BrowserExtensionConfigCommonDao;
+import com.akto.dao.SkillValidationCacheDao;
 import com.akto.dao.TestingRunWebhookDao;
 import com.akto.dao.context.Context;
 import com.akto.dao.monitoring.ModuleInfoDao;
+import com.akto.data_actor.DbLayer;
+import com.akto.logpipeline.LogPipeline;
+import com.akto.logpipeline.LogPipelineConfig;
+import com.akto.logpipeline.LogPipelineConsumerMain;
 import com.akto.merging.Cron;
 import com.akto.metrics.AllMetrics;
 import com.akto.metrics.CyborgMetricsConfig;
 import com.akto.util.filter.DictionaryFilter;
 import com.akto.utils.KafkaUtils;
 import com.akto.utils.EndpointRemoteCommandCleanupCron;
+import com.akto.utils.SkillWatchCron;
 import com.akto.utils.TagMismatchCron;
 import com.akto.utils.TokenBlocklistCron;
 import com.mongodb.ConnectionString;
 import io.micrometer.core.instrument.binder.mongodb.MongoMetricsConnectionPoolListener;
 
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 
 public class InitializerListener implements ServletContextListener {
@@ -37,7 +46,23 @@ public class InitializerListener implements ServletContextListener {
 
     @Override
     public void contextInitialized(javax.servlet.ServletContextEvent sce) {
+        if (LogPipelineConfig.CONSUMER_MODE) {
+            startLogConsumerMode();
+            return;
+        }
+
         DictionaryFilter.readDictionaryBinary();
+
+        if (LogPipeline.isEnabled()) {
+            // log pipeline on for some accounts: their metrics_data goes via Kafka -> logs DB, the rest is stored as before
+            DbLayer.metricsStoreOverride = m -> {
+                if (LogPipeline.isEnabledForCurrentAccount()) {
+                    LogPipeline.publishMetricsData(Context.accountId.get(), m);
+                } else {
+                    DbLayer.storeMetricsDataDirect(m);
+                }
+            };
+        }
 
         String mongoURI = System.getenv("AKTO_MONGO_CONN");
         String triggerMergingCron = System.getenv("TRIGGER_MERGING_CRON");
@@ -65,6 +90,8 @@ public class InitializerListener implements ServletContextListener {
                             }
                             TestingRunWebhookDao.instance.createIndicesIfAbsent();
                             ModuleInfoDao.instance.createIndicesIfAbsent();
+                            BrowserExtensionConfigCommonDao.instance.createIndicesIfAbsent();
+                            SkillValidationCacheDao.instance.createIndicesIfAbsent();
                             calledOnce = true;
                         }
                         checkMongoConnection();
@@ -85,6 +112,12 @@ public class InitializerListener implements ServletContextListener {
                             logger.info("triggering endpoint remote command cleanup cron for db abstractor " + Context.now());
                             endpointRemoteCommandCleanupCron.runCron();
                         }
+                        // Disabled for now — uncomment to re-enable. Deliberately outside the
+                        // TRIGGER_MERGING_CRON gate above (must run regardless of that flag's
+                        // value on this instance) when it IS enabled.
+                        // SkillWatchCron skillWatchCron = new SkillWatchCron();
+                        // logger.info("triggering skill watch cron for db abstractor " + Context.now());
+                        // skillWatchCron.runCron();
                         AllMetrics.instance.ingestTcMetrics();
                     } catch (Exception e) {
                         logger.error("error running initializer method for db abstractor", e);
@@ -129,6 +162,43 @@ public class InitializerListener implements ServletContextListener {
             logger.info("Starting fast-discovery consumer in background thread");
             kafkaUtils.startFastDiscoveryConsumer();
         }
+    }
+
+    /**
+     * LOG_CONSUMER_MODE=true: this instance only moves logs/metrics from Kafka into the logs Mongo
+     * (AKTO_MONGO_CONN must point at the logs DB). Nothing else in contextInitialized runs. If the consumer
+     * cannot start, or its workers stop, the JVM exits so the container restarts instead of serving a
+     * healthy-looking web app that consumes nothing.
+     */
+    private static void startLogConsumerMode() {
+        logger.info("LOG_CONSUMER_MODE=true: running as log pipeline consumer only (no crons, no other kafka consumers)");
+        // workers stop on a normal JVM shutdown too: that must not be treated as a failure
+        final AtomicBoolean shuttingDown = new AtomicBoolean(false);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> shuttingDown.set(true)));
+        Thread starter = new Thread(() -> {
+            List<Thread> workers;
+            try {
+                workers = LogPipelineConsumerMain.start();
+            } catch (Throwable t) {
+                logger.error("log consumer failed to start, exiting JVM for restart", t);
+                System.exit(1);
+                return;
+            }
+            for (Thread w : workers) {
+                try {
+                    w.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            if (!shuttingDown.get()) {
+                logger.error("all log consumer workers stopped, exiting JVM for restart");
+                System.exit(1);
+            }
+        }, "log-consumer-supervisor");
+        starter.setDaemon(true);
+        starter.start();
     }
 
     private static void checkMongoConnection() throws Exception {
