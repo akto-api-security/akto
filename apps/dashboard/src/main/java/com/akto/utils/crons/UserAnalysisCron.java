@@ -41,9 +41,6 @@ public class UserAnalysisCron {
 
     private static final LoggerMaker loggerMaker = new LoggerMaker(UserAnalysisCron.class, LogDb.DASHBOARD);
 
-    private static final Set<Integer> ALLOWED_ACCOUNT_IDS = Collections.unmodifiableSet(
-        new HashSet<>(Arrays.asList(1794942795, 1758787662, 1768362636)));
-
     private static final int CRON_INTERVAL_MINUTES       = 10;
     private static final long MAX_LOOKBACK_MS            = TimeUnit.DAYS.toMillis(7);
     private static final int SLACK_SECONDS               = 60;
@@ -70,7 +67,6 @@ public class UserAnalysisCron {
                 AccountTask.instance.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account account) {
-                        if (!ALLOWED_ACCOUNT_IDS.contains(account.getId())) return;
                         try {
                             loggerMaker.infoAndAddToDb("Starting user analysis cron for account " + account.getId());
                             processAccount(account.getId());
