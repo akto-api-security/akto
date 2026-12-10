@@ -36,14 +36,15 @@ class OpenAiClient {
         }
         // Only models from the Agents page carry a URL (llm_service_config entries have it stripped).
         String url = target.getParams().get(Model.PARAM_CHAT_COMPLETIONS_URL);
-        if (isBlank(url)) {
+        boolean defaultUrl = isBlank(url);
+        if (defaultUrl) {
             url = URL;
         } else if (!url.trim().startsWith("https://")) {
             throw LlmCallException.provider("chat completions URL must be https");
         }
         Request request = new Request.Builder()
                 .url(url.trim())
-                .post(RequestBody.create(buildRequest(target, prompt).toString(), JSON))
+                .post(RequestBody.create(buildRequest(target, prompt, defaultUrl).toString(), JSON))
                 .addHeader("Authorization", "Bearer " + apiKey)
                 .build();
         try (Response response = CLIENT.newCall(request).execute()) {
@@ -55,11 +56,14 @@ class OpenAiClient {
 
     // No max tokens / temperature: reasoning models (gpt-5) reject temperature and spend the token
     // cap on hidden reasoning, so a handler-sized cap would truncate the answer.
-    static JSONObject buildRequest(Model target, String prompt) throws Exception {
-        return new JSONObject()
+    // reasoning_effort "none" only on Akto's default URL; a custom URL may not accept it.
+    static JSONObject buildRequest(Model target, String prompt, boolean defaultUrl) throws Exception {
+        JSONObject request = new JSONObject()
                 .put("model", target.getModelName())
                 .put("store", false)
                 .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", prompt)));
+        if (defaultUrl) request.put("reasoning_effort", "none");
+        return request;
     }
 
     static String parseResponse(String body) throws LlmCallException {
