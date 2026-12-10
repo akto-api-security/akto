@@ -21155,7 +21155,7 @@
             <interceptor-ref name="defaultStack" />
 
             <result name="SUCCESS" type="json">
-                <param name="includeProperties">clientName,redirectHost,accountName,userLogin,contextSource,redirectUrl,allowedContexts.*,unverifiedRedirect,redirectUri,clientCreatedAt</param>
+                <param name="includeProperties">clientName,redirectHost,accountName,userLogin,contextSource,redirectUrl,allowedContexts.*,unverifiedRedirect,redirectUri,clientCreatedAt,accountId,accounts.*</param>
             </result>
             <result name="ERROR" type="json">
                 <param name="statusCode">422</param>
@@ -21169,7 +21169,7 @@
             <interceptor-ref name="defaultStack" />
 
             <result name="SUCCESS" type="json">
-                <param name="includeProperties">clientName,redirectHost,accountName,userLogin,contextSource,redirectUrl,allowedContexts.*,unverifiedRedirect,redirectUri,clientCreatedAt</param>
+                <param name="includeProperties">clientName,redirectHost,accountName,userLogin,contextSource,redirectUrl,allowedContexts.*,unverifiedRedirect,redirectUri,clientCreatedAt,accountId,accounts.*</param>
             </result>
             <result name="ERROR" type="json">
                 <param name="statusCode">422</param>
@@ -21183,7 +21183,7 @@
             <interceptor-ref name="defaultStack" />
 
             <result name="SUCCESS" type="json">
-                <param name="includeProperties">clientName,redirectHost,accountName,userLogin,contextSource,redirectUrl,allowedContexts.*,unverifiedRedirect,redirectUri,clientCreatedAt</param>
+                <param name="includeProperties">clientName,redirectHost,accountName,userLogin,contextSource,redirectUrl,allowedContexts.*,unverifiedRedirect,redirectUri,clientCreatedAt,accountId,accounts.*</param>
             </result>
             <result name="ERROR" type="json">
                 <param name="statusCode">422</param>
