@@ -1,6 +1,8 @@
-import React, { useState } from 'react'
-import { Avatar, Box, Button, HorizontalStack, Link, Page, Text, VerticalStack } from '@shopify/polaris'
-import { ArrowLeftMinor, ChatMajor, ClipboardMinor, TickMinor } from '@shopify/polaris-icons'
+import React from 'react'
+import { Avatar, Box, Button, Frame, HorizontalStack, Link, Page, Text, VerticalStack } from '@shopify/polaris'
+import { ArrowLeftMinor, ChatMajor, ClipboardMinor } from '@shopify/polaris-icons'
+import func from '@/util/func'
+import ToastComponent from './ToastComponent'
 import { useSearchParams } from 'react-router-dom' 
 import "../styles.css"
 import axios from 'axios'
@@ -32,14 +34,6 @@ function Auth0Redirects({bodyText, errorText, showContactSupport}) {
         }
     }
 
-    const [copied, setCopied] = useState(false)
-    const copySupportEmail = () => {
-        navigator.clipboard?.writeText(SUPPORT_EMAIL).then(() => {
-            setCopied(true)
-            setTimeout(() => setCopied(false), 2000)
-        })
-    }
-
     // the support chat is loaded on these pages by login.jsp; fall back to email if it isn't there
     const contactSupport = () => {
         if (window.Intercom) {
@@ -50,6 +44,7 @@ function Auth0Redirects({bodyText, errorText, showContactSupport}) {
     }
 
     return (
+        <Frame>
         <Page fullWidth>
             <Box padding={"20"} paddingBlockEnd={"0"}>
                 <HorizontalStack align='center'>
@@ -91,8 +86,8 @@ function Auth0Redirects({bodyText, errorText, showContactSupport}) {
                                             <HorizontalStack align="center" blockAlign="center" gap={"1"}>
                                                 <Text variant="bodySm" color="subdued">or email</Text>
                                                 <Link url={`mailto:${SUPPORT_EMAIL}`} monochrome>{SUPPORT_EMAIL}</Link>
-                                                <Button plain monochrome icon={copied ? TickMinor : ClipboardMinor}
-                                                    accessibilityLabel={copied ? "Copied" : "Copy email"} onClick={copySupportEmail} />
+                                                <Button plain monochrome icon={ClipboardMinor} accessibilityLabel="Copy email"
+                                                    onClick={() => func.copyToClipboard(SUPPORT_EMAIL, null, "Email copied")} />
                                             </HorizontalStack>
                                         </VerticalStack>
                                     </Box>
@@ -117,6 +112,8 @@ function Auth0Redirects({bodyText, errorText, showContactSupport}) {
                 </div>
             </Box>
         </Page>
+        <ToastComponent />
+        </Frame>
     )
 }
 
