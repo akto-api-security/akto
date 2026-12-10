@@ -96,10 +96,13 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     private static final LoggerMaker logger = new LoggerMaker(SignupAction.class, LogDb.DASHBOARD);
     public static final String CHECK_INBOX_URI = "/check-inbox";
     public static final String BUSINESS_EMAIL_URI = "/business-email";
+    public static final String DOMAIN_NOT_ALLOWED_URI = "/domain-not-allowed";
     public static final String SSO_URL = "/sso-login";
     public static final String ACCESS_DENIED_ERROR = "access_denied";
     public static final String VERIFY_EMAIL_ERROR = "VERIFY_EMAIL";
     public static final String BUSINESS_EMAIL_REQUIRED_ERROR = "BUSINESS_EMAIL_REQUIRED";
+    // sent by the Auth0 post-login Action when the email domain is not on the allowed list
+    public static final String DOMAIN_NOT_ALLOWED_ERROR = "DOMAIN_NOT_ALLOWED";
     public static final String ERROR_STR = "error";
     public static final String ERROR_DESCRIPTION = "error_description";
 
@@ -234,13 +237,16 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         String errorDescription = servletRequest.getParameter(ERROR_DESCRIPTION);
         BasicDBObject parsedState = getParsedState();
         if(StringUtils.isNotEmpty(error) || StringUtils.isNotEmpty(errorDescription)) {
-            if(error.equals(ACCESS_DENIED_ERROR)) {
-                switch (errorDescription){
+            if(ACCESS_DENIED_ERROR.equals(error)) {
+                switch (StringUtils.defaultString(errorDescription)){
                     case VERIFY_EMAIL_ERROR:
                         servletResponse.sendRedirect(getErrorPageRedirectUrl(CHECK_INBOX_URI, parsedState));
                         return SUCCESS;
                     case BUSINESS_EMAIL_REQUIRED_ERROR:
                         servletResponse.sendRedirect(getErrorPageRedirectUrl(BUSINESS_EMAIL_URI, parsedState));
+                        return SUCCESS;
+                    case DOMAIN_NOT_ALLOWED_ERROR:
+                        servletResponse.sendRedirect(getErrorPageRedirectUrl(DOMAIN_NOT_ALLOWED_URI, parsedState));
                         return SUCCESS;
                     default:
                         return ERROR;
