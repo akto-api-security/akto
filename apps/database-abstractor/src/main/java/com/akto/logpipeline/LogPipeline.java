@@ -76,7 +76,7 @@ public final class LogPipeline {
             if (persist) {
                 envelope.put("persist", true);
             }
-            LogPipelineProducer.getInstance().offer(LogPipelineConfig.TOPIC_LOGS, envelope.toJson());
+            LogPipelineProducer.getInstance().offer(LogPipelineConfig.TOPIC_LOGS, triggerMethod, accountId, envelope.toJson());
         } catch (Throwable t) {
             // never propagate into the API handler
         }
@@ -92,7 +92,7 @@ public final class LogPipeline {
             payload.put("log", log.getLog());
             payload.put("timestamp", log.getTimestamp());
             BasicDBObject envelope = envelope(ENDPOINT_SHIELD_LOG, accountId, payload.toJson());
-            LogPipelineProducer.getInstance().offer(LogPipelineConfig.TOPIC_LOGS, envelope.toJson());
+            LogPipelineProducer.getInstance().offer(LogPipelineConfig.TOPIC_LOGS, ENDPOINT_SHIELD_LOG, accountId, envelope.toJson());
         } catch (Throwable t) {
             // never propagate into the API handler
         }
@@ -104,7 +104,7 @@ public final class LogPipeline {
                 return;
             }
             BasicDBObject envelope = envelope(TRAFFIC_METRICS, accountId, gson.toJson(writes));
-            LogPipelineProducer.getInstance().offer(LogPipelineConfig.TOPIC_METRICS, envelope.toJson());
+            LogPipelineProducer.getInstance().offer(LogPipelineConfig.TOPIC_METRICS, TRAFFIC_METRICS, accountId, envelope.toJson());
         } catch (Throwable t) {
             // never propagate into the API handler
         }
@@ -117,7 +117,7 @@ public final class LogPipeline {
                 return;
             }
             BasicDBObject envelope = envelope(METRICS_DATA, accountId, metricMapper.writeValueAsString(metrics));
-            LogPipelineProducer.getInstance().offer(LogPipelineConfig.TOPIC_METRICS, envelope.toJson());
+            LogPipelineProducer.getInstance().offer(LogPipelineConfig.TOPIC_METRICS, METRICS_DATA, accountId, envelope.toJson());
         } catch (Throwable t) {
             // never propagate into the API handler
         }

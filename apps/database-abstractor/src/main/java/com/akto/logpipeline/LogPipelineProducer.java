@@ -2,7 +2,10 @@ package com.akto.logpipeline;
 
 import com.akto.listener.InfraMetricsListener;
 import com.akto.metrics.CyborgMetricsConfig;
-import io.micrometer.core.instrument.FunctionCounter;
+import com.akto.metrics.KafkaFlowMetrics;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.binder.kafka.KafkaClientMetrics;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -98,47 +101,61 @@ final class LogPipelineProducer {
         registerMetrics();
     }
 
-    /** Non-blocking. Returns false when the record was dropped. */
-    boolean offer(String topic, String message) {
+    /**
+     * Non-blocking. Returns false when the record was dropped.
+     *
+     * @param type      the record's trigger method (metric label only)
+     * @param accountId the record's account (metric label only)
+     */
+    boolean offer(String topic, String type, int accountId, String message) {
         try {
             if (System.currentTimeMillis() < breakerOpenUntil) {
-                dropped.incrementAndGet();
+                onDropped(topic, type, accountId);
                 return false;
             }
-            sendExecutor.execute(() -> doSend(topic, message));
+            sendExecutor.execute(() -> doSend(topic, type, accountId, message));
             enqueued.incrementAndGet();
+            count("log_pipeline_enqueued_total", topic, type, accountId);
             return true;
         } catch (RejectedExecutionException e) {
-            dropped.incrementAndGet();
+            onDropped(topic, type, accountId);
             return false;
         } catch (Throwable t) {
-            dropped.incrementAndGet();
+            onDropped(topic, type, accountId);
             return false;
         }
     }
 
-    private void doSend(String topic, String message) {
+    private void doSend(String topic, String type, int accountId, String message) {
         try {
             KafkaProducer<String, String> p = ensureProducer();
             if (p == null) {
-                onFailure();
+                onFailure(topic, type, accountId);
                 return;
             }
             p.send(new ProducerRecord<>(topic, message), (metadata, exception) -> {
                 if (exception != null) {
-                    onFailure();
+                    onFailure(topic, type, accountId);
                 } else {
                     sent.incrementAndGet();
                     consecutiveFailures.set(0);
+                    count("log_pipeline_sent_total", topic, type, accountId);
+                    KafkaFlowMetrics.recordPublished(KafkaFlowMetrics.KAFKA_LOGS, topic, type, accountId);
                 }
             });
         } catch (Throwable t) {
             // includes TimeoutException from max.block.ms when metadata/buffer is unavailable
-            onFailure();
+            onFailure(topic, type, accountId);
         }
     }
 
-    private void onFailure() {
+    private void onDropped(String topic, String type, int accountId) {
+        dropped.incrementAndGet();
+        count("log_pipeline_dropped_total", topic, type, accountId);
+    }
+
+    private void onFailure(String topic, String type, int accountId) {
+        count("log_pipeline_failed_total", topic, type, accountId);
         failed.incrementAndGet();
         if (consecutiveFailures.incrementAndGet() >= LogPipelineConfig.BREAKER_THRESHOLD) {
             breakerOpenUntil = System.currentTimeMillis() + LogPipelineConfig.BREAKER_OPEN_MS;
@@ -181,6 +198,14 @@ final class LogPipelineProducer {
                 props.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 5000);
                 props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 10_000);
                 KafkaProducer<String, String> created = new KafkaProducer<>(props);
+                if (CyborgMetricsConfig.isEnabled()) {
+                    try {
+                        // per-topic record-send/error/byte rate of the log pipeline producer
+                        new KafkaClientMetrics(created).bindTo(InfraMetricsListener.registry);
+                    } catch (Throwable metricsErr) {
+                        logger.warn("could not bind log pipeline producer metrics: {}", metricsErr.toString());
+                    }
+                }
                 // Warm up topic metadata on this (send) thread so the first real records are not
                 // lost to a metadata timeout. Failure here is fine: sends will retry metadata.
                 try {
@@ -219,12 +244,27 @@ final class LogPipelineProducer {
             if (!CyborgMetricsConfig.isEnabled()) {
                 return;
             }
-            FunctionCounter.builder("log_pipeline_enqueued_total", enqueued, AtomicLong::get).register(InfraMetricsListener.registry);
-            FunctionCounter.builder("log_pipeline_sent_total", sent, AtomicLong::get).register(InfraMetricsListener.registry);
-            FunctionCounter.builder("log_pipeline_dropped_total", dropped, AtomicLong::get).register(InfraMetricsListener.registry);
-            FunctionCounter.builder("log_pipeline_failed_total", failed, AtomicLong::get).register(InfraMetricsListener.registry);
+            Gauge.builder("log_pipeline_queue_size", sendExecutor, e -> e.getQueue().size())
+                    .description("Log pipeline records waiting to be sent")
+                    .register(InfraMetricsListener.registry);
         } catch (Throwable t) {
             logger.warn("could not register log pipeline metrics: {}", t.toString());
+        }
+    }
+
+    /** log_pipeline_{enqueued,sent,dropped,failed}_total{topic, type, account_id}; never throws. */
+    private static void count(String name, String topic, String type, int accountId) {
+        if (!CyborgMetricsConfig.isEnabled()) {
+            return;
+        }
+        try {
+            Counter.builder(name)
+                    .tag("topic", topic == null ? "unknown" : topic)
+                    .tag("type", type == null ? "unknown" : type)
+                    .tag("account_id", KafkaFlowMetrics.accountLabelFor(accountId))
+                    .register(InfraMetricsListener.registry)
+                    .increment();
+        } catch (Throwable ignored) {
         }
     }
 }
