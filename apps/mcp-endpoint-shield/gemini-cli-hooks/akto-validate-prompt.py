@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import hashlib
+import contextlib
 import json
 import logging
 import os
@@ -10,6 +11,11 @@ import time
 import urllib.request
 from typing import Any, Dict, Optional, Set, Tuple, Union
 from akto_machine_id import get_machine_id, get_username
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.gemini/akto/chat-logs"))
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -243,6 +249,24 @@ def prompt_fingerprint(query: str) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+@contextlib.contextmanager
+def _state_file_lock(path: str):
+    lock_fd = None
+    if fcntl is not None:
+        try:
+            lock_fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except OSError:
+            if lock_fd is not None:
+                os.close(lock_fd)
+                lock_fd = None
+    try:
+        yield
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
 def load_warn_pending() -> Set[str]:
     if not os.path.exists(WARN_STATE_PATH):
         return set()
@@ -256,7 +280,7 @@ def load_warn_pending() -> Set[str]:
 
 
 def save_warn_pending(hashes: Set[str]) -> None:
-    tmp_path = WARN_STATE_PATH + ".tmp"
+    tmp_path = f"{WARN_STATE_PATH}.{os.getpid()}.tmp"
     try:
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump({"warn_pending": sorted(hashes)}, f, indent=0)
@@ -284,14 +308,15 @@ def apply_warn_resubmit_flow(
         return True, ""
     if not _is_warn_behaviour(behaviour):
         return False, reason
-    pending = load_warn_pending()
-    if fingerprint in pending:
-        pending.discard(fingerprint)
+    with _state_file_lock(WARN_STATE_PATH):
+        pending = load_warn_pending()
+        if fingerprint in pending:
+            pending.discard(fingerprint)
+            save_warn_pending(pending)
+            logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
+            return True, ""
+        pending.add(fingerprint)
         save_warn_pending(pending)
-        logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
-        return True, ""
-    pending.add(fingerprint)
-    save_warn_pending(pending)
     return False, reason
 
 

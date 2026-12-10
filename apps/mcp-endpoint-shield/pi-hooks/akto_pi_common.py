@@ -16,6 +16,7 @@ built-in tools are mirrored to /tool/<tool-name> without a top-level jsonrpc key
 """
 
 import hashlib
+import contextlib
 import json
 import logging
 import os
@@ -32,6 +33,11 @@ from urllib.parse import quote
 os.environ.setdefault("AKTO_CONNECTOR", "pi")
 
 from akto_machine_id import get_machine_id, get_username
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 try:
     from akto_heartbeat import send_heartbeat
@@ -488,6 +494,24 @@ def _warn_state_path(kind: str) -> str:
     return os.path.join(LOG_DIR, f"akto_{kind}_warn_pending.json")
 
 
+@contextlib.contextmanager
+def _state_file_lock(path: str):
+    lock_fd = None
+    if fcntl is not None:
+        try:
+            lock_fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except OSError:
+            if lock_fd is not None:
+                os.close(lock_fd)
+                lock_fd = None
+    try:
+        yield
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
 def load_warn_pending(kind: str, logger: logging.Logger) -> Set[str]:
     path = _warn_state_path(kind)
     if not os.path.exists(path):
@@ -537,15 +561,16 @@ def apply_warn_resubmit_flow(
     if not is_warn_behaviour(verdict.behaviour):
         return False
 
-    pending = load_warn_pending(kind, logger)
-    if print_hash in pending:
-        pending.discard(print_hash)
-        save_warn_pending(kind, pending, logger)
-        logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
-        return True
+    with _state_file_lock(_warn_state_path(kind)):
+        pending = load_warn_pending(kind, logger)
+        if print_hash in pending:
+            pending.discard(print_hash)
+            save_warn_pending(kind, pending, logger)
+            logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
+            return True
 
-    pending.add(print_hash)
-    save_warn_pending(kind, pending, logger)
+        pending.add(print_hash)
+        save_warn_pending(kind, pending, logger)
     return False
 
 

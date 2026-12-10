@@ -3,6 +3,7 @@
 # MCP traffic is wrapped in JSON-RPC 2.0 tools/call so Akto classifies it as MCP.
 
 import hashlib
+import contextlib
 import json
 import logging
 import os
@@ -16,6 +17,11 @@ from urllib.parse import quote
 
 from akto_machine_id import get_machine_id, get_username
 from akto_ingestion_utility import installer_headers, resolve_session_info
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.codex/akto/logs"))
@@ -347,6 +353,24 @@ def _is_alert_behaviour(behaviour: Any) -> bool:
     return _guardrails_behaviour_value(behaviour) == "alert"
 
 
+@contextlib.contextmanager
+def _state_file_lock(path: str):
+    lock_fd = None
+    if fcntl is not None:
+        try:
+            lock_fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except OSError:
+            if lock_fd is not None:
+                os.close(lock_fd)
+                lock_fd = None
+    try:
+        yield
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
 def load_warn_pending() -> Set[str]:
     if not os.path.exists(WARN_STATE_PATH):
         return set()
@@ -360,7 +384,7 @@ def load_warn_pending() -> Set[str]:
 
 
 def save_warn_pending(hashes: Set[str]) -> None:
-    tmp_path = WARN_STATE_PATH + ".tmp"
+    tmp_path = f"{WARN_STATE_PATH}.{os.getpid()}.tmp"
     try:
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump({"warn_pending": sorted(hashes)}, f, indent=0)
@@ -393,15 +417,16 @@ def apply_warn_resubmit_flow(
     if not _is_warn_behaviour(behaviour):
         return False, reason
 
-    pending = load_warn_pending()
-    if fingerprint in pending:
-        pending.discard(fingerprint)
-        save_warn_pending(pending)
-        logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
-        return True, ""
+    with _state_file_lock(WARN_STATE_PATH):
+        pending = load_warn_pending()
+        if fingerprint in pending:
+            pending.discard(fingerprint)
+            save_warn_pending(pending)
+            logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
+            return True, ""
 
-    pending.add(fingerprint)
-    save_warn_pending(pending)
+        pending.add(fingerprint)
+        save_warn_pending(pending)
     return False, reason
 
 
