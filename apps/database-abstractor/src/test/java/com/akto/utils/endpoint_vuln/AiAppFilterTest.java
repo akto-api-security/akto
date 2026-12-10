@@ -87,11 +87,31 @@ public class AiAppFilterTest extends MongoBasedTest {
     public void aiApps_browsersAndEditors_areNotAi() {
         List<String[]> ai = AiAppFilter.aiApps(apps(
                 "Google Chrome", "130", "com.google.Chrome", "Firefox", "130", "org.mozilla.firefox", "Safari", "18", "com.apple.Safari", "Brave Browser", "1.7", "com.brave.Browser",
-                "Microsoft Edge", "130", "com.microsoft.edgemac", "ChatGPT Atlas", "1.0", "com.openai.atlas", "Comet", "1.0", "ai.perplexity.comet",
+                "Microsoft Edge", "130", "com.microsoft.edgemac", "Opera", "110", "com.operasoftware.Opera", "Arc", "1.0", "company.thebrowser.Browser",
                 "Visual Studio Code", "1.95", "com.microsoft.VSCode", "Microsoft Visual Studio Code (User)", "1.95", "", "IntelliJ IDEA", "2024", "com.jetbrains.intellij",
                 "Gemini 2", "2.0", "com.macpaw.site.Gemini2", "Copilot", "3.0", "com.copilot.production"));
 
         assertTrue(ai.isEmpty());
+    }
+
+    @Test
+    public void aiApps_aiBrowsers_areAi() {
+        List<String[]> ai = AiAppFilter.aiApps(apps("ChatGPT Atlas", "1.0", "com.openai.atlas", "Comet", "1.0", "ai.perplexity.comet", "Opera Neon", "1.0", "", "Google Chrome", "130", "com.google.Chrome"));
+
+        List<String> names = new ArrayList<>();
+        for (String[] app : ai) names.add(app[0]);
+        assertEquals(java.util.Arrays.asList("ChatGPT Atlas", "Comet", "Opera Neon"), names);
+    }
+
+    // apps found on real Endpoint Shield devices that the list did not recognise before
+    @Test
+    public void aiApps_agentBuildersAndMeetingAndVoiceApps_areAi() {
+        List<String[]> ai = AiAppFilter.aiApps(apps(
+                "Langflow", "1.4.2", "com.Langflow", "Rivet", "1.11.3", "com.ironcladapp.rivet", "MCP Defender", "1.1.2", "com.mcpdefender.app", "meetily", "0.4.1", "com.meetily.ai",
+                "Wispr Flow", "1.6.1483", "com.electron.wispr-flow", "OpenSuperWhisper", "0.1.0", "ru.starmel.OpenSuperWhisper", "Kiro Crew", "0.9.0", "com.amazon.kiro.crew",
+                "Warp", "0.2026.04.15", "dev.warp.Warp-Stable", "Zed", "1.29.3", "dev.zed.Zed", "Raycast", "2.15.1", "com.raycast.macos", "Notion", "7.46.1", "notion.id"));
+
+        assertEquals(7, ai.size());
     }
 
     // a real Mac's inventory, read from /Applications the way the Endpoint Shield agent does
@@ -106,7 +126,7 @@ public class AiAppFilterTest extends MongoBasedTest {
 
         List<String> names = new ArrayList<>();
         for (String[] app : ai) names.add(app[0]);
-        assertEquals(java.util.Arrays.asList("Antigravity", "Claude", "Copilot", "Cursor"), names);
+        assertEquals(java.util.Arrays.asList("Antigravity", "ChatGPT Atlas", "Claude", "Copilot", "Cursor"), names);
     }
 
     @Test

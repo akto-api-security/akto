@@ -9,8 +9,9 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * A reviewed list of AI apps and nothing else: no browsers, editors or general tools. It leads with the apps Akto's Atlas connectors cover (Claude, Cursor, Windsurf,
- * ChatGPT and Codex, Antigravity, Kiro, Gemini CLI, GitHub Copilot, Amp, OpenCode, Hermes, Ollama), then other AI assistants, coding agents and local model apps.
+ * A reviewed list of AI apps and nothing else: no ordinary browsers, editors or general tools, though the AI browsers (ChatGPT Atlas, Comet, Opera Neon) are listed as AI products.
+ * It leads with the apps Akto's Atlas connectors cover (Claude, Cursor, Windsurf, ChatGPT and Codex, Antigravity, Kiro, Gemini CLI, GitHub Copilot, Amp, OpenCode, Hermes, Ollama),
+ * then other AI assistants, AI browsers, coding agents, agent builders, meeting and voice apps and local model apps.
  * An app is matched on its name as macOS and Windows list it, on a package style name such as "claude-code", on its macOS bundle id, or on its npm package.
  * For the apps that have one it also records the exact identity they have in NVD and OSV.
  */
@@ -50,23 +51,32 @@ public final class AiAppCatalog {
         add(new String[]{"antigravity"}, NONE, new String[]{"com.google.antigravity"}, NONE);
         add(new String[]{"gemini cli"}, new String[]{"gemini"}, NONE, new String[]{"@google/gemini-cli"});
         add(new String[]{"github copilot", "microsoft copilot", "microsoft 365 copilot"}, new String[]{"copilot"}, new String[]{"com.microsoft.m365copilot", "com.microsoft.copilot"}, new String[]{"@github/copilot"});
-        add(new String[]{"kiro cli", "kiro ide"}, new String[]{"kiro"}, new String[]{"dev.kiro.", "com.amazon.codewhisperer"}, NONE);
+        add(new String[]{"kiro cli", "kiro ide", "kiro crew"}, new String[]{"kiro"}, new String[]{"dev.kiro.", "com.amazon.kiro.", "com.amazon.codewhisperer"}, NONE);
         add(new String[]{"amp code", "hermes agent", "opencode"}, NONE, NONE, new String[]{"opencode-ai", "@sourcegraph/"});
         add(new String[]{"ollama"}, NONE, new String[]{"com.electron.ollama", "ai.ollama."}, NONE);
         // other AI assistants
-        add(new String[]{"perplexity"}, NONE, new String[]{"ai.perplexity."}, NONE);
+        add(new String[]{"perplexity"}, new String[]{"comet"}, new String[]{"ai.perplexity."}, NONE);
         add(new String[]{"grok bot"}, new String[]{"grok"}, NONE, NONE);
         add(new String[]{"le chat", "mistral vibe"}, new String[]{"mistral"}, NONE, NONE);
+        add(new String[]{"deepseek", "cherry studio"}, NONE, NONE, NONE);
+        // AI browsers: ChatGPT Atlas and Perplexity Comet are caught by the ChatGPT and Perplexity entries above
+        add(new String[]{"opera neon"}, NONE, NONE, NONE);
         // local model apps
         add(new String[]{"lm studio", "gpt4all", "msty", "anythingllm", "open webui", "llamafile", "koboldcpp"}, NONE, new String[]{"ai.elementlabs.lmstudio"}, NONE);
         // coding agents and assistants
         add(new String[]{"cline", "aider", "tabnine", "amazon q", "qodo", "zencoder"}, new String[]{"cody"}, NONE, new String[]{"@qwen-code/", "@continuedev/"});
+        // agent builders and MCP tools
+        add(new String[]{"langflow"}, NONE, new String[]{"com.langflow"}, NONE);
+        add(NONE, new String[]{"rivet"}, new String[]{"com.ironcladapp.rivet"}, NONE);
+        add(new String[]{"mcp defender"}, NONE, new String[]{"com.mcpdefender."}, NONE);
+        // AI meeting notes and voice dictation
+        add(new String[]{"meetily", "wispr flow", "opensuperwhisper", "superwhisper", "macwhisper"}, new String[]{"granola"},
+                new String[]{"com.meetily.", "com.electron.wispr-flow", "ru.starmel.opensuperwhisper"}, NONE);
     }
 
-    // Not AI apps, though a name or bundle id prefix above would match them: OpenAI's and Perplexity's browsers, MacPaw's apps (whose "Gemini" is a duplicate file finder)
-    // and Copilot Money (a budgeting app that is also called just "Copilot").
-    private static final List<String> EXCLUDED_NAMES = Arrays.asList("chatgpt atlas", "perplexity comet");
-    private static final List<String> EXCLUDED_BUNDLE_PREFIXES = Arrays.asList("com.openai.atlas", "ai.perplexity.comet", "com.macpaw.", "com.copilot.");
+    // Not AI apps, though a name or bundle id prefix above would match them: MacPaw's apps (whose "Gemini" is a duplicate file finder) and Copilot Money (a budgeting app that is also called just "Copilot").
+    private static final List<String> EXCLUDED_NAMES = Arrays.asList();
+    private static final List<String> EXCLUDED_BUNDLE_PREFIXES = Arrays.asList("com.macpaw.", "com.copilot.");
 
     // what an app is called in the public vulnerability databases, so it is looked up by that and not by a guess from its name; every one was checked against NVD or OSV
     private static final class Identity {
@@ -106,6 +116,10 @@ public final class AiAppCatalog {
         identify("kiro cli", "kiro:kiro_cli", null);
         identify("aider", null, "PyPI:aider-chat");
         identify("opencode", null, "npm:opencode-ai");
+        identify("langflow", "langflow:langflow", "PyPI:langflow");
+        // a product of a listed family is not the family's flagship, so it is given no identity instead of taking the flagship's CVEs
+        identify("chatgpt atlas", null, null);
+        identify("kiro crew", null, null);
     }
 
     // bracketed qualifiers such as "(64-bit)" or "(User)" and locale suffixes are not part of what the app is
