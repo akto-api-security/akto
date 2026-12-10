@@ -381,14 +381,14 @@ function OktaIntegration() {
                 </Text>
             </HorizontalStack>
             <HorizontalStack gap="2" blockAlign="center" wrap>
-                <Text variant="bodySm" fontWeight="semibold" color="subdued">Roles from Okta groups</Text>
+                <Text variant="bodySm" fontWeight="semibold" color="subdued">Remove access for users not in a mapped group</Text>
                 <Badge status={savedToggles.removeAccessWithoutGroup ? 'success' : 'info'}>
                     {savedToggles.removeAccessWithoutGroup ? 'On' : 'Off'}
                 </Badge>
                 <Text variant="bodySm" color="subdued">
                     {savedToggles.removeAccessWithoutGroup
-                        ? 'Roles are set from the mapped groups on every login.'
-                        : 'Off — logins keep users\' roles as they are.'}
+                        ? 'Users not in any mapped group lose access at login. Admins keep their role.'
+                        : 'Users not in any mapped group get the Security Engineer role at login.'}
                 </Text>
             </HorizontalStack>
             {hasSavedManagementToken && (
@@ -498,17 +498,17 @@ function OktaIntegration() {
                     : 'Set a Management API token above to enable this.'}
             />
             <Checkbox
-                label="Manage roles from Okta groups on every login"
+                label="Remove access for users not in a mapped group"
                 checked={removeAccessWithoutGroup && mappingCount > 0}
                 onChange={setRemoveAccessWithoutGroup}
                 disabled={mappingCount === 0}
                 helpText={mappingCount === 0
                     ? "Map at least one Okta group to a role first."
-                    : "On each Okta login, users get the roles mapped to their groups in each product (the most privileged if they are in several groups), and users in none of the mapped groups get no access. Admins are never changed. Off: logins work as before."}
+                    : "At every Okta login, users get the role of their mapped group in each product (the highest role if they are in several groups). When on, users not in any mapped group lose access, and Admins keep their role. When off, users not in any mapped group get the Security Engineer role, and Admins are also updated from their groups."}
             />
             {removeAccessWithoutGroup && mappingCount > 0 ? (
                 <Banner status="warning">
-                    <Text as="p">Users who are in none of the mapped Okta groups lose access at their next login.</Text>
+                    <Text as="p">Users not in any mapped Okta group will lose access at their next login. Admins are not affected.</Text>
                 </Banner>
             ) : null}
             <HorizontalStack align="end" gap="2">
