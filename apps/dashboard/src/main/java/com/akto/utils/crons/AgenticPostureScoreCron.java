@@ -251,7 +251,7 @@ public class AgenticPostureScoreCron {
         List<ApiCollection> agents = new ArrayList<>();
         for (ApiCollection c : candidates) {
             if (c == null) continue;
-            if ((c.isMcpCollection() || c.isGenAICollection()) && !c.isEndpointCollection()) {
+            if ((c.isMcpCollection() || c.isGenAICollection()) && !c.isEndpointCollection() && c.getType() != ApiCollection.Type.API_GROUP) {
                 agents.add(c);
             }
             if (agents.size() >= PER_ACCOUNT_LIMIT) break;
