@@ -69,6 +69,8 @@ export const Rewind: React.FC<RewindData> = (d) => {
 						<Audio
 							src={ASSETS.music}
 							startFrom={a.trackFrom - head}
+							// in the live player, hold the picture while the music catches up instead of running silent
+							pauseWhenBuffering
 							volume={(f) => {
 								const fadeIn = head ? interpolate(f, [0, head * 2], [0, 1], {extrapolateRight: 'clamp'}) : 1;
 								const fadeOut = tail ? interpolate(f, [len - tail * 2, len], [1, 0], {extrapolateLeft: 'clamp'}) : interpolate(f, [len - 45, len], [1, 0], {extrapolateLeft: 'clamp'});

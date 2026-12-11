@@ -95,9 +95,10 @@ public class AgenticDashboardAction extends AbstractThreatDetectionAction {
             if (endTimestamp == 0) {
                 endTimestamp = Context.now();
             }
-            Bson apisInRange = Filters.and(
-                UsageMetricCalculator.excludeDemosAndDeactivated(ApiInfo.ID_API_COLLECTION_ID),
-                discoveredInRangeFilter(startTimestamp, endTimestamp));
+            Bson liveApis = UsageMetricCalculator.excludeDemosAndDeactivated(ApiInfo.ID_API_COLLECTION_ID);
+            Bson apisInRange = Filters.and(liveApis, discoveredInRangeFilter(startTimestamp, endTimestamp));
+            // the whole inventory too: an account whose APIs were all found before this year still has a year to show
+            response.put("apisTotal", ApiInfoDao.instance.count(liveApis));
             response.put("apis", ApiInfoDao.instance.count(apisInRange));
             response.put("sensitiveApis", ApiInfoDao.instance.count(Filters.and(apisInRange, Filters.eq(ApiInfo.IS_SENSITIVE, true))));
 
