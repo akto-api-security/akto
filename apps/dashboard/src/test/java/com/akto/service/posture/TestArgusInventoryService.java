@@ -563,9 +563,7 @@ public class TestArgusInventoryService {
     private static ArgusInventoryService tabbed(List<ApiCollection> collections) {
         InsightDataBundle bundle = bundle(collections, true);
         ArgusInventoryDetails details = ArgusInventoryDetails.builder().lastSeen(new HashMap<>()).build();
-        List<ArgusInventoryRow> rows = ArgusInventorySource.compose(ArgusDiscoveryService.assetsIn(collections), bundle, new HashMap<>(), details, NOW);
-        List<ArgusInventoryRow> tableRows = ArgusInventorySource.compose(collections, bundle, new HashMap<>(), details, NOW);
-        return new ArgusInventoryService(rows, NOW, tableRows);
+        return new ArgusInventoryService(ArgusInventorySource.compose(collections, bundle, new HashMap<>(), details, NOW), NOW);
     }
 
     private static ArgusInventoryService.Query inTab(String tab) {

@@ -57,7 +57,6 @@ public class ArgusInventorySource {
     public static class Snapshot {
         private final List<ArgusInventoryRow> rows;
         private final int now;
-        private final List<ArgusInventoryRow> tableRows;
     }
 
     public Snapshot load(InsightContext ctx) {
@@ -71,16 +70,12 @@ public class ArgusInventorySource {
         if (cached != null) return cached;
         int now = Context.now();
         InsightDataBundle bundle = insightService.getOrLoadBundle(ctx);
-        List<ApiCollection> assets = ArgusDiscoveryService.assetsIn(bundle.collections, environment);
-        List<ApiCollection> tableAssets = ArgusPostureUtils.assetsIn(tableAssets(bundle.collections), environment);
+        List<ApiCollection> assets = new ArrayList<>(ArgusPostureUtils.assetsIn(tableAssets(bundle.collections), environment));
+        assets.sort(ArgusDiscoveryService.RISKIEST_FIRST);
         List<Integer> ids = new ArrayList<>();
-        for (ApiCollection asset : tableAssets) ids.add(asset.getId());
-        List<ArgusInventoryRow> tableRows = compose(tableAssets, bundle, readTools(ids), ArgusInventoryDetails.read(ids, now), now);
-        Map<Integer, ArgusInventoryRow> rowById = new HashMap<>();
-        for (ArgusInventoryRow row : tableRows) rowById.put(row.getId(), row);
-        List<ArgusInventoryRow> rows = new ArrayList<>();
-        for (ApiCollection asset : assets) rows.add(rowById.get(asset.getId()));
-        Snapshot snapshot = new Snapshot(rows, now, tableRows);
+        for (ApiCollection asset : assets) ids.add(asset.getId());
+        List<ArgusInventoryRow> rows = compose(assets, bundle, readTools(ids), ArgusInventoryDetails.read(ids, now), now);
+        Snapshot snapshot = new Snapshot(rows, now);
         CACHE.put(key, snapshot);
         return snapshot;
     }
