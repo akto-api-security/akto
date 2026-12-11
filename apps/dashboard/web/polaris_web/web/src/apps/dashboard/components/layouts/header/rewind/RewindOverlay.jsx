@@ -28,14 +28,18 @@ const PRODUCT_NAME = { [CATEGORY_API_SECURITY]: 'API Security', [CATEGORY_AGENTI
 // Download the music (and grain) fully before playing: on a busy dashboard a streamed 5 MB track can fall
 // behind the picture or not start at all. The player picks up the downloaded copy by its URL. Gives up
 // waiting after maxWaitMs; playback then streams, and the video holds while the music buffers.
+// Resolves to false when the music could not be downloaded at all.
 const preloadMedia = (maxWaitMs) => {
     const loads = [ASSETS.music, ASSETS.grain].map((src) => prefetch(src, { method: 'blob-url' }));
     const ready = Promise.race([
-        Promise.allSettled(loads.map((l) => l.waitUntilDone())),
-        new Promise((resolve) => setTimeout(resolve, maxWaitMs)),
+        Promise.allSettled(loads.map((l) => l.waitUntilDone())).then(([music]) => music.status === 'fulfilled'),
+        new Promise((resolve) => setTimeout(() => resolve(true), maxWaitMs)),
     ]);
     return { ready, free: () => loads.forEach((l) => l.free()) };
 };
+
+// the player holds the picture while the music buffers; music that never arrives would hold it for good
+const STALL_MS = 5000;
 
 // resolves after the browser has drawn twice, so the first frame (and its 3D setup) is on screen before playing
 const afterPaint = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -47,6 +51,10 @@ const RewindOverlay = ({ category, allowedCategories, onClose }) => {
     const [data, setData] = useState(null);
     // loading | unavailable | empty | failed | ready (waiting for a tap to start, when the browser blocks sound) | playing | ended
     const [status, setStatus] = useState(categories.length ? 'loading' : 'unavailable');
+    // true once the music has failed: the Rewind then plays without it rather than freeze
+    const [silent, setSilent] = useState(false);
+    const silentRef = useRef(false);
+    silentRef.current = silent;
     const player = useRef(null);
     const stage = useRef(null);
 
@@ -61,12 +69,13 @@ const RewindOverlay = ({ category, allowedCategories, onClose }) => {
             // measure and draw text only once the display face is ready
             document.fonts ? document.fonts.load("800 100px 'Bricolage Grotesque'").catch(() => null) : null,
         ])
-            .then(async ([rewindData]) => {
+            .then(async ([rewindData, musicLoaded]) => {
                 if (!live) return;
                 if (!rewindData) return setStatus('empty');
                 // ask right before starting: some browsers allow sound only shortly after the click
-                const autoplay = await canAutoplaySound();
+                const autoplay = !musicLoaded || await canAutoplaySound();
                 if (!live) return;
+                if (!musicLoaded) setSilent(true);
                 setData(rewindData);
                 setStatus(autoplay ? 'playing' : 'ready');
             })
@@ -106,7 +115,7 @@ const RewindOverlay = ({ category, allowedCategories, onClose }) => {
             const refused = () => {
                 const p = player.current;
                 const tags = [...(stage.current?.querySelectorAll('audio') || [])];
-                return p && p.isPlaying() && !document.hidden
+                return p && !silentRef.current && p.isPlaying() && !document.hidden
                     && tags.some((a) => a.readyState >= 4) && !tags.some((a) => !a.paused && !a.muted);
             };
             watchdog = setTimeout(() => {
@@ -121,6 +130,23 @@ const RewindOverlay = ({ category, allowedCategories, onClose }) => {
         });
         return () => { live = false; clearTimeout(watchdog); };
     }, [status, data]);
+
+    // if the picture stops moving while it should be playing, the music is not coming: carry on without it
+    useEffect(() => {
+        if (status !== 'playing' || silent) return undefined;
+        let last = -1;
+        let since = Date.now();
+        const timer = setInterval(() => {
+            const p = player.current;
+            if (!p || document.hidden || !p.isPlaying()) { since = Date.now(); return; }
+            const frame = p.getCurrentFrame();
+            if (frame !== last) { last = frame; since = Date.now(); return; }
+            if (Date.now() - since < STALL_MS) return;
+            console.info('[Rewind] music did not load, playing without it');
+            setSilent(true);
+        }, 500);
+        return () => clearInterval(timer);
+    }, [status, silent]);
 
     // a hidden tab stops drawing frames but not audio: pause with the tab and pick up again in sync
     useEffect(() => {
@@ -160,7 +186,7 @@ const RewindOverlay = ({ category, allowedCategories, onClose }) => {
                     <Player
                         ref={attach}
                         component={Rewind}
-                        inputProps={data}
+                        inputProps={silent ? { ...data, silent } : data}
                         durationInFrames={durationInFrames}
                         fps={FPS}
                         compositionWidth={1920}
