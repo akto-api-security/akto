@@ -132,6 +132,8 @@ public class LogPipelineConsumerWorker implements Runnable {
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, LogPipelineConfig.MAX_POLL_RECORDS);
+        // largest single record per partition fetch; same limit as the producer max.request.size (LOG_KAFKA_MAX_MESSAGE_BYTES)
+        props.put(ConsumerConfig.MAX_PARTITION_FETCH_BYTES_CONFIG, LogPipelineConfig.MAX_MESSAGE_BYTES);
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         props.put(ConsumerConfig.PARTITION_ASSIGNMENT_STRATEGY_CONFIG, CooperativeStickyAssignor.class.getName());
