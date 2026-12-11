@@ -222,7 +222,7 @@ class OpenAIProvider(LLMProvider):
         headers = dict(_IDENTITY, **{"Content-Type": "application/json"})
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        openai_host = _is_openai_host(self.base_url)
+        openai_host = self.name == "openai"  # set in __init__ from the base URL
         payload: dict[str, Any]
         if openai_host:
             # Same request as AnthropicProvider: model, messages and the token cap only — no
@@ -252,19 +252,7 @@ class OpenAIProvider(LLMProvider):
         body = resp.json()
         if self.include_metrics:
             _log_vllm_metrics(self.name, self.model, self.base_url, body, client_ms)
-        content = body["choices"][0]["message"]["content"]
-        if openai_host and not content:
-            # Reasoning models spend hidden tokens from the same cap; if they used it all up the
-            # answer is empty. Fail the call (so a backup / fail path runs) rather than parse "".
-            finish = body["choices"][0].get("finish_reason")
-            raise ValueError(f"OpenAI returned no content (finish_reason={finish}, model={self.model})")
-        return content
-
-
-def _is_openai_host(base_url: str) -> bool:
-    """api.openai.com or a regional data-residency host such as us.api.openai.com."""
-    host = (urlparse(base_url).hostname or "").lower()
-    return host == "api.openai.com" or host.endswith(".api.openai.com")
+        return body["choices"][0]["message"]["content"]
 
 
 class AnthropicProvider(LLMProvider):

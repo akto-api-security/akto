@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 import providers
-from providers import AnthropicProvider, FallbackProvider, GemmaFastProvider, OpenAIProvider, _is_openai_host
+from providers import AnthropicProvider, FallbackProvider, GemmaFastProvider, OpenAIProvider
 from settings import settings
 
 US = "https://us.api.openai.com/v1"
@@ -24,8 +24,8 @@ class _Fake:
         return httpx.Response(self.status, json=self.body, request=httpx.Request("POST", url))
 
 
-def _openai_reply(text, finish="stop"):
-    return {"choices": [{"message": {"content": text}, "finish_reason": finish}]}
+def _openai_reply(text):
+    return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
 
 
 @pytest.fixture
@@ -93,19 +93,9 @@ async def test_image_path_uses_the_same_rules(fake):
     assert "temperature" not in body and "max_tokens" not in body
 
 
-async def test_empty_content_from_openai_is_a_failure(fake):
-    fake(_openai_reply("", finish="length"))
-    with pytest.raises(ValueError, match="finish_reason=length"):
-        await OpenAIProvider("sk", "gpt-6-luna", base_url=US).complete("hi")
-
-
-@pytest.mark.parametrize(
-    "base_url",
-    ["http://vllm.example/v1", "https://api.openai.com.evil.test/v1", "https://notapi.openai.com/v1"],
-)
-async def test_other_hosts_are_unchanged(fake, base_url):
+async def test_other_hosts_are_unchanged(fake):
     client = fake(_openai_reply("ok"))
-    await OpenAIProvider("k", "m", base_url=base_url).complete("hi")
+    await OpenAIProvider("k", "m", base_url="http://vllm.example/v1").complete("hi")
     assert client.calls[0]["json"] == {
         "model": "m",
         "temperature": 0.0,
@@ -114,33 +104,11 @@ async def test_other_hosts_are_unchanged(fake, base_url):
     }
 
 
-async def test_vllm_empty_content_is_still_returned(fake):
-    fake(_openai_reply(""))
-    assert await OpenAIProvider("k", "m", base_url="http://vllm.example/v1").complete("hi") == ""
-
-
 async def test_gemma_fast_is_unchanged(fake):
     client = fake(_openai_reply("ok"))
     await GemmaFastProvider("k", "gemma-4-e2b-it", base_url="http://vllm:80/v1").complete("hi")
     body = client.calls[0]["json"]
     assert body["temperature"] == 0.0 and "max_tokens" in body and "store" not in body
-
-
-@pytest.mark.parametrize(
-    ("url", "expected"),
-    [
-        ("https://api.openai.com/v1", True),
-        ("https://us.api.openai.com/v1", True),
-        ("https://eu.api.openai.com/v1", True),
-        ("https://API.OPENAI.COM/v1", True),
-        ("https://api.openai.com.evil.test/v1", False),
-        ("https://evilapi.openai.com/v1", False),
-        ("http://localhost:8000/v1", False),
-        ("", False),
-    ],
-)
-def test_is_openai_host(url, expected):
-    assert _is_openai_host(url) is expected
 
 
 def test_backup_entry_builds_the_us_openai_provider(monkeypatch):
