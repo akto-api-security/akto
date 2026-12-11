@@ -153,6 +153,9 @@ public class Constants {
     public static final String AI_AGENT_SOURCE_ALIBABA_CLOUD="ALIBABA_CLOUD";
     // AKTO Microsoft Foundry connector (foundry-shield); metadata in responsePayload.foundryMetadata.
     public static final String AI_AGENT_SOURCE_AZURE_FOUNDRY="AZURE_FOUNDRY";
+    // AKTO Google Cloud Vertex AI connector (vertex-shield); metadata in responsePayload.vertexMetadata.
+    // Distinct from AI_AGENT_SOURCE_VERTEX ("VERTEX_AI"), the older source tag.
+    public static final String AI_AGENT_SOURCE_GCP_VERTEX_AI="GCP_VERTEX_AI";
     public static final String AI_AGENT_SOURCE_ENDPOINT = "ENDPOINT";
     public static final String AI_AGENT_TAG_BOT_NAME = "bot-name";
     public static final String AI_AGENT_TAG_BOT_SCHEMA_NAME = "bot-schemaname";
