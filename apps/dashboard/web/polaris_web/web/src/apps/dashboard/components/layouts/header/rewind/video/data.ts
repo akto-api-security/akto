@@ -54,6 +54,8 @@ export type RewindData = {
 	argus?: ArgusYear;
 	atlas?: AtlasYear;
 	dast?: DastYear;
+	// play without music (it could not be loaded)
+	silent?: boolean;
 };
 
 export const PRODUCT_ORDER: ProductKey[] = ['api', 'argus', 'atlas', 'dast'];

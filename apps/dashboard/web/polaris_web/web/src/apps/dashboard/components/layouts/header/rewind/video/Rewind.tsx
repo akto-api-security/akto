@@ -60,7 +60,7 @@ export const Rewind: React.FC<RewindData> = (d) => {
 				);
 			})}
 			<Grain opacity={0.14} />
-			{audio.map((a, i) => {
+			{!d.silent && audio.map((a, i) => {
 				const head = i > 0 ? XFADE : 0;
 				const tail = i < audio.length - 1 ? XFADE : 0;
 				const len = a.frames + head + tail;
