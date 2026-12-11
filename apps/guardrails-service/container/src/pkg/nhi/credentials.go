@@ -18,7 +18,7 @@ func FindingsFromCredentials(creds []agentparser.Credential) []extract.Finding {
 		meta := map[string]any{"field": c.Field}
 		for k, v := range map[string]string{
 			"mcpServer": c.ServerName, "serverUrl": c.ServerURL, "scope": c.Scope, "clientId": c.ClientID,
-			"issuer": c.Issuer, "storeKey": c.StoreKey, "subscriptionType": c.Plan,
+			"issuer": c.Issuer, "storeKey": c.StoreKey, "subscriptionType": c.Subscription,
 		} {
 			if v != "" {
 				meta[k] = v

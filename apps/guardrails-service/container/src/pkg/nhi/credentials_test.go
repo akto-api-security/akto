@@ -14,7 +14,7 @@ func TestFindingsFromCredentials(t *testing.T) {
 	got := FindingsFromCredentials([]agentparser.Credential{
 		{Name: "claude_code.login", Type: agentparser.TypeOAuthRefresh, Secret: "sk-test-refresh-0001", Field: "refreshToken",
 			UsedFor: credentials.UsedForAIAgent, Scope: "user:inference user:profile", ExpiresAt: 1797270000,
-			AccessTokenExpiresAt: 1796735183, Plan: "team"},
+			AccessTokenExpiresAt: 1796735183, Subscription: "team"},
 		{Name: "linear-server", Type: agentparser.TypeOAuthRefresh, Secret: "test-refresh-0002", Field: "refreshToken",
 			UsedFor: credentials.UsedForMCPServer, ServerName: "linear-server", ServerURL: "https://mcp.linear.app/mcp",
 			ServerHost: "mcp.linear.app", Issuer: "https://mcp.linear.app", ClientID: "client-02", Scope: "read write",
