@@ -60,6 +60,7 @@ public class McpOAuthUtils {
             "/api/fetchAllDastScans",
             "/api/fetchAllIssues",
             "/api/fetchAllPrompts",
+            "/api/fetchAllSubCategories",
             "/api/fetchApiInfosForCollection",
             "/api/fetchArgusAgentDetail",
             "/api/fetchArgusPostureChanges",

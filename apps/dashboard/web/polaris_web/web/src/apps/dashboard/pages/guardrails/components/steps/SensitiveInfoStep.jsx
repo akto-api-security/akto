@@ -37,10 +37,7 @@ function clampMinMatchCount(raw) {
     return Math.min(n, 999999);
 }
 
-// Helper function to format label with domain count
 const formatPiiLabel = (name, domainCount) => {
-    // Show domain count with descriptive text in brackets
-    // Grammar: 0 domain, 1 domain, 2+ domains
     const domainText = domainCount <= 1 ? 'domain' : 'domains';
     return `${name} (${domainCount} ${domainText})`;
 };
@@ -111,38 +108,20 @@ const ModeConflictBanner = ({ subjectFor }) => {
     );
 };
 
-const SensitiveInfoStep = ({
-    onTryPrompt,
-    // PII types
-    enablePiiTypes,
-    setEnablePiiTypes,
-    piiTypes,
-    setPiiTypes,
-    // Regex patterns
-    enableRegexPatterns,
-    setEnableRegexPatterns,
-    regexPatterns,
-    setRegexPatterns,
-    newRegexPattern,
-    setNewRegexPattern,
-    // Secrets detection
-    enableSecrets,
-    setEnableSecrets,
-    // Anonymize
-    enableAnonymize,
-    setEnableAnonymize
-}) => {
-    // State for dynamically fetched PII types
+const BEHAVIOR_OPTIONS = [
+    { label: "Enable detection", value: "block" },
+    { label: "Enable redaction", value: "mask" }
+];
+
+/** PII type picker + table shared by the checkbox step and the toggle-card section. */
+export function PiiTypesEditor({ piiTypes, setPiiTypes }) {
     const [availablePiiTypes, setAvailablePiiTypes] = useState([]);
     const [loadingPiiTypes, setLoadingPiiTypes] = useState(true);
 
-    // Fetch enabled sensitive data types on mount
     useEffect(() => {
         const fetchSensitiveDataTypes = async () => {
             try {
                 setLoadingPiiTypes(true);
-
-                // Fetch data types and domain counts in parallel
                 const [dataTypesResponse, countMapResponse] = await Promise.all([
                     observeApi.fetchDataTypes(),
                     observeApi.fetchCountMapOfApis()
@@ -151,23 +130,16 @@ const SensitiveInfoStep = ({
                 const dataTypes = dataTypesResponse?.dataTypes || {};
                 const aktoDataTypes = dataTypes.aktoDataTypes || [];
                 const customDataTypes = dataTypes.customDataTypes || [];
-
-                // Get domain counts - apiCollectionsMap maps data type name to collection IDs
                 const apiCollectionsMap = countMapResponse?.apiCollectionsMap || {};
-
-                // Combine and filter for enabled types only
                 const allTypes = [...aktoDataTypes, ...customDataTypes];
                 const enabledTypes = allTypes.filter(type => {
-                    // AktoDataType uses 'inactive' (inverted logic), CustomDataType uses 'active'
                     if (type.inactive !== undefined) {
                         return !type.inactive;
                     }
                     return type.active !== false;
                 });
 
-                // Transform to dropdown format with domain counts
                 const piiOptions = enabledTypes.map(type => {
-                    // Get domain count - could be array, Set, or object
                     const domainsData = apiCollectionsMap[type.name];
                     let domainCount = 0;
                     if (Array.isArray(domainsData)) {
@@ -187,7 +159,6 @@ const SensitiveInfoStep = ({
                 setAvailablePiiTypes(piiOptions);
             } catch (error) {
                 console.error('Failed to fetch sensitive data types:', error);
-                // Fallback to empty list on error
                 setAvailablePiiTypes([]);
             } finally {
                 setLoadingPiiTypes(false);
@@ -206,6 +177,133 @@ const SensitiveInfoStep = ({
             verb: names.length === 1 ? "has" : "have"
         };
     };
+
+    return (
+        <VerticalStack gap="3">
+            {loadingPiiTypes ? (
+                <HorizontalStack gap="2" blockAlign="center">
+                    <Spinner size="small" />
+                    <Text variant="bodyMd" tone="subdued">Loading sensitive data types...</Text>
+                </HorizontalStack>
+            ) : (
+                <div style={{ maxWidth: '400px' }}>
+                    <DropdownSearch
+                        label=""
+                        placeholder={availablePiiTypes.length > 0 ? "Select PII types" : "No enabled sensitive data types found"}
+                        optionsList={availablePiiTypes}
+                        setSelected={(selectedValues) => {
+                            const newPiiTypes = (selectedValues || []).map(value => {
+                                const existing = piiTypes.find(p => p.type === value);
+                                if (existing) {
+                                    return existing;
+                                }
+                                const option = availablePiiTypes.find(p => p.value === value);
+                                return {
+                                    type: value,
+                                    behavior: 'block',
+                                    domainCount: option?.domainCount || 0,
+                                    minMatchCount: 1
+                                };
+                            });
+                            setPiiTypes(newPiiTypes);
+                        }}
+                        preSelected={piiTypes.map(p => p.type)}
+                        allowMultiple={true}
+                        itemName="PII type"
+                        searchDisable={false}
+                    />
+                </div>
+            )}
+
+            <ModeConflictBanner subjectFor={piiSubjectFor} />
+
+            {piiTypes.length > 0 && (
+                <Box style={{ border: "1px solid #d1d5db", borderRadius: "8px", overflow: "hidden" }}>
+                    <DataTable
+                        columnContentTypes={['text', 'numeric', 'text', 'text']}
+                        headings={[
+                            'PII type',
+                            <HorizontalStack key="heading-min-count" gap="1" blockAlign="center" wrap={false}>
+                                <Text as="span">Min count</Text>
+                                <Tooltip content={MIN_COUNT_TOOLTIP} dismissOnMouseOut preferredPosition="above">
+                                    <span
+                                        style={{ display: 'inline-flex', cursor: 'help', lineHeight: 0 }}
+                                        aria-label="What min count means"
+                                    >
+                                        <Icon source={InfoMinor} tone="subdued" />
+                                    </span>
+                                </Tooltip>
+                            </HorizontalStack>,
+                            'Guardrail mode',
+                            'Actions'
+                        ]}
+                        verticalAlign="middle"
+                        rows={piiTypes.map((pii, index) => {
+                            const option = availablePiiTypes.find(p => p.value === pii.type);
+                            const displayName = option?.originalLabel || pii.type;
+                            const domainCount = pii.domainCount ?? option?.domainCount ?? 0;
+                            const domainText = domainCount <= 1 ? 'domain' : 'domains';
+                            const minVal = pii.minMatchCount ?? 1;
+                            return [
+                                <HorizontalStack key={`name-${index}`} gap="1" blockAlign="center">
+                                    <Text as="span" variant="bodyMd">{displayName}</Text>
+                                    <Text as="span" variant="bodyMd" color="subdued">
+                                        ({domainCount} {domainText})
+                                    </Text>
+                                </HorizontalStack>,
+                                <Box key={`min-${index}`} maxWidth="100px">
+                                    <TextField
+                                        label=""
+                                        labelHidden
+                                        type="number"
+                                        autoComplete="off"
+                                        min={1}
+                                        value={String(minVal)}
+                                        onChange={(value) => {
+                                            const next = [...piiTypes];
+                                            next[index] = {
+                                                ...next[index],
+                                                minMatchCount: clampMinMatchCount(value)
+                                            };
+                                            setPiiTypes(next);
+                                        }}
+                                    />
+                                </Box>,
+                                <Dropdown
+                                    key={`behavior-${index}`}
+                                    id={`pii-behavior-${index}`}
+                                    menuItems={BEHAVIOR_OPTIONS}
+                                    initial={pii.behavior}
+                                    selected={(value) => {
+                                        const updatedPiiTypes = [...piiTypes];
+                                        updatedPiiTypes[index].behavior = value;
+                                        setPiiTypes(updatedPiiTypes);
+                                    }}
+                                />,
+                                <Button
+                                    key={`delete-${index}`}
+                                    icon={DeleteMajor}
+                                    variant="plain"
+                                    onClick={() => {
+                                        setPiiTypes(piiTypes.filter((_, i) => i !== index));
+                                    }}
+                                />
+                            ];
+                        })}
+                    />
+                </Box>
+            )}
+        </VerticalStack>
+    );
+}
+
+/** Regex pattern list editor shared by the checkbox step and the toggle-card section. */
+export function RegexPatternsEditor({
+    regexPatterns,
+    setRegexPatterns,
+    newRegexPattern,
+    setNewRegexPattern,
+}) {
     const regexSubjectFor = (mode) => {
         const count = regexPatterns.filter((r) => modeOf(r) === mode).length;
         return {
@@ -214,12 +312,83 @@ const SensitiveInfoStep = ({
         };
     };
 
-    // Labels only — the stored values stay "block"/"mask", which the engine depends on.
-    const behaviorOptions = [
-        { label: "Enable detection", value: "block" },
-        { label: "Enable redaction", value: "mask" }
-    ];
+    return (
+        <VerticalStack gap="3">
+            <HorizontalStack gap="2">
+                <Box style={{ flexGrow: 1 }}>
+                    <TextField
+                        label=""
+                        value={newRegexPattern}
+                        onChange={setNewRegexPattern}
+                        placeholder="Enter regex pattern (e.g., \\d{3}-\\d{2}-\\d{4})"
+                    />
+                </Box>
+                <Button
+                    onClick={() => {
+                        if (newRegexPattern.trim()) {
+                            setRegexPatterns([...regexPatterns, { pattern: newRegexPattern.trim(), behavior: 'block' }]);
+                            setNewRegexPattern("");
+                        }
+                    }}
+                    disabled={!newRegexPattern.trim()}
+                >
+                    Add pattern
+                </Button>
+            </HorizontalStack>
 
+            <ModeConflictBanner subjectFor={regexSubjectFor} />
+
+            {regexPatterns.length > 0 && (
+                <Box style={{ border: "1px solid #d1d5db", borderRadius: "8px", overflow: "hidden" }}>
+                    <DataTable
+                        columnContentTypes={['text', 'text', 'text']}
+                        headings={['Regex pattern', 'Guardrail mode', 'Actions']}
+                        rows={regexPatterns.map((regex, index) => [
+                            regex.pattern || 'Invalid pattern',
+                            <Dropdown
+                                key={`regex-behavior-${index}`}
+                                id={`regex-behavior-${index}`}
+                                menuItems={BEHAVIOR_OPTIONS}
+                                initial={regex.behavior}
+                                selected={(value) => {
+                                    const updatedRegexPatterns = [...regexPatterns];
+                                    updatedRegexPatterns[index].behavior = value;
+                                    setRegexPatterns(updatedRegexPatterns);
+                                }}
+                            />,
+                            <Button
+                                key={`regex-delete-${index}`}
+                                icon={DeleteMajor}
+                                variant="plain"
+                                onClick={() => {
+                                    setRegexPatterns(regexPatterns.filter((_, i) => i !== index));
+                                }}
+                            />
+                        ])}
+                    />
+                </Box>
+            )}
+        </VerticalStack>
+    );
+}
+
+const SensitiveInfoStep = ({
+    onTryPrompt,
+    enablePiiTypes,
+    setEnablePiiTypes,
+    piiTypes,
+    setPiiTypes,
+    enableRegexPatterns,
+    setEnableRegexPatterns,
+    regexPatterns,
+    setRegexPatterns,
+    newRegexPattern,
+    setNewRegexPattern,
+    enableSecrets,
+    setEnableSecrets,
+    enableAnonymize,
+    setEnableAnonymize
+}) => {
     return (
         <VerticalStack gap="4">
             <Text variant="bodyMd" tone="subdued">
@@ -228,7 +397,6 @@ const SensitiveInfoStep = ({
             <OwaspTag stepNumber={4} />
 
             <VerticalStack gap="4">
-                {/* PII Types */}
                 <Box>
                     <Checkbox
                         label={
@@ -246,130 +414,11 @@ const SensitiveInfoStep = ({
                     />
                     {enablePiiTypes && (
                         <Box paddingBlockStart="4" style={{ paddingLeft: '28px' }}>
-                            <VerticalStack gap="3">
-                                {loadingPiiTypes ? (
-                                    <HorizontalStack gap="2" blockAlign="center">
-                                        <Spinner size="small" />
-                                        <Text variant="bodyMd" tone="subdued">Loading sensitive data types...</Text>
-                                    </HorizontalStack>
-                                ) : (
-                                    <div style={{ maxWidth: '400px' }}>
-                                        <DropdownSearch
-                                            label=""
-                                            placeholder={availablePiiTypes.length > 0 ? "Select PII types" : "No enabled sensitive data types found"}
-                                            optionsList={availablePiiTypes}
-                                            setSelected={(selectedValues) => {
-                                                // Convert selected values to piiTypes format
-                                                const newPiiTypes = (selectedValues || []).map(value => {
-                                                    // Check if already exists to preserve behavior setting
-                                                    const existing = piiTypes.find(p => p.type === value);
-                                                    if (existing) {
-                                                        return existing;
-                                                    }
-                                                    const option = availablePiiTypes.find(p => p.value === value);
-                                                    return {
-                                                        type: value,
-                                                        behavior: 'block',
-                                                        domainCount: option?.domainCount || 0,
-                                                        minMatchCount: 1
-                                                    };
-                                                });
-                                                setPiiTypes(newPiiTypes);
-                                            }}
-                                            preSelected={piiTypes.map(p => p.type)}
-                                            allowMultiple={true}
-                                            itemName="PII type"
-                                            searchDisable={false}
-                                        />
-                                    </div>
-                                )}
-
-                                <ModeConflictBanner subjectFor={piiSubjectFor} />
-
-                                {piiTypes.length > 0 && (
-                                    <Box style={{ border: "1px solid #d1d5db", borderRadius: "8px", overflow: "hidden" }}>
-                                        <DataTable
-                                            columnContentTypes={['text', 'numeric', 'text', 'text']}
-                                            headings={[
-                                                'PII type',
-                                                <HorizontalStack key="heading-min-count" gap="1" blockAlign="center" wrap={false}>
-                                                    <Text as="span">Min count</Text>
-                                                    <Tooltip content={MIN_COUNT_TOOLTIP} dismissOnMouseOut preferredPosition="above">
-                                                        <span
-                                                            style={{ display: 'inline-flex', cursor: 'help', lineHeight: 0 }}
-                                                            aria-label="What min count means"
-                                                        >
-                                                            <Icon source={InfoMinor} tone="subdued" />
-                                                        </span>
-                                                    </Tooltip>
-                                                </HorizontalStack>,
-                                                'Guardrail mode',
-                                                'Actions'
-                                            ]}
-                                            verticalAlign="middle"
-                                            rows={piiTypes.map((pii, index) => {
-                                                const option = availablePiiTypes.find(p => p.value === pii.type);
-                                                const displayName = option?.originalLabel || pii.type;
-                                                const domainCount = pii.domainCount ?? option?.domainCount ?? 0;
-
-                                                const domainText = domainCount <= 1 ? 'domain' : 'domains';
-                                                const minVal = pii.minMatchCount ?? 1;
-                                                return [
-                                                    <HorizontalStack key={`name-${index}`} gap="1" blockAlign="center">
-                                                        <Text as="span" variant="bodyMd">{displayName}</Text>
-                                                        <Text as="span" variant="bodyMd" color="subdued">
-                                                            ({domainCount} {domainText})
-                                                        </Text>
-                                                    </HorizontalStack>,
-                                                    <Box key={`min-${index}`} maxWidth="100px">
-                                                        <TextField
-                                                            label=""
-                                                            labelHidden
-                                                            type="number"
-                                                            autoComplete="off"
-                                                            min={1}
-                                                            value={String(minVal)}
-                                                            onChange={(value) => {
-                                                                const next = [...piiTypes];
-                                                                next[index] = {
-                                                                    ...next[index],
-                                                                    minMatchCount: clampMinMatchCount(value)
-                                                                };
-                                                                setPiiTypes(next);
-                                                            }}
-                                                        />
-                                                    </Box>,
-                                                    <Dropdown
-                                                        key={`behavior-${index}`}
-                                                        id={`pii-behavior-${index}`}
-                                                        menuItems={behaviorOptions}
-                                                        initial={pii.behavior}
-                                                        selected={(value) => {
-                                                            const updatedPiiTypes = [...piiTypes];
-                                                            updatedPiiTypes[index].behavior = value;
-                                                            setPiiTypes(updatedPiiTypes);
-                                                        }}
-                                                    />,
-                                                    <Button
-                                                        key={`delete-${index}`}
-                                                        icon={DeleteMajor}
-                                                        variant="plain"
-                                                        onClick={() => {
-                                                            const updatedPiiTypes = piiTypes.filter((_, i) => i !== index);
-                                                            setPiiTypes(updatedPiiTypes);
-                                                        }}
-                                                    />
-                                                ];
-                                            })}
-                                        />
-                                    </Box>
-                                )}
-                            </VerticalStack>
+                            <PiiTypesEditor piiTypes={piiTypes} setPiiTypes={setPiiTypes} />
                         </Box>
                     )}
                 </Box>
 
-                {/* Regex Patterns */}
                 <Box>
                     <Checkbox
                         label={
@@ -387,68 +436,16 @@ const SensitiveInfoStep = ({
                     />
                     {enableRegexPatterns && (
                         <Box paddingBlockStart="4" style={{ paddingLeft: '28px' }}>
-                            <VerticalStack gap="3">
-                                <HorizontalStack gap="2">
-                                    <Box style={{ flexGrow: 1 }}>
-                                        <TextField
-                                            label=""
-                                            value={newRegexPattern}
-                                            onChange={setNewRegexPattern}
-                                            placeholder="Enter regex pattern (e.g., \d{3}-\d{2}-\d{4})"
-                                        />
-                                    </Box>
-                                    <Button
-                                        onClick={() => {
-                                            if (newRegexPattern.trim()) {
-                                                setRegexPatterns([...regexPatterns, { pattern: newRegexPattern.trim(), behavior: 'block' }]);
-                                                setNewRegexPattern("");
-                                            }
-                                        }}
-                                        disabled={!newRegexPattern.trim()}
-                                    >
-                                        Add pattern
-                                    </Button>
-                                </HorizontalStack>
-
-                                <ModeConflictBanner subjectFor={regexSubjectFor} />
-
-                                {regexPatterns.length > 0 && (
-                                    <Box style={{ border: "1px solid #d1d5db", borderRadius: "8px", overflow: "hidden" }}>
-                                        <DataTable
-                                            columnContentTypes={['text', 'text', 'text']}
-                                            headings={['Regex pattern', 'Guardrail mode', 'Actions']}
-                                            rows={regexPatterns.map((regex, index) => [
-                                                regex.pattern || 'Invalid pattern',
-                                                <Dropdown
-                                                    key={`regex-behavior-${index}`}
-                                                    id={`regex-behavior-${index}`}
-                                                    menuItems={behaviorOptions}
-                                                    initial={regex.behavior}
-                                                    selected={(value) => {
-                                                        const updatedRegexPatterns = [...regexPatterns];
-                                                        updatedRegexPatterns[index].behavior = value;
-                                                        setRegexPatterns(updatedRegexPatterns);
-                                                    }}
-                                                />,
-                                                <Button
-                                                    key={`regex-delete-${index}`}
-                                                    icon={DeleteMajor}
-                                                    variant="plain"
-                                                    onClick={() => {
-                                                        const updatedRegexPatterns = regexPatterns.filter((_, i) => i !== index);
-                                                        setRegexPatterns(updatedRegexPatterns);
-                                                    }}
-                                                />
-                                            ])}
-                                        />
-                                    </Box>
-                                )}
-                            </VerticalStack>
+                            <RegexPatternsEditor
+                                regexPatterns={regexPatterns}
+                                setRegexPatterns={setRegexPatterns}
+                                newRegexPattern={newRegexPattern}
+                                setNewRegexPattern={setNewRegexPattern}
+                            />
                         </Box>
                     )}
                 </Box>
 
-                {/* Secrets Detection */}
                 <Box>
                     <Checkbox
                         label={

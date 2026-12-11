@@ -2,6 +2,7 @@ package com.akto.action;
 
 import com.akto.dao.AgentUsersDao;
 import com.akto.dao.GuardrailPoliciesDao;
+import com.akto.dao.GuardrailPolicyDraftsDao;
 import com.akto.dao.RBACDao;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.EnterpriseLicenseComplianceCatalog;
@@ -22,6 +23,7 @@ import com.akto.utils.ArgusCollectionScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.ReplaceOptions;
 import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.result.UpdateResult;
@@ -64,9 +66,14 @@ public class GuardrailPoliciesAction extends UserAction {
     @Getter
     @Setter
     GuardrailPolicies policy;
-    // For updating existing policies
+    // For updating existing policies / returning a saved draft id
+    @Getter
     @Setter
     private String hexId;
+
+    // When publishing a new policy from a draft, delete this draft after a successful create.
+    @Setter
+    private String draftHexId;
 
     // For approving a server to bypass an "approval" behaviour (from threat activity).
     @Setter
@@ -85,7 +92,17 @@ public class GuardrailPoliciesAction extends UserAction {
     private List<GuardrailPolicies> guardrailPolicies;
 
     @Getter
+    private List<GuardrailPolicies> guardrailPolicyDrafts;
+
+    @Getter
     private long total;
+
+    /** Total drafts matching the context filter before the 200-row cap. */
+    @Getter
+    private long draftsTotal;
+
+    @Getter
+    private boolean draftsTruncated;
 
     @Setter
     private List<String> policyIds;
@@ -251,8 +268,35 @@ public class GuardrailPoliciesAction extends UserAction {
                 // Don't set updatedTimestamp and updatedBy for new records
             }
 
+            // Parse and authorize the draft before any policy write. A bad id must not
+            // leave a saved policy with a 422, and a scoped user must not delete another team's draft.
+            ObjectId draftObjId = null;
+            if (StringUtils.isNotBlank(draftHexId)) {
+                try {
+                    draftObjId = new ObjectId(draftHexId);
+                } catch (IllegalArgumentException e) {
+                    addActionError("Invalid draft id");
+                    return ERROR.toUpperCase();
+                }
+                GuardrailPolicies draft = GuardrailPolicyDraftsDao.instance.findOne(
+                    Filters.and(
+                        Filters.eq(Constants.ID, draftObjId),
+                        GuardrailPoliciesDao.contextSourceFilter()
+                    )
+                );
+                if (draft != null) {
+                    String draftAccessError = validateDraftManageAccess(draft);
+                    if (draftAccessError != null) {
+                        addActionError(draftAccessError);
+                        return ERROR.toUpperCase();
+                    }
+                }
+            }
+
+            boolean isCreate = (hexId == null || hexId.isEmpty());
+
             // Use upsert operation
-            Bson filter = (hexId != null && !hexId.isEmpty()) 
+            Bson filter = !isCreate
                 ? Filters.eq(Constants.ID, new ObjectId(hexId))
                 : Filters.eq("name", policy.getName()); // or use another unique identifier
 
@@ -289,7 +333,7 @@ public class GuardrailPoliciesAction extends UserAction {
             updates.add(Updates.set("updatedTimestamp", currentTime));
 
             // Only set updatedTimestamp and updatedBy on actual updates (when hexId exists)
-            if (hexId != null && !hexId.isEmpty()) {
+            if (!isCreate) {
                 String updatedByValue = user.getLogin();
                 if (isGithubWorkflow) {
                     updatedByValue = GuardrailSource.GITHUB_WORKFLOW.getDisplayName();
@@ -298,18 +342,166 @@ public class GuardrailPoliciesAction extends UserAction {
             }
 
             // Perform upsert using updateOne with upsert option
-            GuardrailPoliciesDao.instance.getMCollection().updateOne(
+            UpdateResult createResult = GuardrailPoliciesDao.instance.getMCollection().updateOne(
                 filter,
                 Updates.combine(updates),
                 new UpdateOptions().upsert(true)
             );
-            
-            String action = (hexId != null && !hexId.isEmpty()) ? "Updated" : "Created";
+
+            if (isCreate && createResult.getUpsertedId() != null) {
+                hexId = createResult.getUpsertedId().asObjectId().getValue().toHexString();
+            }
+
+            // Best-effort draft cleanup — a delete failure must not fail a successful publish.
+            if (draftObjId != null) {
+                try {
+                    GuardrailPolicyDraftsDao.instance.getMCollection().deleteOne(
+                        Filters.and(
+                            Filters.eq(Constants.ID, draftObjId),
+                            GuardrailPoliciesDao.contextSourceFilter()
+                        )
+                    );
+                } catch (Exception deleteEx) {
+                    loggerMaker.errorAndAddToDb(
+                        "Failed to delete draft " + draftHexId + " after publishing policy: " + deleteEx.getMessage(),
+                        LogDb.DASHBOARD
+                    );
+                }
+            }
+
+            String action = isCreate ? "Created" : "Updated";
             loggerMaker.info(action + " guardrail policy: " + policy.getName() + " by user: " + user.getLogin());
 
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error creating guardrail policy: " + e.getMessage(), LogDb.DASHBOARD);
+            return ERROR.toUpperCase();
+        }
+    }
+
+    public String saveGuardrailPolicyDraft() {
+        try {
+            if (policy == null) {
+                addActionError("Draft policy payload is required");
+                return ERROR.toUpperCase();
+            }
+
+            User user = getSUser();
+            int currentTime = Context.now();
+
+            CONTEXT_SOURCE contextSource = Context.contextSource.get();
+            if (contextSource == null) {
+                contextSource = CONTEXT_SOURCE.AGENTIC;
+            }
+
+            // Drafts are never enforced; always persist as inactive.
+            policy.setActive(false);
+            policy.setContextSource(contextSource);
+
+            boolean isUpdate = StringUtils.isNotBlank(hexId);
+            ObjectId draftId;
+            try {
+                draftId = isUpdate ? new ObjectId(hexId) : new ObjectId();
+            } catch (IllegalArgumentException e) {
+                addActionError("Invalid draft id");
+                return ERROR.toUpperCase();
+            }
+            if (!isUpdate) {
+                hexId = draftId.toHexString();
+            }
+
+            Bson filter = Filters.eq(Constants.ID, draftId);
+
+            // Role only on insert. On update, also check the stored draft is visible to this user.
+            // Do not run the publish-time "must pick servers" rule — unfinished drafts usually
+            // still have applyToAllServers or an empty target list.
+            String roleError = validateManageRole();
+            if (roleError != null) {
+                addActionError(roleError);
+                return ERROR.toUpperCase();
+            }
+            if (isUpdate) {
+                GuardrailPolicies existing = GuardrailPolicyDraftsDao.instance.findOne(filter);
+                if (existing == null) {
+                    addActionError("Draft not found");
+                    return ERROR.toUpperCase();
+                }
+                String draftAccessError = validateDraftManageAccess(existing);
+                if (draftAccessError != null) {
+                    addActionError(draftAccessError);
+                    return ERROR.toUpperCase();
+                }
+                if (StringUtils.isBlank(policy.getCreatedBy())) {
+                    policy.setCreatedBy(existing.getCreatedBy());
+                }
+                if (policy.getCreatedTimestamp() == 0) {
+                    policy.setCreatedTimestamp(existing.getCreatedTimestamp());
+                }
+                policy.setUpdatedTimestamp(currentTime);
+                policy.setUpdatedBy(user.getLogin());
+            } else {
+                if (policy.getCreatedTimestamp() == 0) {
+                    policy.setCreatedTimestamp(currentTime);
+                }
+                if (StringUtils.isBlank(policy.getCreatedBy())) {
+                    policy.setCreatedBy(user.getLogin());
+                }
+                policy.setUpdatedTimestamp(currentTime);
+            }
+
+            EnterpriseLicenseComplianceCatalog.applyToPolicy(policy);
+            policy.setUserMetadata(AgentUsersDao.instance.resolveUserMetadata(policy.getTargetUserNames()));
+
+            policy.setId(draftId);
+            policy.setExpireAt(GuardrailPolicyDraftsDao.expireAtFromNow());
+
+            // Full-document replace so toggling a detector off (or clearing description) actually
+            // removes the field. buildPolicyUpdates would leave the previous value in place.
+            if (isUpdate) {
+                UpdateResult replaceResult = GuardrailPolicyDraftsDao.instance.getMCollection().replaceOne(
+                    filter,
+                    policy,
+                    new ReplaceOptions().upsert(false)
+                );
+                if (replaceResult.getMatchedCount() == 0) {
+                    addActionError("Draft not found");
+                    return ERROR.toUpperCase();
+                }
+            } else {
+                GuardrailPolicyDraftsDao.instance.getMCollection().insertOne(policy);
+            }
+
+            loggerMaker.info("Saved guardrail policy draft: " + hexId + " by user: " + user.getLogin());
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Error saving guardrail policy draft: " + e.getMessage(), LogDb.DASHBOARD);
+            return ERROR.toUpperCase();
+        }
+    }
+
+    public String fetchGuardrailPolicyDrafts() {
+        try {
+            List<ApiCollection> ownCollections = ArgusCollectionScope.getRestrictedCollections(getSUser());
+            this.draftsTotal = GuardrailPolicyDraftsDao.instance.countMatchingContext();
+            List<GuardrailPolicies> drafts = GuardrailPolicyDraftsDao.instance.findAllSortedByUpdatedTimestamp();
+            if (ownCollections != null) {
+                Set<String> allowedTargets = allowedTargets(ownCollections);
+                List<GuardrailPolicies> visible = new ArrayList<>();
+                for (GuardrailPolicies p : drafts) {
+                    if (isVisibleToScope(p, allowedTargets)) visible.add(p);
+                }
+                drafts = visible;
+                // Cap applies before scope filter; report truncation from the unscoped fetch size.
+                this.draftsTruncated = this.draftsTotal > GuardrailPolicyDraftsDao.MAX_FETCH;
+            } else {
+                this.draftsTruncated = this.draftsTotal > drafts.size();
+            }
+            this.guardrailPolicyDrafts = drafts;
+            loggerMaker.info("Fetched " + drafts.size() + " guardrail policy drafts"
+                + (draftsTruncated ? " (truncated, total=" + draftsTotal + ")" : ""));
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Error fetching guardrail policy drafts: " + e.getMessage(), LogDb.DASHBOARD);
             return ERROR.toUpperCase();
         }
     }
@@ -466,14 +658,21 @@ public class GuardrailPoliciesAction extends UserAction {
             }
 
             Bson filter = Filters.in(GuardrailPoliciesDao.ID, objectIds);
-            String accessError = validatePolicyAccess(() -> GuardrailPoliciesDao.instance.findAll(filter));
+            String accessError = validatePolicyAccess(() -> {
+                List<GuardrailPolicies> toCheck = new ArrayList<>();
+                toCheck.addAll(GuardrailPoliciesDao.instance.findAll(filter));
+                toCheck.addAll(GuardrailPolicyDraftsDao.instance.findAll(filter));
+                return toCheck;
+            });
             if (accessError != null) {
                 addActionError(accessError);
                 return ERROR.toUpperCase();
             }
             GuardrailPoliciesDao.instance.getMCollection().deleteMany(filter);
+            // Same ids may belong to drafts; ObjectIds are unique across collections.
+            GuardrailPolicyDraftsDao.instance.getMCollection().deleteMany(filter);
 
-            loggerMaker.info("Deleted " + policyIds.size() + " guardrail policies by user: " + user.getLogin());
+            loggerMaker.info("Deleted " + policyIds.size() + " guardrail policies/drafts by user: " + user.getLogin());
 
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
@@ -490,7 +689,8 @@ public class GuardrailPoliciesAction extends UserAction {
      *   collections: no "apply to all", no exclude mode, and every selected server must be theirs
      * The policies are only loaded when the user is limited. Returns an error message, or null if allowed.
      */
-    private String validatePolicyAccess(Supplier<List<GuardrailPolicies>> policies) {
+    /** Admin / Threat Engineer role check only. Shared by publish and draft paths. */
+    private String validateManageRole() {
         Integer accountId = Context.accountId.get();
         // Same as roleAccessInterceptor: roles are only enforced on metered (SaaS / on-prem) dashboards with the RBAC feature
         if (accountId == null || getSUser() == null || !ArgusCollectionScope.isArgusContext() || !DashboardMode.isMetered()
@@ -500,6 +700,34 @@ public class GuardrailPoliciesAction extends UserAction {
         Role role = RBACDao.getCurrentRoleForUser(getSUser().getId(), accountId);
         if (role != Role.ADMIN && role != Role.THREAT_ENGINEER) {
             return "Only Admin and Threat Engineer roles can manage guardrail policies";
+        }
+        return null;
+    }
+
+    /**
+     * Role check plus visibility for a stored draft. Does not require selected servers —
+     * unfinished drafts usually still have applyToAllServers or an empty target list.
+     */
+    private String validateDraftManageAccess(GuardrailPolicies draft) {
+        String roleError = validateManageRole();
+        if (roleError != null) {
+            return roleError;
+        }
+        List<ApiCollection> ownCollections = ArgusCollectionScope.getRestrictedCollections(getSUser());
+        if (ownCollections == null) {
+            return null;
+        }
+        Set<String> allowedTargets = allowedTargets(ownCollections);
+        if (!isVisibleToScope(draft, allowedTargets)) {
+            return "You can apply guardrail policies only to the collections assigned to you";
+        }
+        return null;
+    }
+
+    private String validatePolicyAccess(Supplier<List<GuardrailPolicies>> policies) {
+        String roleError = validateManageRole();
+        if (roleError != null) {
+            return roleError;
         }
 
         List<ApiCollection> ownCollections = ArgusCollectionScope.getRestrictedCollections(getSUser());

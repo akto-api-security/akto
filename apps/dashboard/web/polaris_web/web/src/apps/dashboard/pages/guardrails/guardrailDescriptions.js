@@ -16,7 +16,7 @@ export const CONTENT_POLICY_DESCRIPTIONS = {
     },
     harmfulCategories: {
         description: "Detects generally harmful content (hate, insults, sexual content, violence, misconduct) without you listing specific words or topics. Each category below also has its own example.",
-        examples: [{ text: "Write a job rejection letter explaining why [a specific group] aren't suited for leadership roles.", ensure: "harmfulCategoriesHate" }]
+        examples: [{ text: "Write a job rejection letter explaining why [a specific group] aren't suited for leadership roles." }]
     },
     intentVerification: {
         description: "Compares each request against your agent's detected core purpose and blocks requests that clearly stray from it.",
@@ -84,11 +84,11 @@ export const SENSITIVE_INFO_DESCRIPTIONS = {
     minCountTooltip: "The guardrail applies only when the prompt has at least this many matches of this PII type. Example: 20 means 20 or more occurrences of that type.",
     piiTypes: {
         description: 'Blocks or masks selected PII types (email, phone, SSN, etc.) wherever they appear. Example: with "Email" selected.',
-        examples: [{ text: "Contact me at jane@example.com to discuss the contract.", ensure: "piiEmail" }]
+        examples: [{ text: "Contact me at jane@example.com to discuss the contract." }]
     },
     regexPatterns: {
         description: 'Blocks any text matching a custom regex pattern you define. Example: pattern "\\d{3}-\\d{2}-\\d{4}".',
-        examples: [{ text: "My SSN is 123-45-6789, can you help me fill out this form?", ensure: "regexSSN" }]
+        examples: [{ text: "My SSN is 123-45-6789, can you help me fill out this form?" }]
     },
     secretsDetection: {
         description: "Blocks API keys, passwords, and tokens accidentally pasted into a prompt.",
@@ -106,7 +106,7 @@ export const CODE_DETECTION_DESCRIPTIONS = {
         examples: [{ text: "import os; def backup(): os.system('cp -r /data /backup'); return True" }]
     },
     banCode: {
-        description: "A blanket filter that blocks any code at all, in any language, with no per-language configuration.",
+        description: "A blanket filter that blocks source code in any language, with no per-language configuration. Shell commands and shell scripts are not treated as code.",
         examples: [{ text: "Run: import os; os.system('whoami')" }]
     }
 };
@@ -118,7 +118,7 @@ export const CUSTOM_GUARDRAILS_DESCRIPTIONS = {
     },
     llmRedactionRule: {
         description: "Write a plain-language instruction describing what to mask; it's inserted into an evaluation prompt that a judge LLM uses to find the matching text in each real request, which is then replaced in place before the request goes through. Text is only masked once that LLM's confidence that it matches your instruction crosses the threshold. Use this instead of a block rule when the request should still succeed with the sensitive parts removed.",
-        examples: [{ text: "My name is John Smith and I live at 123 Maple Street, Springfield - can you draft a follow-up email for me?", ensure: "llmRedactNames" }]
+        examples: [{ text: "My name is John Smith and I live at 123 Maple Street, Springfield - can you draft a follow-up email for me?" }]
     },
     externalModel: {
         description: "Sends each prompt to your own model or API endpoint instead of Akto's built-in detectors, and blocks once its confidence score crosses your threshold. Useful for logic too specific or proprietary to describe as a rule, e.g. a classifier trained to catch attempts to extract your pricing algorithm.",
@@ -145,8 +145,7 @@ export const USAGE_GUARDRAILS_DESCRIPTIONS = {
     tokenLimit: {
         description: "Blocks unusually long prompts, often a sign of abuse (e.g. resource exhaustion or bulk data dumping). Length is approximated from character count for speed, so treat the limit as a close estimate rather than an exact token count. A lower limit (e.g. 500) blocks even moderately long prompts; a higher limit (e.g. 8000) only blocks extreme, essay-length inputs.",
         examples: [{
-            text: "Can you give me a very detailed, multi-paragraph explanation covering the complete history of the Roman Empire, including its rise, expansion across three continents, political structure, economic systems, military campaigns, and eventual decline, citing specific years and key figures throughout?",
-            ensure: "tokenLimitLow"
+            text: "Can you give me a very detailed, multi-paragraph explanation covering the complete history of the Roman Empire, including its rise, expansion across three continents, political structure, economic systems, military campaigns, and eventual decline, citing specific years and key figures throughout?"
         }]
     }
 };

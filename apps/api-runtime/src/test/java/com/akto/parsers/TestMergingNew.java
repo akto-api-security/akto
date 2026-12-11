@@ -1249,4 +1249,55 @@ public class TestMergingNew extends MongoBasedTest {
         parser.apiCatalogSync.syncWithDB(true, true, SyncLimit.noLimit, FeatureAccess.fullAccess, Source.HAR);
     }
 
+    @Test
+    public void testTrpcEndpointsNeverMerge() {
+        testInitializer();
+        SingleTypeInfoDao.instance.getMCollection().drop();
+        ApiCollectionsDao.instance.getMCollection().drop();
+        new HttpCallParser("userIdentifier", 1, 1, 1, true); // initialises the static merged url sets
+        URLMethods.Method get = URLMethods.Method.GET;
+
+        assertNull("different procedures", APICatalogSync.tryMergeUrls(new URLStatic("/trpc/xk9f/zq7x.qw8k", get), new URLStatic("/trpc/xk9f/lk3m.vb9n", get), false));
+        assertNull("different tenants", APICatalogSync.tryMergeUrls(new URLStatic("/trpc/xk9f/items.list", get), new URLStatic("/trpc/qw8z/items.list", get), false));
+        assertNull("batched procedures", APICatalogSync.tryMergeUrls(new URLStatic("/trpc/xk9f/a.one,b.two", get), new URLStatic("/trpc/xk9f/c.three,d.four", get), false));
+        assertNull("tenant less procedures", APICatalogSync.tryMergeUrls(new URLStatic("/trpc/zq7x", get), new URLStatic("/trpc/lk3m", get), false));
+        assertNull("uuid tenant is not parameterised", APICatalogSync.tryParamteresingUrl(new URLStatic("/trpc/550e8400-e29b-41d4-a716-446655440000/orders.list", get), false));
+
+        assertNotNull("same shape without trpc still merges", APICatalogSync.tryMergeUrls(new URLStatic("/api/xk9f/orders", get), new URLStatic("/api/qw8z/orders", get), false));
+        assertNotNull("same shape without trpc is still parameterised", APICatalogSync.tryParamteresingUrl(new URLStatic("/api/550e8400-e29b-41d4-a716-446655440000/orders.list", get), false));
+        assertNotNull("trpc as the last segment is not a mount", APICatalogSync.tryMergeUrls(new URLStatic("/xk9f/trpc", get), new URLStatic("/qw8z/trpc", get), false));
+    }
+
+    @Test
+    public void testTrpcEndpointsAreNotMergedInCollection() {
+        testInitializer();
+        SingleTypeInfoDao.instance.getMCollection().drop();
+        ApiCollectionsDao.instance.getMCollection().drop();
+        HttpCallParser parser = new HttpCallParser("userIdentifier", 1, 1, 1, true);
+
+        List<HttpResponseParams> responseParams = new ArrayList<>();
+        for (String url : Arrays.asList(
+                "/api/550e8400-e29b-41d4-a716-446655440000/orders.list",
+                "/api/6ba7b810-9dad-11d1-80b4-00c04fd430c8/orders.list",
+                "/trpc/550e8400-e29b-41d4-a716-446655440000/orders.list",
+                "/trpc/6ba7b810-9dad-11d1-80b4-00c04fd430c8/orders.list")) {
+            responseParams.add(createSampleParams("user1", url));
+        }
+
+        parser.syncFunction(responseParams, false, true, null);
+        parser.apiCatalogSync.syncWithDB(false, true, SyncLimit.noLimit, FeatureAccess.fullAccess, Source.HAR);
+        APICatalogSync.mergeUrlsAndSave(123, true, false, parser.apiCatalogSync.existingAPIsInDb, false, false, false);
+        parser.apiCatalogSync.buildFromDB(true, true);
+
+        Map<URLTemplate, RequestTemplate> urlTemplateMap = parser.apiCatalogSync.getDbState(123).getTemplateURLToMethods();
+        Map<URLStatic, RequestTemplate> strictUrlMap = parser.apiCatalogSync.getDbState(123).getStrictURLToMethods();
+
+        assertEquals("only the non tRPC urls merge", 1, urlTemplateMap.size());
+        assertEquals("/api/STRING/orders.list", ((URLTemplate) urlTemplateMap.keySet().toArray()[0]).getTemplateString());
+        assertEquals("both tRPC urls stay as they are", 2, strictUrlMap.size());
+        for (URLStatic strictUrl : strictUrlMap.keySet()) {
+            assertTrue(strictUrl.getUrl().startsWith("/trpc/"));
+        }
+    }
+
 }

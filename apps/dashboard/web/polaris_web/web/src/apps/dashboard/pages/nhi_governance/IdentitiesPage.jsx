@@ -14,8 +14,11 @@ import AgenticTopListCard from "../observe/agentic/AgenticTopListCard";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import observeRequests from "../observe/api";
 import { formatRelativeTime } from "./nhiUtils";
-import { IdentityIcon, ViolationBubbles } from "./nhiViolationsData";
-import { agentDisplayName, expiryText, isExpiringSoon, mcpServerOf, ownerOf, statusOf, USED_FOR_LABELS } from "./identityModel";
+import { ViolationBubbles } from "./nhiViolationsData";
+import AgGridRow from "@/apps/dashboard/components/tables/rows/AgGridRow";
+import { OsIcon } from "../observe/agentic/DeviceEndpoints";
+import { OS_ICON_KEYS } from "../observe/atlas/devices_employees/peopleConstants";
+import { ageText, agentDisplayName, agentServiceOf, expiryText, fingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
 
@@ -40,7 +43,7 @@ const USED_FOR_TABS = [
     { id: "MCP_SERVER", content: "MCP Servers", color: "#4cbebb" },
 ];
 
-const SORT_FIELDS = { identityName: "identityName", expiryDate: "expiryDate", createdAt: "createdAt" };
+const SORT_FIELDS = { expiryDate: "expiryDate" };
 
 const THEME_PARAMS = {
     fontSize: 13,
@@ -63,35 +66,63 @@ const twoLine = (icon, title, sub, bold) => (
         </VerticalStack>
     </HorizontalStack>
 );
-// The identity, with the agent holding it underneath.
-const nameCell = ({ data }) => data
-    ? twoLine(<IdentityIcon name={data.identityName} />, data.identityName, data.agentName ? agentDisplayName(data.agentName) : "", true)
+const OWNER_CATEGORY_LABELS = Object.fromEntries(OWNER_CATEGORIES.map((c) => [c.key, c.label]));
+
+// What it is: credential type and fingerprint, with the agent holding it underneath.
+const identityCell = ({ data }) => data
+    ? twoLine(<AssetIcon assetTagValue={data.agentName} />, [data.identityType || "Credential", fingerprintOf(data)].filter(Boolean).join(" · "),
+        data.agentName ? `held by ${agentDisplayName(data.agentName)}` : "", true)
     : null;
-// What the credential gives access to: the MCP server, or the agent itself.
-const usedForCell = ({ data }) => {
-    if (data?.usedFor === "MCP_SERVER" && data.mcpServer) return twoLine(<AssetIcon assetTagValue={data.mcpServer} />, data.mcpServer, USED_FOR_LABELS.MCP_SERVER);
-    if (data?.usedFor === "AI_AGENT" && data.agentName) return twoLine(<AssetIcon assetTagValue={data.agentName} />, agentDisplayName(data.agentName), USED_FOR_LABELS.AI_AGENT);
-    return USED_FOR_LABELS[data?.usedFor] || "-";
+// Who owns it: the account the agent is signed in with, and whether it is a company or personal one.
+const ownerCell = ({ data }) => data
+    ? twoLine(null, data.ownerEmail || "Unknown", OWNER_CATEGORY_LABELS[data.owner?.emailCategory] || OWNER_CATEGORY_LABELS.unknown)
+    : null;
+// What it can access: the MCP server or the agent's own service, and the scope recorded with the token.
+const accessCell = ({ data }) => {
+    if (!data) return null;
+    const service = data.usedFor === "MCP_SERVER" ? data.mcpServer : agentServiceOf(data.agentName);
+    if (!service) return twoLine(null, USED_FOR_LABELS[data.usedFor] || "-", scopeText(data));
+    return twoLine(<AssetIcon assetTagValue={service} />, service, scopeText(data));
 };
-const badgeCell = (statusMap) => ({ value }) => (value ? <Badge status={statusMap?.[value]}>{value}</Badge> : "-");
+// Where it is: the device, drawn like the Devices tab (atlas DeviceCellRenderer). The OS user is in the flyout.
+const deviceCell = ({ data }) => data
+    ? <AgGridRow icon={<OsIcon os={OS_ICON_KEYS[osKeyOf(data)]} />} label={data.deviceLabel || "-"} isBold />
+    : null;
 const expiresCell = ({ data }) => {
     if (!data) return null;
     const color = data.status === "Expired" ? "critical" : (isExpiringSoon(data.expiryDate) ? "warning" : undefined);
-    return <Text variant="bodyMd" color={color}>{expiryText(data.expiryDate)}</Text>;
+    return (
+        <VerticalStack gap="0">
+            <Text variant="bodyMd" color={color}>{expiryText(data.expiryDate)}</Text>
+            <Text variant="bodySm" color="subdued">{ageText(data)}</Text>
+        </VerticalStack>
+    );
+};
+const storedCell = ({ data }) => {
+    if (!data) return null;
+    const { label, detail } = storageOf(data);
+    return twoLine(null, label, detail);
 };
 const violationsCell = ({ data }) => data ? <ViolationBubbles critical={data.violCrit} high={data.violHigh} medium={data.violMed} /> : null;
+const statusCell = ({ data }) => data ? (
+    <VerticalStack gap="1" inlineAlign="start">
+        <Badge status={STATUS_BADGE[data.status]}>{data.status}</Badge>
+        {data.lastSeenAt > 0 && <Text variant="bodySm" color="subdued">reported {formatRelativeTime(data.lastSeenAt)}</Text>}
+    </VerticalStack>
+) : null;
 
 const COL_DEFS = [
-    { field: "identityName", headerName: "Identity", width: 260, minWidth: 180, pinned: "left", sortable: true, cellRenderer: nameCell },
-    { field: "usedFor", headerName: "Used for", width: 220, cellRenderer: usedForCell },
-    { field: "ownerEmail", headerName: "Agent account", width: 190 },
-    { field: "osUser", headerName: "OS user", width: 120 },
-    { field: "deviceLabel", headerName: "Device", width: 200 },
-    { field: "identityType", headerName: "Type", width: 140, cellRenderer: badgeCell() },
-    { field: "status", headerName: "Status", width: 110, cellRenderer: badgeCell(STATUS_BADGE) },
+    { field: "identityName", headerName: "Identity", width: 280, minWidth: 200, pinned: "left", cellRenderer: identityCell },
+    { field: "ownerEmail", headerName: "Owner", width: 200, cellRenderer: ownerCell,
+        headerTooltip: "The account the agent is signed in with. For an MCP server's token, the account behind it is not recorded, so this is the agent's account." },
+    { field: "access", headerName: "Access", width: 240, cellRenderer: accessCell,
+        headerTooltip: "The service the credential unlocks, and its scope as granted when the token was issued (not checked live)." },
+    { field: "deviceLabel", headerName: "Device", width: 220, cellRenderer: deviceCell },
     { field: "expiryDate", headerName: "Expires", width: 130, sortable: true, cellRenderer: expiresCell },
+    { field: "source", headerName: "Stored in", width: 220, cellRenderer: storedCell },
     { field: "violations", headerName: "Violations", width: 130, cellRenderer: violationsCell },
-    { field: "createdAt", headerName: "Discovered", width: 130, sortable: true, valueFormatter: (p) => formatRelativeTime(p.value, "Unknown") },
+    { field: "status", headerName: "Status", width: 150, cellRenderer: statusCell,
+        headerTooltip: "Reported: when the device last sent this credential (it sends only when the credential changes)." },
 ];
 
 // counts: this identity's open violations by severity, e.g. { Critical: 1, High: 2 }.
@@ -257,7 +288,14 @@ export default function IdentitiesPage() {
                     </Box>
                     <Divider />
                     <Box className="agentic-stats-card-item">
-                        <AgenticStatsCard title="Violations" total={violationTotals.total} totalColor="critical" breakdown={violationBreakdown} noCard />
+                        <AgenticStatsCard
+                            title="Violations"
+                            titleTooltip="Open violations discovered in the selected date range."
+                            total={violationTotals.total}
+                            totalColor="critical"
+                            breakdown={violationBreakdown}
+                            noCard
+                        />
                     </Box>
                 </Box>
             </Card>

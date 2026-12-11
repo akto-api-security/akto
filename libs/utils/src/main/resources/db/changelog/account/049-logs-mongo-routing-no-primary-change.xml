@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Logs and metrics DAOs can be routed to a separate logs MongoDB (LOG_MONGO_CONN, accounts listed in
+        LOG_PIPELINE_ACCOUNTS). The collections and indexes for that database are created at runtime by the log
+        pipeline consumer (their DAOs' createIndicesIfAbsent) and by LogsMongo (capped logs_dashboard / logs_billing),
+        because Liquibase only runs against AKTO_MONGO_CONN and cannot reach the logs MongoDB.
+
+        This change therefore needs no change to the main account database. The changeset is intentionally empty and
+        exists so the schema-change record for the LogsMongo routing is tracked here (see check-dao-migration in the
+        staging workflow). With LOG_MONGO_CONN unset the DAOs behave exactly as before.
+    -->
+
+    <changeSet id="049-account-logs-mongo-routing-no-primary-change" author="akto">
+        <comment>No-op: logs/metrics collections for routed accounts are created in the logs MongoDB, not the main DB.</comment>
+    </changeSet>
+
+</databaseChangeLog>

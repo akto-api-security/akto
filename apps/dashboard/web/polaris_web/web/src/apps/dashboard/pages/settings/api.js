@@ -419,6 +419,7 @@ const settingRequests = {
         const data = {
             oktaGroupToAktoUserRoleMap,
             syncGroupsToUserTags: opts.syncGroupsToUserTags === true,
+            oktaGroupToAktoScopeRoleMap: opts.oktaGroupToAktoScopeRoleMap || {},
         }
         if (Object.prototype.hasOwnProperty.call(opts, 'removeAccessWithoutGroup')) {
             data.removeAccessWithoutGroup = opts.removeAccessWithoutGroup === true
@@ -1320,6 +1321,17 @@ const settingRequests = {
             method: 'post',
             data: {
                 username
+            }
+        })
+    },
+    // Per-app summaries of one user, each with the traces it cites.
+    fetchUserSummaries(username, deviceId) {
+        return request({
+            url: '/api/fetchUserSummaries',
+            method: 'post',
+            data: {
+                username,
+                deviceId: deviceId || ''
             }
         })
     },

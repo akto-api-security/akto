@@ -45,8 +45,9 @@ in another dashboard context does not block seeding.
   seen up to 2 minutes late. That is fine for a 30-minute cron. Tests clear it with `deleteContextCollectionsForUser`,
   before and after each test.
 - Deactivated endpoint collections count as "has an endpoint collection".
-- `GuardrailPoliciesDao.getContextSourceFilter()` reads `Context.contextSource`; the seeder writes `contextSource`
-  explicitly on the document and does not rely on it.
+- `GuardrailPoliciesDao.contextSourceFilter()` reads `Context.contextSource`; the seeder writes `contextSource`
+  explicitly on the document and does not rely on it. Unpublished form state lives in `guardrail_policy_drafts`
+  (`GuardrailPolicyDraftsDao`), scoped by the same filter, with a 30-day TTL on `expireAt`.
 - `Default-Customer PII` has policy `behaviour=alert` but every `piiTypes[].behavior=block`. Which one wins is decided
   in the external mcp library, not this repo (**unverified**). Check before changing either.
 - `Default-Financial Advice` enables an LLM rule, so it costs an LLM call on every customer's endpoint traffic.

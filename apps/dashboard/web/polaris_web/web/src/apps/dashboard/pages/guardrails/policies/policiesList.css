@@ -1,0 +1,138 @@
+.gp-score-ring {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  flex: none;
+}
+
+.gp-score-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.gp-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gp-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+
+.gp-legend-swatch.covered { background: var(--p-color-bg-success-strong); }
+.gp-legend-swatch.partial { background: var(--p-color-bg-caution-strong); }
+.gp-legend-swatch.gap {
+  border: 1.5px dashed var(--p-color-border-critical);
+  background: transparent;
+}
+
+.gp-asi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gp-asi-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border-radius: var(--p-border-radius-2);
+  min-height: 84px;
+  box-sizing: border-box;
+}
+
+.gp-asi-tile.covered {
+  background: var(--p-color-bg-success-subdued);
+  color: var(--p-color-text-success);
+}
+
+.gp-asi-tile.partial {
+  background: var(--p-color-bg-caution-subdued);
+  color: var(--p-color-text-caution);
+}
+
+.gp-asi-tile.gap {
+  background: var(--p-color-bg);
+  color: var(--p-color-text-critical);
+  border: 1.5px dashed var(--p-color-border-critical);
+}
+
+.gp-asi-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+}
+
+.gp-asi-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.gp-asi-dot.covered { background: var(--p-color-bg-success-strong); }
+.gp-asi-dot.partial { background: var(--p-color-bg-caution-strong); }
+.gp-asi-dot.gap { background: var(--p-color-bg-critical-strong); }
+
+.gp-recs-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--p-border-radius-2);
+  background: var(--p-color-bg-magic);
+  color: var(--p-color-text-magic);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.gp-toolbar-search {
+  position: relative;
+  min-width: 220px;
+  width: 220px;
+  flex: none;
+}
+
+.gp-toolbar-search .Polaris-Labelled__LabelWrapper {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  border: 0;
+}
+
+.gp-magic {
+  color: var(--p-color-text-magic);
+}
+
+.gp-magic .Polaris-Badge {
+  background: var(--p-color-bg-magic);
+  color: var(--p-color-text-magic);
+}
+
+.gp-magic .Polaris-Text--root {
+  color: var(--p-color-text-magic);
+}
+
+.gp-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 900px) {
+  .gp-asi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

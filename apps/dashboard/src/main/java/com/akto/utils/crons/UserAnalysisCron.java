@@ -1,12 +1,25 @@
 package com.akto.utils.crons;
 
+import com.akto.billing.UsageMetricUtils;
 import com.akto.dao.AccountSettingsDao;
+import com.akto.dao.agentic_sessions.TraceSummaryDao;
 import com.akto.dao.agentic_sessions.QueryTopicCacheDao;
 import com.akto.dao.agentic_sessions.UserAnalysisDataDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.Account;
 import com.akto.dto.AccountSettings;
 import com.akto.dto.agentic_sessions.QueryTopicCache;
+import com.akto.dto.agentic_sessions.TraceSummary;
+import com.akto.dto.billing.FeatureAccess;
+import com.akto.gpt.handlers.gpt_prompts.TraceSummaryGenerator;
+import com.akto.gpt.handlers.gpt_prompts.UserActivitySummarizer;
+import com.akto.service.user_analysis.AggregateKey;
+import com.akto.service.user_analysis.Deadline;
+import com.akto.service.user_analysis.GuardrailFlags;
+import com.akto.service.user_analysis.TraceGrouper;
+import com.akto.service.user_analysis.TraceSummaryStage;
+import com.akto.service.user_analysis.UserSummaryStage;
+import com.akto.service.user_analysis.UserSummaryUpdate;
 import com.akto.gpt.handlers.gpt_prompts.UserQueryTopicClassifier;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -36,6 +49,12 @@ public class UserAnalysisCron {
     private static final int MAX_DOCS_PER_ACCOUNT_PER_TICK = 5500;
     private static final int MIN_QUERY_LENGTH            = 20;
     private static final int BATCH_SIZE                  = 10;
+
+    // Trace titles/summaries and the cited user rollup. Per account per tick: bounded count and time,
+    // so one tenant cannot hold up the others (AccountTask runs accounts one after another).
+    private static final String SUMMARY_FEATURE          = "AGENT_TRAFFIC_LOGS";
+    private static final int MAX_TRACES_PER_TICK         = 200;
+    private static final long SUMMARY_BUDGET_MS          = 3 * 60 * 1000L;
 
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
 
@@ -91,6 +110,10 @@ public class UserAnalysisCron {
         if (!llmRecords.isEmpty()) {
             classifyAndPersist(llmRecords, accountId, classifier);
         }
+
+        // After the summaries are written: the flag never touches the summary guard, but this order
+        // keeps a same-tick summary from ever meeting a flag-only row.
+        writeGuardrailFlags(records, accountId);
 
         // If the fetch was capped, advance the cursor only to the last fetched record's
         // timestamp so the next tick resumes mid-window rather than skipping unprocessed records.
@@ -185,6 +208,10 @@ public class UserAnalysisCron {
         Map<AggregateKey, long[]>              aggTokens        = new HashMap<>();
         Map<AggregateKey, String>              aggUserNames     = new HashMap<>();
         Map<AggregateKey, String>              aggSummaries     = new HashMap<>();
+        Map<AgentQueryRecord, TraceSummary.Topic> topicByRecord = new IdentityHashMap<>();
+        // Records classified this tick. Only these are summarised: an unclassified record is not marked
+        // processed, comes back next tick, and is summarised then, together with its aggregates.
+        List<AgentQueryRecord> classifiedRecords = new ArrayList<>();
 
         for (AgentQueryRecord rec : llmRecords) {
             String hash = recToHash.get(rec);
@@ -201,12 +228,14 @@ public class UserAnalysisCron {
                 result = newClassifications.get(hash);
             }
             if (result == null) continue;
+            classifiedRecords.add(rec);
 
             AggregateKey key = new AggregateKey(rec.getServiceId(), rec.getDeviceId());
 
             // Topic write-back: domain + subDomain for this record
             String domain    = getDomain(result);
             String subDomain = getSubDomain(result);
+            if (!domain.isEmpty()) topicByRecord.put(rec, new TraceSummary.Topic(domain, subDomain));
             if (!domain.isEmpty() && rec.getDocId() != null && !rec.getDocId().isEmpty()) {
                 topicUpdates.add(new SearchClient.TopicUpdate(rec.getDocId(), domain, subDomain, rec.getTimeStampMs()));
             }
@@ -256,11 +285,25 @@ public class UserAnalysisCron {
             }
         }
 
+        // Step 5b: trace titles/summaries and cited user rollups. These run after the records are
+        // marked processed (at-most-once: a crash loses a summary rather than double counting), and
+        // a failure here never blocks the aggregates below.
+        boolean summaryEnabled = isSummaryEnabled(accountId);
+        // The TTL and timeline indexes of trace_summaries: DaoInit.createIndices does not run for every
+        // account in every deployment. Background and idempotent, so it never delays this tick.
+        if (summaryEnabled) TraceSummaryDao.instance.ensureIndexesAsync(accountId);
+        Map<AggregateKey, UserSummaryUpdate> userUpdates = summaryEnabled
+            ? runSummaryStages(classifiedRecords, topicByRecord, accountId) : new HashMap<>();
+
         // Step 6: One upsertAggregates per unique AggregateKey
         for (AggregateKey key : aggTokens.keySet()) {
             long[] tokens = aggTokens.get(key);
-            // null summary means all-cache-hit; upsertAggregates will skip overwriting existing summary
-            String summaryToWrite = aggSummaries.get(key);
+            // null summary means keep the stored one. With summaries on, only the cited rollup may
+            // replace it: the per-record sentence would overwrite a better summary.
+            UserSummaryUpdate userUpdate = userUpdates.get(key);
+            String summaryToWrite = summaryEnabled
+                ? (userUpdate != null ? userUpdate.summary : null)
+                : aggSummaries.get(key);
             try {
                 UserAnalysisDataDao.instance.upsertAggregates(
                     key.serviceId, key.deviceId,
@@ -269,11 +312,73 @@ public class UserAnalysisCron {
                     tokens[0], tokens[1],
                     aggHarmfulMerge.getOrDefault(key, new HashMap<>()),
                     summaryToWrite,
+                    userUpdate != null ? userUpdate.refs : null,
                     System.currentTimeMillis()
                 );
             } catch (Exception e) {
                 loggerMaker.error("UserAnalysisCron: upsert failed for (" + key.serviceId + ", " + key.deviceId + "): " + e.getMessage());
             }
+        }
+    }
+
+    private static boolean isSummaryEnabled(int accountId) {
+        try {
+            FeatureAccess access = UsageMetricUtils.getFeatureAccessSaas(accountId, SUMMARY_FEATURE);
+            return access != null && access.getIsGranted();
+        } catch (Exception e) {
+            loggerMaker.error("UserAnalysisCron: feature check failed for accountId " + accountId
+                + ", summaries skipped: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Marks the traces whose spans a guardrail flagged, so Recent activity can say so. Looks at every
+     * fetched span (tool spans too). Runs only when the summary feature is on, and a failure is
+     * counted and logged, never thrown: it must not hold back the cursor or the aggregates.
+     */
+    private void writeGuardrailFlags(List<AgentQueryRecord> records, int accountId) {
+        long start = System.currentTimeMillis();
+        try {
+            List<TraceSummary> flagged = GuardrailFlags.fromRecords(records);
+            if (flagged.isEmpty() || !isSummaryEnabled(accountId)) return;
+            TraceSummaryDao.WriteOutcome out = TraceSummaryDao.instance.markGuardrail(flagged);
+            loggerMaker.infoAndAddToDb("UserAnalysisCron.guardrailFlags accountId=" + accountId
+                + " flagged=" + flagged.size() + " written=" + out.written + " failed=" + out.failed
+                + " durationMs=" + (System.currentTimeMillis() - start));
+        } catch (Exception e) {
+            loggerMaker.error("UserAnalysisCron: guardrail flags failed for accountId " + accountId + ": " + e.getMessage());
+        }
+    }
+
+    private Map<AggregateKey, UserSummaryUpdate> runSummaryStages(List<AgentQueryRecord> llmRecords,
+            Map<AgentQueryRecord, TraceSummary.Topic> topicByRecord, int accountId) {
+        long start = System.currentTimeMillis();
+        try {
+            Deadline deadline = Deadline.afterMs(SUMMARY_BUDGET_MS);
+            TraceGrouper.Result grouped = TraceGrouper.group(llmRecords, topicByRecord, MAX_TRACES_PER_TICK);
+
+            TraceSummaryGenerator generator = new TraceSummaryGenerator();
+            TraceSummaryStage traceStage = new TraceSummaryStage(
+                TraceSummaryDao.instance::findByIds, generator::summarize,
+                TraceSummaryDao.instance::bulkUpsert, System::currentTimeMillis,
+                TraceSummaryGenerator.MAX_TRACES_PER_CALL);
+            TraceSummaryStage.Result traceRes = traceStage.run(grouped.work, deadline);
+            loggerMaker.infoAndAddToDb("UserAnalysisCron.traceSummary accountId=" + accountId
+                + " noTraceId=" + grouped.withoutTraceId + " overCap=" + grouped.overCap + " "
+                + traceRes.toLogString() + " durationMs=" + (System.currentTimeMillis() - start));
+
+            long userStart = System.currentTimeMillis();
+            UserActivitySummarizer summarizer = new UserActivitySummarizer();
+            UserSummaryStage userStage = new UserSummaryStage(
+                UserAnalysisDataDao.instance::findAiSummaries, summarizer::rollup);
+            UserSummaryStage.Result userRes = userStage.run(traceRes.summaries, deadline);
+            loggerMaker.infoAndAddToDb("UserAnalysisCron.userSummary accountId=" + accountId + " "
+                + userRes.toLogString() + " durationMs=" + (System.currentTimeMillis() - userStart));
+            return userRes.updates;
+        } catch (Exception e) {
+            loggerMaker.error("UserAnalysisCron: summary stages failed for accountId " + accountId + ": " + e.getMessage());
+            return new HashMap<>();
         }
     }
 
@@ -355,29 +460,6 @@ public class UserAnalysisCron {
             return sb.toString();
         } catch (Exception e) {
             return String.valueOf(input.hashCode());
-        }
-    }
-
-    private static final class AggregateKey {
-        final String serviceId;
-        final String deviceId;
-
-        AggregateKey(String serviceId, String deviceId) {
-            this.serviceId = serviceId;
-            this.deviceId = deviceId;
-        }
-
-        @Override
-        public boolean equals(Object o) {
-            if (this == o) return true;
-            if (!(o instanceof AggregateKey)) return false;
-            AggregateKey that = (AggregateKey) o;
-            return Objects.equals(serviceId, that.serviceId) && Objects.equals(deviceId, that.deviceId);
-        }
-
-        @Override
-        public int hashCode() {
-            return Objects.hash(serviceId, deviceId);
         }
     }
 }

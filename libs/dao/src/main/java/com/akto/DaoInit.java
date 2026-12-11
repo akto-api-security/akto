@@ -1,6 +1,7 @@
 package com.akto;
 
 import com.akto.dao.*;
+import com.akto.dao.agentic_sessions.TraceSummaryDao;
 import com.akto.dao.agentic_sessions.UserAnalysisDataDao;
 import com.akto.dao.insights.InsightNarrativeCacheDao;
 import com.akto.dao.redteam_learnings.AgentRedteamObservationDao;
@@ -121,6 +122,7 @@ import com.akto.dto.CollectionConditions.MethodCondition;
 import com.akto.dto.CollectionConditions.TestConfigsAdvancedSettings;
 import com.akto.dto.DependencyNode.ParamInfo;
 import com.akto.dto.GuardrailPolicies.ModelConfig;
+import com.akto.dto.agentic_sessions.TraceSummary;
 import com.akto.dto.agentic_sessions.UserAnalysisData;
 import com.akto.dto.agents.Model;
 import com.akto.dto.agents.ModelType;
@@ -378,6 +380,9 @@ public class DaoInit {
         ClassModel<Span> spanClassModel = ClassModel.builder(Span.class).enableDiscriminator(true).build();
         ClassModel<Span.ToolDefinition> toolDefinitionClassModel = ClassModel.builder(Span.ToolDefinition.class).enableDiscriminator(true).build();
         ClassModel<UserAnalysisData.UserAnalysisDataKey> userAnalysisDataKeyClassModel = ClassModel.builder(UserAnalysisData.UserAnalysisDataKey.class).enableDiscriminator(true).build();
+        ClassModel<UserAnalysisData.SummaryRef> userAnalysisSummaryRefClassModel = ClassModel.builder(UserAnalysisData.SummaryRef.class).enableDiscriminator(true).build();
+        ClassModel<TraceSummary> traceSummaryClassModel = ClassModel.builder(TraceSummary.class).enableDiscriminator(true).build();
+        ClassModel<TraceSummary.Topic> traceSummaryTopicClassModel = ClassModel.builder(TraceSummary.Topic.class).enableDiscriminator(true).build();
         ClassModel<AccountSettings.ProxyPatternInfo> proxyPatternInfoClassModel = ClassModel.builder(AccountSettings.ProxyPatternInfo.class).enableDiscriminator(true).build();
         ClassModel<WizIntegration> wizIntegrationClassModel = ClassModel.builder(WizIntegration.class).enableDiscriminator(true).build();
         ClassModel<WizEndpointAsset> wizEndpointAssetClassModel = ClassModel.builder(WizEndpointAsset.class).enableDiscriminator(true).build();
@@ -434,7 +439,7 @@ public class DaoInit {
                 jobParams, autoTicketParams, linearAutoTicketParams, portIOAutoTicketParams, agentModel, ModuleInfoClassModel, testingIssueTicketsModel, tlsAuthClassModel,
                 ticketSyncJobParamsClassModel, apiHitCountInfoClassModel, collectionTagsModel, apiSequencesClassModel,
                 endpointShieldLogClassModel, guardrailPoliciesClassModel, ipReputationScoreClassModel, apiIdentifierClassModel, dependencyClassModel,
-                traceClassModel, spanClassModel, toolDefinitionClassModel, userAnalysisDataKeyClassModel, proxyPatternInfoClassModel,
+                traceClassModel, spanClassModel, toolDefinitionClassModel, userAnalysisDataKeyClassModel, userAnalysisSummaryRefClassModel, traceSummaryClassModel, traceSummaryTopicClassModel, proxyPatternInfoClassModel,
                 wizIntegrationClassModel, wizEndpointAssetClassModel, wizSyncJobParamsClassModel, wizApiEndpointsImportJobParamsClassModel, impervaApiEndpointsImportJobParamsClassModel, skillRevalidationJobParamsClassModel, atlasS3ExportJobParamsClassModel,
                 mcpAllowlistClassModel, mcpRegistryConfigClassModel, endpointMcpConfigClassModel, newRelicIntegrationClassModel, modelConfigClassModel,
                 openTelemetryIntegrationClassModel, copilotStudioIntegrationClassModel, insightNarrativeCacheClassModel, insightClassificationCacheClassModel, authTokenClassModel)
@@ -597,6 +602,7 @@ public class DaoInit {
         NhiViolationDao.instance.createIndicesIfAbsent();
         McpReconRequestDao.instance.createIndicesIfAbsent();
         GuardrailPoliciesDao.instance.createIndicesIfAbsent();
+        GuardrailPolicyDraftsDao.instance.createIndicesIfAbsent();
         McpAllowlistDao.instance.createIndicesIfAbsent();
         AllowVendorAllowlistDao.instance.createIndicesIfAbsent();
         McpRegistryConfigDao.instance.createIndicesIfAbsent();
@@ -612,6 +618,7 @@ public class DaoInit {
         IpReputationScoreDao.instance.createIndicesIfAbsent();
         ApiCollectionIconsDao.instance.createIndicesIfAbsent();
         UserAnalysisDataDao.instance.createIndicesIfAbsent();
+        TraceSummaryDao.instance.createIndicesIfAbsent();
         InsightNarrativeCacheDao.instance.createIndicesIfAbsent();
         AgentRedteamObservationDao.instance.createIndicesIfAbsent();
         AgentRedteamProfileDao.instance.createIndicesIfAbsent();

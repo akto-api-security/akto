@@ -49,7 +49,7 @@ public class TeamAction extends UserAction implements ServletResponseAware, Serv
     /**
      * Maps scope values to display labels
      */
-    private static String getScopeDisplayLabel(String scope) {
+    public static String getScopeDisplayLabel(String scope) {
         switch (scope) {
             case "API":
                 return "API Security";

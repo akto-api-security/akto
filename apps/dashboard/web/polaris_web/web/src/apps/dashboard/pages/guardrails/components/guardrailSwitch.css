@@ -1,0 +1,47 @@
+.gr-switch {
+  --gr-switch-w: 44px;
+  --gr-switch-h: 26px;
+  --gr-switch-knob: 20px;
+  --gr-switch-inset: calc((var(--gr-switch-h) - var(--gr-switch-knob)) / 2);
+  position: relative;
+  flex: none;
+  width: var(--gr-switch-w);
+  height: var(--gr-switch-h);
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  background: var(--p-color-bg-strong);
+}
+
+.gr-switch--sm {
+  --gr-switch-w: 32px;
+  --gr-switch-h: 18px;
+  --gr-switch-knob: 14px;
+}
+
+.gr-switch.is-on {
+  background: var(--gr-switch-on);
+}
+
+.gr-switch.is-disabled,
+.gr-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.gr-switch-knob {
+  position: absolute;
+  top: var(--gr-switch-inset);
+  left: var(--gr-switch-inset);
+  width: var(--gr-switch-knob);
+  height: var(--gr-switch-knob);
+  border-radius: 999px;
+  background: var(--p-color-bg, #ffffff);
+  box-shadow: var(--p-shadow-sm, 0 1px 3px rgba(24, 21, 31, 0.25));
+  transition: left 0.15s ease;
+}
+
+.gr-switch.is-on .gr-switch-knob {
+  left: calc(var(--gr-switch-w) - var(--gr-switch-knob) - var(--gr-switch-inset));
+}

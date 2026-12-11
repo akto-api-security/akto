@@ -254,6 +254,10 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
                 openViolations.add(Filters.eq(NhiViolation.CONTEXT_SOURCE, Context.contextSource.get().name()));
             }
             openViolations.add(Filters.ne(NhiViolation.STATUS, "Fixed"));
+            if (startTimestamp > 0 && endTimestamp > 0) {
+                openViolations.add(Filters.gte(NhiViolation.DISCOVERED_AT, startTimestamp));
+                openViolations.add(Filters.lte(NhiViolation.DISCOVERED_AT, endTimestamp));
+            }
             statViolationsBySeverity = new ArrayList<>();
             try (MongoCursor<BasicDBObject> cursor = NhiViolationDao.instance.getMCollection().aggregate(Arrays.asList(
                     Aggregates.match(Filters.and(openViolations)),

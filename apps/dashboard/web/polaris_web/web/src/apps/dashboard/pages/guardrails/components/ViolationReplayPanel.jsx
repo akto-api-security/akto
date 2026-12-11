@@ -7,6 +7,7 @@ import {
     Box,
     Button,
     Badge,
+    Card,
     Tooltip,
     ButtonGroup
 } from "@shopify/polaris";
@@ -15,11 +16,8 @@ import InfoTooltipIcon from '../../../components/shared/InfoTooltipIcon';
 import { REPLAY_SOURCE_TABS } from '../utils';
 import PolicyDiffModal from './PolicyDiffModal';
 import guardrailApi from '../api';
-import Store from '../../../store';
 import { usePermissions } from '@/util/permissions';
 import AllowedAction from '../../../components/shared/AllowedAction';
-
-const ENABLED_ACCOUNT_IDS = ['1726615470', '1779231193'];
 
 /** A source's run state before it has ever been run. Each tab keeps its own copy. */
 const EMPTY_RUN = { status: "idle", error: "", result: null, hasCompared: false };
@@ -73,8 +71,7 @@ const POLL_TIMEOUT_MS = 10 * 60 * 1000;
  * @param isNewPolicy no saved policy to compare against, so report one count, not a difference
  */
 const ViolationReplayPanel = ({ policyName, hexId, buildPolicy, policyState, seedVersion = 0,
-    isNewPolicy = false }) => {
-    const activeAccount = Store(state => state.activeAccount);
+    isNewPolicy = false, variant = "default" }) => {
     const { canCallAll } = usePermissions();
     const canReplay = canCallAll('api/startPolicyReplay', 'api/pollPolicyReplay');
     // Run state is kept PER SOURCE so switching tabs shows that tab's own last result instead of
@@ -175,11 +172,6 @@ const ViolationReplayPanel = ({ policyName, hexId, buildPolicy, policyState, see
         }
     };
 
-    // After the hooks: bailing earlier would change the hook count.
-    if (!ENABLED_ACCOUNT_IDS.includes(String(activeAccount))) {
-        return null;
-    }
-
     const current = result?.currentDetected || 0;
     const modified = result?.modifiedDetected || 0;
     const compared = result?.compared || 0;
@@ -211,52 +203,99 @@ const ViolationReplayPanel = ({ policyName, hexId, buildPolicy, policyState, see
         </Button>
     );
 
-    return (
-        <Box padding="5" borderBlockEndWidth="1" borderColor="border-subdued">
-            <VerticalStack gap="3">
-                <HorizontalStack align="space-between" blockAlign="center">
-                    <HorizontalStack gap="1" blockAlign="center">
-                        <Text variant="headingMd" as="h3" fontWeight="semibold">
-                            {isNewPolicy ? "Impact analysis" : "Change impact analysis"}
-                        </Text>
-                        <InfoTooltipIcon content={isNewPolicy
-                            ? "Runs recent agent traffic through this policy to show how much of it would be caught."
-                            : "Re-runs a recent sample through the saved policy and your unsaved draft, then shows which prompts changed verdict."} />
-                    </HorizontalStack>
-                    {/* Renaming or rewording a message cannot move a verdict. */}
-                    {(canRun || !canReplay) ? <AllowedAction allowed={canReplay}>{compareButton}</AllowedAction> : (
-                        <Tooltip content={blockedReason}>
-                            <div>{compareButton}</div>
-                        </Tooltip>
+    const title = isNewPolicy
+        ? (variant === "card" ? "Estimated impact" : "Impact analysis")
+        : (variant === "card" ? "Change impact" : "Change impact analysis");
+    const tooltip = isNewPolicy
+        ? "Runs recent agent traffic through this policy to show how much of it would be caught."
+        : "Re-runs a recent sample through the saved policy and your unsaved draft, then shows which prompts changed verdict.";
+    const runControl = (canRun || !canReplay)
+        ? <AllowedAction allowed={canReplay}>{compareButton}</AllowedAction>
+        : (
+            <Tooltip content={blockedReason}>
+                <div>{compareButton}</div>
+            </Tooltip>
+        );
+
+    const body = (
+        <VerticalStack gap="3">
+            <HorizontalStack align="space-between" blockAlign="center">
+                <HorizontalStack gap="1" blockAlign="center">
+                    {variant === "card" ? (
+                        <Text as="h2" variant="headingSm">{title}</Text>
+                    ) : (
+                        <Text variant="headingMd" as="h3" fontWeight="semibold">{title}</Text>
                     )}
+                    <InfoTooltipIcon content={tooltip} />
                 </HorizontalStack>
+                {runControl}
+            </HorizontalStack>
 
-                {/* Tabs only mean something once there are counts, and only traffic applies to a new policy. */}
-                {hasComparedAny && !isNewPolicy && (
-                    <ButtonGroup segmented>
-                        {REPLAY_SOURCE_TABS.map(tab => (
-                            <Button key={tab.id} size="slim" pressed={source === tab.id} disabled={running}
-                                onClick={() => changeSource(tab.id)}>
-                                {tab.content}
-                            </Button>
-                        ))}
-                    </ButtonGroup>
-                )}
+            {hasComparedAny && !isNewPolicy && (
+                <ButtonGroup segmented>
+                    {REPLAY_SOURCE_TABS.map(tab => (
+                        <Button key={tab.id} size="slim" pressed={source === tab.id} disabled={running}
+                            onClick={() => changeSource(tab.id)}>
+                            {tab.content}
+                        </Button>
+                    ))}
+                </ButtonGroup>
+            )}
 
-                {/* Shown on an un-run tab too, so switching never leaves the body blank. */}
-                {status === "idle" && hasComparedAny && (
-                    <Text variant="bodySm" color="subdued">
-                        {source === "TRACES"
-                            ? "Re-run recent agent traffic through both the saved policy and your changes, and compare how many each catches."
-                            : "Re-run this policy's recent violations through both the saved policy and your changes, and compare how many each catches."}
-                    </Text>
-                )}
+            {status === "idle" && hasComparedAny && (
+                <Text variant="bodySm" color="subdued">
+                    {source === "TRACES"
+                        ? "Re-run recent agent traffic through both the saved policy and your changes, and compare how many each catches."
+                        : "Re-run this policy's recent violations through both the saved policy and your changes, and compare how many each catches."}
+                </Text>
+            )}
 
-                {status === "error" && <Text variant="bodySm" color="critical">{error}</Text>}
+            {status === "idle" && !hasComparedAny && variant === "card" && (
+                <Text variant="bodySm" color="subdued">
+                    {isNewPolicy
+                        ? "Run recent agent traffic through this draft to estimate how much would be blocked."
+                        : "Compare this draft against the saved policy on recent samples."}
+                </Text>
+            )}
 
-                {(running || status === "done") && (
-                    <VerticalStack gap="4">
-                        {/* Progress lives in the Re-compare button alone. */}
+            {status === "error" && <Text variant="bodySm" color="critical">{error}</Text>}
+
+            {(running || status === "done") && (
+                <VerticalStack gap="4">
+                    {variant === "card" ? (
+                        <div className="gw-impact-tiles">
+                            <div className="gw-impact-tile is-primary">
+                                <Text as="p" variant="bodySm" color="subdued">
+                                    {isNewPolicy ? "Would block" : "Your changes"}
+                                </Text>
+                                <Text as="p" variant="heading2xl">{modified}</Text>
+                                <Text as="p" variant="bodySm" color="subdued">
+                                    {!running && compared > 0
+                                        ? `of ${compared} compared`
+                                        : running
+                                            ? "Running…"
+                                            : "—"}
+                                </Text>
+                            </div>
+                            {!isNewPolicy ? (
+                                <div className="gw-impact-tile">
+                                    <Text as="p" variant="bodySm" color="subdued">Saved policy</Text>
+                                    <Text as="p" variant="heading2xl">{current}</Text>
+                                    <Text as="p" variant="bodySm" color="subdued">
+                                        {!running && compared > 0
+                                            ? (delta === 0 ? "no change" : `${delta > 0 ? "+" : ""}${delta}`)
+                                            : "—"}
+                                    </Text>
+                                </div>
+                            ) : (
+                                <div className="gw-impact-tile">
+                                    <Text as="p" variant="bodySm" color="subdued">Sample</Text>
+                                    <Text as="p" variant="heading2xl">{compared || "—"}</Text>
+                                    <Text as="p" variant="bodySm" color="subdued">Last 30 days</Text>
+                                </div>
+                            )}
+                        </div>
+                    ) : (
                         <HorizontalStack gap="5" blockAlign="center">
                             {!isNewPolicy && (
                                 <VerticalStack gap="1">
@@ -268,7 +307,6 @@ const ViolationReplayPanel = ({ policyName, hexId, buildPolicy, policyState, see
                                 <Text variant="bodySm" color="subdued">
                                     {isNewPolicy ? "Would be caught" : "Your changes"}
                                 </Text>
-                                {/* Badge sits with the number it qualifies. */}
                                 <HorizontalStack gap="2" blockAlign="center">
                                     <Text variant="headingLg" as="p">{modified}</Text>
                                     {isNewPolicy && !running && compared > 0 && (
@@ -282,52 +320,72 @@ const ViolationReplayPanel = ({ policyName, hexId, buildPolicy, policyState, see
                                 </HorizontalStack>
                             </VerticalStack>
                         </HorizontalStack>
+                    )}
 
-                        {/* Names the sample, so the count is not read as an industry benchmark. */}
-                        {isNewPolicy && !running && compared > 0 && (
-                            <Text variant="bodySm" color="subdued">
-                                Your own agent traffic, from the last 30 days.
-                            </Text>
-                        )}
+                    {isNewPolicy && !running && compared > 0 && (
+                        <Text variant="bodySm" color="subdued">
+                            Your own agent traffic, from the last 30 days.
+                        </Text>
+                    )}
 
-                        {!running && status === "done" && compared > 0 && (
-                            <Box>
-                                <Button size="slim" onClick={() => setDetailsOpen(true)} disabled={!hasDiff}>
-                                    View details
-                                </Button>
-                            </Box>
-                        )}
+                    {!running && status === "done" && compared > 0 && (
+                        <Box>
+                            <Button size="slim" onClick={() => setDetailsOpen(true)} disabled={!hasDiff}>
+                                View details
+                            </Button>
+                        </Box>
+                    )}
 
-                        {!running && compared > 0 && result?.baselineFromCache && (
-                            <Text variant="bodySm" color="subdued">
-                                Saved-policy result reused from the last comparison
-                            </Text>
-                        )}
+                    {!running && compared > 0 && result?.baselineFromCache && (
+                        <Text variant="bodySm" color="subdued">
+                            Saved-policy result reused from the last comparison
+                        </Text>
+                    )}
 
-                        {!running && compared === 0 && (
-                            <Text variant="bodySm" color="subdued">
-                                {isNewPolicy
-                                    ? "No recent traffic could be analysed."
-                                    : source === "TRACES"
-                                        ? "No recent traffic could be compared."
-                                        : "No recorded violations could be compared for this policy."}
-                            </Text>
-                        )}
+                    {!running && compared === 0 && (
+                        <Text variant="bodySm" color="subdued">
+                            {isNewPolicy
+                                ? "No recent traffic could be analysed."
+                                : source === "TRACES"
+                                    ? "No recent traffic could be compared."
+                                    : "No recorded violations could be compared for this policy."}
+                        </Text>
+                    )}
+                </VerticalStack>
+            )}
+        </VerticalStack>
+    );
 
-                    </VerticalStack>
-                )}
-            </VerticalStack>
-
-            <PolicyDiffModal
-                open={detailsOpen}
-                onClose={() => setDetailsOpen(false)}
-                source={source}
-                onSourceChange={changeSource}
-                isNewPolicy={isNewPolicy}
-                result={result}
-                rows={rows}
-            />
-        </Box>
+    return (
+        variant === "card" ? (
+            <Card padding="0">
+                <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="4">
+                    {body}
+                </Box>
+                <PolicyDiffModal
+                    open={detailsOpen}
+                    onClose={() => setDetailsOpen(false)}
+                    source={source}
+                    onSourceChange={changeSource}
+                    isNewPolicy={isNewPolicy}
+                    result={result}
+                    rows={rows}
+                />
+            </Card>
+        ) : (
+            <Box padding="5" borderBlockEndWidth="1" borderColor="border-subdued">
+                {body}
+                <PolicyDiffModal
+                    open={detailsOpen}
+                    onClose={() => setDetailsOpen(false)}
+                    source={source}
+                    onSourceChange={changeSource}
+                    isNewPolicy={isNewPolicy}
+                    result={result}
+                    rows={rows}
+                />
+            </Box>
+        )
     );
 };
 

@@ -10,6 +10,7 @@ import {
     SessionLinkCell,
     TimeCell,
     PreviewCell,
+    TraceSummaryCell,
     TokensCell,
     TopicCell,
     UnifiedIdCell,
@@ -224,10 +225,18 @@ export const SESSION_COLUMN_DEFS = [
 
 // Traces table — one row per trace (spans grouped on trace id). `showSession` adds a
 // clickable session-id column when the table isn't already scoped to a session.
-export function getTraceColumnDefs({ showSession, onSessionClick } = {}) {
+export function getTraceColumnDefs({ showSession, onSessionClick, showSummary } = {}) {
     return [
         timeCol("latestTimestamp"),
         previewCol("Trace", "traceId"),
+        ...(showSummary ? [{
+            headerName: "Summary",
+            field: "traceTitle",
+            width: 260,
+            cellRenderer: TraceSummaryCell,
+            cellStyle: FLEX_CELL,
+            ...NO_FILTER,
+        }] : []),
         {
             headerName: "Application",
             field: "serviceId",

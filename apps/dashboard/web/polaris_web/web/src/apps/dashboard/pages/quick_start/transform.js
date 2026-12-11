@@ -475,6 +475,18 @@ const awsAgentCoreObj = {
     />
 }
 
+const alibabaCloudObj = {
+    icon: '/public/alibaba_cloud.svg',
+    label: "Alibaba Cloud",
+    text: "Import your Alibaba Cloud AI Gateway, Model Studio and AgentRun AI agents seamlessly into Akto.",
+    docsUrl: 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security/connect-akto-with-alibaba-cloud',
+    key: "ALIBABA_CLOUD",
+    component: <BannerComponent
+        content="Import your Alibaba Cloud AI Gateway, Model Studio and AgentRun AI agents seamlessly into Akto."
+        docsUrl='https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security/connect-akto-with-alibaba-cloud'
+    />
+}
+
 const amazonQuickObj = {
     icon: '/public/aws_quick.svg',
     label: "Amazon Quick",
@@ -1391,8 +1403,8 @@ const databricksImportObj = {
 
 const azureFoundryImportObj = {
     icon: '/public/azure_ai.svg',
-    label: "Microsoft Foundry",
-    text: "Discover Microsoft Foundry agents and models and import their activity into AKTO.",
+    label: "Azure AI Foundry",
+    text: "Discover Azure AI Foundry agents and models and import their activity into AKTO.",
     docsUrl: DOCS_URL_AZURE_FOUNDRY,
     key: "AZURE_FOUNDRY_IMPORT",
     component: <AIAgentConnectorImport
@@ -2446,7 +2458,7 @@ const quickStartFunc = {
         ]
 
         const aiAgentConnectors = [
-            awsBedrockObj, awsAgentCoreObj, azureFoundryImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
+            awsBedrockObj, awsAgentCoreObj, alibabaCloudObj, azureFoundryImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
             n8nImportObj, langchainImportObj, snowflakeObj,
             vertexAICustomDeployedModelImportObj, salesforceImportObj
         ]
@@ -2619,7 +2631,7 @@ const quickStartFunc = {
         if(isGenAISecurityCategory() || isAgenticSecurityCategory()){
             connectorsList = connectorsList.concat([
                 geminiObj, openAIObj, claudeObj, deepseekObj, llamaObj, grokObj, customAIObj, huggingFaceObj,
-                awsBedrockObj, azureFoundryImportObj, databricksImportObj, vertexAICustomDeployedModelImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj, agenticShieldObj,
+                awsBedrockObj, alibabaCloudObj, azureFoundryImportObj, databricksImportObj, vertexAICustomDeployedModelImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj, agenticShieldObj,
                 n8nImportObj, langchainImportObj, copilotStudioImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, trueFoundryImportObj, arcadeImportObj, portkeyImportObj, salesforceImportObj, anthropicImportObj, openaiImportObj, kubernetesObj, openshiftObj, ebpfObj, ebpfMTLSObj, neovimHookObj, openCodeHookObj,hermesHookObj,
                 apigeeObj, iisObj, azureObj, cloudflareObj, f5Obj, kongmeshObj, layer7Obj, threescaleObj, nginxObj, haproxyObj, envoyObj, istioObj, kongObj, ibmapiconnectObj, citrixObj, azureappserviceObj, mulesoftObj,
                 intuneEndpointObj, ninjaoneEndpointObj, automoxEndpointObj,

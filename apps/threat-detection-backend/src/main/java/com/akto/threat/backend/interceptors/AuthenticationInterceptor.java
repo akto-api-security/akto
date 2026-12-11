@@ -46,7 +46,7 @@ public class AuthenticationInterceptor implements Handler<RoutingContext> {
 
     try {
       Jws<Claims> claims =
-          Jwts.parserBuilder()
+          Jwts.parser()
               .setSigningKey(JwtPublicKeyProvider.get())
               .build()
               .parseClaimsJws(token);

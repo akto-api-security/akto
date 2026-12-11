@@ -1,8 +1,9 @@
 import React from "react";
-import { Badge, HorizontalStack, Icon, Text, Link } from "@shopify/polaris";
+import { Badge, HorizontalStack, Icon, Text, Link, Tooltip } from "@shopify/polaris";
 import { LockMinor } from "@shopify/polaris-icons";
 import func from "@/util/func";
 import { formatDurationMs, latencyColor, truncate } from "./constants";
+import { traceSummaryState } from "./utils";
 import { OsIcon } from "../agentic/DeviceEndpoints";
 import AssetIcon from "../agentic/AssetIcon";
 import ShowListInBadge from "../../../components/shared/ShowListInBadge";
@@ -62,6 +63,35 @@ export function PreviewCell({ data, idField, idOf }) {
     }
     const name = data._promptText ? truncate(data._promptText, 90) : DASH;
     return <Text variant="bodySm" color="interactive" truncate>{name}</Text>;
+}
+
+// Short LLM title of a trace, with its summary on hover. Every state that is not a summary says
+// what it is, so "pending", "none" and "unavailable" are never mistaken for each other.
+export const SUMMARY_STATE_TEXT = {
+    pending: "Summary pending",
+    none: "No summary available",
+    unavailable: "Summary unavailable",
+};
+
+export function TraceSummaryCell({ data }) {
+    const state = traceSummaryState(data);
+    if (state.kind === "absent") return <Text variant="bodySm" color="subdued">{DASH}</Text>;
+    if (state.kind === "restricted") {
+        return (
+            <HorizontalStack gap="2" blockAlign="center" wrap={false}>
+                <Icon source={LockMinor} color="subdued" />
+                <Text variant="bodySm" color="subdued" truncate>Admins only</Text>
+            </HorizontalStack>
+        );
+    }
+    if (state.kind !== "ready") {
+        return <Text variant="bodySm" color="subdued" truncate>{SUMMARY_STATE_TEXT[state.kind]}</Text>;
+    }
+    return (
+        <Tooltip content={state.summary} preferredPosition="below" width="wide">
+            <Text variant="bodySm" fontWeight="semibold" truncate>{state.title}</Text>
+        </Tooltip>
+    );
 }
 
 // User cell: OS icon + username.

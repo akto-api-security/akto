@@ -74,23 +74,24 @@ public class GuardrailPoliciesDao extends AccountsContextDao<GuardrailPolicies> 
     }
 
     public List<GuardrailPolicies> findAllSortedByCreatedTimestamp(int skip, int limit) {
-        Bson filter = getContextSourceFilter();
+        Bson filter = contextSourceFilter();
         BasicDBObject sort = new BasicDBObject();
         sort.put("createdTimestamp", -1); // descending order (newest first)
         return instance.findAll(filter, skip, limit, sort);
     }
 
     public List<GuardrailPolicies> fetchAllGuardrailPoliciesName() {
-        Bson filter = getContextSourceFilter();
+        Bson filter = contextSourceFilter();
         return instance.findAll(filter, Projections.include("name"));
     }
 
     public long getTotalCount() {
-        Bson filter = getContextSourceFilter();
+        Bson filter = contextSourceFilter();
         return this.getMCollection().countDocuments(filter);
     }
 
-    private Bson getContextSourceFilter() {
+    /** Same context-source scoping used by policies and drafts. */
+    public static Bson contextSourceFilter() {
         CONTEXT_SOURCE contextSource = Context.contextSource.get();
 
         if (contextSource == null || contextSource == CONTEXT_SOURCE.AGENTIC) {

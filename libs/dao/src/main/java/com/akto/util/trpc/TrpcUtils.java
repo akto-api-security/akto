@@ -179,6 +179,35 @@ public final class TrpcUtils {
         return true;
     }
 
+    /** True for a stored endpoint path (no query) with a `trpc` mount segment before a procedure or procedure list, used to keep tRPC out of url merging. */
+    public static boolean isTrpcEndpoint(String url) {
+        if (url == null || !containsIgnoreCase(url, TRPC_MOUNT_SEGMENT)) {
+            return false;
+        }
+        String[] segments = url.split("/");
+        int procedureSegmentIndex = segments.length - 1;
+        if (procedureSegmentIndex < 1 || parseProcedureNames(segments[procedureSegmentIndex]) == null) {
+            return false;
+        }
+        for (int i = 0; i < procedureSegmentIndex; i++) {
+            if (TRPC_MOUNT_SEGMENT.equalsIgnoreCase(segments[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // allocation free, this runs for every url pair of a merge
+    private static boolean containsIgnoreCase(String text, String token) {
+        int max = text.length() - token.length();
+        for (int i = 0; i <= max; i++) {
+            if (text.regionMatches(true, i, token, 0, token.length())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** One REST call per procedure of the call, or an empty list when the traffic is not (provably) tRPC. */
     public static List<HttpResponseParams> parseTrpcResponseParam(HttpResponseParams responseParams) {
         try {

@@ -12,7 +12,7 @@ import {
 
 const LLM_OBS_PATH = "/dashboard/observe/llm-observability";
 
-function makeTopicUrl(username, topic, subTopic) {
+export function makeTopicUrl(username, topic, subTopic) {
     const p = new URLSearchParams();
     if (username) p.set("username", username);
     if (topic) p.set("topic", topic);
@@ -58,7 +58,9 @@ function TopicRow({ topic, subTopics, username, existingPolicyName, onCreateGuar
     );
 }
 
-export default function TopicsGuardrailList({ topicHierarchy, username }) {
+// Shared by every view of a person's topics: which topics already have an active guardrail, and the
+// navigation for creating or opening one.
+export function useTopicGuardrailActions(topicHierarchy) {
     const navigate = useNavigate();
     const normalized = useMemo(() => normalizeTopicHierarchy(topicHierarchy), [topicHierarchy]);
     const topics = useMemo(() => Object.keys(normalized), [normalized]);
@@ -74,16 +76,22 @@ export default function TopicsGuardrailList({ topicHierarchy, username }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [topics.join(",")]);
 
-    if (topics.length === 0) return null;
-
-    const handleCreateGuardrail = (topic) => {
+    const create = (topic) => {
         const prefill = buildTopicGuardrailPrefillForTopic(topic, topicHierarchy);
         navigate(GUARDRAIL_POLICIES_PATH, { state: { topicGuardrailPrefill: prefill } });
     };
 
-    const handleViewGuardrail = (policyName) => {
+    const view = (policyName) => {
         navigate(`${GUARDRAIL_POLICIES_PATH}?policy=${encodeURIComponent(policyName)}`);
     };
+
+    return { normalized, topics, existingByTopic, create, view };
+}
+
+export default function TopicsGuardrailList({ topicHierarchy, username }) {
+    const { normalized, topics, existingByTopic, create, view } = useTopicGuardrailActions(topicHierarchy);
+
+    if (topics.length === 0) return null;
 
     return (
         <List>
@@ -94,8 +102,8 @@ export default function TopicsGuardrailList({ topicHierarchy, username }) {
                     subTopics={normalized[topic]}
                     username={username}
                     existingPolicyName={existingByTopic[topic]}
-                    onCreateGuardrail={handleCreateGuardrail}
-                    onViewGuardrail={handleViewGuardrail}
+                    onCreateGuardrail={create}
+                    onViewGuardrail={view}
                 />
             ))}
         </List>

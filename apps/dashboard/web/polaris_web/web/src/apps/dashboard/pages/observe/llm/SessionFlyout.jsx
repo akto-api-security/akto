@@ -128,7 +128,7 @@ function OverviewContent({ session, traceCount, guardrailViolationCount }) {
 // If empty (old records without traceId) → renders TraceDetailView directly,
 // which loads spans via searchPrompts scoped to the sessionIdentifier.
 
-const TRACE_COL_DEFS = getTraceColumnDefs({ showSession: false });
+const TRACE_COL_DEFS = getTraceColumnDefs({ showSession: false, showSummary: true });
 
 function SessionTracesContent({ rows, spanRows, loading, hasMessages, session, currDateRange, onTraceClick }) {
     const handleRowClick = useCallback(p => p.data && onTraceClick?.(p.data), [onTraceClick]);
@@ -179,8 +179,12 @@ export default function SessionFlyout({ session, currDateRange, onClose, initial
         setHasMessages(null);
     }, [session?.sessionIdentifier]);
 
+    // initialTraceId (deep link from a user summary, Recent activity or an endpoint link) opens that
+    // trace's detail at once, by id, so it does not depend on the trace being in the loaded window; the
+    // row replaces it when the traces load. Closing the detail leaves the user on the Traces tab.
     useEffect(() => {
         if (session?.sessionIdentifier && initialTraceId) {
+            setActiveTab(TAB_TRACES);
             setTopNav({ label: "Trace detail", trace: { traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier } });
         }
     }, [session?.sessionIdentifier, initialTraceId]);

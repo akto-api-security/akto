@@ -22,7 +22,7 @@ const NO_COLLECTION_ID = -2147483648 // placeholder the server uses for "no coll
  * - Akto ATLAS: requires ENDPOINT_SECURITY feature
  * - DAST: requires AKTO_DAST feature
  */
-const getAvailableProductScopes = () => {
+export const getAvailableProductScopes = () => {
     const { agenticSecurityGranted, endpointSecurityGranted, dastGranted } = func.getStiggFeatureGrants()
 
     const scopes = [

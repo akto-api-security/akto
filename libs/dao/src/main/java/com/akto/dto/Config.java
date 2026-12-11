@@ -432,6 +432,8 @@ public abstract class Config {
         // Opt-in: users in none of the mapped groups get no access at login, instead of keeping their current role
         public static final String REMOVE_ACCESS_WITHOUT_GROUP = "removeAccessWithoutGroup";
         private boolean removeAccessWithoutGroup;
+        public static final String OKTA_GROUP_TO_AKTO_SCOPE_ROLE_MAP = "oktaGroupToAktoScopeRoleMap";
+        private Map<String, Map<String, String>> oktaGroupToAktoScopeRoleMap;
 
         public static final String CONFIG_ID = ConfigType.OKTA.name() + CONFIG_SALT;
 
@@ -562,6 +564,13 @@ public abstract class Config {
         public void setRemoveAccessWithoutGroup(boolean removeAccessWithoutGroup) {
             this.removeAccessWithoutGroup = removeAccessWithoutGroup;
         }
+
+        public Map<String, Map<String, String>> getOktaGroupToAktoScopeRoleMap() {
+            return oktaGroupToAktoScopeRoleMap;
+        }
+        public void setOktaGroupToAktoScopeRoleMap(Map<String, Map<String, String>> oktaGroupToAktoScopeRoleMap) {
+            this.oktaGroupToAktoScopeRoleMap = oktaGroupToAktoScopeRoleMap;
+        }
     }
 
     @BsonDiscriminator
@@ -582,6 +591,10 @@ public abstract class Config {
         private String aiAssetsLabel;
         private String mcpAssetsLabel;
         private String endpointAssetsLabel;
+        private String endpointShieldDevicesLabel;
+        private String browserExtensionDevicesLabel;
+        private String claudeComplianceUsersLabel;
+        private String claudeInferenceHookUsersLabel;
 
         public static final String CONFIG_ID = ConfigType.STIGG.name() + CONFIG_SALT;
 
@@ -684,6 +697,38 @@ public abstract class Config {
 
         public void setEndpointAssetsLabel(String endpointAssetsLabel) {
             this.endpointAssetsLabel = endpointAssetsLabel;
+        }
+
+        public String getEndpointShieldDevicesLabel() {
+            return endpointShieldDevicesLabel;
+        }
+
+        public void setEndpointShieldDevicesLabel(String endpointShieldDevicesLabel) {
+            this.endpointShieldDevicesLabel = endpointShieldDevicesLabel;
+        }
+
+        public String getBrowserExtensionDevicesLabel() {
+            return browserExtensionDevicesLabel;
+        }
+
+        public void setBrowserExtensionDevicesLabel(String browserExtensionDevicesLabel) {
+            this.browserExtensionDevicesLabel = browserExtensionDevicesLabel;
+        }
+
+        public String getClaudeComplianceUsersLabel() {
+            return claudeComplianceUsersLabel;
+        }
+
+        public void setClaudeComplianceUsersLabel(String claudeComplianceUsersLabel) {
+            this.claudeComplianceUsersLabel = claudeComplianceUsersLabel;
+        }
+
+        public String getClaudeInferenceHookUsersLabel() {
+            return claudeInferenceHookUsersLabel;
+        }
+
+        public void setClaudeInferenceHookUsersLabel(String claudeInferenceHookUsersLabel) {
+            this.claudeInferenceHookUsersLabel = claudeInferenceHookUsersLabel;
         }
     }
     @BsonDiscriminator

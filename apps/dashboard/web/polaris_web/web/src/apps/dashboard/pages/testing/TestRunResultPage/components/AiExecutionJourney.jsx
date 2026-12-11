@@ -111,6 +111,9 @@ function AiExecutionJourney({ runAutomatedTests = false, aiSummaryTraces = null 
         aiEvents = MOCK_EXECUTION_TRACE.events;
     } else if (aiSummaryTraces) {
         aiEvents = transformAiSummaryToEvents(aiSummaryTraces);
+        if (!aiEvents) {
+            return null;
+        }
         isUsingRealData = true;
     } else {
         return null;

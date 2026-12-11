@@ -96,10 +96,13 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     private static final LoggerMaker logger = new LoggerMaker(SignupAction.class, LogDb.DASHBOARD);
     public static final String CHECK_INBOX_URI = "/check-inbox";
     public static final String BUSINESS_EMAIL_URI = "/business-email";
+    public static final String ACCESS_REQUESTED_URI = "/access-requested";
     public static final String SSO_URL = "/sso-login";
     public static final String ACCESS_DENIED_ERROR = "access_denied";
     public static final String VERIFY_EMAIL_ERROR = "VERIFY_EMAIL";
     public static final String BUSINESS_EMAIL_REQUIRED_ERROR = "BUSINESS_EMAIL_REQUIRED";
+    // sent by the Auth0 post-login Action when the email domain is not on the allowed list
+    public static final String DOMAIN_NOT_ALLOWED_ERROR = "DOMAIN_NOT_ALLOWED";
     public static final String ERROR_STR = "error";
     public static final String ERROR_DESCRIPTION = "error_description";
 
@@ -234,13 +237,16 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         String errorDescription = servletRequest.getParameter(ERROR_DESCRIPTION);
         BasicDBObject parsedState = getParsedState();
         if(StringUtils.isNotEmpty(error) || StringUtils.isNotEmpty(errorDescription)) {
-            if(error.equals(ACCESS_DENIED_ERROR)) {
-                switch (errorDescription){
+            if(ACCESS_DENIED_ERROR.equals(error)) {
+                switch (StringUtils.defaultString(errorDescription)){
                     case VERIFY_EMAIL_ERROR:
                         servletResponse.sendRedirect(getErrorPageRedirectUrl(CHECK_INBOX_URI, parsedState));
                         return SUCCESS;
                     case BUSINESS_EMAIL_REQUIRED_ERROR:
                         servletResponse.sendRedirect(getErrorPageRedirectUrl(BUSINESS_EMAIL_URI, parsedState));
+                        return SUCCESS;
+                    case DOMAIN_NOT_ALLOWED_ERROR:
+                        servletResponse.sendRedirect(getErrorPageRedirectUrl(ACCESS_REQUESTED_URI, parsedState));
                         return SUCCESS;
                     default:
                         return ERROR;
@@ -611,15 +617,22 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
              * group mapping the same way as every other SSO provider. Off (default), Okta logins work exactly as before.
              */
             Map<String, String> groupScopeRoleMapping = null;
+            Map<String, Map<String, String>> oktaGroupToAktoScopeRoleMap = oktaConfig.getOktaGroupToAktoScopeRoleMap();
             if (oktaConfig.isRemoveAccessWithoutGroup() && accountId == oktaConfig.getAccountId() && oktaGroups != null) {
-                groupScopeRoleMapping = SsoRoleMapping.rolesForLogin(email, accountId, oktaGroupToAktoUserRoleMap, oktaGroups,
-                        true, !oktaGroups.isEmpty());
+                groupScopeRoleMapping = SsoRoleMapping.rolesForLogin(email, accountId, oktaGroupToAktoUserRoleMap, oktaGroupToAktoScopeRoleMap,
+                        oktaGroups, true, !oktaGroups.isEmpty());
+            } else if (!oktaConfig.isRemoveAccessWithoutGroup() && accountId == oktaConfig.getAccountId()) {
+                Context.accountId.set(accountId);
+                groupScopeRoleMapping = SsoRoleMapping.productRoles(accountId, oktaGroupToAktoUserRoleMap, oktaGroupToAktoScopeRoleMap,
+                        oktaGroups, (mapping, groups) -> resolveHighestPriorityRole(groups, mapping));
             }
             if (groupScopeRoleMapping != null) {
                 boolean rolesChanged = SsoRoleMapping.auditRoleChange(email, accountId, groupScopeRoleMapping, "authorization-code/callback", servletRequest);
                 this.scopeRoleMapping = groupScopeRoleMapping;
                 createUserAndRedirect(email, username, new SignupInfo.OktaSignupInfo(accessToken, username), accountId, Config.ConfigType.OKTA.toString(), null, groupScopeRoleMapping);
                 if (rolesChanged) SsoRoleMapping.clearUserCache(email, accountId);
+            } else if (oktaConfig.isRemoveAccessWithoutGroup() && accountId == oktaConfig.getAccountId() && SsoRoleMapping.isExistingAdmin(email, accountId)) {
+                createUserAndRedirect(email, username, new SignupInfo.OktaSignupInfo(accessToken, username), accountId, Config.ConfigType.OKTA.toString(), null, null);
             } else {
                 createUserAndRedirect(email, username, new SignupInfo.OktaSignupInfo(accessToken, username), accountId, Config.ConfigType.OKTA.toString(), resolvedRole, this.scopeRoleMapping);
             }

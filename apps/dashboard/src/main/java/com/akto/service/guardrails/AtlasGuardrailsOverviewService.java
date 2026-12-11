@@ -73,6 +73,20 @@ public class AtlasGuardrailsOverviewService {
         return triage;
     }
 
+    private List<Long> dayStarts(InsightDataBundle bundle, List<DashboardMaliciousEvent> events) {
+        long endTs = Math.min(bundle.ctx.getEndTs(), Context.now());
+        long startTs = bundle.ctx.getStartTs();
+        if (startTs <= 0) {
+            if (events == null || events.isEmpty()) return Collections.emptyList();
+            startTs = events.stream().mapToLong(DashboardMaliciousEvent::getTimestamp).min().getAsLong();
+        }
+        List<Long> days = new ArrayList<>();
+        for (long day = startTs - startTs % Constants.ONE_DAY_TIMESTAMP; day <= endTs; day += Constants.ONE_DAY_TIMESTAMP) {
+            days.add(day);
+        }
+        return days;
+    }
+
     public BasicDBObject buildDecisions(InsightDataBundle bundle) {
         BasicDBObject response = new BasicDBObject();
         List<BasicDBObject> days = new ArrayList<>();
@@ -81,15 +95,11 @@ public class AtlasGuardrailsOverviewService {
         if (events == null) return response;
         List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.collapseConfigFindings(events);
 
-        long endTs = Math.min(bundle.ctx.getEndTs(), Context.now());
-        long startTs = bundle.ctx.getStartTs();
-        if (startTs <= 0) {
-            if (current.isEmpty()) return response;
-            startTs = current.stream().mapToLong(DashboardMaliciousEvent::getTimestamp).min().getAsLong();
-        }
+        List<Long> starts = dayStarts(bundle, current);
+        if (starts.isEmpty()) return response;
 
         Map<Long, BasicDBObject> byDay = new HashMap<>();
-        for (long day = startTs - startTs % Constants.ONE_DAY_TIMESTAMP; day <= endTs; day += Constants.ONE_DAY_TIMESTAMP) {
+        for (Long day : starts) {
             BasicDBObject point = new BasicDBObject("ts", day).append("blocked", 0L).append("approval", 0L).append("alerted", 0L);
             byDay.put(day, point);
             days.add(point);
@@ -114,15 +124,32 @@ public class AtlasGuardrailsOverviewService {
         BasicDBObject response = new BasicDBObject();
         List<DashboardMaliciousEvent> events = AtlasGuardrailUtils.currentPeriodEvents(bundle, false);
         if (events == null) return response;
+        List<DashboardMaliciousEvent> current = AtlasGuardrailUtils.collapseConfigFindings(events);
+        List<Long> starts = dayStarts(bundle, current);
+        int nDays = starts.size();
+        Map<Long, Integer> dayIndex = new HashMap<>();
+        for (int i = 0; i < nDays; i++) dayIndex.put(starts.get(i), i);
+
         Map<String, BasicDBObject> byPolicy = new LinkedHashMap<>();
-        for (DashboardMaliciousEvent e : AtlasGuardrailUtils.collapseConfigFindings(events)) {
+        for (DashboardMaliciousEvent e : current) {
             boolean misconfigured = AtlasGuardrailUtils.isConfigFinding(e);
             boolean skill = !misconfigured && AtlasGuardrailUtils.isSkillFinding(e);
             String policy = misconfigured ? "" : (e.getFilterId() == null ? "" : e.getFilterId());
-            BasicDBObject row = byPolicy.computeIfAbsent(misconfigured + "|" + skill + "|" + policy, k -> new BasicDBObject("policy", policy)
-                    .append("misconfigured", misconfigured).append("skill", skill).append("count", 0L).append("ignored", 0L));
-            row.put("count", row.getLong("count") + AtlasGuardrailUtils.eventCount(e));
-            if (Status.IGNORED.name().equalsIgnoreCase(e.getStatus())) row.put("ignored", row.getLong("ignored") + AtlasGuardrailUtils.eventCount(e));
+            BasicDBObject row = byPolicy.computeIfAbsent(misconfigured + "|" + skill + "|" + policy, k -> {
+                List<Long> trend = new ArrayList<>(Collections.nCopies(nDays, 0L));
+                return new BasicDBObject("policy", policy)
+                        .append("misconfigured", misconfigured).append("skill", skill)
+                        .append("count", 0L).append("ignored", 0L).append("trend", trend);
+            });
+            long count = AtlasGuardrailUtils.eventCount(e);
+            row.put("count", row.getLong("count") + count);
+            if (Status.IGNORED.name().equalsIgnoreCase(e.getStatus())) row.put("ignored", row.getLong("ignored") + count);
+            Integer idx = dayIndex.get(e.getTimestamp() - e.getTimestamp() % Constants.ONE_DAY_TIMESTAMP);
+            if (idx != null) {
+                @SuppressWarnings("unchecked")
+                List<Long> trend = (List<Long>) row.get("trend");
+                trend.set(idx, trend.get(idx) + count);
+            }
         }
         response.put("policies", new ArrayList<>(byPolicy.values()));
         return response;
