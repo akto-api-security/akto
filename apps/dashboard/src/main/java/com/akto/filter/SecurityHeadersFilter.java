@@ -33,7 +33,7 @@ public class SecurityHeadersFilter implements Filter {
             "frame-src js.stripe.com *.getbeamer.com *.intercom.io intercom-sheets.com *.intercom-reporting.com; " + // Stripe + Beamer + Intercom iframes
             "img-src 'self' data: blob: *.clarity.ms *.gstatic.com www.google.com *.youtube.com *.getbeamer.com *.intercomcdn.com *.intercomassets.com d1hvi6xs55woen.cloudfront.net; " +
             "font-src 'self' data: fonts.googleapis.com fonts.gstatic.com cdn.jsdelivr.net *.intercomcdn.com d1hvi6xs55woen.cloudfront.net; " +
-            "media-src 'self' *.intercomcdn.com; " +             // Intercom notification sounds
+            "media-src 'self' data: blob: *.intercomcdn.com; " + // Intercom notification sounds; data:/blob: for audio the Rewind preloads (as img-src)
             "frame-ancestors 'self'; " +
             "base-uri 'self'";
 
