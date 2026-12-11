@@ -1,5 +1,6 @@
 package com.akto.logpipeline;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -35,6 +36,15 @@ public class LogPipelineTest {
     }
 
     /** Without LOG_CONSUMER_MODE the web app must start exactly as before (no log consumer). */
+    /**
+     * The trigger value is the consumer's dispatch key and must match the Struts action the guardrails
+     * service calls (api/insertGuardrailsServiceLog), like the other log types.
+     */
+    @Test
+    public void guardrailsServiceLogTriggerMatchesAction() {
+        assertEquals("insertGuardrailsServiceLog", LogPipeline.GUARDRAILS_SERVICE_LOG);
+    }
+
     @Test
     public void consumerModeOffByDefault() {
         assertFalse(LogPipelineConfig.CONSUMER_MODE);

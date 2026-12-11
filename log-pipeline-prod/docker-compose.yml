@@ -81,7 +81,8 @@ services:
         for t in akto.logs akto.metrics; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists \
             --topic $$t --partitions 10 --replication-factor 1 \
-            --config retention.ms=21600000 --config compression.type=producer
+            --config retention.ms=21600000 --config compression.type=producer \
+            --config max.message.bytes=10485760
         done
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --list
 

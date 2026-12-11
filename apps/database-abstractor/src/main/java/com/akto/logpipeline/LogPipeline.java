@@ -44,6 +44,7 @@ public final class LogPipeline {
     public static final String SMART_TESTING_LOG = "insertSmartTestingLog";
     public static final String DAST_LOG = "insertDastLog";
     public static final String MINI_TESTING_ORCHESTRATOR_LOG = "insertMiniTestingOrchestratorLog";
+    public static final String GUARDRAILS_SERVICE_LOG = "insertGuardrailsServiceLog";
 
     private static final Gson gson = new Gson();
     // MetricData has enums + nested ModuleInfo: use Jackson (same family the Struts JSON layer used to read it), skip nulls.

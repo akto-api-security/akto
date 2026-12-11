@@ -8,6 +8,7 @@ import com.akto.dao.AgenticTestingLogsDao;
 import com.akto.dao.AnalyserLogsDao;
 import com.akto.dao.DastLogsDao;
 import com.akto.dao.DataIngestionLogsDao;
+import com.akto.dao.GuardrailsServiceLogsDao;
 import com.akto.dao.LogsDao;
 import com.akto.dao.MiniTestingOrchestratorLogsDao;
 import com.akto.dao.PupeteerLogsDao;
@@ -95,7 +96,8 @@ public class LogPipelineConsumerWorker implements Runnable {
 
     private enum Target {
         RUNTIME, RUNTIME_PERSISTENT, TESTING, PROTECTION, ENDPOINT_SHIELD,
-        ANALYSER, DATA_INGESTION, AGENTIC_TESTING, PUPPETEER, SMART_TESTING, DAST, MINI_TESTING_ORCHESTRATOR
+        ANALYSER, DATA_INGESTION, AGENTIC_TESTING, PUPPETEER, SMART_TESTING, DAST, MINI_TESTING_ORCHESTRATOR,
+        GUARDRAILS_SERVICE
     }
 
     private final Kind kind;
@@ -310,6 +312,9 @@ public class LogPipelineConsumerWorker implements Runnable {
                     case LogPipeline.MINI_TESTING_ORCHESTRATOR_LOG:
                         forAccount.computeIfAbsent(Target.MINI_TESTING_ORCHESTRATOR, k -> new ArrayList<>()).add(toLog(p));
                         break;
+                    case LogPipeline.GUARDRAILS_SERVICE_LOG:
+                        forAccount.computeIfAbsent(Target.GUARDRAILS_SERVICE, k -> new ArrayList<>()).add(toLog(p));
+                        break;
                     default:
                         skipped.incrementAndGet();
                 }
@@ -375,6 +380,9 @@ public class LogPipelineConsumerWorker implements Runnable {
             case MINI_TESTING_ORCHESTRATOR:
                 MiniTestingOrchestratorLogsDao.instance.insertMany((List<Log>) (List<?>) rows, WriteConcern.W1, opts);
                 break;
+            case GUARDRAILS_SERVICE:
+                GuardrailsServiceLogsDao.instance.insertMany((List<Log>) (List<?>) rows, WriteConcern.W1, opts);
+                break;
             default:
                 break;
         }
@@ -400,6 +408,7 @@ public class LogPipelineConsumerWorker implements Runnable {
                 case SMART_TESTING: SmartTestingLogsDao.instance.createIndicesIfAbsent(); break;
                 case DAST: DastLogsDao.instance.createIndicesIfAbsent(); break;
                 case MINI_TESTING_ORCHESTRATOR: MiniTestingOrchestratorLogsDao.instance.createIndicesIfAbsent(); break;
+                case GUARDRAILS_SERVICE: GuardrailsServiceLogsDao.instance.createIndicesIfAbsent(); break;
                 default: break;
             }
             ensured.add(key);
