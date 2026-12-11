@@ -222,12 +222,26 @@ class OpenAIProvider(LLMProvider):
         headers = dict(_IDENTITY, **{"Content-Type": "application/json"})
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        payload = {
-            "model": self.model,
-            "temperature": _TEMPERATURE,
-            "max_tokens": max_tokens,
-            "messages": messages,
-        }
+        openai_host = self.name == "openai"  # set in __init__ from the base URL
+        payload: dict[str, Any]
+        if openai_host:
+            # Same request as AnthropicProvider: model, messages and the token cap only — no
+            # temperature or reasoning override, so the model's defaults apply. GPT-5/6 reject
+            # `max_tokens`; `max_completion_tokens` is the same cap under the name OpenAI accepts.
+            # store=false: OpenAI must not retain the scanned (customer) text.
+            payload = {
+                "model": self.model,
+                "messages": messages,
+                "max_completion_tokens": max_tokens,
+                "store": False,
+            }
+        else:
+            payload = {
+                "model": self.model,
+                "temperature": _TEMPERATURE,
+                "max_tokens": max_tokens,
+                "messages": messages,
+            }
         if self.include_metrics:
             payload["include_metrics"] = True
         client = http_client.get_client()
