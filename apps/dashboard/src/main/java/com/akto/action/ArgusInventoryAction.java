@@ -52,6 +52,7 @@ public class ArgusInventoryAction extends UserAction {
     @Getter @Setter private int sortOrder;
     @Getter @Setter private int skip;
     @Getter @Setter private int limit;
+    @Getter @Setter private String tab;
     @Getter @Setter private boolean force;
 
     @Getter private BasicDBObject response = new BasicDBObject();
@@ -124,6 +125,7 @@ public class ArgusInventoryAction extends UserAction {
         query.setSortOrder(sortOrder);
         query.setSkip(skip);
         query.setLimit(limit <= 0 ? DEFAULT_PAGE_SIZE : Math.min(limit, MAX_PAGE_SIZE));
+        query.setTab(tab);
         return query;
     }
 

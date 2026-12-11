@@ -21,6 +21,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.service.insights.HostCollectionResolver;
 import com.akto.service.insights.InsightUtil;
+import com.akto.service.posture.ArgusPostureUtils;
 import com.akto.task.Cluster;
 import com.akto.util.AccountTask;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
@@ -216,7 +217,7 @@ public class AgenticPostureScoreCron {
         List<ApiCollection> agents = new ArrayList<>();
         for (ApiCollection c : candidates) {
             if (c == null) continue;
-            if ((c.isMcpCollection() || c.isGenAICollection()) && !c.isEndpointCollection()) {
+            if (ArgusPostureUtils.isAgenticInScope(c)) {
                 agents.add(c);
             }
             if (agents.size() >= PER_ACCOUNT_LIMIT) break;

@@ -1,5 +1,6 @@
 package com.akto.service.posture;
 
+import com.akto.dto.ApiCollectionStats.Tab;
 import com.akto.dto.traffic.CollectionTags;
 import lombok.Builder;
 import lombok.Getter;
@@ -68,6 +69,9 @@ public class ArgusInventoryRow {
     @Builder.Default
     private final String description = "";
     private final boolean outOfTestingScope;
+    @Builder.Default
+    private final String tab = "";
+    private final boolean agentPage;
     @Builder.Default
     private final String accessType = "";
     // Every tag on the collection, as key and value.
@@ -234,5 +238,9 @@ public class ArgusInventoryRow {
         String searchable = name + " " + platform + " " + type + " " + description + tagText + " " + String.join(" ", teams) + " " + String.join(" ", toolNames)
                 + " " + String.join(" ", sensitiveTypes) + " " + accessType;
         return searchable.toLowerCase(Locale.ROOT).contains(lowerText);
+    }
+
+    public boolean isActiveAgent() {
+        return agentPage && !Tab.DEACTIVATED.name().equals(tab);
     }
 }

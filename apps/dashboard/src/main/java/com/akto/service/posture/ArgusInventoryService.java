@@ -1,6 +1,7 @@
 package com.akto.service.posture;
 
 import com.akto.util.enums.GlobalEnums.Severity;
+import com.akto.dto.ApiCollectionStats.Tab;
 import com.akto.dto.traffic.CollectionTags;
 import com.mongodb.BasicDBObject;
 import lombok.Getter;
@@ -81,36 +82,38 @@ public class ArgusInventoryService {
         private int sortOrder;
         private int skip;
         private int limit;
+        private String tab;
     }
 
     /** Everything the Summary and Analytics tabs show. */
     public BasicDBObject buildSummary() {
+        List<ArgusInventoryRow> agents = agents();
         BasicDBObject summary = new BasicDBObject();
         summary.put("generatedAt", now);
-        summary.put("counts", counts());
-        summary.put("posture", postureGroups());
-        summary.put("trend", trend());
-        summary.put("combos", combos());
-        summary.put("platforms", platforms());
-        summary.put("teams", teams());
-        summary.put("recent", recent());
-        summary.put("quads", quadrants());
-        summary.put("tools", tools());
-        summary.put("createdPerWeek", createdPerWeek());
-        summary.put("lastUsed", lastUsed());
-        summary.put("points", points());
-        summary.put("filterChoices", filterChoices());
+        summary.put("counts", counts(agents));
+        summary.put("posture", postureGroups(agents));
+        summary.put("trend", trend(agents));
+        summary.put("combos", combos(agents));
+        summary.put("platforms", platforms(agents));
+        summary.put("teams", teams(agents));
+        summary.put("recent", recent(agents));
+        summary.put("quads", quadrants(agents));
+        summary.put("tools", tools(agents));
+        summary.put("createdPerWeek", createdPerWeek(agents));
+        summary.put("lastUsed", lastUsed(agents));
+        summary.put("points", points(agents));
+        summary.put("filterChoices", filterChoices(agents));
         return summary;
     }
 
     // The values each of the table's filters can pick from, taken from the rows themselves.
-    private BasicDBObject filterChoices() {
+    private BasicDBObject filterChoices(List<ArgusInventoryRow> agents) {
         java.util.Set<String> types = new java.util.TreeSet<>();
         java.util.Set<String> teams = new java.util.TreeSet<>();
         java.util.Set<String> sensitive = new java.util.TreeSet<>();
         java.util.Set<String> accessTypes = new java.util.TreeSet<>();
         Map<String, Integer> tagCounts = new HashMap<>();
-        for (ArgusInventoryRow row : rows) {
+        for (ArgusInventoryRow row : agents) {
             types.add(row.getType());
             teams.addAll(row.getTeams());
             sensitive.addAll(row.getSensitiveTypes());
@@ -132,8 +135,10 @@ public class ArgusInventoryService {
     /** One page of the agents table, with how many matched. */
     public BasicDBObject pageAgents(Query query) {
         String text = StringUtils.trimToEmpty(query.getText()).toLowerCase(Locale.ROOT);
-        List<ArgusInventoryRow> matched = rows.stream()
-                .filter(row -> matches(row, query, text))
+        List<ArgusInventoryRow> source = StringUtils.isBlank(query.getTab()) ? agents() : rows;
+        List<ArgusInventoryRow> filtered = source.stream().filter(row -> matches(row, query, text)).collect(Collectors.toList());
+        List<ArgusInventoryRow> matched = filtered.stream()
+                .filter(row -> inTab(row, query.getTab()))
                 .sorted(rowOrder(query))
                 .collect(Collectors.toList());
         int from = Math.min(Math.max(query.getSkip(), 0), matched.size());
@@ -144,6 +149,7 @@ public class ArgusInventoryService {
         page.put("agents", agents);
         page.put("total", matched.size());
         page.put("generatedAt", now);
+        page.put("tabCounts", tabCounts(filtered));
         return page;
     }
 
@@ -239,6 +245,9 @@ public class ArgusInventoryService {
         out.put("testedEndpoints", row.getTestedEndpoints());
         out.put("coverage", row.isCoverageKnown() ? row.coverage() : null);
         out.put("lastTestedTs", row.getLastTestedTs());
+        out.put("tab", row.getTab());
+        out.put("deactivated", Tab.DEACTIVATED.name().equals(row.getTab()));
+        out.put("agentPage", row.isAgentPage());
         return out;
     }
 
@@ -247,56 +256,56 @@ public class ArgusInventoryService {
         return list.stream().filter(row -> row.matchesFlag(flag)).count();
     }
 
-    private List<ArgusInventoryRow> withFlag(String flag) {
-        return rows.stream().filter(row -> row.matchesFlag(flag)).collect(Collectors.toList());
+    private List<ArgusInventoryRow> withFlag(List<ArgusInventoryRow> agents, String flag) {
+        return agents.stream().filter(row -> row.matchesFlag(flag)).collect(Collectors.toList());
     }
 
-    private BasicDBObject counts() {
+    private BasicDBObject counts(List<ArgusInventoryRow> agents) {
         long critical = 0;
         long noTeamHigh = 0;
         long sharedByThree = 0;
-        for (ArgusInventoryRow row : rows) {
+        for (ArgusInventoryRow row : agents) {
             if (Severity.CRITICAL.name().equals(ArgusPostureUtils.severityForScore(row.getRisk()))) critical++;
             if (row.getTeams().isEmpty() && row.isHigh()) noTeamHigh++;
             if (row.getTeams().size() >= 3) sharedByThree++;
         }
         BasicDBObject counts = new BasicDBObject();
-        counts.put("total", rows.size());
-        counts.put("newThisWeek", count(rows, "new"));
-        counts.put("high", count(rows, "high"));
+        counts.put("total", agents.size());
+        counts.put("newThisWeek", count(agents, "new"));
+        counts.put("high", count(agents, "high"));
         counts.put("critical", critical);
-        counts.put("noPolicy", count(rows, "noPolicy"));
-        counts.put("dormant", count(rows, "dormant"));
-        counts.put("noTeam", count(rows, "noTeam"));
+        counts.put("noPolicy", count(agents, "noPolicy"));
+        counts.put("dormant", count(agents, "dormant"));
+        counts.put("noTeam", count(agents, "noTeam"));
         counts.put("noTeamHigh", noTeamHigh);
         counts.put("sharedByThree", sharedByThree);
         return counts;
     }
 
-    private List<BasicDBObject> postureGroups() {
+    private List<BasicDBObject> postureGroups(List<ArgusInventoryRow> agents) {
         List<BasicDBObject> groups = new ArrayList<>();
-        groups.add(postureGroup(ArgusInventoryRow.AT_RISK, "At risk"));
-        groups.add(postureGroup(ArgusInventoryRow.ATTENTION, "Needs attention"));
-        groups.add(postureGroup(ArgusInventoryRow.HEALTHY, "Healthy"));
+        groups.add(postureGroup(agents, ArgusInventoryRow.AT_RISK, "At risk"));
+        groups.add(postureGroup(agents, ArgusInventoryRow.ATTENTION, "Needs attention"));
+        groups.add(postureGroup(agents, ArgusInventoryRow.HEALTHY, "Healthy"));
         return groups;
     }
 
-    private BasicDBObject postureGroup(String key, String label) {
+    private BasicDBObject postureGroup(List<ArgusInventoryRow> agents, String key, String label) {
         BasicDBObject group = new BasicDBObject();
         group.put("key", key);
         group.put("label", label);
-        group.put("count", count(rows, key));
+        group.put("count", count(agents, key));
         return group;
     }
 
     // Weekly points, oldest first; the at-risk line is "at risk today, by when it was created" since past scores are not stored.
-    private List<BasicDBObject> trend() {
+    private List<BasicDBObject> trend(List<ArgusInventoryRow> agents) {
         List<BasicDBObject> points = new ArrayList<>();
         for (int weeksBack = WEEKS; weeksBack >= 0; weeksBack--) {
             int at = now - weeksBack * WEEK_SECONDS;
             int total = 0;
             int atRisk = 0;
-            for (ArgusInventoryRow row : rows) {
+            for (ArgusInventoryRow row : agents) {
                 if (row.getCreatedTs() > at) continue;
                 total++;
                 if (row.matchesFlag(ArgusInventoryRow.AT_RISK)) atRisk++;
@@ -311,22 +320,22 @@ public class ArgusInventoryService {
     }
 
     // The risky combinations; each card's id is the flag that opens its assets.
-    private List<BasicDBObject> combos() {
+    private List<BasicDBObject> combos(List<ArgusInventoryRow> agents) {
         List<BasicDBObject> combos = new ArrayList<>();
-        addCombo(combos, "comboExposed", "critical", "Anyone can reach it, and its tools can delete data or read credentials.",
+        addCombo(agents, combos, "comboExposed", "critical", "Anyone can reach it, and its tools can delete data or read credentials.",
                 "Exposed to the internet", "Dangerous tools");
-        addCombo(combos, "comboShadow", "critical", "Nobody reviewed it, and it handles sensitive data.",
+        addCombo(agents, combos, "comboShadow", "critical", "Nobody reviewed it, and it handles sensitive data.",
                 "Shadow AI", "Sensitive data");
-        addCombo(combos, "comboUnreviewed", "caution", "Nobody approved it, and its tools go beyond read-only access.",
+        addCombo(agents, combos, "comboUnreviewed", "caution", "Nobody approved it, and its tools go beyond read-only access.",
                 "Unreviewed", "Privileged tools");
-        addCombo(combos, "comboDormant", "caution", "Nobody uses it, but its tools can still act on your systems.",
+        addCombo(agents, combos, "comboDormant", "caution", "Nobody uses it, but its tools can still act on your systems.",
                 "Dormant", "Privileged tools");
         return combos;
     }
 
     // Adds a card unless no asset has the flag.
-    private void addCombo(List<BasicDBObject> combos, String flag, String tone, String why, String... chips) {
-        List<ArgusInventoryRow> hits = withFlag(flag);
+    private void addCombo(List<ArgusInventoryRow> agents, List<BasicDBObject> combos, String flag, String tone, String why, String... chips) {
+        List<ArgusInventoryRow> hits = withFlag(agents, flag);
         if (hits.isEmpty()) return;
         BasicDBObject combo = new BasicDBObject();
         combo.put("id", flag);
@@ -357,9 +366,9 @@ public class ArgusInventoryService {
     }
 
     // The biggest platform first and "Other" last.
-    private List<BasicDBObject> platforms() {
+    private List<BasicDBObject> platforms(List<ArgusInventoryRow> agents) {
         Map<String, List<ArgusInventoryRow>> byPlatform = new LinkedHashMap<>();
-        for (ArgusInventoryRow row : rows) byPlatform.computeIfAbsent(row.getPlatform(), key -> new ArrayList<>()).add(row);
+        for (ArgusInventoryRow row : agents) byPlatform.computeIfAbsent(row.getPlatform(), key -> new ArrayList<>()).add(row);
         List<Map.Entry<String, List<ArgusInventoryRow>>> entries = new ArrayList<>(byPlatform.entrySet());
         entries.sort(Comparator.comparing((Map.Entry<String, List<ArgusInventoryRow>> e) -> ArgusDiscoveryService.OTHER_PLATFORM.equals(e.getKey()))
                 .thenComparing(e -> -e.getValue().size()));
@@ -390,16 +399,16 @@ public class ArgusInventoryService {
     }
 
     // "No owning team" first, then the teams with the most agents at risk; an agent with several owners counts for each.
-    private List<BasicDBObject> teams() {
+    private List<BasicDBObject> teams(List<ArgusInventoryRow> agents) {
         Map<String, List<ArgusInventoryRow>> byTeam = new LinkedHashMap<>();
-        for (ArgusInventoryRow row : rows) {
+        for (ArgusInventoryRow row : agents) {
             for (String team : row.getTeams()) byTeam.computeIfAbsent(team, key -> new ArrayList<>()).add(row);
         }
         List<Map.Entry<String, List<ArgusInventoryRow>>> entries = new ArrayList<>(byTeam.entrySet());
         entries.sort(Comparator.comparingLong((Map.Entry<String, List<ArgusInventoryRow>> e) -> -count(e.getValue(), ArgusInventoryRow.AT_RISK))
                 .thenComparingInt(e -> -e.getValue().size()));
         List<BasicDBObject> teams = new ArrayList<>();
-        teams.add(teamStats("No owning team", true, withFlag("noTeam")));
+        teams.add(teamStats("No owning team", true, withFlag(agents, "noTeam")));
         for (Map.Entry<String, List<ArgusInventoryRow>> entry : entries.subList(0, Math.min(TOP_TEAMS, entries.size()))) {
             teams.add(teamStats(entry.getKey(), false, entry.getValue()));
         }
@@ -418,8 +427,8 @@ public class ArgusInventoryService {
         return team;
     }
 
-    private List<BasicDBObject> recent() {
-        List<ArgusInventoryRow> newest = new ArrayList<>(rows);
+    private List<BasicDBObject> recent(List<ArgusInventoryRow> agents) {
+        List<ArgusInventoryRow> newest = new ArrayList<>(agents);
         newest.sort(Comparator.comparingInt(ArgusInventoryRow::getCreatedTs).reversed());
         List<BasicDBObject> recent = new ArrayList<>();
         for (ArgusInventoryRow row : newest.subList(0, Math.min(RECENT_LIMIT, newest.size()))) {
@@ -435,18 +444,18 @@ public class ArgusInventoryService {
         return recent;
     }
 
-    private BasicDBObject quadrants() {
+    private BasicDBObject quadrants(List<ArgusInventoryRow> agents) {
         BasicDBObject quadrants = new BasicDBObject();
         for (String quadrant : ArgusInventoryRow.QUADRANTS) {
-            quadrants.put(quadrant, rows.stream().filter(row -> row.quadrant().equals(quadrant)).count());
+            quadrants.put(quadrant, agents.stream().filter(row -> row.quadrant().equals(quadrant)).count());
         }
         return quadrants;
     }
 
     // Privileged tools first, then the most common.
-    private List<BasicDBObject> tools() {
+    private List<BasicDBObject> tools(List<ArgusInventoryRow> agents) {
         Map<String, List<ArgusInventoryRow>> byTool = new HashMap<>();
-        for (ArgusInventoryRow row : rows) {
+        for (ArgusInventoryRow row : agents) {
             for (String tool : row.getToolNames()) byTool.computeIfAbsent(tool, key -> new ArrayList<>()).add(row);
         }
         List<BasicDBObject> tools = new ArrayList<>();
@@ -465,30 +474,30 @@ public class ArgusInventoryService {
     }
 
     // Created per week, the oldest of the last 12 weeks first.
-    private List<Long> createdPerWeek() {
+    private List<Long> createdPerWeek(List<ArgusInventoryRow> agents) {
         List<Long> created = new ArrayList<>();
         for (int weeksBack = WEEKS - 1; weeksBack >= 0; weeksBack--) {
             int week = weeksBack;
-            created.add(rows.stream().filter(row -> row.weeksAgo(now) == week).count());
+            created.add(agents.stream().filter(row -> row.weeksAgo(now) == week).count());
         }
         return created;
     }
 
-    private List<BasicDBObject> lastUsed() {
+    private List<BasicDBObject> lastUsed(List<ArgusInventoryRow> agents) {
         List<BasicDBObject> buckets = new ArrayList<>();
         for (String key : ArgusInventoryRow.LAST_USED) {
             BasicDBObject bucket = new BasicDBObject();
             bucket.put("key", key);
-            bucket.put("count", rows.stream().filter(row -> row.lastUsed(now).equals(key)).count());
+            bucket.put("count", agents.stream().filter(row -> row.lastUsed(now).equals(key)).count());
             buckets.add(bucket);
         }
         return buckets;
     }
 
     // The riskiest assets for the plot; the rows come riskiest first.
-    private List<BasicDBObject> points() {
+    private List<BasicDBObject> points(List<ArgusInventoryRow> agents) {
         List<BasicDBObject> points = new ArrayList<>();
-        for (ArgusInventoryRow row : rows.subList(0, Math.min(POINTS_LIMIT, rows.size()))) {
+        for (ArgusInventoryRow row : agents.subList(0, Math.min(POINTS_LIMIT, agents.size()))) {
             BasicDBObject point = new BasicDBObject();
             point.put("id", row.getId());
             point.put("name", row.getName());
@@ -499,5 +508,27 @@ public class ArgusInventoryService {
             points.add(point);
         }
         return points;
+    }
+
+    private static boolean inTab(ArgusInventoryRow row, String tab) {
+        return StringUtils.isBlank(tab) || "ALL".equals(tab) || tab.equals(row.getTab());
+    }
+
+    private static BasicDBObject tabCounts(List<ArgusInventoryRow> rows) {
+        BasicDBObject counts = new BasicDBObject();
+        counts.put("all", rows.size());
+        counts.put("hostname", countInTab(rows, Tab.HOSTNAME));
+        counts.put("groups", countInTab(rows, Tab.GROUP));
+        counts.put("custom", countInTab(rows, Tab.CUSTOM));
+        counts.put("deactivated", countInTab(rows, Tab.DEACTIVATED));
+        return counts;
+    }
+
+    private static long countInTab(List<ArgusInventoryRow> rows, Tab tab) {
+        return rows.stream().filter(row -> tab.name().equals(row.getTab())).count();
+    }
+
+    private List<ArgusInventoryRow> agents() {
+        return rows.stream().filter(ArgusInventoryRow::isActiveAgent).collect(Collectors.toList());
     }
 }

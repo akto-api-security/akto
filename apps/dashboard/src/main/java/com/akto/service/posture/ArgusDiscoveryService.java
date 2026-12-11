@@ -42,6 +42,8 @@ public class ArgusDiscoveryService {
     static final double DESTRUCTIVE_AT = 70;
 
     static final String OTHER_PLATFORM = "Other";
+    static final Comparator<ApiCollection> RISKIEST_FIRST =
+            Comparator.comparingDouble((ApiCollection c) -> c.getPostureScore() == null ? 0 : c.getPostureScore()).reversed();
     private static final Map<String, String> PLATFORM_NAMES = Map.of(
             "N8N", "n8n", "LANGCHAIN", "LangChain", "COPILOT_STUDIO", "Copilot Studio",
             "AWS_BEDROCK", "AWS Bedrock", "AZURE_FOUNDRY", "Azure AI Foundry", "aws-vpc", "AWS VPC", "k8s-svc", "Kubernetes");
@@ -72,7 +74,7 @@ public class ArgusDiscoveryService {
         for (ApiCollection c : collections) {
             if (c != null && !c.isDeactivated() && ArgusPostureUtils.isAgenticInScope(c)) assets.add(c);
         }
-        assets.sort(Comparator.comparingDouble((ApiCollection c) -> c.getPostureScore() == null ? 0 : c.getPostureScore()).reversed());
+        assets.sort(RISKIEST_FIRST);
         return assets;
     }
 
