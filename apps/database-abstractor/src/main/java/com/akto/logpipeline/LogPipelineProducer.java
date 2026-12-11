@@ -9,6 +9,7 @@ import io.micrometer.core.instrument.binder.kafka.KafkaClientMetrics;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.errors.RecordTooLargeException;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,6 +74,10 @@ final class LogPipelineProducer {
     private long lastReportedDropped = 0L;
     private long lastReportedFailed = 0L;
 
+    private static final long FAILURE_LOG_INTERVAL_MS = 60_000L;
+    private final AtomicLong lastFailureLogAt = new AtomicLong(0L);
+    private final AtomicLong failuresSinceLastLog = new AtomicLong(0L);
+
     private LogPipelineProducer() {
         ThreadFactory tf = new ThreadFactory() {
             private final AtomicInteger n = new AtomicInteger();
@@ -130,12 +135,12 @@ final class LogPipelineProducer {
         try {
             KafkaProducer<String, String> p = ensureProducer();
             if (p == null) {
-                onFailure(topic, type, accountId);
+                onFailure(topic, type, accountId, null, message);
                 return;
             }
             p.send(new ProducerRecord<>(topic, message), (metadata, exception) -> {
                 if (exception != null) {
-                    onFailure(topic, type, accountId);
+                    onFailure(topic, type, accountId, exception, message);
                 } else {
                     sent.incrementAndGet();
                     consecutiveFailures.set(0);
@@ -145,7 +150,7 @@ final class LogPipelineProducer {
             });
         } catch (Throwable t) {
             // includes TimeoutException from max.block.ms when metadata/buffer is unavailable
-            onFailure(topic, type, accountId);
+            onFailure(topic, type, accountId, t, message);
         }
     }
 
@@ -154,13 +159,63 @@ final class LogPipelineProducer {
         count("log_pipeline_dropped_total", topic, type, accountId);
     }
 
-    private void onFailure(String topic, String type, int accountId) {
-        count("log_pipeline_failed_total", topic, type, accountId);
+    static final String REASON_TOO_LARGE = "too_large";
+    static final String REASON_TIMEOUT = "timeout";
+    static final String REASON_NO_PRODUCER = "no_producer";
+    static final String REASON_OTHER = "other";
+
+    /** Metric/log label for why a send failed. Walks the cause chain; never throws. */
+    static String failureReason(Throwable t) {
+        if (t == null) {
+            return REASON_NO_PRODUCER;
+        }
+        Throwable c = t;
+        for (int i = 0; c != null && i < 10; i++, c = c.getCause()) {
+            if (c instanceof RecordTooLargeException) {
+                return REASON_TOO_LARGE;
+            }
+            if (c instanceof org.apache.kafka.common.errors.TimeoutException
+                    || c instanceof java.util.concurrent.TimeoutException) {
+                return REASON_TIMEOUT;
+            }
+        }
+        return REASON_OTHER;
+    }
+
+    private void onFailure(String topic, String type, int accountId, Throwable cause, String message) {
+        String reason = failureReason(cause);
+        countFailed(topic, type, accountId, reason);
         failed.incrementAndGet();
+        logFailure(topic, type, accountId, reason, cause, message);
+        if (REASON_TOO_LARGE.equals(reason)) {
+            // an oversized record says nothing about broker health: do not let it trip the breaker
+            return;
+        }
         if (consecutiveFailures.incrementAndGet() >= LogPipelineConfig.BREAKER_THRESHOLD) {
             breakerOpenUntil = System.currentTimeMillis() + LogPipelineConfig.BREAKER_OPEN_MS;
             consecutiveFailures.set(0);
             logger.warn("log pipeline circuit breaker opened for {} ms", LogPipelineConfig.BREAKER_OPEN_MS);
+        }
+    }
+
+    /**
+     * At most one line per minute: why a send failed and how big the record was. Never the record itself
+     * (it holds customer log content); the Kafka exception text carries only sizes/limits/timeouts.
+     */
+    private void logFailure(String topic, String type, int accountId, String reason, Throwable cause, String message) {
+        try {
+            long suppressed = failuresSinceLastLog.incrementAndGet();
+            long now = System.currentTimeMillis();
+            long last = lastFailureLogAt.get();
+            if (now - last < FAILURE_LOG_INTERVAL_MS || !lastFailureLogAt.compareAndSet(last, now)) {
+                return;
+            }
+            failuresSinceLastLog.set(0L);
+            logger.warn("log pipeline send failed: reason={} topic={} type={} account={} chars={} maxMessageBytes={} failuresInLastWindow={} error={}",
+                    reason, topic, type, accountId, message == null ? -1 : message.length(),
+                    LogPipelineConfig.MAX_MESSAGE_BYTES, suppressed,
+                    cause == null ? "producer unavailable" : cause.getClass().getSimpleName() + ": " + cause.getMessage());
+        } catch (Throwable ignored) {
         }
     }
 
@@ -194,6 +249,7 @@ final class LogPipelineProducer {
                 props.put(ProducerConfig.BATCH_SIZE_CONFIG, LogPipelineConfig.BATCH_SIZE);
                 props.put(ProducerConfig.BUFFER_MEMORY_CONFIG, LogPipelineConfig.BUFFER_MEMORY_BYTES);
                 props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, LogPipelineConfig.MAX_BLOCK_MS);
+                props.put(ProducerConfig.MAX_REQUEST_SIZE_CONFIG, LogPipelineConfig.MAX_MESSAGE_BYTES);
                 props.put(ProducerConfig.RETRIES_CONFIG, 1);
                 props.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 5000);
                 props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 10_000);
@@ -215,7 +271,8 @@ final class LogPipelineProducer {
                     logger.warn("log pipeline metadata warm-up failed: {}", warm.toString());
                 }
                 producer = created;
-                logger.info("log pipeline producer created for {}", LogPipelineConfig.BROKER_URL);
+                logger.info("log pipeline producer created for {} (max message bytes {})",
+                        LogPipelineConfig.BROKER_URL, LogPipelineConfig.MAX_MESSAGE_BYTES);
                 return producer;
             } catch (Throwable t) {
                 logger.error("log pipeline producer creation failed; will retry in 30s: {}", t.toString());
@@ -252,7 +309,24 @@ final class LogPipelineProducer {
         }
     }
 
-    /** log_pipeline_{enqueued,sent,dropped,failed}_total{topic, type, account_id}; never throws. */
+    /** log_pipeline_failed_total{topic, type, account_id, reason}; never throws. */
+    private static void countFailed(String topic, String type, int accountId, String reason) {
+        if (!CyborgMetricsConfig.isEnabled()) {
+            return;
+        }
+        try {
+            Counter.builder("log_pipeline_failed_total")
+                    .tag("topic", topic == null ? "unknown" : topic)
+                    .tag("type", type == null ? "unknown" : type)
+                    .tag("account_id", KafkaFlowMetrics.accountLabelFor(accountId))
+                    .tag("reason", reason)
+                    .register(InfraMetricsListener.registry)
+                    .increment();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** log_pipeline_{enqueued,sent,dropped}_total{topic, type, account_id}; never throws. */
     private static void count(String name, String topic, String type, int accountId) {
         if (!CyborgMetricsConfig.isEnabled()) {
             return;

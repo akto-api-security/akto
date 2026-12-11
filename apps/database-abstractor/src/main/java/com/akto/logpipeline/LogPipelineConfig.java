@@ -82,6 +82,13 @@ public final class LogPipelineConfig {
      */
     public static final int MAX_BLOCK_MS = intEnv("LOG_KAFKA_MAX_BLOCK_MS", 1000);
     public static final long BUFFER_MEMORY_BYTES = (long) intEnv("LOG_KAFKA_BUFFER_MEMORY_MB", 64) * 1024 * 1024;
+    /**
+     * Largest single record the pipeline sends (producer max.request.size) and reads per partition fetch
+     * (consumer max.partition.fetch.bytes). Default 10 MiB (Kafka client default is 1 MiB): runtime/testing logs
+     * used to go straight to Mongo (16 MB doc limit) and some exceed 1 MiB. The logs broker topics'
+     * max.message.bytes must be at least this value, otherwise the broker rejects larger records.
+     */
+    public static final int MAX_MESSAGE_BYTES = intEnv("LOG_KAFKA_MAX_MESSAGE_BYTES", 10 * 1024 * 1024);
     /** Consecutive send failures before the circuit breaker opens. */
     public static final int BREAKER_THRESHOLD = intEnv("LOG_KAFKA_BREAKER_THRESHOLD", 20);
     /** How long the breaker stays open (records are dropped without touching Kafka). */
