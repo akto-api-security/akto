@@ -114,6 +114,28 @@ public class TestExecutor {
         runMaxSec = maxRunTime;
     }
 
+    /** What happened when this run's tests were pushed to the Kafka work queue. */
+    enum KafkaHandoff {
+        STOPPED,        // the run was stopped or ran out of time while tests were being pushed
+        NOTHING_QUEUED, // no test went to Kafka (nothing to test, or every push failed and ran inline)
+        KAFKA_FAILED,   // tests were pushed but none were confirmed by Kafka
+        HANDED_OFF      // tests are in Kafka; the consumer will run them
+    }
+
+    /**
+     * Decides the hand-off outcome after the push loop. "0 queued" used to fall into the Kafka-failure
+     * branch (0 == 0), which reran everything in legacy mode and then still waited on an empty queue.
+     */
+    static KafkaHandoff decideKafkaHandoff(boolean shouldContinue, int totalRecords, int unsentRecords) {
+        if (!shouldContinue) {
+            return KafkaHandoff.STOPPED;
+        }
+        if (totalRecords == 0) {
+            return KafkaHandoff.NOTHING_QUEUED;
+        }
+        return unsentRecords == totalRecords ? KafkaHandoff.KAFKA_FAILED : KafkaHandoff.HANDED_OFF;
+    }
+
     public static boolean shouldContinueTestExecution(ObjectId summaryId) {
         if (!GetRunningTestsStatus.getRunningTests().isTestRunning(summaryId)) {
             return false;
@@ -600,11 +622,16 @@ public class TestExecutor {
                     int unsentRecords = throttleNumber.get();
                     loggerMaker.insertImportantTestingLog("Finished inserting records in kafka, Total records: " + totalRecords.get() + " Unsent records: " + unsentRecords);
 
-                    if (!shouldContinueTestExecution(summaryId)) {
+                    KafkaHandoff handoff = decideKafkaHandoff(shouldContinueTestExecution(summaryId), totalRecords.get(), unsentRecords);
+                    if (handoff == KafkaHandoff.STOPPED) {
                         loggerMaker.infoAndAddToDb("Test run time expired during Kafka production; deleting topic and skipping consumer.");
                         Producer.deleteTestResultsTopic(summaryId.toHexString());
                         TestingStateStore.clear();
-                    } else if (unsentRecords == totalRecords.get()) {
+                    } else if (handoff == KafkaHandoff.NOTHING_QUEUED) {
+                        // Nothing went to Kafka, so there is nothing for the consumer to wait for.
+                        // CONSUMER_RUNNING stays false in the state file, which makes ConsumerUtil.init skip.
+                        loggerMaker.insertImportantTestingLog("No records were queued for summaryId=" + summaryId.toHexString() + "; skipping consumer.");
+                    } else if (handoff == KafkaHandoff.KAFKA_FAILED) {
                         // Check producer status
                         loggerMaker.infoAndAddToDb("Producer status: " + Producer.getProducerStatus());
                         loggerMaker.infoAndAddToDb("KAFKA FAILURE DETECTED: All " + totalRecords.get() + " records failed to send. Switching to legacy mode immediately to run all tests.");
@@ -1232,6 +1259,9 @@ public class TestExecutor {
                         + " | producerStatus: " + Producer.getProducerStatus());
                 }
                 executeLegacyTesting(apiInfoKey, summaryId, messages, testConfig, isApiInfoTested);
+                // This test ran right here instead of going through Kafka, so un-count it. Otherwise the
+                // consumer would wait for a record that never arrives (expectedRecords = totalRecords - unsent).
+                totalRecords.decrementAndGet();
                 throttleNumber.decrementAndGet();
             }
         }else{ 

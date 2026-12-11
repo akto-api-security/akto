@@ -33,6 +33,16 @@
                 <artifactId>json</artifactId>
                 <version>20260814</version>
             </dependency>
+            <dependency>
+                <groupId>org.mozilla</groupId>
+                <artifactId>rhino</artifactId>
+                <version>1.7.15.1</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.classgraph</groupId>
+                <artifactId>classgraph</artifactId>
+                <version>4.8.201</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
