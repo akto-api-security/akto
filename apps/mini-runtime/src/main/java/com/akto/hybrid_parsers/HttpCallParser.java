@@ -52,6 +52,7 @@ import com.akto.tracing.snowflake.SnowflakeTraceParser;
 import com.akto.tracing.bedrock.BedrockAgentTraceParser;
 import com.akto.tracing.alibaba.AlibabaCloudTraceParser;
 import com.akto.tracing.foundry.FoundryTraceParser;
+import com.akto.tracing.vertex.VertexTraceParser;
 import com.akto.usage.OrgUtils;
 import com.akto.hybrid_runtime.APICatalogSync;
 import com.akto.hybrid_runtime.Main;
@@ -405,7 +406,8 @@ public class HttpCallParser {
                 || source.equals(Constants.AI_AGENT_SOURCE_AWS_BEDROCK)
                 || source.equals(Constants.AI_AGENT_SOURCE_AWS_QUICK)
                 || source.equals(Constants.AI_AGENT_SOURCE_ALIBABA_CLOUD)
-                || source.equals(Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY));
+                || source.equals(Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY)
+                || source.equals(Constants.AI_AGENT_SOURCE_GCP_VERTEX_AI));
     }
 
     public static String getHostnameForCollection(HttpResponseParams responseParam, Map<String, String> tagsMap) {
@@ -464,7 +466,8 @@ public class HttpCallParser {
             }
 
             if (source.equals(Constants.AI_AGENT_SOURCE_AWS_BEDROCK) || source.equals(Constants.AI_AGENT_SOURCE_AWS_QUICK)
-                    || source.equals(Constants.AI_AGENT_SOURCE_ALIBABA_CLOUD) || source.equals(Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY)){
+                    || source.equals(Constants.AI_AGENT_SOURCE_ALIBABA_CLOUD) || source.equals(Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY)
+                    || source.equals(Constants.AI_AGENT_SOURCE_GCP_VERTEX_AI)){
                 return botName;
             }
             // Reconstruct full hostname: bot-name.base-hostname
@@ -659,6 +662,27 @@ public class HttpCallParser {
     /** Foundry inventory (discovery) or synthesized MCP tool records: no foundryMetadata trace, no elastic record. */
     static boolean isFoundryNonConversation(Map<String, String> tagsMap) {
         return tagsMap != null && Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE))
+                && (Constants.AI_AGENT_DISCOVERY_METADATA_ONLY.equals(tagsMap.get(Constants.AI_AGENT_TAG_DISCOVERY_TYPE))
+                    || tagsMap.containsKey(Constants.AI_AGENT_TAG_MESSAGE_KIND));
+    }
+
+    /** Google Cloud Vertex AI connector (GCP_VERTEX_AI), not the older VERTEX_AI source. */
+    private boolean isGcpVertexTraffic(Map<String, String> tagsMap) {
+        return tagsMap != null && Constants.AI_AGENT_SOURCE_GCP_VERTEX_AI.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE));
+    }
+
+    /**
+     * True for the collections of Vertex agents and models, which are not MCP servers even when they hold tool endpoints.
+     * A server registered in Agent Registry (agentType VERTEX_MCP_SERVER) has a collection of its own and is one.
+     */
+    static boolean isVertexAgentOrModelCollection(Map<String, String> tagsMap) {
+        return tagsMap != null && Constants.AI_AGENT_SOURCE_GCP_VERTEX_AI.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE))
+                && !"VERTEX_MCP_SERVER".equals(tagsMap.get("agentType"));
+    }
+
+    /** Vertex inventory (discovery) or synthesized MCP tool records: no vertexMetadata trace, no elastic record. */
+    static boolean isVertexNonConversation(Map<String, String> tagsMap) {
+        return tagsMap != null && Constants.AI_AGENT_SOURCE_GCP_VERTEX_AI.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE))
                 && (Constants.AI_AGENT_DISCOVERY_METADATA_ONLY.equals(tagsMap.get(Constants.AI_AGENT_TAG_DISCOVERY_TYPE))
                     || tagsMap.containsKey(Constants.AI_AGENT_TAG_MESSAGE_KIND));
     }
@@ -1103,6 +1127,64 @@ public class HttpCallParser {
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error parsing Azure Foundry metadata: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Google Cloud Vertex AI connector (source GCP_VERTEX_AI): responsePayload.vertexMetadata → a trace with
+     * spans (traffic only) and service-graph edges (traffic and discovery). Token counts come from the
+     * response's usage. Edges refresh their hover metadata on every record, like Foundry's.
+     */
+    private void parseVertexTrace(HttpResponseParams httpResponseParam) {
+        try {
+            String payload = httpResponseParam.getPayload();
+            if (payload == null || payload.isEmpty()) {
+                return;
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> payloadMap = gson.fromJson(payload, Map.class);
+            Object metadata = payloadMap == null ? null : payloadMap.get(VertexTraceParser.METADATA_KEY);
+            if (metadata == null) {
+                return;
+            }
+            String json = gson.toJson(metadata);
+            VertexTraceParser parser = VertexTraceParser.getInstance();
+            if (!parser.canParse(json)) {
+                loggerMaker.info("vertexMetadata found but not parseable", LogDb.RUNTIME);
+                return;
+            }
+            String botName = resolveAgentNameFromTags(httpResponseParam.getTags());
+            int apiCollectionId = httpResponseParam.getRequestParams() != null
+                ? httpResponseParam.getRequestParams().getApiCollectionId() : -1;
+
+            // Discovery records describe inventory: graph edges only, no trace.
+            if (!parser.isDiscovery(json)) {
+                Object usage = payloadMap.get("usage");
+                Map<?, ?> usageMap = usage instanceof Map ? (Map<?, ?>) usage : Collections.emptyMap();
+                Object in = usageMap.get("prompt_tokens");
+                Object out = usageMap.get("completion_tokens");
+                TraceParseResult result = parser.parse(json, botName,
+                    in instanceof Number ? ((Number) in).intValue() : 0,
+                    out instanceof Number ? ((Number) out).intValue() : 0);
+                if (result.getTrace() != null) {
+                    result.getTrace().setApiCollectionId(apiCollectionId);
+                    dataActor.storeTrace(result.getTrace());
+                }
+                if (result.getSpans() != null && !result.getSpans().isEmpty()) {
+                    dataActor.storeSpans(result.getSpans());
+                }
+            }
+
+            if (apiCollectionId != -1) {
+                Map<String, ServiceGraphEdgeInfo> edges = parser.extractServiceGraph(json, botName);
+                if (edges != null && !edges.isEmpty()) {
+                    ServiceGraphBuilder.getInstance().updateServiceGraph(apiCollectionId, edges, true);
+                    loggerMaker.info("Updated service graph for Google Cloud Vertex AI " + botName + " (collection "
+                        + apiCollectionId + ") with " + edges.size() + " edges", LogDb.RUNTIME);
+                }
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error parsing Google Cloud Vertex AI metadata: " + e.getMessage());
         }
     }
 
@@ -1730,8 +1812,9 @@ public class HttpCallParser {
             boolean isEndpointSource = Constants.AI_AGENT_SOURCE_ENDPOINT.equals(contextSource);
             boolean isBedrockSource = Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(contextSource);
             boolean isFoundrySource = Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY.equals(contextSource);
+            boolean isGcpVertexSource = Constants.AI_AGENT_SOURCE_GCP_VERTEX_AI.equals(contextSource);
             boolean isDedicatedBotCollection = isEndpointSource
-                    || ((isBedrockSource || isFoundrySource) && contextBotName != null && !contextBotName.isEmpty());
+                    || ((isBedrockSource || isFoundrySource || isGcpVertexSource) && contextBotName != null && !contextBotName.isEmpty());
 
             String realHostName = hostName;
 
@@ -2008,6 +2091,11 @@ public class HttpCallParser {
             return;
         }
 
+        // Same for Vertex AI: inventory and tool records are not conversations.
+        if (isVertexNonConversation(tagsMap)) {
+            return;
+        }
+
         AgentQueryRecord record = AgentQueryRecord.fromHttpResponseParams(
                 httpResponseParam, tagsMap, getDeviceUserMap(), getDeviceClaudeDesktopInfoMap());
         if (record == null) {
@@ -2223,6 +2311,12 @@ public class HttpCallParser {
                 stripMetadataFromSample(httpResponseParam, FoundryTraceParser.METADATA_KEY);
             }
 
+            // Google Cloud Vertex AI connector: vertexMetadata → trace, spans, service graph
+            if (isGcpVertexTraffic(tagsMap) && !tagsMap.containsKey(Constants.AI_AGENT_TAG_MESSAGE_KIND)) {
+                parseVertexTrace(httpResponseParam);
+                stripMetadataFromSample(httpResponseParam, VertexTraceParser.METADATA_KEY);
+            }
+
             // Build service graph edges for Arcade traffic
             if (isArcadeTraffic(tagsMap)) {
                 parseArcadeServiceGraph(httpResponseParam);
@@ -2401,6 +2495,10 @@ public class HttpCallParser {
         }
         // A Foundry agent's collection also holds its MCP tools' endpoints; the agent is not itself an MCP server.
         if (isFoundryTraffic(parseTagsMap(responseParams.getTags()))) {
+            return Optional.empty();
+        }
+        // Likewise a Vertex AI agent's collection holds its MCP tools' endpoints without being an MCP server.
+        if (isVertexAgentOrModelCollection(parseTagsMap(responseParams.getTags()))) {
             return Optional.empty();
         }
         if (!isAgenticTaggingAllowed(responseParams)) {

@@ -297,9 +297,11 @@ public class AgentQueryRecord {
         // BedrockAgentTraceParser — it can embed full tool-call outputs (file listings, page
         // dumps, etc.), so keeping a second raw copy here needlessly bloats the batch sent
         // to the agent-query-logs service.
-        // The same holds for the Alibaba and Foundry connectors' alibabaMetadata / foundryMetadata.
-        String responsePayload = JSONUtils.removeKey(JSONUtils.removeKey(JSONUtils.removeKey(
-            p.getPayload() != null ? p.getPayload() : "", "awsMetadata"), "alibabaMetadata"), "foundryMetadata");
+        // The same holds for the Alibaba, Foundry and Vertex AI connectors' alibabaMetadata / foundryMetadata /
+        // vertexMetadata.
+        String responsePayload = JSONUtils.removeKey(JSONUtils.removeKey(JSONUtils.removeKey(JSONUtils.removeKey(
+            p.getPayload() != null ? p.getPayload() : "", "awsMetadata"), "alibabaMetadata"), "foundryMetadata"),
+            "vertexMetadata");
         if (Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(source)) {
             responsePayload = withBedrockModel(responsePayload, tagsMap, headers);
         }
@@ -391,14 +393,16 @@ public class AgentQueryRecord {
      * (identityActor.js) and sends it as the record's ip - an SSO email where the ARN carries
      * one, otherwise the assumed role's name. That is a real answer to "who called this".
      *
-     * Foundry does the same with the caller's Entra object id (foundry-shield sends it as ip).
+     * Foundry does the same with the caller's Entra object id (foundry-shield sends it as ip), and Vertex AI
+     * with the caller id vertex-shield resolves (ADK user id, session userId or principal email).
      *
-     * Scoped to AWS_BEDROCK and AZURE_FOUNDRY deliberately. Every other gen-AI source puts an actual IP address
-     * in that field, and showing 10.0.1.15 as the user would be worse than the admin email.
+     * Scoped to AWS_BEDROCK, AZURE_FOUNDRY and GCP_VERTEX_AI deliberately. Every other gen-AI source puts an
+     * actual IP address in that field, and showing 10.0.1.15 as the user would be worse than the admin email.
      */
     private static String resolveGenAiUser(HttpResponseParams p, Map<String, String> tagsMap) {
         String source = tagsMap.get(Constants.AI_AGENT_TAG_SOURCE);
-        if (Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(source) || Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY.equals(source)) {
+        if (Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(source) || Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY.equals(source)
+                || Constants.AI_AGENT_SOURCE_GCP_VERTEX_AI.equals(source)) {
             String actor = p.getSourceIP();
             if (actor != null && !actor.trim().isEmpty()
                     && !Constants.AI_AGENT_UNRESOLVED_ACTOR_IP.equals(actor.trim())) {

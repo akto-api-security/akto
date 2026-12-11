@@ -96,6 +96,26 @@ public class SampleParserAgenticIdentityTest {
         assertEquals("a299d3ed-b7d6-4d84-b8d4-35cca20d6e04", messageIdHeaderOf(p));
     }
 
+    /** Vertex AI opts into the same bridge: session id as tag, per-record x-request-id as the turn id. */
+    @Test
+    public void testVertexSessionAndTurnReachTheHeaders() throws Exception {
+        HttpResponseParams p = SampleParser.parseSampleMessage(message(
+            "{\"source\":\"GCP_VERTEX_AI\",\"bot-name\":\"a.p\",\"session-id\":\"7312345678901234567\"}", REQUEST_ID_HEADER));
+
+        assertEquals("7312345678901234567", sessionHeaderOf(p));
+        assertEquals("a299d3ed-b7d6-4d84-b8d4-35cca20d6e04", messageIdHeaderOf(p));
+    }
+
+    /** The older VERTEX_AI source tag is a different source and stays out of the bridge. */
+    @Test
+    public void testLegacyVertexAiSourceIsNotBridged() throws Exception {
+        HttpResponseParams p = SampleParser.parseSampleMessage(message(
+            "{\"source\":\"VERTEX_AI\",\"bot-name\":\"a\",\"session-id\":\"s1\"}", REQUEST_ID_HEADER));
+
+        assertNull(sessionHeaderOf(p));
+        assertNull(messageIdHeaderOf(p));
+    }
+
     @Test
     public void testNoSessionTagInventsNoHeader() throws Exception {
         HttpResponseParams p = SampleParser.parseSampleMessage(message(
