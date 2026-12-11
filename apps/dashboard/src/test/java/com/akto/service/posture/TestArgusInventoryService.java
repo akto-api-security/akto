@@ -587,7 +587,12 @@ public class TestArgusInventoryService {
     public void allShowsEveryRowGroupsAndDeactivatedIncluded() {
         ArgusInventoryService inv = tabbed(oneOfEachTab());
         assertEquals(4, inv.pageAgents(inTab("ALL")).getInt("total"));
-        assertEquals("no tab is All", 4, inv.pageAgents(inTab(null)).getInt("total"));
+    }
+
+    @Test
+    public void noTabGivesTheActiveAgentsOnly() {
+        ArgusInventoryService inv = tabbed(oneOfEachTab());
+        assertEquals(Arrays.asList("custom-agent", "agent.example.com"), names(inv.pageAgents(inTab(null))));
     }
 
     @Test

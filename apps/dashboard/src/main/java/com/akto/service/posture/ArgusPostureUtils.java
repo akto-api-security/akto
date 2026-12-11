@@ -36,7 +36,7 @@ public class ArgusPostureUtils {
     static final String ENV_ID_ALL = "all";
 
     // Mirrors UsersCollectionsList#getContextCollections(AGENTIC); must match AgenticPostureScoreCron's gate.
-    static boolean isAgenticInScope(ApiCollection c) {
+    public static boolean isAgenticInScope(ApiCollection c) {
         return (c.isMcpCollection() || c.isGenAICollection()) && !c.isEndpointCollection() && !isGroup(c);
     }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { Badge, Box, Button, HorizontalStack, IndexFiltersMode, ProgressBar, Tag, Text, VerticalStack } from '@shopify/polaris'
 import func from '@/util/func'
 import GithubServerTable from '../../../../components/tables/GithubServerTable'
@@ -6,9 +6,6 @@ import TableStore from '../../../../components/tables/TableStore'
 import useCollectionBulkActions from '../../api_collections/useCollectionBulkActions'
 import RunTest from '../../api_collections/RunTest'
 import { SERVER_TABS } from '../../api_collections/ApiCollections'
-import collectionApi from '../../api_collections/api'
-import observeApi from '../../api'
-import { getDashboardCategory, mapLabel } from '../../../../../main/labelHelper'
 import transform from '../../transform'
 import { CellType } from '../../../../components/tables/rows/GithubRow'
 import Dot from './Dot'
@@ -94,7 +91,7 @@ const asChoices = (values) => (values || []).map((value) => ({ label: value, val
 const labelsOf = (choices) => Object.fromEntries(choices.map((choice) => [choice.value, choice.label]))
 
 const resourceName = { singular: 'asset', plural: 'assets' }
-const TABS = ['All', 'Hostname', 'Groups', 'Custom', 'Deactivated', 'Untracked']
+const TABS = ['All', 'Hostname', 'Groups', 'Custom', 'Deactivated']
 
 function rowOf(agent, generatedAt, colors) {
     const high = agent.risk >= HIGH_RISK_AT
@@ -164,44 +161,6 @@ function rowOf(agent, generatedAt, colors) {
     }
 }
 
-function untrackedRowOf(collection, now) {
-    const apis = collection.uningestedApiList || []
-    const blank = <Text as="span" color="subdued">-</Text>
-    return {
-        id: collection.id,
-        name: `untracked-${collection.id}`,
-        assetText: collection.displayName,
-        iconComp: <AgentLogo id={collection.id} name={collection.displayName} />,
-        nameComp: <Text as="span" fontWeight="semibold">{collection.displayName}</Text>,
-        platform: '-',
-        sourceComp: blank,
-        teamsText: '-',
-        teamsComp: blank,
-        componentsText: `${collection.urlsCount}`,
-        componentsComp: <Text as="span">{collection.urlsCount}</Text>,
-        risk: '-',
-        riskComp: blank,
-        policies: '-',
-        policiesComp: blank,
-        createdText: createdOn(collection.startTs, now),
-        seenText: '-',
-        seenComp: blank,
-        coverageText: '-',
-        issuesComp: blank,
-        issuesText: '-',
-        sensitiveComp: blank,
-        sensitiveText: '-',
-        tagsComp: blank,
-        tagsText: '-',
-        accessTypeText: '-',
-        testedText: '-',
-        description: '',
-        descriptionComp: blank,
-        scopeText: '-',
-        collapsibleRow: apis.length > 0 ? transform.getUntrackedApisCollapsibleRow(apis) : null,
-    }
-}
-
 // The Export button on the page: every agent, whatever the table is showing.
 export async function exportAgents() {
     try {
@@ -227,9 +186,7 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
     const seen = useRef(new Map())
     const [selectedTab, setSelectedTab] = useState(() => TABS.map(func.getKeyFromName).find((tab) => `#${tab}` === window.location.hash) || 'hostname')
     const [tabCounts, setTabCounts] = useState({})
-    const [untrackedCount, setUntrackedCount] = useState(0)
-    const counts = { ...tabCounts, untracked: untrackedCount }
-    const tableTabs = func.getTableTabsContent(TABS, Object.fromEntries(TABS.map((tab) => [func.getKeyFromName(tab), counts[func.getKeyFromName(tab)] || 0])), setSelectedTab, selectedTab, 0)
+    const tableTabs = func.getTableTabsContent(TABS, Object.fromEntries(TABS.map((tab) => [func.getKeyFromName(tab), tabCounts[func.getKeyFromName(tab)] || 0])), setSelectedTab, selectedTab, 0)
     const forceNext = useRef(false)
     const chips = filterChips(filter)
     // One filter per column, like the ones on the other tables; the values to pick from come from the assets themselves.
@@ -267,14 +224,6 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
             // The table sends -1 for "asc" and 1 for "desc", the reverse of Mongo.
             const force = forceNext.current
             forceNext.current = false
-            if (selectedTab === 'untracked') {
-                const page = await collectionApi.fetchApiCollectionsPage({ skip, limit, tab: SERVER_TABS.untracked, queryValue, force })
-                setMatchCount(page?.total || 0)
-                const now = func.timeNow()
-                const rows = (page?.untrackedRows || []).map((collection) => untrackedRowOf(collection, now))
-                rows.forEach((row) => seen.current.set(row.id, { agent: { tags: [] }, row, deactivated: false }))
-                return { value: rows, total: page?.total || 0 }
-            }
             const page = await fetchAgents({
                 ...scope,
                 force,
@@ -308,11 +257,6 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
         }
     }, [filter, colors, selectedTab])
 
-    const loadUntrackedCount = useCallback(() => {
-        collectionApi.fetchApiCollectionsTabCounts({}).then((tabCountsResp) => setUntrackedCount(tabCountsResp?.untracked || 0)).catch(() => {})
-    }, [])
-    useEffect(() => { loadUntrackedCount() }, [loadUntrackedCount])
-
     const clearSelection = () => TableStore.getState().setSelectedItems([])
     const reload = () => {
         clearSelection()
@@ -332,28 +276,7 @@ function InventoryTable({ platforms, posture, choices, colors, filter, onFilter,
         content: 'Export as CSV',
         onAction: () => func.exportTableAsCSV(headers, selected.map((id) => seen.current.get(Number(id))?.row).filter(Boolean), 'agent-inventory'),
     })
-    const deleteUntracked = async (ids) => {
-        try {
-            await observeApi.deleteUntrackedCollections(ids)
-            func.setToast(true, false, `${ids.length} untracked collection${func.addPlurality(ids.length)} deleted successfully`)
-        } catch (error) {
-            func.setToast(true, true, error.message || 'Something went wrong!')
-        }
-        loadUntrackedCount()
-        reload()
-    }
-    const promotedBulkActions = (selected) => selectedTab === 'untracked' ? [
-        exportSelected(selected),
-        {
-            content: `Delete collection${func.addPlurality(selected.length)}`,
-            onAction: () => func.showConfirmationModal(
-                `Are you sure, you want to delete these untracked ${mapLabel('API', getDashboardCategory())} collection${func.addPlurality(selected.length)}? This will remove them from the untracked list.`,
-                'Delete',
-                () => deleteUntracked(selected.map(Number)),
-            ),
-            requires: 'api/deleteUntrackedCollections',
-        },
-    ] : [
+    const promotedBulkActions = (selected) => [
         exportSelected(selected),
         ...collectionActions(selected),
         ...(selected.length > 1 ? [{

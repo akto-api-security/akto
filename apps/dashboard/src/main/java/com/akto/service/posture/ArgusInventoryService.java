@@ -140,7 +140,8 @@ public class ArgusInventoryService {
     /** One page of the agents table, with how many matched. */
     public BasicDBObject pageAgents(Query query) {
         String text = StringUtils.trimToEmpty(query.getText()).toLowerCase(Locale.ROOT);
-        List<ArgusInventoryRow> filtered = tableRows.stream().filter(row -> matches(row, query, text)).collect(Collectors.toList());
+        List<ArgusInventoryRow> source = StringUtils.isBlank(query.getTab()) ? rows : tableRows;
+        List<ArgusInventoryRow> filtered = source.stream().filter(row -> matches(row, query, text)).collect(Collectors.toList());
         List<ArgusInventoryRow> matched = filtered.stream()
                 .filter(row -> inTab(row, query.getTab()))
                 .sorted(rowOrder(query))
