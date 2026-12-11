@@ -232,7 +232,11 @@ public class SkillValidationCacheTest extends MongoBasedTest {
     public void validate_accountWithItsOwnModel_skipsTheCache() {
         Request request = request(CONTENT, ALICE_PATH);
         save(request, llmReply());
-        AgentModelDao.instance.insertOne(new Model("own", ModelType.MISTRAL_AI, new LinkedHashMap<>()));
+        // the account's own model for skill validation's category (agent_models "guardrails")
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put(Model.PARAM_MODEL, "gpt-5-mini");
+        params.put(Model.PARAM_API_KEY, "key");
+        AgentModelDao.instance.insertOne(new Model("guardrails", ModelType.OPENAI, params));
 
         assertGoesToTheLlm(request, "an account with its own model must not be served from the shared cache");
     }

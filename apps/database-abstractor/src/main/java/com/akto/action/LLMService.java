@@ -4,10 +4,11 @@ import com.akto.llm.AnthropicMessagesClient;
 import com.akto.llm.LlmCallException;
 import com.akto.llm.LlmServiceChains;
 import com.akto.llm.ModelTier;
+import com.akto.llm.OpenAiClient;
 import com.akto.llm.ServiceKey;
 import com.akto.dao.agents.AgentModelDao;
+import com.akto.dao.context.Context;
 import com.akto.dto.agents.Model;
-import com.akto.dto.agents.ModelType;
 import com.akto.dto.type.URLMethods.Method;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -61,14 +62,13 @@ public class LLMService {
      * token budget from (its request shape has no such field), so it uses
      * {@code serviceKey.getMaxTokens()} instead.
      *
-     * <p>Resolution order:
+     * <p>Resolution order, all through {@link LlmServiceChains} (circuit breaker across entries):
      * <ol>
-     *   <li>If the account has a {@code ModelType.MISTRAL_AI} {@link Model} configured in
-     *       {@link AgentModelDao}, that model's own endpoint/key is called directly — no fallback,
-     *       same behavior as before this method took a serviceKey/tier.</li>
-     *   <li>Otherwise, {@code serviceKey} is resolved through {@link LlmServiceChains}: an
-     *       admin-configured ordered chain (falling back to the env-configured Azure {@code tier})
-     *       with a circuit breaker across entries.</li>
+     *   <li>The account's own model in {@link AgentModelDao} saved under the service key's category
+     *       ({@link LlmServiceChains#categoryOf}: insights-analysis / guardrails).</li>
+     *   <li>Otherwise the llm_service_config chain whose _id is the service key: its OPENAI entries if
+     *       any, else its ANTHROPIC entries, then its Azure entries.</li>
+     *   <li>Either way, the env-configured Azure {@code tier} as the backup.</li>
      * </ol>
      *
      * @throws Exception if the request fails or the response cannot be parsed
@@ -78,16 +78,13 @@ public class LLMService {
             throw new IllegalArgumentException("LLM payload is empty or null");
         }
 
-        Model accountModel = AgentModelDao.instance.findOne(AgentModelDao.instance.filterByType(ModelType.MISTRAL_AI));
-        if (accountModel != null) {
-            return callAccountOverride(accountModel, llmPayload);
-        }
-
         // The chain returns the first non-blank answer, so the last entry to give one is the one that answered.
         String[] servedBy = new String[1];
         String content = LlmServiceChains.call(serviceKey.getKey(), tier, target -> {
             String answer = dispatch(target, llmPayload, serviceKey.getMaxTokens());
-            if (answer != null && !answer.trim().isEmpty()) servedBy[0] = LlmServiceChains.modelId(target);
+            if (answer != null && !answer.trim().isEmpty() && !LlmServiceChains.isAccountModel(target)) {
+                servedBy[0] = LlmServiceChains.modelId(target);
+            }
             return answer;
         });
         Map<String, Object> response = wrapAsChoices(content);
@@ -96,11 +93,13 @@ public class LLMService {
     }
 
     /**
-     * True when the current account has its own model configured, which {@link #callLLM} then calls
-     * instead of Akto's chain. Replies shared across accounts must not come from or go to such a model.
+     * True when the current account has its own model for this service's category, which
+     * {@link #callLLM} then calls ahead of Akto's chain. Replies shared across accounts must not come
+     * from or go to such a model.
      */
-    public static boolean hasAccountModel() {
-        return AgentModelDao.instance.findOne(AgentModelDao.instance.filterByType(ModelType.MISTRAL_AI)) != null;
+    public static boolean hasAccountModel(ServiceKey serviceKey) {
+        return LlmServiceChains.accountModelFor(Context.accountId.get(),
+                LlmServiceChains.categoryOf(serviceKey.getKey())) != null;
     }
 
     /**
@@ -109,8 +108,6 @@ public class LLMService {
      * {@code serviceKey}'s own temperature/max_tokens (the caller has no say over either). Unlike
      * {@link #callLLM}, never wraps the chain path's result into {@code choices} shape just to
      * unwrap it again here — the chain already returns a plain string, so that's returned directly.
-     * The account-override path extracts once, since that Map is Azure's raw response, not one we
-     * built ourselves.
      *
      * @throws Exception if the request fails or the response cannot be parsed
      */
@@ -123,11 +120,6 @@ public class LLMService {
         payload.put("temperature", serviceKey.getTemperature());
         payload.put("max_tokens", serviceKey.getMaxTokens());
 
-        Model accountModel = AgentModelDao.instance.findOne(AgentModelDao.instance.filterByType(ModelType.MISTRAL_AI));
-        if (accountModel != null) {
-            return extractContent(callAccountOverride(accountModel, payload));
-        }
-
         return LlmServiceChains.call(serviceKey.getKey(), tier, target -> dispatch(target, payload, serviceKey.getMaxTokens()));
     }
 
@@ -135,6 +127,8 @@ public class LLMService {
         switch (target.getType()) {
             case ANTHROPIC:
                 return AnthropicMessagesClient.call(target, extractPrompt(llmPayload), maxTokens);
+            case OPENAI:
+                return OpenAiClient.call(target, extractPrompt(llmPayload));
             case AZURE_OPENAI:
                 return callAzureTier(target, llmPayload);
             default:
@@ -157,25 +151,6 @@ public class LLMService {
         }
         Object content = ((Map<String, Object>) firstMessage).get("content");
         return content == null ? null : content.toString();
-    }
-
-    // The account's own configured endpoint/key — called directly, no chain, no breaker. Returns the
-    // raw provider response map as-is (unchanged behavior from before this method took a serviceKey).
-    private static Map<String, Object> callAccountOverride(Model model, Map<String, Object> llmPayload) throws Exception {
-        Map<String, String> params = model.getParams();
-        String endpoint = params != null ? params.getOrDefault(Model.PARAM_AZURE_OPENAI_ENDPOINT, "") : "";
-        String apiKey = params != null ? params.getOrDefault(Model.PARAM_API_KEY, "") : "";
-        String modelNameFinal = params != null ? params.getOrDefault(Model.PARAM_MODEL, "") : "";
-
-        Map<String, String> headers = new HashMap<>();
-        if (endpoint.contains("api.openai.com")) {
-            headers.put("Authorization", "Bearer " + apiKey);
-        } else {
-            headers.put("api-key", apiKey);
-            headers.put("authorization", apiKey);
-        }
-
-        return executeRequest(endpoint, headers, modelNameFinal, llmPayload);
     }
 
     // The caller's own env-tier Azure deployment — used both as the sole default chain entry and for

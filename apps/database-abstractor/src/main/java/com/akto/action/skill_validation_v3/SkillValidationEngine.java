@@ -439,7 +439,7 @@ public final class SkillValidationEngine {
      */
     private static String cacheModel(Request request) {
         try {
-            return LLMService.hasAccountModel() ? null : currentModel();
+            return LLMService.hasAccountModel(LLM_SERVICE) ? null : currentModel();
         } catch (Exception e) {
             logger.error(request.logTag + " skipping the skill validation cache: " + e.getMessage());
             return null;
