@@ -12,6 +12,7 @@ import com.akto.dto.test_editor.Category;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.ApiInfo;
 import com.akto.dto.test_run_findings.TestingRunIssues;
+import com.akto.dto.test_run_findings.TestingIssuesId;
 import com.akto.dto.test_editor.YamlTemplate;
 import com.akto.dto.testing.sources.TestSourceConfig;
 import com.akto.dto.testing.ComplianceMapping;
@@ -82,6 +83,123 @@ public class AgenticDashboardAction extends AbstractThreatDetectionAction {
             addActionError("Error fetching endpoint discovery data: " + e.getMessage());
             return ERROR.toUpperCase();
         }
+    }
+
+    /**
+     * Year-in-review counts for the dashboard's Rewind, scoped like fetchEndpointDiscoveryData / fetchIssuesData
+     * (RBAC + x-context-source). Kept cheap on large accounts: only indexed counts and small $group pipelines,
+     * nothing is loaded into memory. Open-issue counts match fetchIssuesData (OPEN issues created in range).
+     */
+    public String fetchRewindStats() {
+        try {
+            if (endTimestamp == 0) {
+                endTimestamp = Context.now();
+            }
+            Bson apisInRange = Filters.and(
+                UsageMetricCalculator.excludeDemosAndDeactivated(ApiInfo.ID_API_COLLECTION_ID),
+                discoveredInRangeFilter(startTimestamp, endTimestamp));
+            response.put("apis", ApiInfoDao.instance.count(apisInRange));
+            response.put("sensitiveApis", ApiInfoDao.instance.count(Filters.and(apisInRange, Filters.eq(ApiInfo.IS_SENSITIVE, true))));
+
+            Bson issuesInRange = TestingRunIssuesDao.instance.addCollectionsFilterForDashboard(Filters.and(
+                inRange(TestingRunIssues.CREATION_TIME, startTimestamp, endTimestamp),
+                Filters.nin(TestingRunIssues.ID_API_COLLECTION_ID, getDeactivatedCollections())));
+            Bson openInRange = Filters.and(issuesInRange, Filters.eq(TestingRunIssues.TEST_RUN_ISSUES_STATUS, GlobalEnums.TestRunIssueStatus.OPEN.name()));
+
+            BasicDBObject severity = new BasicDBObject("critical", 0L).append("high", 0L).append("medium", 0L).append("low", 0L);
+            for (BasicDBObject row : TestingRunIssuesDao.instance.getMCollection().withDocumentClass(BasicDBObject.class).aggregate(Arrays.asList(
+                    Aggregates.match(openInRange),
+                    Aggregates.group("$" + TestingRunIssues.KEY_SEVERITY, Accumulators.sum("count", 1))))) {
+                String key = String.valueOf(row.get("_id")).toLowerCase();
+                if (severity.containsKey(key)) severity.put(key, ((Number) row.get("count")).longValue());
+            }
+            response.put("issuesBySeverity", severity);
+
+            response.put("fixed", TestingRunIssuesDao.instance.getMCollection().countDocuments(Filters.and(issuesInRange,
+                Filters.eq(TestingRunIssues.TEST_RUN_ISSUES_STATUS, GlobalEnums.TestRunIssueStatus.FIXED.name()))));
+
+            String subCategory = "$" + Constants.ID + "." + TestingIssuesId.TEST_SUB_CATEGORY;
+            List<BasicDBObject> top = TestingRunIssuesDao.instance.getMCollection().withDocumentClass(BasicDBObject.class).aggregate(Arrays.asList(
+                Aggregates.match(openInRange),
+                Aggregates.group(subCategory,
+                    Accumulators.sum("count", 1),
+                    Accumulators.first("sourceConfig", "$" + Constants.ID + "." + TestingIssuesId.TEST_CATEGORY_FROM_SOURCE_CONFIG)),
+                Aggregates.sort(Sorts.descending("count")),
+                Aggregates.limit(5))).into(new ArrayList<>());
+            response.put("topIssues", rewindTestNames(top));
+
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Error fetching rewind stats: " + e.getMessage());
+            addActionError("Error fetching rewind stats");
+            return ERROR.toUpperCase();
+        }
+    }
+
+    /** Top issue categories with display names, named the same way as fetchTopIssuesByCategoryInternal. */
+    private List<BasicDBObject> rewindTestNames(List<BasicDBObject> top) {
+        Set<String> subCategories = new LinkedHashSet<>();
+        Map<String, String> sourceConfigs = new HashMap<>();
+        for (BasicDBObject row : top) {
+            String id = row.getString("_id");
+            if (id == null) continue;
+            subCategories.add(id);
+            if (id.startsWith("http") && row.getString("sourceConfig") != null) sourceConfigs.put(id, row.getString("sourceConfig"));
+        }
+        Map<String, String> names = fetchTestNames(subCategories, sourceConfigs);
+        List<BasicDBObject> result = new ArrayList<>();
+        for (BasicDBObject row : top) {
+            String id = row.getString("_id");
+            if (id == null) continue;
+            result.add(new BasicDBObject("label", names.getOrDefault(id, id)).append("count", ((Number) row.get("count")).longValue()));
+        }
+        return result;
+    }
+
+    /** Display names for test sub-categories: YamlTemplate names, and TestSourceConfig names for fuzzing tests (ids starting with "http"). */
+    private Map<String, String> fetchTestNames(Set<String> testSubCategories, Map<String, String> testCategoryFromSourceConfigMap) {
+        Map<String, String> testSubCategoryToNameMap = new HashMap<>();
+        
+        // Separate regular tests and fuzzing tests (those starting with "http")
+        List<String> regularTestSubCategories = new ArrayList<>();
+        List<String> fuzzingTestSubCategories = new ArrayList<>();
+        
+        for (String testSubCategory : testSubCategories) {
+            if (testSubCategory != null && testSubCategory.startsWith("http")) {
+                fuzzingTestSubCategories.add(testSubCategory);
+            } else {
+                regularTestSubCategories.add(testSubCategory);
+            }
+        }
+        
+        // Fetch regular test configs from YamlTemplate
+        if (!regularTestSubCategories.isEmpty()) {
+            Bson projection = Projections.include(YamlTemplate.INFO);
+            List<YamlTemplate> yamlTemplates = YamlTemplateDao.instance.findAll(
+                Filters.in("_id", regularTestSubCategories), projection);
+            
+            for (YamlTemplate yamlTemplate : yamlTemplates) {
+                if (yamlTemplate != null && yamlTemplate.getInfo() != null) {
+                    Info info = yamlTemplate.getInfo();
+                    String testName = info.getName();
+                    if (testName != null && !testName.isEmpty()) {
+                        testSubCategoryToNameMap.put(yamlTemplate.getId(), testName);
+                    }
+                }
+            }
+        }
+        
+        // Fetch fuzzing test configs from TestSourceConfig
+        for (String fuzzingCategory : fuzzingTestSubCategories) {
+            String testCategoryFromSourceConfig = testCategoryFromSourceConfigMap.get(fuzzingCategory);
+            if (testCategoryFromSourceConfig != null) {
+                TestSourceConfig config = TestSourceConfigsDao.instance.getTestSourceConfig(testCategoryFromSourceConfig);
+                if (config != null && config.getSubcategory() != null && !config.getSubcategory().isEmpty()) {
+                    testSubCategoryToNameMap.put(fuzzingCategory, config.getSubcategory());
+                }
+            }
+        }
+        return testSubCategoryToNameMap;
     }
 
     /**
@@ -648,48 +766,7 @@ public class AgenticDashboardAction extends AbstractThreatDetectionAction {
                 }
             }
             
-            // Fetch test names from YamlTemplate and TestSourceConfig
-            Map<String, String> testSubCategoryToNameMap = new HashMap<>();
-            
-            // Separate regular tests and fuzzing tests (those starting with "http")
-            List<String> regularTestSubCategories = new ArrayList<>();
-            List<String> fuzzingTestSubCategories = new ArrayList<>();
-            
-            for (String testSubCategory : testSubCategories) {
-                if (testSubCategory != null && testSubCategory.startsWith("http")) {
-                    fuzzingTestSubCategories.add(testSubCategory);
-                } else {
-                    regularTestSubCategories.add(testSubCategory);
-                }
-            }
-            
-            // Fetch regular test configs from YamlTemplate
-            if (!regularTestSubCategories.isEmpty()) {
-                Bson projection = Projections.include(YamlTemplate.INFO);
-                List<YamlTemplate> yamlTemplates = YamlTemplateDao.instance.findAll(
-                    Filters.in("_id", regularTestSubCategories), projection);
-                
-                for (YamlTemplate yamlTemplate : yamlTemplates) {
-                    if (yamlTemplate != null && yamlTemplate.getInfo() != null) {
-                        Info info = yamlTemplate.getInfo();
-                        String testName = info.getName();
-                        if (testName != null && !testName.isEmpty()) {
-                            testSubCategoryToNameMap.put(yamlTemplate.getId(), testName);
-                        }
-                    }
-                }
-            }
-            
-            // Fetch fuzzing test configs from TestSourceConfig
-            for (String fuzzingCategory : fuzzingTestSubCategories) {
-                String testCategoryFromSourceConfig = testCategoryFromSourceConfigMap.get(fuzzingCategory);
-                if (testCategoryFromSourceConfig != null) {
-                    TestSourceConfig config = TestSourceConfigsDao.instance.getTestSourceConfig(testCategoryFromSourceConfig);
-                    if (config != null && config.getSubcategory() != null && !config.getSubcategory().isEmpty()) {
-                        testSubCategoryToNameMap.put(fuzzingCategory, config.getSubcategory());
-                    }
-                }
-            }
+            Map<String, String> testSubCategoryToNameMap = fetchTestNames(testSubCategories, testCategoryFromSourceConfigMap);
             
             // Sort by count descending and take top 5
             List<Map.Entry<String, Long>> sortedCategories = categoryCounts.entrySet().stream()
