@@ -2,6 +2,7 @@ package com.akto.gpt.handlers.gpt_prompts;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +71,8 @@ final class LlmServiceChains {
                 String result = call.run(target);
                 if (result != null && !result.trim().isEmpty()) {
                     breaker.skipUntil = 0;
+                    logger.info("llm usage service=" + service + " provider=" + target.getType()
+                            + " model=" + modelOf(target));
                     return result;
                 }
                 // null = the call itself failed; blank = it answered with nothing (e.g. truncated)
@@ -92,7 +95,13 @@ final class LlmServiceChains {
     }
 
     static List<Model> chainFor(String service, ModelTier handlerTier) {
-        Entry entry = CACHE.computeIfAbsent(service, s -> new Entry(defaults(handlerTier)));
+        // The first request for a service in this process loads its config inline (concurrent first
+        // requests wait for the same load); otherwise it would run on the default chain.
+        Entry entry = CACHE.computeIfAbsent(service, s -> {
+            Entry loaded = new Entry(defaults(handlerTier));
+            refresh(service, loaded);
+            return loaded;
+        });
         if (clock.getAsLong() - entry.loadedAt >= CONFIG_TTL_MS && entry.loading.compareAndSet(false, true)) {
             try {
                 refresher.execute(() -> refresh(service, entry));
@@ -103,14 +112,27 @@ final class LlmServiceChains {
         return entry.chain;
     }
 
+    // Only one provider of the configured chain is used: its OPENAI entries if it has any, else its
+    // ANTHROPIC entries; then its Azure entries and the handler's own Azure tier as the backup.
     static List<Model> parse(String service, LlmServiceConfig config, List<Model> defaults) {
-        List<Model> chain = new ArrayList<>();
+        List<Model> usable = new ArrayList<>();
         if (config != null && config.getChain() != null) {
             for (Model model : config.getChain()) {
-                if (usable(service, model)) chain.add(model);
+                if (usable(service, model)) usable.add(withoutChatUrl(model));
             }
         }
-        if (chain.isEmpty()) return defaults;
+        if (usable.isEmpty()) return defaults;
+        ModelType preferred = ModelType.ANTHROPIC;
+        for (Model model : usable) {
+            if (model.getType() == ModelType.OPENAI) preferred = ModelType.OPENAI;
+        }
+        List<Model> chain = new ArrayList<>();
+        for (Model model : usable) {
+            if (model.getType() == preferred) chain.add(model);
+        }
+        for (Model model : usable) {
+            if (model.getType() == ModelType.AZURE_OPENAI) chain.add(model);
+        }
         Set<ModelTier> listed = new HashSet<>();
         for (Model model : chain) {
             if (model.getType() == ModelType.AZURE_OPENAI) listed.add(tierOf(model));
@@ -119,6 +141,14 @@ final class LlmServiceChains {
             if (!listed.contains(tierOf(model))) chain.add(model);
         }
         return chain;
+    }
+
+    // Akto's own OpenAI entries always use the client's default URL, never one from the config.
+    private static Model withoutChatUrl(Model model) {
+        if (model.getParams() == null || !model.getParams().containsKey(Model.PARAM_CHAT_COMPLETIONS_URL)) return model;
+        Map<String, String> params = new HashMap<>(model.getParams());
+        params.remove(Model.PARAM_CHAT_COMPLETIONS_URL);
+        return new Model(model.getName(), model.getType(), params);
     }
 
     static ModelTier tierOf(Model model) {
@@ -152,7 +182,7 @@ final class LlmServiceChains {
     private static boolean usable(String service, Model model) {
         boolean ok = false;
         if (model != null && model.getType() != null) {
-            if (model.getType() == ModelType.ANTHROPIC) {
+            if (model.getType() == ModelType.ANTHROPIC || model.getType() == ModelType.OPENAI) {
                 ok = notBlank(model.getModelName()) && notBlank(model.getApiKey());
             } else if (model.getType() == ModelType.AZURE_OPENAI) {
                 ok = tierOf(model) != null;
@@ -174,6 +204,10 @@ final class LlmServiceChains {
     static String label(Model model) {
         if (notBlank(model.getName())) return model.getName();
         return model.getType() + ":" + (notBlank(model.getModelName()) ? model.getModelName() : model.getParams());
+    }
+
+    private static String modelOf(Model model) {
+        return model.getType() == ModelType.AZURE_OPENAI ? String.valueOf(tierOf(model)) : model.getModelName();
     }
 
     private static boolean notBlank(String s) {
