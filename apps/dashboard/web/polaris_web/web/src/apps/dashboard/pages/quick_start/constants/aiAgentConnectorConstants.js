@@ -10,6 +10,7 @@ export const CONNECTOR_TYPE_COPILOT_STUDIO = 'COPILOT_STUDIO';
 export const CONNECTOR_TYPE_COPILOT_STUDIO_MULTI_ENV = 'COPILOT_STUDIO_MULTI_ENV';
 export const CONNECTOR_TYPE_DATABRICKS = 'DATABRICKS';
 export const CONNECTOR_TYPE_AZURE_FOUNDRY = 'AZURE_FOUNDRY';
+export const CONNECTOR_TYPE_GCP_VERTEX_AI = 'GCP_VERTEX_AI';
 export const CONNECTOR_TYPE_SNOWFLAKE = 'SNOWFLAKE';
 export const CONNECTOR_TYPE_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = 'VERTEX_AI_CUSTOM_DEPLOYED_MODEL';
 export const CONNECTOR_TYPE_SALESFORCE = 'SALESFORCE';
@@ -23,6 +24,7 @@ export const CONNECTOR_NAME_COPILOT_STUDIO = 'Copilot Studio';
 export const CONNECTOR_NAME_COPILOT_STUDIO_MULTI_ENV = 'Copilot Studio (Multi Environment)';
 export const CONNECTOR_NAME_DATABRICKS = 'Databricks';
 export const CONNECTOR_NAME_AZURE_FOUNDRY = 'Azure AI Foundry';
+export const CONNECTOR_NAME_GCP_VERTEX_AI = 'Google Cloud Vertex AI';
 export const CONNECTOR_NAME_SNOWFLAKE = 'Snowflake';
 export const CONNECTOR_NAME_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = 'Vertex AI Custom Deployed Model';
 export const CONNECTOR_NAME_SALESFORCE = 'Salesforce';
@@ -36,6 +38,7 @@ export const DOCS_URL_COPILOT_STUDIO = 'https://ai-security-docs.akto.io/akto-ar
 export const DOCS_URL_COPILOT_STUDIO_MULTI_ENV = 'https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/endpoints-discovery-agents/microsoft-copilot-studio-multi-environment';
 export const DOCS_URL_DATABRICKS = 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/others/workflow-automation/databrics';
 export const DOCS_URL_AZURE_FOUNDRY = 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security/azure-ai-foundry';
+export const DOCS_URL_GCP_VERTEX_AI = 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security/google-cloud-vertex-ai';
 export const DOCS_URL_SNOWFLAKE = 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/others/workflow-automation/snowflake';
 export const DOCS_URL_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/others/workflow-automation/vertex-ai-custom-deployed-model';
 export const DOCS_URL_SALESFORCE = 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security/salesforce';
@@ -48,6 +51,7 @@ export const INTERVAL_LANGCHAIN = 300; // 5 minutes
 export const INTERVAL_COPILOT_STUDIO = 300; // 5 minutes
 export const INTERVAL_DATABRICKS = 300; // 5 minutes
 export const INTERVAL_AZURE_FOUNDRY = 600; // 10 minutes
+export const INTERVAL_GCP_VERTEX_AI = 600; // 10 minutes
 export const INTERVAL_SNOWFLAKE = 300; // 5 minutes
 export const INTERVAL_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = 300; // 5 minutes
 export const INTERVAL_SALESFORCE = 300; // 5 minutes
@@ -71,6 +75,9 @@ export const FIELD_AZURE_TENANT_ID = 'azureTenantId';
 export const FIELD_AZURE_CLIENT_ID = 'azureClientId';
 export const FIELD_AZURE_CLIENT_SECRET = 'azureClientSecret';
 export const FIELD_AZURE_SUBSCRIPTION_IDS = 'azureSubscriptionIds';
+export const FIELD_GCP_SERVICE_ACCOUNT_KEY = 'gcpServiceAccountKey';
+export const FIELD_GCP_PROJECT_IDS = 'gcpProjectIds';
+export const FIELD_GCP_LOCATIONS = 'gcpLocations';
 export const FIELD_DATAVERSE_ENVIRONMENT_URL = 'dataverseEnvironmentUrl';
 export const FIELD_DATAVERSE_TENANT_ID = 'dataverseTenantId';
 export const FIELD_DATAVERSE_CLIENT_ID = 'dataverseClientId';
@@ -126,6 +133,7 @@ export const DESCRIPTION_COPILOT_STUDIO = 'Use our Copilot Studio feature to cap
 export const DESCRIPTION_COPILOT_STUDIO_MULTI_ENV = 'Connect your Power Platform tenant once and Akto automatically discovers every environment, provisions an application user in each, and imports Copilot Studio conversation data from all of them.';
 export const DESCRIPTION_DATABRICKS = 'Import Databricks agents seamlessly into AKTO.';
 export const DESCRIPTION_AZURE_FOUNDRY = 'Connect your Azure tenant with a read-only app registration to discover Azure AI Foundry agents and models and import their activity into AKTO.';
+export const DESCRIPTION_GCP_VERTEX_AI = 'Connect your Google Cloud projects with a read-only service account to discover Google Cloud Vertex AI agents and models and import their activity into AKTO.';
 export const DESCRIPTION_SNOWFLAKE = 'Connect to your Snowflake account to discover agents using Cortex and automatically fetch data for all Snowflake agents.';
 export const DESCRIPTION_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = 'Connect to your GCP BigQuery to import Vertex AI Custom Deployed Model prediction logs into AKTO.';
 export const DESCRIPTION_SALESFORCE = 'Connect to your Salesforce instance to import agents and AI capabilities seamlessly into AKTO.';
@@ -404,6 +412,42 @@ export const FOUNDRY_FIELDS = [
         placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx, ...',
         configKey: FIELD_AZURE_SUBSCRIPTION_IDS,
         helpText: 'Comma separated. Leave empty to scan every subscription the app registration can read.',
+        required: false
+    },
+    {
+        name: FIELD_DATA_INGESTION_URL,
+        label: 'URL for Data Ingestion Service',
+        type: FIELD_TYPE_URL,
+        placeholder: 'https://ingestion.example.com'
+    }
+];
+
+// Google Cloud Vertex AI Field Configuration
+export const GCP_VERTEX_AI_FIELDS = [
+    {
+        name: FIELD_GCP_SERVICE_ACCOUNT_KEY,
+        label: 'Service Account Key (JSON)',
+        type: FIELD_TYPE_PASSWORD,
+        placeholder: '{"type": "service_account", ...}',
+        configKey: FIELD_GCP_SERVICE_ACCOUNT_KEY,
+        helpText: 'Paste the full contents of the service account JSON key file.'
+    },
+    {
+        name: FIELD_GCP_PROJECT_IDS,
+        label: 'Project IDs (Optional)',
+        type: FIELD_TYPE_TEXT,
+        placeholder: 'my-project-1, my-project-2',
+        configKey: FIELD_GCP_PROJECT_IDS,
+        helpText: 'Comma separated. Leave empty to scan every project the service account can read.',
+        required: false
+    },
+    {
+        name: FIELD_GCP_LOCATIONS,
+        label: 'Locations (Optional, Advanced)',
+        type: FIELD_TYPE_TEXT,
+        placeholder: 'us-central1, europe-west4',
+        configKey: FIELD_GCP_LOCATIONS,
+        helpText: 'Comma separated. Leave empty to scan the default set of Vertex AI locations.',
         required: false
     },
     {

@@ -305,6 +305,12 @@ public class TestArgusDiscoveryService {
     }
 
     @Test
+    public void connectorSourcesShowTheirProductName() {
+        assertEquals("Azure AI Foundry", ArgusDiscoveryService.platformOf(agent(1, "a", "source", "AZURE_FOUNDRY")));
+        assertEquals("Google Cloud Vertex AI", ArgusDiscoveryService.platformOf(agent(2, "b", "source", "GCP_VERTEX_AI")));
+    }
+
+    @Test
     public void aCollectionWithNoHostNameDoesNotBreakTheOverview() {
         ApiCollection noHost = new ApiCollection(1, "connector-agent", NOW - 90 * DAY, new HashSet<>(), null, 0, false, true);
         noHost.setTagsList(new ArrayList<>(Collections.singletonList(

@@ -53,6 +53,12 @@ import {
     DOCS_URL_AZURE_FOUNDRY,
     INTERVAL_AZURE_FOUNDRY,
     FOUNDRY_FIELDS,
+    CONNECTOR_TYPE_GCP_VERTEX_AI,
+    CONNECTOR_NAME_GCP_VERTEX_AI,
+    DESCRIPTION_GCP_VERTEX_AI,
+    DOCS_URL_GCP_VERTEX_AI,
+    INTERVAL_GCP_VERTEX_AI,
+    GCP_VERTEX_AI_FIELDS,
     CONNECTOR_TYPE_DATABRICKS,
     CONNECTOR_NAME_DATABRICKS,
     DESCRIPTION_DATABRICKS,
@@ -1417,6 +1423,22 @@ const azureFoundryImportObj = {
     />
 }
 
+const gcpVertexAiImportObj = {
+    icon: '/public/vertex_ai.svg',
+    label: "Google Cloud Vertex AI",
+    text: "Discover Google Cloud Vertex AI agents and models and import their activity into AKTO.",
+    docsUrl: DOCS_URL_GCP_VERTEX_AI,
+    key: "GCP_VERTEX_AI_IMPORT",
+    component: <AIAgentConnectorImport
+        connectorType={CONNECTOR_TYPE_GCP_VERTEX_AI}
+        connectorName={CONNECTOR_NAME_GCP_VERTEX_AI}
+        description={DESCRIPTION_GCP_VERTEX_AI}
+        fields={GCP_VERTEX_AI_FIELDS}
+        docsUrl={DOCS_URL_GCP_VERTEX_AI}
+        recurringIntervalSeconds={INTERVAL_GCP_VERTEX_AI}
+    />
+}
+
 const vertexAICustomDeployedModelImportObj = {
     icon: '/public/vertex_ai.svg',
     label: "Vertex AI Custom Deployed Model",
@@ -2458,7 +2480,7 @@ const quickStartFunc = {
         ]
 
         const aiAgentConnectors = [
-            awsBedrockObj, awsAgentCoreObj, alibabaCloudObj, azureFoundryImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
+            awsBedrockObj, awsAgentCoreObj, alibabaCloudObj, azureFoundryImportObj, gcpVertexAiImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
             n8nImportObj, langchainImportObj, snowflakeObj,
             vertexAICustomDeployedModelImportObj, salesforceImportObj
         ]
@@ -2612,13 +2634,13 @@ const quickStartFunc = {
     getConnectorsList: function () {
 
         if(func.checkLocal() || func.isLimitedAccount()){
-            return [burpObj, postmanObj, openApiObj, harFileUploadObj, impervaImportObj, n8nImportObj, langchainImportObj, copilotStudioImportObj, copilotStudioMultiEnvImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, databricksImportObj, azureFoundryImportObj, neovimHookObj, openCodeHookObj, hermesHookObj]
+            return [burpObj, postmanObj, openApiObj, harFileUploadObj, impervaImportObj, n8nImportObj, langchainImportObj, copilotStudioImportObj, copilotStudioMultiEnvImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, databricksImportObj, azureFoundryImportObj, gcpVertexAiImportObj, neovimHookObj, openCodeHookObj, hermesHookObj]
         }
 
         // Combine all categories into connectorsList
         let connectorsList = [
             gcpObj, kubernetesObj, fargateObj, nginxObj, burpObj, postmanObj,
-            openApiObj, beanStalkObj, eksObj, dockerObj, envoyObj, mcpScanObj, mcpProxyObj, mcpGateway, mcpWrapperObj, impervaImportObj, n8nImportObj, langchainImportObj, copilotStudioImportObj, copilotStudioMultiEnvImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, databricksImportObj, azureFoundryImportObj, trueFoundryImportObj, arcadeImportObj, portkeyImportObj, vertexAICustomDeployedModelImportObj, neovimHookObj, openCodeHookObj,hermesHookObj,
+            openApiObj, beanStalkObj, eksObj, dockerObj, envoyObj, mcpScanObj, mcpProxyObj, mcpGateway, mcpWrapperObj, impervaImportObj, n8nImportObj, langchainImportObj, copilotStudioImportObj, copilotStudioMultiEnvImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, databricksImportObj, azureFoundryImportObj, gcpVertexAiImportObj, trueFoundryImportObj, arcadeImportObj, portkeyImportObj, vertexAICustomDeployedModelImportObj, neovimHookObj, openCodeHookObj,hermesHookObj,
             harFileUploadObj, kongObj, tcpObj, mirroringObj, hybridSaasObj, authenticationTokenObj, apiInventoryFromSourceCodeObj,
             ebpfObj, ebpfMTLSObj, istioObj, pythonObj, awsApiGatewayObj, awsLambdaObj,
             apigeeObj, iisObj, azureObj, cloudflareObj, f5Obj, goObj, haproxyObj, javaObj, kongmeshObj, layer7Obj, nodejsObj, openshiftObj, threescaleObj, githubObj, gitlabObj, bitbucketObj, aktoJaxObj,
@@ -2631,7 +2653,7 @@ const quickStartFunc = {
         if(isGenAISecurityCategory() || isAgenticSecurityCategory()){
             connectorsList = connectorsList.concat([
                 geminiObj, openAIObj, claudeObj, deepseekObj, llamaObj, grokObj, customAIObj, huggingFaceObj,
-                awsBedrockObj, alibabaCloudObj, azureFoundryImportObj, databricksImportObj, vertexAICustomDeployedModelImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj, agenticShieldObj,
+                awsBedrockObj, alibabaCloudObj, azureFoundryImportObj, gcpVertexAiImportObj, databricksImportObj, vertexAICustomDeployedModelImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj, agenticShieldObj,
                 n8nImportObj, langchainImportObj, copilotStudioImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, trueFoundryImportObj, arcadeImportObj, portkeyImportObj, salesforceImportObj, anthropicImportObj, openaiImportObj, kubernetesObj, openshiftObj, ebpfObj, ebpfMTLSObj, neovimHookObj, openCodeHookObj,hermesHookObj,
                 apigeeObj, iisObj, azureObj, cloudflareObj, f5Obj, kongmeshObj, layer7Obj, threescaleObj, nginxObj, haproxyObj, envoyObj, istioObj, kongObj, ibmapiconnectObj, citrixObj, azureappserviceObj, mulesoftObj,
                 intuneEndpointObj, ninjaoneEndpointObj, automoxEndpointObj,
