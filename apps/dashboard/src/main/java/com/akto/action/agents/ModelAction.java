@@ -76,8 +76,8 @@ public class ModelAction extends UserAction {
         if (isBlank(apiKey) && !apiKeyOptional) {
             return type == ModelType.VERTEX_AI ? "Please add the service account JSON" : "Please add a apiKey";
         }
-        if (type == ModelType.OPENAI && !isBlank(chatCompletionsUrl) && !chatCompletionsUrl.trim().startsWith("https://")) {
-            return "Chat completions URL must start with https://";
+        if (type == ModelType.OPENAI && !isBlank(chatCompletionsUrl) && Model.httpsUrl(chatCompletionsUrl) == null) {
+            return "Chat completions URL must use https://";
         }
         if (type == ModelType.AZURE_OPENAI && isBlank(azureOpenAIEndpoint)) {
             return "Please add azureOpenAIEndpoint";
@@ -108,7 +108,7 @@ public class ModelAction extends UserAction {
         putIfPresent(params, Model.PARAM_API_KEY, apiKey);
         switch (type) {
             case OPENAI:
-                putIfPresent(params, Model.PARAM_CHAT_COMPLETIONS_URL, chatCompletionsUrl);
+                putIfPresent(params, Model.PARAM_CHAT_COMPLETIONS_URL, Model.httpsUrl(chatCompletionsUrl));
                 break;
             case AZURE_OPENAI:
                 putIfPresent(params, Model.PARAM_AZURE_OPENAI_ENDPOINT, azureOpenAIEndpoint);

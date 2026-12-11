@@ -17,7 +17,7 @@ import java.util.List;
 public class AgentDomainClassifier extends AzureOpenAIPromptHandler {
 
     @Override
-    protected String getServiceKey() { return "agent-domain"; }
+    protected String getServiceKey() { return LlmServices.AGENT_DOMAIN; }
 
     public static final String DESCRIPTION = "description";
     public static final String DOMAINS = "domains";

@@ -54,16 +54,19 @@ public final class LlmServiceChains {
     // Service key -> agent_models category name.
     static final Map<String, String> CATEGORY = new HashMap<>();
     static {
-        CATEGORY.put("ask-akto-tiles", "ask-akto");
-        for (String s : new String[] {"insights-overview", "argus-insight-cards", "argus-attack-flow", "query-topic",
-                "agent-domain", "tool-capability", "false-positive-verification", "vulnerability-analysis", "test-editor"}) {
-            CATEGORY.put(s, "insights-analysis");
+        CATEGORY.put(LlmServices.ASK_AKTO_TILES, LlmServices.CATEGORY_ASK_AKTO);
+        for (String s : new String[] {LlmServices.INSIGHTS_OVERVIEW, LlmServices.ARGUS_INSIGHT_CARDS,
+                LlmServices.ARGUS_ATTACK_FLOW, LlmServices.QUERY_TOPIC, LlmServices.AGENT_DOMAIN,
+                LlmServices.TOOL_CAPABILITY, LlmServices.FALSE_POSITIVE_VERIFICATION,
+                LlmServices.VULNERABILITY_ANALYSIS, LlmServices.TEST_EDITOR}) {
+            CATEGORY.put(s, LlmServices.CATEGORY_INSIGHTS_ANALYSIS);
         }
-        for (String s : new String[] {"guardrail-compliance", "guardrail-suggestion", "agent-guard-labeling",
-                "mcp-tool-maliciousness", "conversation-continuity"}) {
-            CATEGORY.put(s, "guardrails");
+        for (String s : new String[] {LlmServices.GUARDRAIL_COMPLIANCE, LlmServices.GUARDRAIL_SUGGESTION,
+                LlmServices.AGENT_GUARD_LABELING, LlmServices.MCP_TOOL_MALICIOUSNESS,
+                LlmServices.CONVERSATION_CONTINUITY}) {
+            CATEGORY.put(s, LlmServices.CATEGORY_GUARDRAILS);
         }
-        CATEGORY.put("prompt-hardening", "red-teaming");
+        CATEGORY.put(LlmServices.PROMPT_HARDENING, LlmServices.CATEGORY_RED_TEAMING);
     }
 
     private static final Map<String, Entry> CACHE = new ConcurrentHashMap<>();

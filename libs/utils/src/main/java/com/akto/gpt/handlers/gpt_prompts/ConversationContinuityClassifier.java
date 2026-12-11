@@ -21,7 +21,7 @@ import java.util.List;
 public class ConversationContinuityClassifier extends AzureOpenAIPromptHandler {
 
     @Override
-    protected String getServiceKey() { return "conversation-continuity"; }
+    protected String getServiceKey() { return LlmServices.CONVERSATION_CONTINUITY; }
 
     public static final String ANCHOR_QUERY       = "anchorQuery";
     public static final String ANCHOR_RESPONSE    = "anchorResponse";

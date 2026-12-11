@@ -29,6 +29,15 @@ public class Model {
     public final static String PARAM_AZURE_OPENAI_ENDPOINT = "azureOpenAIEndpoint";
     // OpenAI, from the Agents page only: chat completions URL; Akto's default US URL when absent.
     public final static String PARAM_CHAT_COMPLETIONS_URL = "chatCompletionsUrl";
+
+    // Chat completions URL with https:// added when it has no scheme; null when blank or another
+    // scheme (http:// would send the API key in clear text).
+    public static String httpsUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return null;
+        String u = url.trim();
+        if (u.regionMatches(true, 0, "https://", 0, 8)) return u;
+        return u.contains("://") ? null : "https://" + u;
+    }
     public final static String PARAM_OLLAMA_ENDPOINT = "ollamaAIEndpoint";
     public final static String PARAM_DATABRICKS_ENDPOINT = "databricksEndpoint";
     public final static String PARAM_GITHUB_TOKEN = "githubToken";

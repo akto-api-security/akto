@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
+import org.json.JSONObject;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LlmServiceChainsTest {
@@ -479,7 +480,42 @@ class LlmServiceChainsTest {
         assertThrows(LlmCallException.class, () -> OpenAiClient.parseResponse(
                 "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"partial\"}}]}"));
         Model m = openai("m", "gpt-4o-mini", "k");
-        assertEquals("user", OpenAiClient.buildRequest(m, "p").getJSONArray("messages").getJSONObject(0).getString("role"));
+        JSONObject request = OpenAiClient.buildRequest(m, "p");
+        assertEquals("user", request.getJSONArray("messages").getJSONObject(0).getString("role"));
+        assertEquals("none", request.getString("reasoning_effort"));
+        assertFalse(request.getBoolean("store"));
+    }
+
+    @Test
+    void openAiHostComesFromTheEnvElseUsResidency() {
+        String path = "/v1/chat/completions";
+        assertEquals("https://us.api.openai.com" + path, OpenAiClient.defaultUrl(null));
+        assertEquals("https://us.api.openai.com" + path, OpenAiClient.defaultUrl("  "));
+        assertEquals("https://api.openai.com" + path, OpenAiClient.defaultUrl("api.openai.com"));
+        assertEquals("https://api.openai.com" + path, OpenAiClient.defaultUrl("https://api.openai.com/"));
+    }
+
+    @Test
+    void chatCompletionsUrlGetsHttpsWhenItHasNoScheme() {
+        String url = "proxy.example.com/v1/chat/completions";
+        assertEquals("https://" + url, Model.httpsUrl(url));
+        assertEquals("https://" + url, Model.httpsUrl("  https://" + url + " "));
+        assertEquals("HTTPS://" + url, Model.httpsUrl("HTTPS://" + url));
+        assertNull(Model.httpsUrl("http://" + url));
+        assertNull(Model.httpsUrl("ftp://" + url));
+        assertNull(Model.httpsUrl(" "));
+    }
+
+    @Test
+    void everyServiceKeyHasACategory() {
+        for (java.lang.reflect.Field f : LlmServices.class.getFields()) {
+            if (f.getName().startsWith("CATEGORY_")) continue;
+            try {
+                assertNotNull(LlmServiceChains.CATEGORY.get((String) f.get(null)), f.getName());
+            } catch (IllegalAccessException e) {
+                fail(e);
+            }
+        }
     }
 
     @Test

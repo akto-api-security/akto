@@ -17,7 +17,7 @@ import java.util.function.Consumer;
 public class AgentGuardIntentClassifier extends AzureOpenAIPromptHandler {
 
     @Override
-    protected String getServiceKey() { return "agent-guard-labeling"; }
+    protected String getServiceKey() { return LlmServices.AGENT_GUARD_LABELING; }
 
     public static final String AGENT_HOST = "agentHost";
     public static final String SOURCE_KEY = "sourceKey";

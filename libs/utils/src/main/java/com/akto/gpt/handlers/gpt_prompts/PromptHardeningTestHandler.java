@@ -16,7 +16,7 @@ import java.util.regex.Matcher;
 public class PromptHardeningTestHandler extends AzureOpenAIPromptHandler {
 
     @Override
-    protected String getServiceKey() { return "prompt-hardening"; }
+    protected String getServiceKey() { return LlmServices.PROMPT_HARDENING; }
 
     @Override
     protected void validate(BasicDBObject queryData) throws ValidationException {

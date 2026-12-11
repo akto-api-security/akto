@@ -60,7 +60,7 @@ public class FalsePositiveVerifierPromptHandler extends AzureOpenAIPromptHandler
         Pattern.compile("\\b\\d{10,13}\\b"),
     };
 
-    static final String SERVICE_KEY = "false-positive-verification";
+    static final String SERVICE_KEY = LlmServices.FALSE_POSITIVE_VERIFICATION;
 
     @Override
     protected String getServiceKey() { return SERVICE_KEY; }

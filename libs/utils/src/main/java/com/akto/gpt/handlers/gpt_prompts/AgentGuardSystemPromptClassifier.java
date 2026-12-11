@@ -11,7 +11,7 @@ import java.util.List;
 public class AgentGuardSystemPromptClassifier extends AzureOpenAIPromptHandler {
 
     @Override
-    protected String getServiceKey() { return "agent-guard-labeling"; }
+    protected String getServiceKey() { return LlmServices.AGENT_GUARD_LABELING; }
 
     public static final String SYSTEM_PROMPT = "systemPrompt";
     public static final String SOURCE_KEY = "system_prompt";
