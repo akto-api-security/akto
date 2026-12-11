@@ -444,7 +444,12 @@ public class TestRolesAction extends UserAction {
                 return ERROR.toUpperCase();
             }
             Bson roleFilter = Filters.eq(Constants.ID, role.getId());
-            TestRolesDao.instance.updateOne(roleFilter,  Updates.set(TestRoles.SCOPE_ROLES, scopeRoles));
+            // stored upper-case: fetchAllRolesAndLogicalGroups matches Scope Roles case-sensitively
+            List<String> upperScopeRoles = new ArrayList<>();
+            for (String scopeRole : scopeRoles) {
+                if (scopeRole != null) upperScopeRoles.add(scopeRole.trim().toUpperCase());
+            }
+            TestRolesDao.instance.updateOne(roleFilter,  Updates.set(TestRoles.SCOPE_ROLES, upperScopeRoles));
             Executor.clearRoleCache();
             return SUCCESS.toUpperCase();
         }
