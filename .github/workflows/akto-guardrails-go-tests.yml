@@ -1,0 +1,46 @@
+name: Guardrails Go tests
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - "apps/guardrails-service/**"
+      - ".github/workflows/akto-guardrails-go-tests.yml"
+  push:
+    branches: [master]
+    paths:
+      - "apps/guardrails-service/**"
+      - ".github/workflows/akto-guardrails-go-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: go vet + go test
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: apps/guardrails-service/container/src
+    env:
+      # akto-endpoint-shield (akto-gateway) is private, as in the release Dockerfile.
+      GOPRIVATE: github.com/akto-api-security/*
+      GONOSUMDB: github.com/akto-api-security/*
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/guardrails-service/container/src/go.mod
+          cache-dependency-path: apps/guardrails-service/container/src/go.sum
+
+      - name: Authenticate private Go modules
+        env:
+          GITHUB_TOKEN: ${{ secrets.AKTO_GITHUB_TOKEN }}
+        run: git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...
