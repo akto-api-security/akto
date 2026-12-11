@@ -47,7 +47,6 @@ import lombok.Getter;
 import lombok.Setter;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -113,16 +112,11 @@ public class TestRolesAction extends UserAction {
 
         RBAC.Role currentUserRole = RBACDao.getCurrentRoleForUser(getSUser().getId(), Context.accountId.get());
         String userRole = (currentUserRole != null) ? currentUserRole.getName().toUpperCase(): RBAC.Role.MEMBER.toString();
-        // a custom role sees test roles scoped to it as well as those scoped to its base role
-        List<String> userScopeNames = new ArrayList<>(Arrays.asList(userRole));
         String ownScopeName = scopeName(getSUser());
-        if (ownScopeName != null && !userScopeNames.contains(ownScopeName)) {
-            userScopeNames.add(ownScopeName);
-        }
         Bson testRoleQ = Filters.or(
             Filters.exists(TestRoles.SCOPE_ROLES, false), // case when scope_roles field does not exist
-            Filters.in(TestRoles.SCOPE_ROLES, userScopeNames)   // case when user's role is in the scope_roles array
-        );        
+            Filters.eq(TestRoles.SCOPE_ROLES, ownScopeName != null ? ownScopeName : userRole)   // case when user's role is in the scope_roles array
+        );
 
         FeatureAccess featureAccess = UsageMetricUtils.getFeatureAccessSaas(Context.accountId.get(),
                 "TEST_ROLE_SCOPE_ROLES");
@@ -450,7 +444,12 @@ public class TestRolesAction extends UserAction {
                 return ERROR.toUpperCase();
             }
             Bson roleFilter = Filters.eq(Constants.ID, role.getId());
-            TestRolesDao.instance.updateOne(roleFilter,  Updates.set(TestRoles.SCOPE_ROLES, scopeRoles));
+            // stored upper-case: fetchAllRolesAndLogicalGroups matches Scope Roles case-sensitively
+            List<String> upperScopeRoles = new ArrayList<>();
+            for (String scopeRole : scopeRoles) {
+                if (scopeRole != null) upperScopeRoles.add(scopeRole.trim().toUpperCase());
+            }
+            TestRolesDao.instance.updateOne(roleFilter,  Updates.set(TestRoles.SCOPE_ROLES, upperScopeRoles));
             Executor.clearRoleCache();
             return SUCCESS.toUpperCase();
         }
