@@ -83,6 +83,12 @@ public class AgentImportAction extends UserAction{
     @Getter
     private String errorMessage;
 
+    @Getter
+    private String sampleMessage;
+
+    @Getter
+    private String warning;
+
     private int apiCollectionId;
 
     // the agent's collection found by name when the import starts, or null to use the name's hash as its id
@@ -98,7 +104,8 @@ public class AgentImportAction extends UserAction{
         try {
             FileUploadsDao.instance.updateOne(
                 Filters.eq(Constants.ID, id),
-                Updates.combine(Updates.set("uploadStatus", status.name()), Updates.set("fatalError", error))
+                Updates.combine(Updates.set("uploadStatus", status.name()), Updates.set("fatalError", error),
+                        Updates.set("sampleMessage", sampleMessage), Updates.set("warning", warning))
             );
         } catch (Exception e) {
             loggerMaker.error("Error updating agent import upload " + id + ": " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
@@ -114,6 +121,8 @@ public class AgentImportAction extends UserAction{
             }
             uploadStatus = upload.getUploadStatus();
             errorMessage = upload.getFatalError();
+            sampleMessage = upload.getSampleMessage();
+            warning = upload.getWarning();
             return Action.SUCCESS.toUpperCase();
         } catch (Exception e) {
             addActionError("Invalid upload id");
@@ -337,6 +346,11 @@ public class AgentImportAction extends UserAction{
                     ? convertToMessage("/" + messageType(requestBody), headers, "WS", requestBody, response, WEBSOCKET_TYPE,
                             webSocketEvents(requestBody, response))
                     : convertToMessage(url, headers, method, body, response, "HTTP/1.1", null);
+            sampleMessage = message;
+            if (!webSocket && !HttpResponseParams.validHttpResponseCode(response.getStatusCode())) {
+                warning = "The agent replied with HTTP " + response.getStatusCode()
+                        + ", so no endpoint was added. Only 2xx replies are saved: check the URL, method, request body, headers and test role.";
+            }
             createApiCollectionFromUrl();
 
             List<String> messages = new ArrayList<>();
@@ -479,8 +493,9 @@ public class AgentImportAction extends UserAction{
             }
         }
 
+        sampleMessage = connectionMessage(headers, handshake);
         createApiCollectionFromUrl();
-        saveToDatabase(Arrays.asList(connectionMessage(headers, handshake)));
+        saveToDatabase(Arrays.asList(sampleMessage));
     }
 
     // the agent's connection string: its handshake with the headers it was sent with, and mini-testing's 101 with the
@@ -651,7 +666,11 @@ public class AgentImportAction extends UserAction{
 
         loggerMaker.info("Saving imported data to database for collection: " + apiCollectionId, LoggerMaker.LogDb.DASHBOARD);
 
-        Utils.pushDataToKafka(apiCollectionId, topic, messages, new ArrayList<>(), true, true, true);
+        List<String> errors = new ArrayList<>();
+        Utils.pushDataToKafka(apiCollectionId, topic, messages, errors, true, true, true);
+        if (warning == null && !errors.isEmpty()) {
+            warning = "No endpoint was added: " + String.join("; ", errors);
+        }
 
         loggerMaker.info("Successfully saved imported data to database", LoggerMaker.LogDb.DASHBOARD);
     }
