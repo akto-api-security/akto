@@ -1,10 +1,12 @@
-import { Box, Button, ButtonGroup, Checkbox, Divider, HorizontalStack, Select, Text, TextField, VerticalStack } from '@shopify/polaris';
+import { Banner, Box, Button, ButtonGroup, Checkbox, Divider, HorizontalStack, Select, Text, TextField, VerticalStack } from '@shopify/polaris';
 import { DeleteMinor } from '@shopify/polaris-icons';
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import api from '../api';
 import func from "@/util/func"
 import TestRoleDropdown from '../../../components/shared/TestRoleDropdown';
 import MiniTestingSelector from './MiniTestingSelector';
+
+const SampleDataList = lazy(() => import('../../../components/shared/SampleDataList'))
 
 const MAX_HEADERS = 5
 const AGENT_TYPES = [{ label: 'HTTP', value: 'HTTP' }, { label: 'WebSocket', value: 'WEBSOCKET' }]
@@ -34,6 +36,7 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
     const [miniTestingName, setMiniTestingName] = useState('')
     const [agentType, setAgentType] = useState('HTTP')
     const [method, setMethod] = useState('POST')
+    const [importResult, setImportResult] = useState(null)
 
     const isWebSocket = agentType === 'WEBSOCKET'
     const hasEvent = isWebSocket && useCustomRequestBody && customRequestBody.trim().length > 0
@@ -72,8 +75,11 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
         for (let i = 0; i < IMPORT_MAX_POLLS; i++) {
             await new Promise(resolve => setTimeout(resolve, IMPORT_POLL_INTERVAL_MS))
             const res = await api.fetchAgentImportStatus(uploadId)
+            if (res.uploadStatus === 'SUCCEEDED' || res.uploadStatus === 'FAILED') {
+                setImportResult(res.sampleMessage || res.warning ? { message: res.sampleMessage, warning: res.warning } : null)
+            }
             if (res.uploadStatus === 'SUCCEEDED') {
-                return true
+                return !res.warning
             }
             if (res.uploadStatus === 'FAILED') {
                 showError(res.errorMessage || "AI agent import failed.")
@@ -109,6 +115,7 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
         }
 
         setLoading(true)
+        setImportResult(null)
         try {
             const testRoleToSend = useTestRole ? testRole : null
             const customHeaders = headersArrayToObject(headers)
@@ -364,6 +371,20 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
                         </Button>
                     </ButtonGroup>
                 </Box>
+
+                {importResult?.warning && (
+                    <Banner status="warning">{importResult.warning}</Banner>
+                )}
+
+                {importResult?.message && (
+                    <Suspense fallback={null}>
+                        <SampleDataList
+                            sampleData={[{ message: importResult.message, highlightPaths: [] }]}
+                            heading="Request / Response"
+                            vertical
+                        />
+                    </Suspense>
+                )}
             </VerticalStack>
         </div>
     )
