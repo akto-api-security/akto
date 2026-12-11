@@ -225,14 +225,14 @@ class OpenAIProvider(LLMProvider):
         openai_host = self.name == "openai"  # set in __init__ from the base URL
         payload: dict[str, Any]
         if openai_host:
-            # Same request as AnthropicProvider: model, messages and the token cap only — no
-            # temperature or reasoning override, so the model's defaults apply. GPT-5/6 reject
-            # `max_tokens`; `max_completion_tokens` is the same cap under the name OpenAI accepts.
-            # store=false: OpenAI must not retain the scanned (customer) text.
+            # Matches the Anthropic backup (Haiku 4.5, no thinking): model, messages, the token cap
+            # and reasoning off; no temperature. GPT-5/6 reject `max_tokens`, so the same cap goes
+            # as `max_completion_tokens`. store=false: OpenAI must not retain the scanned text.
             payload = {
                 "model": self.model,
                 "messages": messages,
                 "max_completion_tokens": max_tokens,
+                "reasoning_effort": "none",
                 "store": False,
             }
         else:
