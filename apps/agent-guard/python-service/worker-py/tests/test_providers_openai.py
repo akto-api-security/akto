@@ -1,5 +1,5 @@
-"""OpenAIProvider request shape: OpenAI hosts get the same request as AnthropicProvider (model, messages,
-token cap; no temperature/reasoning override) plus store=false. Other OpenAI-compatible hosts are unchanged.
+"""OpenAIProvider request shape: OpenAI hosts get the same request as the Anthropic backup (model, messages,
+token cap, reasoning off; no temperature) plus store=false. Other OpenAI-compatible hosts are unchanged.
 No network."""
 
 import httpx
@@ -51,6 +51,7 @@ async def test_openai_host_sends_the_anthropic_shape_plus_store_false(fake):
         "model": "gpt-6-luna",
         "messages": [{"role": "user", "content": "hi"}],
         "max_completion_tokens": providers._DEFAULT_MAX_TOKENS,
+        "reasoning_effort": "none",
         "store": False,
     }
 
@@ -66,8 +67,9 @@ async def test_parity_with_anthropic_request(fake):
 
     assert openai_body["max_completion_tokens"] == anthropic_body["max_tokens"]
     assert openai_body["messages"] == anthropic_body["messages"]
-    for body in (anthropic_body, openai_body):
-        assert not {"temperature", "reasoning_effort", "reasoning", "thinking"} & body.keys()
+    # Haiku 4.5 with no `thinking` field runs without thinking; OpenAI gets reasoning turned off.
+    assert not {"temperature", "thinking"} & anthropic_body.keys()
+    assert "temperature" not in openai_body and openai_body["reasoning_effort"] == "none"
 
 
 async def test_default_base_url_is_an_openai_host(fake):
@@ -89,7 +91,7 @@ async def test_image_path_uses_the_same_rules(fake):
     client = fake(_openai_reply("INVOICE"))
     assert await OpenAIProvider("sk", "gpt-6-luna", base_url=US).complete_with_image("read", B64, "image/png", 4096)
     body = client.calls[0]["json"]
-    assert body["store"] is False and body["max_completion_tokens"] == 4096
+    assert body["store"] is False and body["max_completion_tokens"] == 4096 and body["reasoning_effort"] == "none"
     assert "temperature" not in body and "max_tokens" not in body
 
 
@@ -108,7 +110,8 @@ async def test_gemma_fast_is_unchanged(fake):
     client = fake(_openai_reply("ok"))
     await GemmaFastProvider("k", "gemma-4-e2b-it", base_url="http://vllm:80/v1").complete("hi")
     body = client.calls[0]["json"]
-    assert body["temperature"] == 0.0 and "max_tokens" in body and "store" not in body
+    assert body["temperature"] == 0.0 and "max_tokens" in body
+    assert "store" not in body and "reasoning_effort" not in body
 
 
 def test_backup_entry_builds_the_us_openai_provider(monkeypatch):
