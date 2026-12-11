@@ -258,6 +258,8 @@ public abstract class AzureOpenAIPromptHandler {
         switch (target.getType()) {
             case ANTHROPIC:
                 return AnthropicMessagesClient.call(target, prompt, getMaxTokens(), getThinkingEffort());
+            case OPENAI:
+                return OpenAiClient.call(target, prompt);
             case AZURE_OPENAI:
                 return callAzure(LlmServiceChains.tierOf(target), prompt);
             default:

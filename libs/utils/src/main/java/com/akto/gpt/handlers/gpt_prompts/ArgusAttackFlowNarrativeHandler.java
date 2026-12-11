@@ -30,7 +30,7 @@ import java.util.Set;
 public class ArgusAttackFlowNarrativeHandler extends AbstractGroundedNarrativeHandler {
 
     @Override
-    protected String getServiceKey() { return "argus-attack-flow"; }
+    protected String getServiceKey() { return LlmServices.ARGUS_ATTACK_FLOW; }
 
     private static final int MIN_STEPS = 3;
     private static final int MAX_STEPS = 5;

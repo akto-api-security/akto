@@ -1,5 +1,6 @@
 package com.akto.gpt.handlers.gpt_prompts;
 
+import com.akto.dao.context.Context;
 import com.akto.dto.agents.LlmServiceConfig;
 import com.akto.dto.agents.Model;
 import com.akto.dto.agents.ModelType;
@@ -18,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
+import org.json.JSONObject;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LlmServiceChainsTest {
@@ -35,11 +37,14 @@ class LlmServiceChainsTest {
         LlmServiceChains.clock = now::get;
         LlmServiceChains.refresher = Runnable::run;
         LlmServiceChains.loader = s -> null;
+        LlmServiceChains.accountModelLoader = name -> null;
     }
 
     @AfterEach
     void tearDown() throws Exception {
         LlmServiceChains.loader = originalLoader;
+        LlmServiceChains.accountModelLoader = com.akto.dao.agents.AgentModelDao.instance::findByName;
+        Context.accountId.remove();
         LlmServiceChains.clock = System::currentTimeMillis;
         LlmServiceChains.reset();
     }
@@ -393,5 +398,148 @@ class LlmServiceChainsTest {
         AtomicInteger tried = new AtomicInteger();
         LlmServiceChains.call("svc-two", NANO, t -> { if (t.getName().equals("a")) tried.incrementAndGet(); return "ok"; });
         assertEquals(1, tried.get());
+    }
+
+    // --- account's own model (agent_models[category]) ---
+
+    private static Model openai(String name, String model, String key) {
+        Map<String, String> p = new HashMap<>();
+        p.put(Model.PARAM_MODEL, model);
+        if (key != null) p.put(Model.PARAM_API_KEY, key);
+        return new Model(name, ModelType.OPENAI, p);
+    }
+
+    @Test
+    void accountModelFailureGoesStraightToAzureNotTheConfiguredChain() throws Exception {
+        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"));
+        LlmServiceChains.accountModelLoader = name -> "insights-analysis".equals(name) ? openai(name, "gpt-5-codex", "k") : null;
+        Context.accountId.set(1000);
+        List<String> tried = new ArrayList<>();
+        String out = LlmServiceChains.call(SVC, NANO, t -> { tried.add(LlmServiceChains.label(t)); return null; });
+        assertNull(out);
+        assertEquals(Arrays.asList("insights-analysis", "GPT_5_NANO"), tried);
+    }
+
+    @Test
+    void accountModelAnswersWithoutTouchingTheChain() throws Exception {
+        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"));
+        LlmServiceChains.accountModelLoader = name -> openai(name, "gpt-5-codex", "k");
+        Context.accountId.set(1000);
+        assertEquals("ok", LlmServiceChains.call(SVC, NANO, t -> t.getType() == ModelType.OPENAI ? "ok" : "wrong"));
+    }
+
+    @Test
+    void noAccountOrUnusableAccountModelUsesTheConfiguredChain() throws Exception {
+        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"));
+        LlmServiceChains.accountModelLoader = name -> openai(name, "gpt-5-codex", "k");
+        assertEquals("haiku", LlmServiceChains.call(SVC, NANO, LlmServiceChains::label));
+
+        Context.accountId.set(1000);
+        LlmServiceChains.reset();
+        // e.g. a Bedrock red-teaming model: the chain can't call it, so it is skipped
+        LlmServiceChains.accountModelLoader = name -> new Model(name, ModelType.BEDROCK, new HashMap<>());
+        assertEquals("haiku", LlmServiceChains.call(SVC, NANO, LlmServiceChains::label));
+    }
+
+    @Test
+    void accountModelIsCachedPerAccountForTheTtl() throws Exception {
+        AtomicInteger loads = new AtomicInteger();
+        LlmServiceChains.accountModelLoader = name -> { loads.incrementAndGet(); return null; };
+        LlmServiceChains.accountModelFor(1000, "guardrails");
+        LlmServiceChains.accountModelFor(1000, "guardrails");
+        assertEquals(1, loads.get());
+        LlmServiceChains.accountModelFor(2000, "guardrails");
+        assertEquals(2, loads.get());
+        now.addAndGet(LlmServiceChains.CONFIG_TTL_MS + 1);
+        LlmServiceChains.accountModelFor(1000, "guardrails");
+        assertEquals(3, loads.get());
+    }
+
+    @Test
+    void openAiInTheChainIsUsedInsteadOfAnthropic() throws Exception {
+        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"), openai("codex", "gpt-5-codex", "k"));
+        assertEquals(Arrays.asList("codex", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
+    }
+
+    @Test
+    void anthropicIsUsedWhenTheChainHasNoUsableOpenAi() throws Exception {
+        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"), openai("no-key", "gpt-5-codex", null));
+        assertEquals(Arrays.asList("haiku", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
+    }
+
+    @Test
+    void listedAzureTiersStayAsTheBackupAfterTheChosenProvider() throws Exception {
+        configure(SVC, azure("mini", "GPT_4O_MINI"), anthropic("haiku", "claude-haiku-5-5", "k"), openai("codex", "gpt-5-codex", "k"));
+        assertEquals(Arrays.asList("codex", "mini", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
+    }
+
+    @Test
+    void openAiChatCompletionsTextAndTruncation() throws Exception {
+        assertEquals("hi", OpenAiClient.parseResponse(
+                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}"));
+        assertThrows(LlmCallException.class, () -> OpenAiClient.parseResponse(
+                "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"partial\"}}]}"));
+        Model m = openai("m", "gpt-4o-mini", "k");
+        JSONObject request = OpenAiClient.buildRequest(m, "p");
+        assertEquals("user", request.getJSONArray("messages").getJSONObject(0).getString("role"));
+        assertEquals("none", request.getString("reasoning_effort"));
+        assertFalse(request.getBoolean("store"));
+    }
+
+    @Test
+    void openAiHostComesFromTheEnvElseUsResidency() {
+        String path = "/v1/chat/completions";
+        assertEquals("https://us.api.openai.com" + path, OpenAiClient.defaultUrl(null));
+        assertEquals("https://us.api.openai.com" + path, OpenAiClient.defaultUrl("  "));
+        assertEquals("https://api.openai.com" + path, OpenAiClient.defaultUrl("api.openai.com"));
+        assertEquals("https://api.openai.com" + path, OpenAiClient.defaultUrl("https://api.openai.com/"));
+    }
+
+    @Test
+    void chatCompletionsUrlGetsHttpsWhenItHasNoScheme() {
+        String url = "proxy.example.com/v1/chat/completions";
+        assertEquals("https://" + url, Model.httpsUrl(url));
+        assertEquals("https://" + url, Model.httpsUrl("  https://" + url + " "));
+        assertEquals("HTTPS://" + url, Model.httpsUrl("HTTPS://" + url));
+        assertNull(Model.httpsUrl("http://" + url));
+        assertNull(Model.httpsUrl("ftp://" + url));
+        assertNull(Model.httpsUrl(" "));
+    }
+
+    @Test
+    void everyServiceKeyHasACategory() {
+        for (java.lang.reflect.Field f : LlmServices.class.getFields()) {
+            if (f.getName().startsWith("CATEGORY_")) continue;
+            try {
+                assertNotNull(LlmServiceChains.CATEGORY.get((String) f.get(null)), f.getName());
+            } catch (IllegalAccessException e) {
+                fail(e);
+            }
+        }
+    }
+
+    @Test
+    void configuredOpenAiEntriesIgnoreAChatUrlFromTheConfig() throws Exception {
+        Model codex = openai("codex", "gpt-5.4-nano", "k");
+        codex.getParams().put(Model.PARAM_CHAT_COMPLETIONS_URL, "https://example.com/v1/chat/completions");
+        configure(SVC, codex);
+        Model used = LlmServiceChains.chainFor(SVC, NANO).get(0);
+        assertNull(used.getParams().get(Model.PARAM_CHAT_COMPLETIONS_URL));
+        assertEquals("k", used.readApiKey());
+    }
+
+    @Test
+    public void firstConfigured_walksWholeChainForTheEntryCalledFirst() {
+        Model badAnthropic = anthropic("bad", "claude-haiku-5-5", null);
+        Model a = anthropic("a", "claude-haiku-5-5", "key");
+        Model o = openai("o", "gpt-5-mini", "key");
+
+        assertEquals("o", LlmServiceChains.firstConfigured("svc",
+                new LlmServiceConfig("svc", java.util.Arrays.asList(badAnthropic, a, o))).getName());
+        assertEquals("a", LlmServiceChains.firstConfigured("svc",
+                new LlmServiceConfig("svc", java.util.Arrays.asList(badAnthropic, a))).getName());
+        assertNull(LlmServiceChains.firstConfigured("svc",
+                new LlmServiceConfig("svc", java.util.Collections.singletonList(badAnthropic))));
+        assertNull(LlmServiceChains.firstConfigured("svc", null));
     }
 }

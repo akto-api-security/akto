@@ -40,7 +40,7 @@ import com.mongodb.BasicDBObject;
 public class GuardrailClauseAttributionHandler extends AzureOpenAIPromptHandler {
 
     @Override
-    protected String getServiceKey() { return "guardrail-compliance"; }
+    protected String getServiceKey() { return LlmServices.GUARDRAIL_COMPLIANCE; }
 
     // Query data keys
     public static final String FRAMEWORK = "framework";

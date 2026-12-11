@@ -12,7 +12,7 @@ import java.util.List;
 public class UserQueryTopicClassifier extends AzureOpenAIPromptHandler {
 
     @Override
-    protected String getServiceKey() { return "query-topic"; }
+    protected String getServiceKey() { return LlmServices.QUERY_TOPIC; }
 
     public static final String QUERY_PAYLOAD    = "queryPayload";
     public static final String RESPONSE_PAYLOAD = "responsePayload";

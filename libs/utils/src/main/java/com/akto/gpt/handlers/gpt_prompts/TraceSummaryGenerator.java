@@ -34,7 +34,7 @@ public class TraceSummaryGenerator extends AzureOpenAIPromptHandler {
     public static final int MAX_TRACES_PER_CALL = 5;
 
     @Override
-    protected String getServiceKey() { return "query-topic"; }
+    protected String getServiceKey() { return LlmServices.QUERY_TOPIC; }
 
     @Override
     protected ModelTier getModelTier() { return ModelTier.GPT_5_NANO; }

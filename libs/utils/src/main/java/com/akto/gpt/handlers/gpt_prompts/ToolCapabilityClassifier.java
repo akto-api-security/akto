@@ -14,7 +14,7 @@ import javax.validation.ValidationException;
 public class ToolCapabilityClassifier extends AzureOpenAIPromptHandler {
 
     @Override
-    protected String getServiceKey() { return "tool-capability"; }
+    protected String getServiceKey() { return LlmServices.TOOL_CAPABILITY; }
 
     public static final String TOOL_NAME = "toolName";
     public static final String SAMPLE_DATA = "sampleData";

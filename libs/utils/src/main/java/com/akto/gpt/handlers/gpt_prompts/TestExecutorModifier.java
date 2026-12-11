@@ -14,7 +14,7 @@ import com.mongodb.BasicDBObject;
 public class TestExecutorModifier extends AzureOpenAIPromptHandler {
 
     @Override
-    protected String getServiceKey() { return "test-editor"; }
+    protected String getServiceKey() { return LlmServices.TEST_EDITOR; }
 
     // TODO: use abstract class to decide which prompt handler to use
 
