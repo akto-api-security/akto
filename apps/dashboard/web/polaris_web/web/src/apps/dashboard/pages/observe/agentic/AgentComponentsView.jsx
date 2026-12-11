@@ -113,6 +113,15 @@ const COMBINED_AGENT_COL_DEFS = [
 
 const GRID_DEFAULT_COL = { sortable: true, resizable: true, filter: false };
 
+// Row ids must be unique across the whole result set: the same tool/skill name legitimately
+// repeats across collections (e.g. "Write" in 2 collections, "STRING" in 3), and AG Grid's
+// server-side row model renders {ERR} cells when two rows share an id. Disambiguate by the
+// collection(s) the row came from.
+function getComponentRowId({ data }) {
+    const scope = data.apiCollectionId ?? (data.collectionIds || []).join(",");
+    return `${data._type}:${data.rawName || data.name}:${scope}`;
+}
+
 // ── MCP tools drill-down ──────────────────────────────────────────────────────
 // Exported — PluginComponentsView reuses this unchanged for a plugin's own bundled MCP servers
 // (it only needs selectedMcp.collectionIds/name, nothing agent-specific).
@@ -440,7 +449,7 @@ export default function AgentComponentsView({ asset, onNavChange, onNavigateToAs
             defaultColDef={GRID_DEFAULT_COL}
             onServerFetch={onServerFetch}
             serverSideRowModel
-            getRowId={(params) => `${params.data._type}:${params.data.name}`}
+            getRowId={getComponentRowId}
             pinnedTopRowData={configRow ? [configRow] : undefined}
             onRowClicked={handleListRowClick}
             getRowStyle={({ data }) => ({ cursor: data?._nonClickable ? "default" : "pointer" })}
