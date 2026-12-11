@@ -27,6 +27,12 @@ const text = (x, max = 40) => {
     const t = (typeof x === 'string' || typeof x === 'number') ? String(x).trim() : '';
     return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 };
+// why a product is left out, for whoever opens the browser console after an empty Rewind
+const dropped = (product, reason) => {
+    // eslint-disable-next-line no-console
+    console.info(`[Rewind] ${product} left out: ${reason}`);
+    return undefined;
+};
 const sum = (rows) => list(rows).reduce((s, r) => s + num(r?.count), 0);
 const ranked = (rows, label, value) => {
     const out = list(rows).map((r) => ({ label: text(r?.[label]), value: num(r?.[value]) })).filter((r) => r.label && r.value > 0).slice(0, 5);
@@ -45,7 +51,8 @@ const settle = async (calls) => (await Promise.allSettled(calls)).map((r) => {
 });
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const cacheKey = (categories) => `akto-rewind:${window.ACTIVE_ACCOUNT || ''}:${REWIND_YEAR}:${list(categories).join(',')}`;
+// bump the version when what a Rewind contains changes, so tabs don't replay an older answer
+const cacheKey = (categories) => `akto-rewind:v2:${window.ACTIVE_ACCOUNT || ''}:${REWIND_YEAR}:${list(categories).join(',')}`;
 const readCache = (key) => {
     try {
         const hit = JSON.parse(window.sessionStorage.getItem(key));
@@ -69,10 +76,13 @@ const api = async (start, end) => {
         post(ctx, '/api/fetchRewindStats', { startTimestamp: start, endTimestamp: end }),
         post(ctx, '/api/getAllTestsCountMap', { startTimestamp: start, endTimestamp: end, filters: {} }),
     ]);
-    const apis = pos(stats?.apis);
-    if (!apis) return undefined;
+    if (!stats) return dropped('API Security', 'api/fetchRewindStats failed');
+    const apis = pos(stats.apisTotal);
+    if (!apis) return dropped('API Security', 'no APIs in the inventory');
+    const newApis = pos(stats.apis);
     return {
         apis,
+        newApis: newApis && newApis < apis ? newApis : undefined,
         sensitiveApis: pos(stats?.sensitiveApis),
         testsRun: pos(tests?.allTestRuns),
         issues: severity(stats?.issuesBySeverity),
@@ -92,7 +102,7 @@ const argus = async (start, end) => {
     ]);
     const kpis = overview?.kpis;
     const agents = pos(kpis?.agents?.value);
-    if (!agents) return undefined;
+    if (!agents) return dropped('Argus', overview ? 'no AI agents discovered' : 'api/fetchArgusDiscoveryOverview failed');
     return {
         agents,
         mcpServers: pos(kpis?.mcpServers?.value),
@@ -111,7 +121,7 @@ const atlas = async (start, end) => {
         post(ctx, '/api/fetchGuardrailActionCounts', { startTimestamp: start, endTimestamp: end, filters: {} }),
     ]);
     const aiTools = pos(sum(overview?.tiles?.categories));
-    if (!aiTools) return undefined;
+    if (!aiTools) return dropped('Atlas', overview ? 'no AI tools discovered' : 'api/fetchAtlasDiscoveryOverview failed');
     return {
         aiTools,
         devices: pos(devices?.atlasOverview?.deviceCount),
@@ -130,7 +140,7 @@ const dast = async (start, end) => {
     ]);
     // pages crawled are only available as every crawled URL of every scan, too heavy to fetch: count scans
     const scans = list(runs).filter((r) => r?.crawlId && num(r.startTimestamp) >= start && num(r.startTimestamp) <= end).length;
-    if (!scans) return undefined;
+    if (!scans) return dropped('DAST', runs ? `no DAST scans in ${REWIND_YEAR}` : 'api/fetchAllDastScans failed');
     return {
         scans,
         vulns: severity(stats?.issuesBySeverity),

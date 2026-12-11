@@ -17,6 +17,7 @@ import Dropdown from '../Dropdown';
 import Wrapped2025 from './Wrapped2025';
 import { isRewindSeason, REWIND_YEAR } from './rewind/rewindSeason';
 import './rewind/rewindLogo.css';
+import RewindLoading from './rewind/RewindLoading';
 import { isEndpointSecurityCategory, shortNameToCategory, CATEGORY_API_SECURITY, CATEGORY_AGENTIC_SECURITY, CATEGORY_ENDPOINT_SECURITY, CATEGORY_DAST } from '../../../../main/labelHelper';
 import insightsApi from '@/apps/dashboard/pages/observe/agentic/insights/insightsApi';
 import AskOverlayButton from '@/apps/dashboard/pages/dashboard/ask/AskOverlayButton';
@@ -529,7 +530,7 @@ export default function Header() {
     const topBarMarkup = (
         <div className='topbar'>
             {showWrapped && <Wrapped2025 onClose={() => setShowWrapped(false)} />}
-            {showRewind && <Suspense fallback={null}><RewindOverlay categories={DASHBOARD_CATEGORY_ORDER.filter(c => !disabledDashboardCategories.includes(c) && !hiddenDashboardCategories.includes(c))} onClose={() => setShowRewind(false)} /></Suspense>}
+            {showRewind && <Suspense fallback={<RewindLoading />}><RewindOverlay category={dropdownInitial} allowedCategories={DASHBOARD_CATEGORY_ORDER.filter(c => !disabledDashboardCategories.includes(c) && !hiddenDashboardCategories.includes(c))} onClose={() => setShowRewind(false)} /></Suspense>}
             <TopBar
                 showNavigationToggle
                 userMenu={userMenuMarkup}
