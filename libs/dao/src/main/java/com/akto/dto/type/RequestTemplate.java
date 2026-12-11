@@ -708,7 +708,8 @@ public class RequestTemplate {
         if (StringUtils.isEmpty(url)) {
             return null;
         }
-        String[] splitURL = url.split("\\?");
+        // Only the first '?' starts the query; later ones belong to parameter values.
+        String[] splitURL = url.split("\\?", 2);
         if (splitURL.length != 2) {
             return null;
         }
@@ -719,8 +720,9 @@ public class RequestTemplate {
 
     private static void addQueryParamsToPayload(BasicDBObject ret, String[] queryParams, boolean addSuffix) {
         for (String queryParam : queryParams) {
-            String[] keyVal = queryParam.split("=");
-            if (keyVal.length != 2) {
+            // Split on the first '=' only, so that values such as base64 padding stay whole.
+            String[] keyVal = queryParam.split("=", 2);
+            if (keyVal.length != 2 || keyVal[1].isEmpty()) {
                 continue;
             }
             try {
