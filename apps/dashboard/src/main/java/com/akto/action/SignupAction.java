@@ -1,6 +1,7 @@
 package com.akto.action;
 
 import static com.akto.dao.MCollection.SET;
+import static com.akto.filter.UserDetailsFilter.LOGIN_URI;
 import static com.mongodb.client.model.Filters.eq;
 
 import com.mongodb.client.model.Filters;
@@ -56,6 +57,7 @@ import com.akto.util.Pair;
 import com.akto.utils.SsoRoleMapping;
 import com.akto.utils.Utils;
 import com.akto.utils.sso.SsoUtils;
+import com.auth0.IdentityVerificationException;
 import com.auth0.Tokens;
 import com.auth0.jwk.Jwk;
 import com.auth0.jwk.JwkProvider;
@@ -79,6 +81,7 @@ import lombok.Setter;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.interfaces.RSAPublicKey;
 import java.util.*;
@@ -105,6 +108,12 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     public static final String DOMAIN_NOT_ALLOWED_ERROR = "DOMAIN_NOT_ALLOWED";
     public static final String ERROR_STR = "error";
     public static final String ERROR_DESCRIPTION = "error_description";
+    // Kill switch for the Auth0 login state fix (no return path on token refresh + one login retry on callback failure).
+    // On by default; set AKTO_AUTH0_LOGIN_FIX_DISABLED=true and restart to restore the previous behaviour.
+    public static final boolean AUTH0_LOGIN_FIX_ENABLED = !"true".equalsIgnoreCase(System.getenv("AKTO_AUTH0_LOGIN_FIX_DISABLED"));
+    // Marks that a failed Auth0 callback already restarted the login once, so a second failure can't loop
+    private static final String AUTH0_RETRY_COOKIE = "akto_auth0_retry";
+    private static final int AUTH0_RETRY_COOKIE_MAX_AGE = 60;
 
 
     public String getCode() {
@@ -231,6 +240,60 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         return url;
     }
 
+    // Restarts the Auth0 login once when the callback fails verification, e.g. when another request replaced the
+    // single Auth0 state cookie mid-login. The user is already signed in at Auth0, so the retry completes silently.
+    private boolean restartAuth0Login(BasicDBObject parsedState, IdentityVerificationException e) throws IOException {
+        if (!AUTH0_LOGIN_FIX_ENABLED) {
+            return false;
+        }
+        boolean alreadyRetried = hasAuth0RetryCookie();
+        boolean isInviteFlow = parsedState != null && parsedState.containsKey("signupInvitationCode");
+        if (alreadyRetried || isInviteFlow) {
+            logger.errorAndAddToDb(e, "[registerViaAuth0] Auth0 callback failed, not retrying. alreadyRetried: "
+                    + alreadyRetried + ", inviteFlow: " + isInviteFlow);
+            return false;
+        }
+        logger.infoAndAddToDb("[registerViaAuth0] Auth0 callback failed (" + e.getMessage() + "), restarting login once");
+        servletResponse.addCookie(buildAuth0RetryCookie("1", AUTH0_RETRY_COOKIE_MAX_AGE));
+
+        String returnPath = parsedState == null ? null
+                : LoginRedirectUtils.safeReturnPath(parsedState.getString(LoginRedirectUtils.RETURN_PATH_STATE_KEY));
+        String loginUrl = LOGIN_URI + (returnPath == null ? ""
+                : "?redirect_uri=" + URLEncoder.encode(returnPath, StandardCharsets.UTF_8));
+        servletResponse.sendRedirect(loginUrl);
+        return true;
+    }
+
+    private boolean hasAuth0RetryCookie() {
+        Cookie[] cookies = servletRequest.getCookies();
+        if (cookies == null) {
+            return false;
+        }
+        for (Cookie cookie : cookies) {
+            if (AUTH0_RETRY_COOKIE.equals(cookie.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void clearAuth0RetryCookie() {
+        if (hasAuth0RetryCookie()) {
+            servletResponse.addCookie(buildAuth0RetryCookie("", 0));
+        }
+    }
+
+    private static Cookie buildAuth0RetryCookie(String value, int maxAge) {
+        Cookie cookie = new Cookie(AUTH0_RETRY_COOKIE, value);
+        cookie.setMaxAge(maxAge);
+        cookie.setHttpOnly(true);
+        cookie.setPath("/");
+        if ("true".equals(System.getenv("AKTO_HTTPS_FLAG"))) {
+            cookie.setSecure(true);
+        }
+        return cookie;
+    }
+
     public String registerViaAuth0() throws Exception {
         logger.debugAndAddToDb("registerViaAuth0 called");
         String error = servletRequest.getParameter(ERROR_STR);
@@ -253,7 +316,17 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                 }
             }
         }
-        Tokens tokens = Auth0.getInstance().handle(servletRequest, servletResponse);
+        Tokens tokens;
+        try {
+            tokens = Auth0.getInstance().handle(servletRequest, servletResponse);
+        } catch (IdentityVerificationException e) {
+            // Covers InvalidRequestException: the browser's Auth0 state cookie was replaced by another login start
+            if (restartAuth0Login(parsedState, e)) {
+                return SUCCESS.toUpperCase();
+            }
+            throw e;
+        }
+        clearAuth0RetryCookie();
         String accessToken = tokens.getAccessToken();
         String refreshToken = tokens.getRefreshToken();
         String idToken = tokens.getIdToken();

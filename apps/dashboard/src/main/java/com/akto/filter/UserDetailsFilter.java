@@ -2,6 +2,7 @@ package com.akto.filter;
 
 import com.akto.action.AccessTokenAction;
 import com.akto.action.ProfileAction;
+import com.akto.action.SignupAction;
 import com.akto.dao.ApiTokensDao;
 import com.akto.dao.SignupDao;
 import com.akto.dao.UsersDao;
@@ -54,6 +55,8 @@ public class UserDetailsFilter implements Filter {
     private static final LoggerMaker logger = new LoggerMaker(UserDetailsFilter.class, LogDb.DASHBOARD);
     public static final String LOGIN_URI = "/login";
     public static final String API_URI = "/api";
+    // Called by the frontend in the background to refresh the access token; not a page to return to after login
+    private static final String ACCESS_TOKEN_URI = "/dashboard/accessToken";
 
     private static void setSession(HttpSession session, String username, String signedUp){
         session.setAttribute("username", username);
@@ -149,10 +152,13 @@ public class UserDetailsFilter implements Filter {
         if (!httpServletRequest.getRequestURI().contains(LOGIN_URI) && !httpServletRequest.getRequestURI().contains("/auth/login") && !httpServletRequest.getRequestURI().contains("api/googleConfig")) {
 
             boolean isSetupLink = "/dashboard/setup".equalsIgnoreCase(httpServletRequest.getRequestURI());
+            // A background token refresh must not carry a return path: its login state would then differ from the
+            // user's own login state, and replacing the shared Auth0 state cookie would fail the user's callback
+            boolean isAccessTokenRefresh = SignupAction.AUTH0_LOGIN_FIX_ENABLED && ACCESS_TOKEN_URI.equals(httpServletRequest.getRequestURI());
             // Keep the query string so the consent page survives login
             String queryString = httpServletRequest.getQueryString();
             String target = httpServletRequest.getRequestURI() + (queryString == null ? "" : "?" + queryString);
-            String redirectParam = isSetupLink ? "" : ("?redirect_uri=" + URLEncoder.encode(target, StandardCharsets.UTF_8));
+            String redirectParam = (isSetupLink || isAccessTokenRefresh) ? "" : ("?redirect_uri=" + URLEncoder.encode(target, StandardCharsets.UTF_8));
             httpServletResponse.sendRedirect(LOGIN_URI+redirectParam);
             return;
         }
