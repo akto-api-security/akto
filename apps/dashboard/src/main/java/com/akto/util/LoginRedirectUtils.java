@@ -6,8 +6,6 @@ public class LoginRedirectUtils {
     public static final String DEFAULT_LANDING_PATH = "/dashboard/observe/inventory";
     // Auth0 state key for the return path
     public static final String RETURN_PATH_STATE_KEY = "returnPath";
-    // Only these pages carry a return path through login
-    public static final String MCP_OAUTH_PATH_PREFIX = "/dashboard/mcp-oauth/";
 
     private static final String DASHBOARD_PATH_PREFIX = "/dashboard/";
     private static final int MAX_RETURN_PATH_LENGTH = 2048;

@@ -114,8 +114,7 @@ public class HomeAction implements Action, SessionAware, ServletResponseAware, S
             }
             BasicDBObject authState = new BasicDBObject();
             String returnPath = LoginRedirectUtils.safeReturnPath(redirectUri);
-            // A per-tab Auth0 state fails logins started in other tabs, so only the MCP consent page gets one
-            if (returnPath != null && returnPath.startsWith(LoginRedirectUtils.MCP_OAUTH_PATH_PREFIX)) {
+            if (returnPath != null) {
                 authState.put(LoginRedirectUtils.RETURN_PATH_STATE_KEY, returnPath);
             }
             return redirectToAuth0(servletRequest, servletResponse, accessToken, authState);
