@@ -16,7 +16,7 @@ import {
   Tooltip,
   Banner,
   Modal,
-  ButtonGroup,
+  Tabs,
 } from '@shopify/polaris';
 
 import {
@@ -627,6 +627,18 @@ function SingleTestRunPage() {
   const showSmartTestingLive = Boolean(currentSummary?.hexId)
     && shouldShowSmartTestingExecutionTrace(testingRunResultSummariesObj?.testingRun?.runAutomatedTests)
   const smartView = showSmartTestingLive && view === 'smart'
+  // the page's two views: the run's results, or its smart testing (live while the run is running)
+  const viewTabs = showSmartTestingLive ? (
+    <Tabs
+      key="view-tabs"
+      tabs={[
+        { id: 'results', content: 'Test results' },
+        { id: 'smart', content: 'Smart testing', badge: currentSummary?.state === 'RUNNING' ? 'Live' : undefined },
+      ]}
+      selected={smartView ? 1 : 0}
+      onSelect={(index) => setView(index === 1 ? 'smart' : 'results')}
+    />
+  ) : null
 
   // Reopens the issues behind the selected results in the Ignored Issues tab, the same as "Reopen"
   // in the result flyout, then recounts this run so the results move back to Vulnerable.
@@ -1455,18 +1467,10 @@ function SingleTestRunPage() {
       <PageWithMultipleCards
         title={headingComp}
         primaryAction={!workflowTest ? <Box paddingInlineEnd={1}><Button primary onClick={() => exportTestRunResults()}>Export results</Button></Box> : undefined}
-        secondaryActions={!workflowTest ? (showSmartTestingLive ? (
-          <>
-            <ButtonGroup segmented>
-              <Button pressed={!smartView} onClick={() => setView('results')}>Results</Button>
-              <Button pressed={smartView} onClick={() => setView('smart')}>Smart testing</Button>
-            </ButtonGroup>
-            {moreActionsComp}
-          </>
-        ) : moreActionsComp) : undefined}
+        secondaryActions={!workflowTest ? moreActionsComp : undefined}
         components={smartView
-          ? [runningTestsComp, <SmartTestingWorkspace key={`smart-${currentSummary.hexId}`} summaryHexId={currentSummary.hexId} />]
-          : resultComponents}
+          ? [viewTabs, runningTestsComp, <SmartTestingWorkspace key={`smart-${currentSummary.hexId}`} summaryHexId={currentSummary.hexId} />]
+          : (viewTabs ? [viewTabs, ...resultComponents] : resultComponents)}
         backUrl={"/dashboard/testing"}
       />
       <ReRunModal selectedTestRun={selectedTestRun} shouldRefresh={false} />

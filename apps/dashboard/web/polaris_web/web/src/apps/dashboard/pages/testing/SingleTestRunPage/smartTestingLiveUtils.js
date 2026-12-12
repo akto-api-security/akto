@@ -3,18 +3,6 @@
 export const LIVE_POLL_MS = 1000; // while an agent is working
 export const IDLE_POLL_MS = 4000; // when none is: new APIs of the run may still start
 
-const STATUS = {
-    RUNNING: { tone: 'info', label: 'Running' },
-    COMPLETED: { tone: 'success', label: 'Done' },
-    STOPPED: { tone: 'warning', label: 'Stopped' },
-    SKIPPED: { tone: undefined, label: 'Skipped' },
-    FAILED: { tone: 'critical', label: 'Failed' },
-};
-
-export function statusBadge(status) {
-    return STATUS[status] || { tone: undefined, label: status || 'Unknown' };
-}
-
 // An API whose agent sent nothing for this long is not shown as running (its "finished" call may have been lost).
 const STALE_RUN_SECS = 30 * 60;
 
@@ -71,6 +59,8 @@ export function blocksOf(events) {
             continue;
         }
         requests = null;
+        if (phase === 'plan' && !(event.attempt > 0) && !/^Started a helper agent/.test(text)) continue;
+        if (phase === 'status' && /^(Finished|Skipped):/.test(text)) continue; // shown as the test's outcome
         if (phase === 'repair') {
             if (!repair) {
                 repair = { type: 'repair', key, steps: [] };
@@ -116,7 +106,8 @@ export function conversation(runs, events, messages) {
         byRun.get(event.runKey).push(event);
     }
     const items = (runs || []).map((run) => {
-        const blocks = blocksOf((byRun.get(run.runKey) || []).slice().sort((a, b) => a.seq - b.seq));
+        const ordered = (byRun.get(run.runKey) || []).slice().sort((a, b) => a.seq - b.seq);
+        const blocks = blocksOf(ordered);
         const attempts = blocks.filter((block) => block.type === 'attempt');
         return {
             type: 'api',
@@ -124,6 +115,7 @@ export function conversation(runs, events, messages) {
             ts: run.startedTs || 0,
             run,
             blocks,
+            skipReason: skipReason(ordered),
             attempts: attempts.length,
             vulnerable: attempts.filter((attempt) => attempt.verdict === 'vulnerable').length,
         };
@@ -164,16 +156,6 @@ export function requestParts(text) {
     const match = value.match(/^(\S+\s+\S+)(?:\s+→\s+(?:HTTP \d{3}|no answer))?(?:\s+\((.*)\))?\s*$/);
     if (!match) return { request: shortRequest(value), why: '' };
     return { request: shortRequest(match[1]), why: match[2] || '' };
-}
-
-/** Totals for the header. */
-export function totals(items) {
-    const apis = items.filter((item) => item.type === 'api');
-    return {
-        apis: apis.length,
-        running: apis.filter((item) => isRunning(item.run)).length,
-        vulnerable: apis.reduce((sum, item) => sum + item.vulnerable, 0),
-    };
 }
 
 /** The request without its host and query string: "PUT /api/…/alertConfigs/6af5… | webhookUrl: …". */
@@ -225,10 +207,83 @@ export function runStats(items) {
     };
 }
 
+/** Once the test run is over nothing in it is running, whatever an agent last reported. */
+export function settledRuns(runs, ended) {
+    if (!ended) return runs || [];
+    return (runs || []).map((run) => (run.status === 'RUNNING' ? { ...run, status: 'STOPPED' } : run));
+}
+
+/** Why a test was skipped, from its last step ("Skipped: <reason>"). */
+export function skipReason(events) {
+    const last = [...(events || [])].reverse().find((event) => /^Skipped:/.test(event.content || ''));
+    return last ? last.content.replace(/^Skipped:\s*/, '') : '';
+}
+
+/** One test's outcome in plain words: what a watcher wants to know about it. */
+export function testOutcome(item) {
+    if (isRunning(item.run)) return { tone: 'info', label: 'Testing', running: true };
+    if (item.vulnerable > 0) return { tone: 'critical', label: item.vulnerable === 1 ? 'Vulnerable' : `${item.vulnerable} vulnerabilities` };
+    const status = item.run.status;
+    if (status === 'SKIPPED') return { tone: 'subdued', label: 'Skipped' };
+    if (status === 'STOPPED') return { tone: 'warning', label: 'Stopped' };
+    if (status === 'FAILED') return { tone: 'warning', label: 'Could not finish' };
+    if (status === 'COMPLETED') return { tone: 'success', label: 'No issues found' };
+    return { tone: 'subdued', label: 'Waiting' };
+}
+
+/**
+ * The run's tests grouped by API (method and path), the API most recently started first: one API can be tested by
+ * several tests, and the list shows each API once.
+ */
+export function groupByApi(items) {
+    const groups = new Map();
+    for (const item of items) {
+        if (item.type !== 'api') continue;
+        const key = `${item.run.method} ${item.run.url}`;
+        if (!groups.has(key)) groups.set(key, { key, method: item.run.method, url: item.run.url, tests: [], ts: 0 });
+        const group = groups.get(key);
+        group.tests.push(item);
+        group.ts = Math.max(group.ts, item.ts);
+    }
+    return [...groups.values()].map((group) => ({
+        ...group,
+        running: group.tests.filter((item) => isRunning(item.run)).length,
+        vulnerable: group.tests.reduce((sum, item) => sum + item.vulnerable, 0),
+        skipped: group.tests.filter((item) => item.run.status === 'SKIPPED').length,
+    })).sort((a, b) => b.ts - a.ts);
+}
+
+/** An API's outcome over its tests. */
+export function apiOutcome(group) {
+    if (group.running) return { tone: 'info', label: 'Testing', running: true };
+    if (group.vulnerable) return { tone: 'critical', label: group.vulnerable === 1 ? 'Vulnerable' : `${group.vulnerable} vulnerabilities` };
+    if (group.skipped === group.tests.length) return { tone: 'subdued', label: 'Skipped' };
+    if (group.tests.some((item) => ['STOPPED', 'FAILED'].includes(item.run.status))) return { tone: 'warning', label: 'Stopped' };
+    return { tone: 'success', label: 'No issues found' };
+}
+
+/** "3 tests, 1 skipped" under an API in the list. */
+export function apiDetail(group) {
+    const tests = `${group.tests.length} test${group.tests.length === 1 ? '' : 's'}`;
+    return group.skipped && group.skipped < group.tests.length ? `${tests}, ${group.skipped} skipped` : tests;
+}
+
+/** The numbers above the list: APIs (and which of them are testing, vulnerable, skipped), tests and requests. */
+export function workspaceStats(groups, items) {
+    return {
+        apis: groups.length,
+        running: groups.filter((group) => group.running).length,
+        vulnerable: groups.filter((group) => group.vulnerable).length,
+        skipped: groups.filter((group) => group.skipped === group.tests.length).length,
+        tests: groups.reduce((sum, group) => sum + group.tests.length, 0),
+        requests: runStats(items).requests,
+    };
+}
+
 /** Whether an API belongs in the list under a stats filter. */
-export function matchesFilter(item, filter) {
-    if (filter === 'running') return isRunning(item.run);
-    if (filter === 'vulnerable') return item.vulnerable > 0;
-    if (filter === 'skipped') return item.run.status === 'SKIPPED';
+export function matchesFilter(group, filter) {
+    if (filter === 'running') return group.running > 0;
+    if (filter === 'vulnerable') return group.vulnerable > 0;
+    if (filter === 'skipped') return group.skipped === group.tests.length;
     return true;
 }

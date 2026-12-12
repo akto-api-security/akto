@@ -11,8 +11,9 @@ import AgenticSearchInput from "../../agentic/components/AgenticSearchInput";
 import LocalStore from "../../../../main/LocalStorageStore";
 import func from "@/util/func";
 import {
-    IDLE_POLL_MS, LIVE_POLL_MS, attemptResult, conversation, isRunning, mergeEvents, nextCursor, repeatsHeader,
-    matchesFilter, requestParts, requestResult, responseSummary, runStats, shortRequest, statusBadge, testName, wasStopped,
+    IDLE_POLL_MS, LIVE_POLL_MS, apiDetail, apiOutcome, attemptResult, conversation, groupByApi, isRunning, matchesFilter,
+    mergeEvents, nextCursor, repeatsHeader, requestParts, requestResult, responseSummary, settledRuns, shortRequest,
+    testName, testOutcome, wasStopped, workspaceStats,
 } from "./smartTestingLiveUtils";
 
 const MONO = { fontFamily: "SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace", fontSize: "12.5px", lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 };
@@ -218,55 +219,58 @@ function ApiBlocks({ item, isNew }) {
     );
 }
 
-function ApiState({ item }) {
-    if (isRunning(item.run)) return <Spinner size="small" accessibilityLabel="Running" />;
-    if (item.vulnerable > 0) return <Status tone="critical" label={`${item.vulnerable} vulnerable`} />;
-    const badge = statusBadge(item.run.status);
-    return <Status tone={badge.tone || "subdued"} label={badge.label} />;
+// A test's or an API's outcome: a spinner while it is being tested, a coloured label once it is not.
+function Outcome({ outcome }) {
+    if (outcome.running) {
+        return (
+            <span style={{ ...SMALL, display: "inline-flex", alignItems: "center", gap: 6, color: TONE_COLOR.info }}>
+                <Spinner size="small" accessibilityLabel="Testing" />
+                {outcome.label}
+            </span>
+        );
+    }
+    return <Status tone={outcome.tone} label={outcome.label} />;
 }
 
-function ApiHeading({ item, subCategoryMap, maxWidth }) {
-    return (
-        <div style={{ minWidth: 0 }}>
-            <GetPrettifyEndpoint method={item.run.method} url={item.run.url} maxWidth={maxWidth} methodBoxWidth="auto" />
-            <Text variant="bodySm" color="subdued" truncate>{testName(item.run.testSubType, subCategoryMap)}</Text>
-        </div>
-    );
-}
-
-// The whole run in one place: each API as a section that opens, and the messages sent to the agents.
-function ApiSection({ item, subCategoryMap, open, onToggle, isNew }) {
+// One test of the API picked: its name and outcome; open it for what its agents did.
+function TestSection({ item, subCategoryMap, open, onToggle, isNew }) {
+    const attempts = item.attempts ? `${item.attempts} attempt${item.attempts === 1 ? "" : "s"}` : "";
+    const detail = item.run.status === "SKIPPED" ? item.skipReason : attempts;
     return (
         <Box borderRadius="3" borderWidth="1" borderColor="border-subdued" background="bg">
-            <div onClick={onToggle} style={{ cursor: "pointer" }} role="button" tabIndex={0}
-                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onToggle()}>
-                <Box padding="3" paddingInlineEnd="4">
-                    <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                        <Box><Icon source={open ? ChevronDownMinor : ChevronRightMinor} color="subdued" /></Box>
-                        <div style={{ flex: 1, minWidth: 0 }}><ApiHeading item={item} subCategoryMap={subCategoryMap} maxWidth="40vw" /></div>
-                        <div style={{ flexShrink: 0 }}><ApiState item={item} /></div>
+            <Pressable onClick={onToggle} accessibilityLabel={`${open ? "Hide" : "Show"} ${testName(item.run.testSubType, subCategoryMap)}`}
+                padding="3" paddingInlineEnd="4" hoverBackground="bg-subdued" borderRadius="3">
+                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                    <Box><Icon source={open ? ChevronDownMinor : ChevronRightMinor} color="subdued" /></Box>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                        <Text fontWeight="semibold" truncate>{testName(item.run.testSubType, subCategoryMap)}</Text>
+                        {detail ? <Text variant="bodySm" color="subdued">{detail}</Text> : null}
                     </div>
-                </Box>
-            </div>
-            <Collapsible open={open} id={`api-${item.key}`}>
+                    <div style={{ flexShrink: 0 }}><Outcome outcome={testOutcome(item)} /></div>
+                </div>
+            </Pressable>
+            <Collapsible open={open} id={`test-${item.key}`}>
                 <Box padding="4" paddingBlockStart="1"><ApiBlocks item={item} isNew={isNew} /></Box>
             </Collapsible>
         </Box>
     );
 }
 
-// One line in the API list: the method and the path (cut to fit; whole on hover), and the test under it.
-function ApiLine({ item, subCategoryMap }) {
-    const path = shortRequest(item.run.url || "");
+// One API in the list: the method and the path (cut to fit; whole on hover), how many tests, and its outcome.
+function ApiLine({ group }) {
+    const path = shortRequest(group.url || "");
     return (
-        <div style={{ minWidth: 0 }} title={`${item.run.method} ${path}`}>
-            <div style={{ display: "flex", gap: 6, minWidth: 0, fontSize: "13px", lineHeight: 1.45 }}>
-                <span style={{ fontWeight: 600, flexShrink: 0 }}>{item.run.method}</span>
-                <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", direction: "rtl", textAlign: "left" }}>
-                    {`\u200e${path}`}
-                </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }} title={`${group.method} ${path}`}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", gap: 6, minWidth: 0, fontSize: "13px", lineHeight: 1.45 }}>
+                    <span style={{ fontWeight: 600, flexShrink: 0 }}>{group.method}</span>
+                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", direction: "rtl", textAlign: "left" }}>
+                        {`\u200e${path}`}
+                    </span>
+                </div>
+                <Text variant="bodySm" color="subdued">{apiDetail(group)}</Text>
             </div>
-            <Text variant="bodySm" color="subdued" truncate>{testName(item.run.testSubType, subCategoryMap)}</Text>
+            <div style={{ flexShrink: 0 }}><Outcome outcome={apiOutcome(group)} /></div>
         </div>
     );
 }
@@ -278,6 +282,42 @@ function ListRow({ selected, onSelect, label, children }) {
             borderBlockEndWidth="1" borderColor="border-subdued" padding="3" paddingInlineStart="4">
             {children}
         </Pressable>
+    );
+}
+
+// The run at a glance: where it stands, what it found (each finding opens its API) and the messages sent to it.
+function Overview({ runLine, ended, findings, messages, subCategoryMap, onOpen }) {
+    return (
+        <VerticalStack gap="5">
+            <Text as="p" variant="headingMd">{runLine}</Text>
+            <VerticalStack gap="2">
+                <Text as="h3" variant="headingSm">Findings</Text>
+                {findings.length ? (
+                    <Box borderRadius="2" borderWidth="1" borderColor="border-subdued">
+                        {findings.map((item) => (
+                            <Pressable key={item.key} onClick={() => onOpen(item)} accessibilityLabel={`Open ${item.run.method} ${item.run.url}`}
+                                padding="3" hoverBackground="bg-subdued" borderBlockEndWidth="1" borderColor="border-subdued">
+                                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                        <GetPrettifyEndpoint method={item.run.method} url={item.run.url} maxWidth="40vw" methodBoxWidth="auto" />
+                                        <Text variant="bodySm" color="subdued" truncate>{testName(item.run.testSubType, subCategoryMap)}</Text>
+                                    </div>
+                                    <Status tone="critical" label={item.vulnerable === 1 ? "Vulnerable" : `${item.vulnerable} vulnerabilities`} />
+                                </div>
+                            </Pressable>
+                        ))}
+                    </Box>
+                ) : (
+                    <Text color="subdued">{ended ? "Smart testing found no vulnerabilities in this run." : "None yet. Findings appear here as soon as they are proven."}</Text>
+                )}
+            </VerticalStack>
+            {messages.length ? (
+                <VerticalStack gap="2">
+                    <Text as="h3" variant="headingSm">Your messages to the agents</Text>
+                    {messages.map((item) => <AgenticUserMessage key={item.key} content={item.text} />)}
+                </VerticalStack>
+            ) : null}
+        </VerticalStack>
     );
 }
 
@@ -327,26 +367,30 @@ function useSmartTestingRun(summaryHexId) {
     return { runs, events, messages, runState, loaded, refresh };
 }
 
-const FILTERS = [["all", "APIs"], ["running", "Running"], ["vulnerable", "Vulnerable"], ["skipped", "Skipped"]];
-const WHOLE_RUN = "whole-run";
+const FILTERS = [["all", "APIs"], ["running", "Testing now"], ["vulnerable", "Vulnerable"], ["skipped", "Skipped"]];
+const OVERVIEW = "overview";
 
-// A test run's smart testing: its numbers, the APIs being tested, the steps of the one picked (or of the whole run),
-// and a box to message every agent of the run while it is running.
+// A test run's smart testing: its numbers, the APIs being tested, the tests of the one picked (or the run at a
+// glance), and a box to message every agent of the run while it is running.
 function SmartTestingWorkspace({ summaryHexId }) {
     const { runs, events, messages, runState, loaded, refresh } = useSmartTestingRun(summaryHexId);
     const subCategoryMap = LocalStore.getState().subCategoryMap;
     const [filter, setFilter] = useState("all");
-    const [selected, setSelected] = useState(WHOLE_RUN);
-    const [toggled, setToggled] = useState({}); // whole-run sections opened or closed by hand
+    const [selected, setSelected] = useState(OVERVIEW);
+    const [toggled, setToggled] = useState({}); // tests opened or closed by hand
     const firstKeys = useRef(null); // steps already there when the view opened: shown at once, not typed in
     const scroller = useRef(null);
     const nearBottom = useRef(true);
 
-    const items = useMemo(() => conversation(runs, events, messages), [runs, events, messages]);
-    const apis = useMemo(() => items.filter((item) => item.type === "api"), [items]);
-    const stats = runStats(items);
-    const listed = useMemo(() => [...apis].reverse().filter((item) => matchesFilter(item, filter)), [apis, filter]);
-    const current = apis.find((item) => item.key === selected) || null;
+    const stopped = wasStopped(messages) || runState === "STOPPED";
+    const ended = stopped || (runState !== null && !["RUNNING", "SCHEDULED"].includes(runState));
+    const items = useMemo(() => conversation(settledRuns(runs, ended), events, messages), [runs, events, messages, ended]);
+    const groups = useMemo(() => groupByApi(items), [items]);
+    const stats = workspaceStats(groups, items);
+    const listed = useMemo(() => groups.filter((group) => matchesFilter(group, filter)), [groups, filter]);
+    const current = groups.find((group) => group.key === selected) || null;
+    const findings = items.filter((item) => item.type === "api" && item.vulnerable > 0);
+    const sent = items.filter((item) => item.type === "user");
 
     useEffect(() => {
         if (loaded && firstKeys.current === null) {
@@ -355,18 +399,19 @@ function SmartTestingWorkspace({ summaryHexId }) {
     }, [loaded, items]);
     const isNew = (key) => firstKeys.current !== null && !firstKeys.current.has(key);
 
-    // follow new steps, unless the watcher scrolled up to read
+    // follow new steps of the API picked, unless the watcher scrolled up to read
     useEffect(() => {
         const el = scroller.current;
-        if (el && nearBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    }, [items, selected]);
+        if (el && current && nearBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }, [items, current]);
     const onScroll = () => {
         const el = scroller.current;
         if (el) nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
     };
     const select = (key) => {
-        nearBottom.current = true;
+        nearBottom.current = key !== OVERVIEW;
         setSelected(key);
+        if (key === OVERVIEW && scroller.current) scroller.current.scrollTo({ top: 0 });
     };
 
     const [draft, setDraft] = useState("");
@@ -378,8 +423,7 @@ function SmartTestingWorkspace({ summaryHexId }) {
         try {
             await api.sendSmartTestingRunMessage(summaryHexId, text);
             setDraft("");
-            nearBottom.current = true;
-            setSelected(WHOLE_RUN);
+            setSelected(OVERVIEW);
             refresh();
         } catch {
             func.setToast(true, true, "The message was not sent. Check that the test run is still running and send it again.");
@@ -388,15 +432,14 @@ function SmartTestingWorkspace({ summaryHexId }) {
         }
     }, [summaryHexId, sending, refresh]);
 
-    const stopped = wasStopped(messages) || runState === "STOPPED";
-    const ended = stopped || (runState !== null && !["RUNNING", "SCHEDULED"].includes(runState));
     const endedLine = stopped ? "This test run was stopped" : "This test run has finished";
-    const runLine = ended ? endedLine
-        : stats.running ? `Testing ${stats.running} API${stats.running === 1 ? "" : "s"} now`
-            : stats.apis ? "Waiting for the next API" : "Waiting for the first API to start";
+    const runLine = ended ? `${endedLine}.`
+        : stats.running ? `Testing ${stats.running} API${stats.running === 1 ? "" : "s"} now.`
+            : stats.apis ? "Waiting for the next API to start." : "Waiting for the first API to start.";
 
-    const lastApiKey = [...items].reverse().find((item) => item.type === "api")?.key;
-    const isOpen = (item) => (item.key in toggled ? toggled[item.key] : isRunning(item.run) || item.key === lastApiKey);
+    // a test is open while it is being tested, when it found something, or when it is the API's only test
+    const isOpen = (item) => (item.key in toggled ? toggled[item.key]
+        : isRunning(item.run) || item.vulnerable > 0 || (current?.tests.length === 1));
 
     const summaryItems = [
         ...FILTERS.map(([key, title]) => ({
@@ -406,37 +449,34 @@ function SmartTestingWorkspace({ summaryHexId }) {
             onClick: () => setFilter(filter === key && key !== "all" ? "all" : key),
             selected: filter === key,
         })),
+        { title: "Tests", data: stats.tests },
         { title: "Requests sent", data: stats.requests },
     ];
 
     return (
         <VerticalStack gap="4">
             <SummaryCardInfo summaryItems={summaryItems} />
-            <div style={{ display: "grid", gridTemplateColumns: "minmax(240px, 320px) minmax(0, 1fr)", gap: 16,
-                height: "calc(100vh - 290px)", minHeight: 520 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 340px) minmax(0, 1fr)", gap: 16,
+                height: "calc(100vh - 330px)", minHeight: 520 }}>
                 <Card padding="0">
                     <div style={{ height: "100%", overflowY: "auto" }}>
-                        <ListRow selected={selected === WHOLE_RUN} onSelect={() => select(WHOLE_RUN)} label="Show the whole run">
+                        <ListRow selected={selected === OVERVIEW} onSelect={() => select(OVERVIEW)} label="Show the overview">
                             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                                 <div style={{ flex: 1, minWidth: 0 }}>
-                                    <Text fontWeight="semibold">Whole run</Text>
-                                    <Text variant="bodySm" color="subdued">{runLine}</Text>
+                                    <Text fontWeight="semibold">Overview</Text>
+                                    <Text variant="bodySm" color="subdued">{findings.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : "Findings and your messages"}</Text>
                                 </div>
-                                {stats.running && !ended ? <Spinner size="small" accessibilityLabel="Running" /> : null}
                             </div>
                         </ListRow>
-                        {listed.map((item) => (
-                            <ListRow key={item.key} selected={selected === item.key} onSelect={() => select(item.key)}
-                                label={`Show ${item.run.method} ${item.run.url}`}>
-                                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                                    <div style={{ flex: 1, minWidth: 0 }}><ApiLine item={item} subCategoryMap={subCategoryMap} /></div>
-                                    <div style={{ flexShrink: 0 }}><ApiState item={item} /></div>
-                                </div>
+                        {listed.map((group) => (
+                            <ListRow key={group.key} selected={selected === group.key} onSelect={() => select(group.key)}
+                                label={`Show ${group.method} ${group.url}`}>
+                                <ApiLine group={group} />
                             </ListRow>
                         ))}
                         {loaded && !listed.length ? (
                             <Box padding="4">
-                                <Text color="subdued">{apis.length ? "No API matches this filter. Select APIs above to see them all."
+                                <Text color="subdued">{groups.length ? "No API matches this filter. Select APIs above to see them all."
                                     : "APIs appear here as smart testing starts on them."}</Text>
                             </Box>
                         ) : null}
@@ -444,34 +484,30 @@ function SmartTestingWorkspace({ summaryHexId }) {
                 </Card>
                 <Card padding="0">
                     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-                        <Box padding="4" borderBlockEndWidth="1" borderColor="border-subdued">
-                            {current ? (
+                        {current ? (
+                            <Box padding="4" borderBlockEndWidth="1" borderColor="border-subdued">
                                 <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-                                    <div style={{ flex: 1, minWidth: 0 }}><ApiHeading item={current} subCategoryMap={subCategoryMap} maxWidth="48vw" /></div>
-                                    <div style={{ flexShrink: 0 }}><ApiState item={current} /></div>
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                        <GetPrettifyEndpoint method={current.method} url={current.url} maxWidth="48vw" methodBoxWidth="auto" />
+                                        <Text variant="bodySm" color="subdued">{apiDetail(current)}</Text>
+                                    </div>
+                                    <div style={{ flexShrink: 0 }}><Outcome outcome={apiOutcome(current)} /></div>
                                 </div>
-                            ) : (
-                                <HorizontalStack align="space-between" blockAlign="center">
-                                    <Text variant="headingSm">Whole run</Text>
-                                    {stopped ? <Status tone="warning" label="Stopped" /> : ended ? <Status tone="success" label="Finished" /> : null}
-                                </HorizontalStack>
-                            )}
-                        </Box>
+                            </Box>
+                        ) : null}
                         <div ref={scroller} onScroll={onScroll} style={{ flex: 1, overflowY: "auto", padding: 16 }}>
                             {!loaded ? <Working label="Connecting…" /> : null}
-                            {loaded && current ? <ApiBlocks item={current} isNew={isNew} /> : null}
-                            {loaded && !current && items.length === 0 ? (
-                                <Text color="subdued">Each API's steps appear here as smart testing works on it.</Text>
+                            {loaded && current ? (
+                                <VerticalStack gap="3">
+                                    {current.tests.map((item) => (
+                                        <TestSection key={item.key} item={item} subCategoryMap={subCategoryMap} open={isOpen(item)}
+                                            onToggle={() => setToggled((known) => ({ ...known, [item.key]: !isOpen(item) }))} isNew={isNew} />
+                                    ))}
+                                </VerticalStack>
                             ) : null}
                             {loaded && !current ? (
-                                <VerticalStack gap="3">
-                                    {items.map((item) => (item.type === "user" ? (
-                                        <AgenticUserMessage key={item.key} content={item.text} />
-                                    ) : (
-                                        <ApiSection key={item.key} item={item} subCategoryMap={subCategoryMap} open={isOpen(item)}
-                                            onToggle={() => setToggled((known) => ({ ...known, [item.key]: !isOpen(item) }))} isNew={isNew} />
-                                    )))}
-                                </VerticalStack>
+                                <Overview runLine={runLine} ended={ended} findings={findings} messages={sent} subCategoryMap={subCategoryMap}
+                                    onOpen={(item) => select(`${item.run.method} ${item.run.url}`)} />
                             ) : null}
                         </div>
                         <Box padding="4" borderBlockStartWidth="1" borderColor="border-subdued">
