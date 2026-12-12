@@ -137,9 +137,7 @@ public class AutomatedAgenticTestExecutor {
                     results.add(result);
                 }
                 String skipReason = root.path("skipped").asBoolean(false) && root.hasNonNull("skipReason") ? root.get("skipReason").asText() : null;
-                String vulnerabilityClass = root.path("finding").hasNonNull("vulnerabilityClass")
-                        ? root.path("finding").get("vulnerabilityClass").asText() : null;
-                return new PentestExecutionResult(results, aiSummaryTraces, skipReason).withVulnerabilityClass(vulnerabilityClass);
+                return new PentestExecutionResult(results, aiSummaryTraces, skipReason);
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("AutomatedAgenticTestExecutor: error executing agentic test: " + e.getMessage());

@@ -390,16 +390,16 @@ public class StartTestAction extends UserAction {
         int scheduleTimestamp = this.startTimestamp == 0 ? Context.now() : this.startTimestamp;
         handleCallFromAktoGpt();
 
-        // smart testing with no tests chosen is black-box testing: smart testing decides what to test on each API
+        // smart testing with no tests chosen runs every active smart test (each result stays under its own test)
         if (this.runAutomatedTests && this.testingRunHexId == null
                 && (this.selectedTests == null || this.selectedTests.isEmpty())
                 && (this.testSuiteIds == null || this.testSuiteIds.isEmpty())) {
-            String blackBox = smartBlackBoxTemplate();
-            if (blackBox == null) {
+            List<String> smartTests = activeSmartTests();
+            if (smartTests.isEmpty()) {
                 addActionError("Select at least one test");
                 return ERROR.toUpperCase();
             }
-            this.selectedTests = new ArrayList<>(Collections.singletonList(blackBox));
+            this.selectedTests = new ArrayList<>(smartTests);
         }
 
         TestingRun localTestingRun = null;
@@ -1340,74 +1340,27 @@ public class StartTestAction extends UserAction {
         return SUCCESS.toUpperCase();
     }
 
-    static final String SMART_BLACK_BOX = "SMART_BLACK_BOX";
+    static final String SMART_TEST_PREFIX = "SMART_";
+    // a smart test is one that only smart testing runs
+    static final java.util.regex.Pattern ONLY_SMART_TESTING = java.util.regex.Pattern.compile("onlySmartTestingAllowed:\\s*true");
 
-    /**
-     * The built-in black-box smart test, saved to the account when it is first used and updated when the bundled
-     * version changes; null if it cannot be.
-     */
-    private String smartBlackBoxTemplate() {
+    /** The account's active smart tests, by id; empty if they cannot be read. */
+    private List<String> activeSmartTests() {
+        List<String> ids = new ArrayList<>();
         try {
-            String content;
-            try (java.io.InputStream in = StartTestAction.class.getResourceAsStream("/smart_testing/SMART_BLACK_BOX.yaml")) {
-                if (in == null) return null;
-                content = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            }
-            User user = getSUser();
-            String author = user == null ? "system" : user.getLogin();
-            try {
-                smartFindingTemplates(author);
-            } catch (Throwable t) {  // display templates never stop a test from starting
-                loggerMaker.errorAndAddToDb("Smart testing templates could not be saved: " + t, LogDb.DASHBOARD);
-            }
-            com.akto.dto.test_editor.YamlTemplate saved = YamlTemplateDao.instance.findOne(Filters.eq(Constants.ID, SMART_BLACK_BOX));
-            if (saved != null && content.equals(saved.getContent())) return SMART_BLACK_BOX;
-            com.akto.dto.test_editor.TestConfig config = com.akto.dao.test_editor.TestConfigYamlParser.parseTemplate(content);
-            YamlTemplateDao.instance.updateOne(Filters.eq(Constants.ID, SMART_BLACK_BOX), Updates.combine(
-                    Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.CREATED_AT, Context.now()),
-                    Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.AUTHOR, author),
-                    Updates.set(com.akto.dto.test_editor.YamlTemplate.UPDATED_AT, Context.now()),
-                    Updates.set(com.akto.dto.test_editor.YamlTemplate.CONTENT, content),
-                    Updates.set(com.akto.dto.test_editor.YamlTemplate.INFO, config.getInfo()),
-                    Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.SOURCE, com.akto.util.enums.GlobalEnums.YamlTemplateSource.CUSTOM)));
-            return SMART_BLACK_BOX;
-        } catch (Exception e) {
-            loggerMaker.errorAndAddToDb(e, "Black-box smart test could not be saved: " + e, LogDb.DASHBOARD);
-            return null;
-        }
-    }
-
-    /**
-     * The smart templates a black-box run stores its proved results under, one per vulnerability class: ordinary
-     * active smart templates in Akto's own categories, so every page shows them like any other test. A template whose
-     * YAML does not read back is not saved (its results keep the runner template).
-     */
-    private void smartFindingTemplates(String author) {
-        for (String id : com.akto.util.SmartFindingTemplates.ids()) {
-            try {
-                String content = com.akto.util.SmartFindingTemplates.yaml(id.substring(com.akto.util.SmartFindingTemplates.PREFIX.length()));
-                if (content == null) {
-                    loggerMaker.errorAndAddToDb("Smart testing template " + id + " is not valid; not saved", LogDb.DASHBOARD);
-                    continue;
+            for (com.akto.dto.test_editor.YamlTemplate template : YamlTemplateDao.instance.findAll(
+                    Filters.and(Filters.regex(Constants.ID, "^" + SMART_TEST_PREFIX), Filters.ne(com.akto.dto.test_editor.YamlTemplate.INACTIVE, true)),
+                    Projections.include(Constants.ID, com.akto.dto.test_editor.YamlTemplate.CONTENT))) {
+                if (template.getContent() != null && ONLY_SMART_TESTING.matcher(template.getContent()).find()) {
+                    ids.add(template.getId());
                 }
-                com.akto.dto.test_editor.YamlTemplate saved = YamlTemplateDao.instance.findOne(Filters.eq(Constants.ID, id));
-                if (saved != null && content.equals(saved.getContent())) continue;  // a user's deactivation stays
-                // the first saved copies were display-only and inactive; an ordinary smart template is active
-                boolean activate = saved == null || saved.getContent() == null || !saved.getContent().contains("api_selection_filters");
-                com.akto.dto.test_editor.TestConfig config = com.akto.dao.test_editor.TestConfigYamlParser.parseTemplate(content);
-                java.util.List<Bson> updates = new java.util.ArrayList<>(java.util.Arrays.asList(
-                        Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.CREATED_AT, Context.now()),
-                        Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.AUTHOR, author),
-                        Updates.set(com.akto.dto.test_editor.YamlTemplate.UPDATED_AT, Context.now()),
-                        Updates.set(com.akto.dto.test_editor.YamlTemplate.CONTENT, content),
-                        Updates.set(com.akto.dto.test_editor.YamlTemplate.INFO, config.getInfo()),
-                        Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.SOURCE, com.akto.util.enums.GlobalEnums.YamlTemplateSource.CUSTOM)));
-                if (activate) updates.add(Updates.set(com.akto.dto.test_editor.YamlTemplate.INACTIVE, false));
-                YamlTemplateDao.instance.updateOne(Filters.eq(Constants.ID, id), Updates.combine(updates));
-            } catch (Throwable e) {
-                loggerMaker.errorAndAddToDb("Smart testing template " + id + " could not be saved: " + e, LogDb.DASHBOARD);
             }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Smart tests could not be read: " + e, LogDb.DASHBOARD);
+            return new ArrayList<>();
         }
+        Collections.sort(ids);
+        return ids;
     }
 
     @Audit(description = "User stopped a test", resource = Resource.TESTING_RUN, operation = Operation.UPDATE, metadataGenerators = {"getTestingRunHexId"})

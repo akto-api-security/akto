@@ -937,7 +937,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                 primaryAction={{
                     content: activeFromTesting ? "Save" : scheduleString(),
                     onAction: activeFromTesting ? handleModifyConfig : handleRun,
-                    // with smart testing on, no tests chosen is black-box: smart testing decides what to test
+                    // with smart testing on, no tests chosen runs every smart test
                     disabled: (testMode && activeFromTesting && (testSuiteIds.length !== 0)) || (countAllSelectedTests() === 0 && testSuiteIds.length === 0 && !(testRun.runAutomatedTests && !activeFromTesting)) || !testRun.authMechanismPresent,
                     ...whenAllowed(canCall(activeFromTesting ? 'api/modifyTestingRunConfig' : 'api/startTest'))
                 }}
@@ -947,7 +947,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                         disabled: true,
                         plain: true,
                     } : (testRun.runAutomatedTests && !activeFromTesting && testSuiteIds.length === 0 ? {
-                        content: "No tests selected: smart testing decides what to test",
+                        content: "No tests selected: every smart test will run",
                         disabled: true,
                         plain: true,
                     } : null),

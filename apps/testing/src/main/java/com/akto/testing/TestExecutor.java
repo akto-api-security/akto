@@ -1329,23 +1329,6 @@ public class TestExecutor {
             }
         }
 
-        // Black-box smart testing: a proved result is stored under the display template of the class it proved
-        // (its name, category, severity and remediation), not under the runner template that started it.
-        if (runAutomatedPentest && vulnerable && testResults.getSmartFindingClass() != null) {
-            try {
-                String[] filed = com.akto.util.SmartFindingTemplates.resolve(testResults.getSmartFindingClass(), id -> {
-                    com.akto.dto.test_editor.YamlTemplate saved = YamlTemplateDao.instance.findOne(Filters.eq(Constants.ID, id));
-                    return saved == null ? null : com.akto.util.SmartFindingTemplates.categoryOfContent(saved.getContent());
-                });
-                if (filed != null) {
-                    testSubType = filed[0];
-                    testSuperType = filed[1];
-                }
-            } catch (Throwable t) {  // the result then stays under the test that ran
-                loggerMaker.errorAndAddToDb("Smart testing template not available: " + t, LogDb.TESTING);
-            }
-        }
-
         // Check if user has manually updated severity for this issue in a previous test run
         // TestingRunIssues collection is the single source of truth - it has one entry per unique issue
         if (vulnerable) {

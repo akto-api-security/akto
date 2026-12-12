@@ -7,16 +7,6 @@ public class YamlTestResult {
     List<GenericTestResult> testResults;
     WorkflowTest workflowTest;
     List<AiSummaryEntry> aiSummaryTraces;
-    // Black-box smart testing: the vulnerability class the result proved (e.g. SQL_INJECTION), or null (not stored).
-    String smartFindingClass;
-
-    public String getSmartFindingClass() {
-        return smartFindingClass;
-    }
-
-    public void setSmartFindingClass(String smartFindingClass) {
-        this.smartFindingClass = smartFindingClass;
-    }
 
     public YamlTestResult() {
         
