@@ -2,6 +2,7 @@ package com.akto.filter;
 
 import com.akto.action.AccessTokenAction;
 import com.akto.action.ProfileAction;
+import com.akto.action.SignupAction;
 import com.akto.dao.ApiTokensDao;
 import com.akto.dao.SignupDao;
 import com.akto.dao.UsersDao;
@@ -153,7 +154,7 @@ public class UserDetailsFilter implements Filter {
             boolean isSetupLink = "/dashboard/setup".equalsIgnoreCase(httpServletRequest.getRequestURI());
             // A background token refresh must not carry a return path: its login state would then differ from the
             // user's own login state, and replacing the shared Auth0 state cookie would fail the user's callback
-            boolean isAccessTokenRefresh = ACCESS_TOKEN_URI.equals(httpServletRequest.getRequestURI());
+            boolean isAccessTokenRefresh = SignupAction.AUTH0_LOGIN_FIX_ENABLED && ACCESS_TOKEN_URI.equals(httpServletRequest.getRequestURI());
             // Keep the query string so the consent page survives login
             String queryString = httpServletRequest.getQueryString();
             String target = httpServletRequest.getRequestURI() + (queryString == null ? "" : "?" + queryString);

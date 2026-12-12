@@ -108,6 +108,9 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     public static final String DOMAIN_NOT_ALLOWED_ERROR = "DOMAIN_NOT_ALLOWED";
     public static final String ERROR_STR = "error";
     public static final String ERROR_DESCRIPTION = "error_description";
+    // Kill switch for the Auth0 login state fix (no return path on token refresh + one login retry on callback failure).
+    // On by default; set AKTO_AUTH0_LOGIN_FIX_DISABLED=true and restart to restore the previous behaviour.
+    public static final boolean AUTH0_LOGIN_FIX_ENABLED = !"true".equalsIgnoreCase(System.getenv("AKTO_AUTH0_LOGIN_FIX_DISABLED"));
     // Marks that a failed Auth0 callback already restarted the login once, so a second failure can't loop
     private static final String AUTH0_RETRY_COOKIE = "akto_auth0_retry";
     private static final int AUTH0_RETRY_COOKIE_MAX_AGE = 60;
@@ -240,6 +243,9 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     // Restarts the Auth0 login once when the callback fails verification, e.g. when another request replaced the
     // single Auth0 state cookie mid-login. The user is already signed in at Auth0, so the retry completes silently.
     private boolean restartAuth0Login(BasicDBObject parsedState, IdentityVerificationException e) throws IOException {
+        if (!AUTH0_LOGIN_FIX_ENABLED) {
+            return false;
+        }
         boolean alreadyRetried = hasAuth0RetryCookie();
         boolean isInviteFlow = parsedState != null && parsedState.containsKey("signupInvitationCode");
         if (alreadyRetried || isInviteFlow) {
