@@ -4851,8 +4851,14 @@ public class DbAction extends ActionSupport {
             return Action.SUCCESS.toUpperCase();
         }
         try {
-            // Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
-            // GuardrailsServiceLogsDao.instance.insertOne(dbLog);
+            // Main-Mongo writes stay disabled (turned off in #5812). Only accounts routed to the log
+            // pipeline get these logs, written by the log consumer into the logs Mongo.
+            if (LogPipeline.isEnabledForCurrentAccount()) {
+                long writeStart = System.nanoTime();
+                Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+                LogPipeline.publishLog(LogPipeline.GUARDRAILS_SERVICE_LOG, Context.accountId.get(), dbLog, false);
+                logWrite(LogPipeline.GUARDRAILS_SERVICE_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
+            }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in insertGuardrailsServiceLog " + e.toString());
             return Action.ERROR.toUpperCase();
