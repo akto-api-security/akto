@@ -134,14 +134,14 @@ export function conversation(runs, events, messages) {
             type: 'user',
             key: `message:${message.kind || 'MESSAGE'}:${message.timestamp}:${message.text}`,
             ts: message.timestamp || 0,
-            text: stop ? 'Stop smart testing for this test run' : message.text,
+            text: stop ? 'Stopped this test run' : message.text,
             stop,
         });
     }
     return items.sort((a, b) => a.ts - b.ts || (a.type === 'user' ? 1 : -1));
 }
 
-/** Whether the person watching stopped smart testing for the run. */
+/** Whether the test run was stopped (its Stop action tells smart testing too). */
 export function wasStopped(messages) {
     return (messages || []).some((message) => message.kind === 'STOP');
 }

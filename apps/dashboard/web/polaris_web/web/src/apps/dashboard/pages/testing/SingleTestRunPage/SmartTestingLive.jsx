@@ -298,22 +298,6 @@ function LivePanel({ summaryHexId }) {
         }
     }, [summaryHexId, sending, refresh]);
 
-    const stop = useCallback(() => {
-        func.showConfirmationModal(
-            "Stop smart testing for this test run? Agents that are testing now stop and remove what they created; what they proved is kept. APIs of this run that have not started yet are not tested by smart testing.",
-            "Stop smart testing",
-            async () => {
-                try {
-                    await api.stopSmartTestingRun(summaryHexId);
-                    func.setToast(true, false, "Smart testing is stopping for this test run");
-                    refresh();
-                } catch {
-                    func.setToast(true, true, "Smart testing could not be stopped. Try again.");
-                }
-            },
-        );
-    }, [summaryHexId, refresh]);
-
     useEffect(() => {
         const state = poll.current;
         state.cancelled = false;
@@ -349,7 +333,7 @@ function LivePanel({ summaryHexId }) {
 
     const stopped = wasStopped(messages);
     const summaryLine = sum.apis === 0
-        ? (stopped ? "Smart testing was stopped for this test run" : "Waiting for the first API to start")
+        ? (stopped ? "This test run was stopped" : "Waiting for the first API to start")
         : [`${sum.apis} API${sum.apis === 1 ? "" : "s"}`, sum.running ? `${sum.running} running` : "none running",
             sum.vulnerable ? `${sum.vulnerable} vulnerable` : null].filter(Boolean).join(" · ");
 
@@ -360,9 +344,8 @@ function LivePanel({ summaryHexId }) {
                     <HorizontalStack gap="2" blockAlign="center">
                         {sum.running ? <Spinner size="small" /> : null}
                         <Text color="subdued">{summaryLine}</Text>
-                        {stopped ? <Status tone="warning" label="Stop requested" /> : null}
+                        {stopped ? <Status tone="warning" label="Test run stopped" /> : null}
                     </HorizontalStack>
-                    {loaded && !stopped ? <Button size="slim" destructive outline onClick={stop}>Stop smart testing</Button> : null}
                 </HorizontalStack>
             </Box>
             <div ref={scroller} onScroll={onScroll} style={{ flex: 1, overflowY: "auto", paddingRight: 4 }}>
@@ -388,7 +371,7 @@ function LivePanel({ summaryHexId }) {
                     disabled={!loaded || stopped}
                     inputWidth="100%"
                     containerStyle={{ display: "block" }}
-                    placeholder={stopped ? "Smart testing was stopped for this test run"
+                    placeholder={stopped ? "This test run was stopped"
                         : "Message the agents: an id or account to use, what to focus on, what to avoid…"}
                     helperText="Every agent of this run reads it, including agents of APIs that start later."
                 />
@@ -398,7 +381,8 @@ function LivePanel({ summaryHexId }) {
 }
 
 // The "Live" flyout of a test run: every API's smart-testing agent as one conversation, as it happens. The person
-// watching can message every agent of the run (more context, another direction) or stop smart testing for the run.
+// watching can message every agent of the run (more context, another direction). Stopping the test run (its Stop
+// action) also stops the agents that are testing now.
 function SmartTestingLive({ show, setShow, summaryHexId }) {
     return (
         <FlyLayout

@@ -88,26 +88,6 @@ public class SmartTestingLiveAction extends UserAction {
         return SUCCESS.toUpperCase();
     }
 
-    /**
-     * Stop smart testing for the whole run: every agent of the run ends its test (keeping what it proved and removing
-     * what it created), and APIs of the run that start later are not tested.
-     */
-    public String stopSmartTestingRun() {
-        if (summaryId().isEmpty()) {
-            addActionError("Test run summary is required");
-            return ERROR.toUpperCase();
-        }
-        User user = getSUser();
-        SmartTestingMessage doc = new SmartTestingMessage();
-        doc.setRunKey(SmartTestingMessage.summaryRunKey(summaryId()));
-        doc.setKind(SmartTestingMessage.Kind.STOP);
-        doc.setText("");
-        doc.setTimestamp(Context.now());
-        doc.setCreatedBy(user == null ? null : user.getLogin());
-        SmartTestingMessageDao.instance.insertOne(doc);
-        return SUCCESS.toUpperCase();
-    }
-
     public void setTestingRunResultSummaryHexId(String testingRunResultSummaryHexId) { this.testingRunResultSummaryHexId = testingRunResultSummaryHexId; }
     public void setAfterTs(int afterTs) { this.afterTs = afterTs; }
     public void setText(String text) { this.text = text; }

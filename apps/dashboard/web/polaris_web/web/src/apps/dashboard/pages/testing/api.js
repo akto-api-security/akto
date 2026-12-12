@@ -62,14 +62,6 @@ export default {
         })
         return resp
     },
-    async stopSmartTestingRun(testingRunResultSummaryHexId) {
-        const resp = await request({
-            url: '/api/stopSmartTestingRun',
-            method: 'post',
-            data: { testingRunResultSummaryHexId }
-        })
-        return resp
-    },
     async fetchTestRunResultsCount(testingRunResultSummaryHexId, filters) {
         const resp = await request({
             url: '/api/fetchTestRunResultsCount',

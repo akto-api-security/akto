@@ -1343,7 +1343,9 @@ public class StartTestAction extends UserAction {
                     Filters.eq(TestingRunResultSummary.TESTING_RUN_ID,testingId),
                     filter
                 );
+                List<TestingRunResultSummary> stoppedSummaries = TestingRunResultSummariesDao.instance.findAll(testingSummaryFilter);
                 TestingRunResultSummariesDao.instance.updateManyNoUpsert(testingSummaryFilter, Updates.set(TestingRunResultSummary.STATE, State.STOPPED));
+                tellSmartTestingToStop(stoppedSummaries);
                 return SUCCESS.toUpperCase();
             } catch (Exception e) {
                 loggerMaker.errorAndAddToDb(e, "ERROR: Stop test failed - " + e.toString(), LogDb.DASHBOARD);
@@ -1352,6 +1354,27 @@ public class StartTestAction extends UserAction {
 
         addActionError("Unable to stop test run");
         return ERROR.toLowerCase();
+    }
+
+    /**
+     * Smart tests already running when a test run is stopped are told to stop too: the smart testing service reads
+     * this message, ends them (keeping what they proved, removing what they created) and skips the run's later tests.
+     */
+    private void tellSmartTestingToStop(List<TestingRunResultSummary> summaries) {
+        try {
+            User user = getSUser();
+            for (TestingRunResultSummary summary : summaries) {
+                SmartTestingMessage message = new SmartTestingMessage();
+                message.setRunKey(SmartTestingMessage.summaryRunKey(summary.getHexId()));
+                message.setKind(SmartTestingMessage.Kind.STOP);
+                message.setText("");
+                message.setTimestamp(Context.now());
+                message.setCreatedBy(user == null ? null : user.getLogin());
+                SmartTestingMessageDao.instance.insertOne(message);
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Unable to tell smart testing to stop: " + e, LogDb.DASHBOARD);
+        }
     }
 
     Map<String, Set<String>> metadataFilters;
