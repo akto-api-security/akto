@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, Card, Collapsible, HorizontalStack, Icon, Spinner, Text, VerticalStack } from "@shopify/polaris";
+import { Badge, Box, Button, Card, Collapsible, HorizontalStack, Icon, Spinner, Text, VerticalStack } from "@shopify/polaris";
 import { ChevronDownMinor, ChevronRightMinor } from "@shopify/polaris-icons";
 import api from "../api";
 import SummaryCardInfo from "../../../components/shared/SummaryCardInfo";
@@ -11,8 +11,8 @@ import AgenticSearchInput from "../../agentic/components/AgenticSearchInput";
 import LocalStore from "../../../../main/LocalStorageStore";
 import func from "@/util/func";
 import {
-    IDLE_POLL_MS, LIVE_POLL_MS, apiDetail, apiOutcome, attemptResult, conversation, groupByApi, isRunning, matchesFilter,
-    mergeEvents, nextCursor, repeatsHeader, requestParts, requestResult, responseSummary, settledRuns, shortRequest,
+    IDLE_POLL_MS, LIVE_POLL_MS, activityRows, activitySummary, apiDetail, apiOutcome, attemptResult, conversation, groupByApi,
+    isRunning, matchesFilter, mergeEvents, nextCursor, requestParts, requestResult, responseSummary, settledRuns, shortRequest,
     testName, testOutcome, wasStopped, workspaceStats,
 } from "./smartTestingLiveUtils";
 
@@ -58,81 +58,11 @@ function Working({ label }) {
     );
 }
 
-function Note({ block, animate }) {
-    return (
-        <HorizontalStack gap="2" blockAlign="start" wrap={false}>
-            <Box minWidth="6px" paddingBlockStart="2"><div style={{ width: 6, height: 6, borderRadius: 3, background: "#8c9196" }} /></Box>
-            <Box width="100%"><Prose text={block.text} animate={animate} subdued={!block.final} small={!block.final} /></Box>
-        </HorizontalStack>
-    );
-}
-
-function RepairBlock({ block, animate, active }) {
-    const [open, setOpen] = useState(active);
-    useEffect(() => { if (active) setOpen(true); }, [active]);
-    return (
-        <Box padding="2" paddingInlineStart="3" borderRadius="2" background="bg-subdued">
-            <VerticalStack gap="2">
-                <Button plain monochrome removeUnderline size="slim" textAlign="left" onClick={() => setOpen(!open)}
-                    icon={open ? ChevronDownMinor : ChevronRightMinor}>
-                    {`Getting the request to work · ${block.steps.length} step${block.steps.length === 1 ? "" : "s"}`}
-                </Button>
-                <Collapsible open={open} id={`repair-${block.key}`}>
-                    <VerticalStack gap="2">
-                        {block.steps.map((step, index) => (
-                            <Prose key={step.key} text={step.text} subdued small animate={animate && index === block.steps.length - 1} />
-                        ))}
-                    </VerticalStack>
-                </Collapsible>
-            </VerticalStack>
-        </Box>
-    );
-}
-
-// The requests an agent sends, as they go out: one line each, newest last; open while the API is being tested.
-function RequestsBlock({ block, active }) {
-    const [open, setOpen] = useState(active);
-    useEffect(() => { if (active) setOpen(true); }, [active]);
-    const shown = block.steps.slice(-200);
-    return (
-        <Box padding="2" paddingInlineStart="3" borderRadius="2" background="bg-subdued">
-            <VerticalStack gap="2">
-                <Button plain monochrome removeUnderline size="slim" textAlign="left" onClick={() => setOpen(!open)}
-                    icon={open ? ChevronDownMinor : ChevronRightMinor}>
-                    {`Requests sent · ${block.steps.length}`}
-                </Button>
-                <Collapsible open={open} id={`requests-${block.key}`}>
-                    <VerticalStack gap="1">
-                        {block.steps.length > shown.length ? (
-                            <Text color="subdued" variant="bodySm">{`${block.steps.length - shown.length} earlier requests not shown`}</Text>
-                        ) : null}
-                        {shown.map((step) => {
-                            const result = requestResult(step.text);
-                            const { request, why } = requestParts(step.text);
-                            return (
-                                <div key={step.key} title={step.text} style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0 }}>
-                                    <span style={{ ...MONO, flexShrink: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                        {request}
-                                    </span>
-                                    <span style={{ ...SMALL, flex: 1, minWidth: 0, color: TONE_COLOR.subdued, overflow: "hidden", textOverflow: "ellipsis" }}>
-                                        {why}
-                                    </span>
-                                    <Status tone={result.tone} label={result.label} />
-                                </div>
-                            );
-                        })}
-                    </VerticalStack>
-                </Collapsible>
-            </VerticalStack>
-        </Box>
-    );
-}
-
-// A small coloured dot and label: the result of an attempt, or the state of an API.
+// A small coloured dot and label: the answer to one request.
 function Status({ tone, label }) {
     const color = TONE_COLOR[tone] || TONE_COLOR.subdued;
     return (
-        <span style={{ ...SMALL, display: "inline-flex", alignItems: "center", gap: 6, color, fontWeight: tone === "critical" ? 600 : 500 }}>
+        <span style={{ ...SMALL, display: "inline-flex", alignItems: "center", gap: 6, color, fontWeight: 500 }}>
             <span style={{ width: 7, height: 7, borderRadius: "50%", background: color, flexShrink: 0 }} />
             {label}
         </span>
@@ -147,110 +77,166 @@ function Mono({ children, subdued }) {
     );
 }
 
-// One attempt: a single line (number, what it tried, result); open it for the request, the response and the checks.
-function Attempt({ attempt, animate, startOpen }) {
-    const [open, setOpen] = useState(startOpen);
-    const [raw, setRaw] = useState(false);
-    useEffect(() => { if (startOpen) setOpen(true); }, [startOpen]);
-    const result = attemptResult(attempt);
-    const { status, message } = responseSummary(attempt.response);
-    const vulnerable = attempt.verdict === "vulnerable";
-    return (
-        <div style={{ borderLeft: `2px solid ${vulnerable ? TONE_COLOR.critical : "#e1e3e5"}`, paddingLeft: 12 }}>
-            <div role="button" tabIndex={0} onClick={() => setOpen(!open)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(!open)}
-                style={{ cursor: "pointer", display: "flex", alignItems: "baseline", gap: 10, minWidth: 0 }}>
-                <span style={{ ...SMALL, color: TONE_COLOR.subdued, fontWeight: 600 }}>{`#${attempt.number}`}</span>
-                <span style={{ ...PROSE, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: open ? "normal" : "nowrap" }}>
-                    {open ? null : attempt.plan || "Planning the next request…"}
-                </span>
-                <Status tone={result.tone} label={result.label} />
-            </div>
-            <Collapsible open={open} id={`attempt-${attempt.key}`}>
-                <Box paddingBlockStart="2">
-                    <VerticalStack gap="2">
-                        {attempt.plan ? <Prose text={attempt.plan} animate={animate} /> : null}
-                        {attempt.request ? <Mono>{shortRequest(attempt.request)}</Mono> : null}
-                        {attempt.response ? (
-                            <VerticalStack gap="1">
-                                <Text as="p">
-                                    <span style={{ ...PROSE, color: TONE_COLOR.subdued }}>
-                                        {status ? <b style={{ color: "#202223" }}>{`HTTP ${status}`}</b> : null}
-                                        {status && message ? " · " : null}
-                                        {message || (status ? "" : attempt.response.slice(0, 200))}
-                                    </span>
-                                </Text>
-                                <Box><Button plain size="slim" onClick={() => setRaw(!raw)}>{raw ? "Hide raw response" : "Raw response"}</Button></Box>
-                                {raw ? <Mono subdued>{attempt.response}</Mono> : null}
-                            </VerticalStack>
-                        ) : null}
-                        {attempt.checks.map((check, index) => <Prose key={index} text={check} subdued />)}
-                        {attempt.verdictText ? (
-                            <Text as="p"><span style={{ ...PROSE, color: vulnerable ? TONE_COLOR.critical : TONE_COLOR.subdued }}>{attempt.verdictText}</span></Text>
-                        ) : null}
-                    </VerticalStack>
-                </Box>
-            </Collapsible>
-        </div>
-    );
+const BADGE_STATUS = { critical: "critical", success: "success", warning: "attention", info: "info" };
+
+// A test's or an API's outcome, as the badges elsewhere in Akto: a spinner while it is being tested.
+function Outcome({ outcome }) {
+    if (outcome.running) {
+        return (
+            <HorizontalStack gap="1" blockAlign="center" wrap={false}>
+                <Spinner size="small" accessibilityLabel="Testing" />
+                <Badge status="info">{outcome.label}</Badge>
+            </HorizontalStack>
+        );
+    }
+    return <Badge status={BADGE_STATUS[outcome.tone]}>{outcome.label}</Badge>;
 }
 
-// One API's steps: what its agent did, the requests it sent, its attempts and their results.
-function ApiBlocks({ item, isNew }) {
-    const running = isRunning(item.run);
-    const blocks = item.blocks.filter((block) => !repeatsHeader(block));
-    const last = blocks[blocks.length - 1];
-    const lastAttempt = [...blocks].reverse().find((block) => block.type === "attempt");
-    const lastRequests = [...blocks].reverse().find((block) => block.type === "requests");
+// The request an attempt sent and the answer, with the raw answer on demand.
+function Exchange({ attempt }) {
+    const [raw, setRaw] = useState(false);
+    const { status, message } = responseSummary(attempt.response);
     return (
-        <VerticalStack gap="3">
-            {blocks.map((block) => {
-                const animate = isNew(block.key);
-                if (block.type === "attempt") {
-                    const startOpen = block.verdict === "vulnerable" || (running && block === lastAttempt);
-                    return <Attempt key={block.key} attempt={block} animate={animate} startOpen={startOpen} />;
-                }
-                if (block.type === "repair") return <RepairBlock key={block.key} block={block} animate={animate} active={running && block === last} />;
-                if (block.type === "requests") return <RequestsBlock key={block.key} block={block} active={running && block === lastRequests} />;
-                if (block.type === "read") return <Note key={block.key} block={{ text: "Read your message" }} animate={false} />;
-                return <Note key={block.key} block={block} animate={animate} />;
-            })}
-            {running ? <Working label={blocks.length ? "Working…" : "Starting…"} /> : null}
+        <VerticalStack gap="2">
+            {attempt.request ? <Mono>{shortRequest(attempt.request)}</Mono> : null}
+            {attempt.response ? (
+                <HorizontalStack gap="3" blockAlign="center">
+                    <Text as="span" color="subdued">
+                        {status ? <Text as="span" fontWeight="semibold" color="text">{`HTTP ${status}`}</Text> : null}
+                        {status && message ? `  ${message}` : (message || (status ? "" : attempt.response.slice(0, 200)))}
+                    </Text>
+                    <Button plain size="slim" onClick={() => setRaw(!raw)}>{raw ? "Hide response" : "Show response"}</Button>
+                </HorizontalStack>
+            ) : null}
+            {raw ? <Mono subdued>{attempt.response}</Mono> : null}
         </VerticalStack>
     );
 }
 
-// A test's or an API's outcome: a spinner while it is being tested, a coloured label once it is not.
-function Outcome({ outcome }) {
-    if (outcome.running) {
-        return (
-            <span style={{ ...SMALL, display: "inline-flex", alignItems: "center", gap: 6, color: TONE_COLOR.info }}>
-                <Spinner size="small" accessibilityLabel="Testing" />
-                {outcome.label}
-            </span>
-        );
-    }
-    return <Status tone={outcome.tone} label={outcome.label} />;
+// What a test found: what it tried, why it is a vulnerability, and the request that shows it.
+function Finding({ attempt }) {
+    return (
+        <Box padding="4" borderRadius="2" background="bg-critical-subdued" borderWidth="1" borderColor="border-critical-subdued">
+            <VerticalStack gap="3">
+                <Text as="h4" variant="headingSm">Finding</Text>
+                {attempt.verdictText ? <Text as="p"><span style={PROSE}>{attempt.verdictText}</span></Text> : null}
+                {attempt.plan ? <Text as="p" color="subdued"><span style={{ ...PROSE, fontSize: "13px" }}>{`Tried: ${attempt.plan}`}</span></Text> : null}
+                <Exchange attempt={attempt} />
+            </VerticalStack>
+        </Box>
+    );
 }
 
-// One test of the API picked: its name and outcome; open it for what its agents did.
-function TestSection({ item, subCategoryMap, open, onToggle, isNew }) {
-    const attempts = item.attempts ? `${item.attempts} attempt${item.attempts === 1 ? "" : "s"}` : "";
-    const detail = item.run.status === "SKIPPED" ? item.skipReason : attempts;
+// One line of a test's activity: a request and its answer, a check, a note, or an attempt (open it for details).
+function ActivityRow({ row, animate }) {
+    const [open, setOpen] = useState(false);
+    const line = { display: "flex", alignItems: "baseline", gap: 10, minWidth: 0, padding: "6px 0" };
+    if (row.type === "request") {
+        const result = requestResult(row.text);
+        const { request, why } = requestParts(row.text);
+        return (
+            <div style={line} title={row.text}>
+                <span style={{ ...MONO, flexShrink: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{request}</span>
+                <span style={{ ...SMALL, flex: 1, minWidth: 0, color: TONE_COLOR.subdued, overflow: "hidden", textOverflow: "ellipsis" }}>{why}</span>
+                <Status tone={result.tone} label={result.label} />
+            </div>
+        );
+    }
+    if (row.type === "check") {
+        return (
+            <div style={line}>
+                <span style={{ ...SMALL, flex: 1, minWidth: 0, whiteSpace: "normal", color: "#202223" }}>{`Checked ${row.text}`}</span>
+                <Status tone={row.passed ? "critical" : "subdued"} label={row.passed ? "Confirmed" : "Not confirmed"} />
+            </div>
+        );
+    }
+    if (row.type === "attempt") {
+        const result = attemptResult(row.attempt);
+        return (
+            <div style={{ padding: "6px 0" }}>
+                <div role="button" tabIndex={0} onClick={() => setOpen(!open)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(!open)}
+                    style={{ ...line, padding: 0, cursor: "pointer" }}>
+                    <span style={{ ...SMALL, flex: 1, minWidth: 0, color: "#202223", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {row.attempt.plan || "Planning the next request…"}
+                    </span>
+                    <Status tone={result.tone} label={result.label} />
+                </div>
+                <Collapsible open={open} id={`attempt-${row.key}`}>
+                    <Box paddingBlockStart="2">
+                        <VerticalStack gap="2">
+                            <Exchange attempt={row.attempt} />
+                            {[...row.attempt.checks, row.attempt.verdictText].filter(Boolean).map((text, index) => (
+                                <Text key={index} as="p" color="subdued"><span style={{ ...PROSE, fontSize: "13px" }}>{text}</span></Text>
+                            ))}
+                        </VerticalStack>
+                    </Box>
+                </Collapsible>
+            </div>
+        );
+    }
     return (
-        <Box borderRadius="3" borderWidth="1" borderColor="border-subdued" background="bg">
+        <div style={{ padding: "6px 0" }}>
+            <Prose text={row.text} animate={animate} subdued small />
+        </div>
+    );
+}
+
+const SHOWN_ROWS = 200;
+
+// A test's activity, newest last: closed once the test is over and found something, so its finding stands out.
+function Activity({ item, isNew, running }) {
+    const rows = activityRows(item.blocks);
+    const found = item.vulnerable > 0;
+    const [open, setOpen] = useState(running || !found);
+    useEffect(() => { if (running) setOpen(true); }, [running]);
+    if (!rows.length) return running ? <Working label="Starting…" /> : null;
+    const shown = rows.slice(-SHOWN_ROWS);
+    return (
+        <VerticalStack gap="1">
+            <Box>
+                <Button plain monochrome removeUnderline size="slim" icon={open ? ChevronDownMinor : ChevronRightMinor} onClick={() => setOpen(!open)}>
+                    {`Activity: ${activitySummary(rows)}`}
+                </Button>
+            </Box>
+            <Collapsible open={open} id={`activity-${item.key}`}>
+                <Box paddingInlineStart="5">
+                    <div style={{ borderLeft: "1px solid #e1e3e5", paddingLeft: 14 }}>
+                        {rows.length > shown.length ? <Text color="subdued" variant="bodySm">{`${rows.length - shown.length} earlier steps not shown`}</Text> : null}
+                        {shown.map((row) => <ActivityRow key={row.key} row={row} animate={isNew(row.key)} />)}
+                        {running ? <Box paddingBlockStart="1"><Working label="Working…" /></Box> : null}
+                    </div>
+                </Box>
+            </Collapsible>
+        </VerticalStack>
+    );
+}
+
+// One test of the API picked: its name, outcome and one-line result; open it for its finding and activity.
+function TestSection({ item, subCategoryMap, open, onToggle, isNew }) {
+    const running = isRunning(item.run);
+    const findings = item.blocks.filter((block) => block.type === "attempt" && block.verdict === "vulnerable");
+    const detail = item.run.status === "SKIPPED" ? item.skipReason
+        : findings[0]?.verdictText || (running ? "" : activitySummary(activityRows(item.blocks)));
+    return (
+        <Box borderRadius="2" borderWidth="1" borderColor="border-subdued" background="bg">
             <Pressable onClick={onToggle} accessibilityLabel={`${open ? "Hide" : "Show"} ${testName(item.run.testSubType, subCategoryMap)}`}
-                padding="3" paddingInlineEnd="4" hoverBackground="bg-subdued" borderRadius="3">
-                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                    <Box><Icon source={open ? ChevronDownMinor : ChevronRightMinor} color="subdued" /></Box>
+                padding="4" hoverBackground="bg-subdued" borderRadius="2">
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0 }}>
+                    <Box paddingBlockStart="05"><Icon source={open ? ChevronDownMinor : ChevronRightMinor} color="subdued" /></Box>
                     <div style={{ flex: 1, minWidth: 0 }}>
                         <Text fontWeight="semibold" truncate>{testName(item.run.testSubType, subCategoryMap)}</Text>
-                        {detail ? <Text variant="bodySm" color="subdued">{detail}</Text> : null}
+                        {detail && !(open && findings.length) ? <Text variant="bodySm" color="subdued" truncate>{detail}</Text> : null}
                     </div>
                     <div style={{ flexShrink: 0 }}><Outcome outcome={testOutcome(item)} /></div>
                 </div>
             </Pressable>
             <Collapsible open={open} id={`test-${item.key}`}>
-                <Box padding="4" paddingBlockStart="1"><ApiBlocks item={item} isNew={isNew} /></Box>
+                <Box padding="4" paddingBlockStart="0">
+                    <VerticalStack gap="3">
+                        {findings.map((attempt) => <Finding key={attempt.key} attempt={attempt} />)}
+                        <Activity item={item} isNew={isNew} running={running} />
+                    </VerticalStack>
+                </Box>
             </Collapsible>
         </Box>
     );
@@ -285,6 +271,8 @@ function ListRow({ selected, onSelect, label, children }) {
     );
 }
 
+const firstFinding = (item) => item.blocks.find((block) => block.type === "attempt" && block.verdict === "vulnerable")?.verdictText || "";
+
 // The run at a glance: where it stands, what it found (each finding opens its API) and the messages sent to it.
 function Overview({ runLine, ended, findings, messages, subCategoryMap, onOpen }) {
     return (
@@ -300,9 +288,10 @@ function Overview({ runLine, ended, findings, messages, subCategoryMap, onOpen }
                                 <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                                     <div style={{ flex: 1, minWidth: 0 }}>
                                         <GetPrettifyEndpoint method={item.run.method} url={item.run.url} maxWidth="40vw" methodBoxWidth="auto" />
-                                        <Text variant="bodySm" color="subdued" truncate>{testName(item.run.testSubType, subCategoryMap)}</Text>
+                                        <Text variant="bodySm" fontWeight="medium">{testName(item.run.testSubType, subCategoryMap)}</Text>
+                                        <Text variant="bodySm" color="subdued" truncate>{firstFinding(item)}</Text>
                                     </div>
-                                    <Status tone="critical" label={item.vulnerable === 1 ? "Vulnerable" : `${item.vulnerable} vulnerabilities`} />
+                                    <Badge status="critical">{item.vulnerable === 1 ? "Vulnerable" : `${item.vulnerable} vulnerabilities`}</Badge>
                                 </div>
                             </Pressable>
                         ))}

@@ -287,3 +287,32 @@ export function matchesFilter(group, filter) {
     if (filter === 'skipped') return group.skipped === group.tests.length;
     return true;
 }
+
+/**
+ * A test's steps as one list, oldest first: each request sent, each check, each note and each attempt that found
+ * nothing. Attempts that found something are left out: they are shown on their own, above the list.
+ */
+export function activityRows(blocks) {
+    const rows = [];
+    for (const block of blocks) {
+        if (block.type === 'requests') block.steps.forEach((step) => rows.push({ type: 'request', key: step.key, text: step.text }));
+        else if (block.type === 'repair') block.steps.forEach((step) => rows.push({ type: 'note', key: step.key, text: step.text }));
+        else if (block.type === 'attempt') {
+            if (block.verdict !== 'vulnerable') rows.push({ type: 'attempt', key: block.key, attempt: block });
+        } else if (block.type === 'read') rows.push({ type: 'note', key: block.key, text: 'Read your message' });
+        else if (/^Proof passed:/.test(block.text)) rows.push({ type: 'check', key: block.key, passed: true, text: block.text.replace(/^Proof passed:\s*/, '') });
+        else if (/^Not proved:/.test(block.text)) rows.push({ type: 'check', key: block.key, passed: false, text: block.text.replace(/^Not proved:\s*/, '') });
+        else if (!repeatsHeader(block)) rows.push({ type: 'note', key: block.key, text: block.text });
+    }
+    return rows;
+}
+
+/** "14 requests, 3 checks" for a test's activity. */
+export function activitySummary(rows) {
+    const count = (type) => rows.filter((row) => row.type === type).length;
+    const requests = count('request') + rows.filter((row) => row.type === 'attempt' && row.attempt.request).length;
+    const checks = count('check');
+    const parts = [`${requests} request${requests === 1 ? '' : 's'}`];
+    if (checks) parts.push(`${checks} check${checks === 1 ? '' : 's'}`);
+    return parts.join(', ');
+}

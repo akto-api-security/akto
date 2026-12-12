@@ -16,7 +16,6 @@ import {
   Tooltip,
   Banner,
   Modal,
-  Tabs,
 } from '@shopify/polaris';
 
 import {
@@ -53,6 +52,7 @@ import { useSearchParams } from "react-router-dom";
 import TestRunResultPage from "../TestRunResultPage/TestRunResultPage";
 import { isRunAutomatedTestsEnabled, shouldShowSmartTestingExecutionTrace } from "../TestRunResultPage/smartTestingUtils";
 import SmartTestingWorkspace from "./SmartTestingLive";
+import GuardrailSwitch from "../../guardrails/components/GuardrailSwitch";
 import RunLearningsCard from "../redteam_learnings/RunLearningsCard";
 import LocalStore from "../../../../main/LocalStorageStore";
 import { produce } from "immer"
@@ -627,17 +627,16 @@ function SingleTestRunPage() {
   const showSmartTestingLive = Boolean(currentSummary?.hexId)
     && shouldShowSmartTestingExecutionTrace(testingRunResultSummariesObj?.testingRun?.runAutomatedTests)
   const smartView = showSmartTestingLive && view === 'smart'
-  // the page's two views: the run's results, or its smart testing (live while the run is running)
-  const viewTabs = showSmartTestingLive ? (
-    <Tabs
-      key="view-tabs"
-      tabs={[
-        { id: 'results', content: 'Test results' },
-        { id: 'smart', content: 'Smart testing', badge: currentSummary?.state === 'RUNNING' ? 'Live' : undefined },
-      ]}
-      selected={smartView ? 1 : 0}
-      onSelect={(index) => setView(index === 1 ? 'smart' : 'results')}
-    />
+  // turns the page into the run's smart testing view (its agents, live while the run is running) and back
+  const viewSwitch = showSmartTestingLive ? (
+    <Box paddingInlineEnd="3">
+      <HorizontalStack gap="2" blockAlign="center" wrap={false}>
+        <GuardrailSwitch checked={smartView} onChange={(on) => setView(on ? 'smart' : 'results')}
+          ariaLabel="Smart testing view" tone="accent" />
+        <Text as="span" fontWeight="medium">Smart testing view</Text>
+        {currentSummary?.state === 'RUNNING' ? <Badge status="success" size="small">Live</Badge> : null}
+      </HorizontalStack>
+    </Box>
   ) : null
 
   // Reopens the issues behind the selected results in the Ignored Issues tab, the same as "Reopen"
@@ -1467,10 +1466,10 @@ function SingleTestRunPage() {
       <PageWithMultipleCards
         title={headingComp}
         primaryAction={!workflowTest ? <Box paddingInlineEnd={1}><Button primary onClick={() => exportTestRunResults()}>Export results</Button></Box> : undefined}
-        secondaryActions={!workflowTest ? moreActionsComp : undefined}
+        secondaryActions={!workflowTest ? (viewSwitch ? <HorizontalStack gap="2" blockAlign="center" wrap={false}>{viewSwitch}{moreActionsComp}</HorizontalStack> : moreActionsComp) : undefined}
         components={smartView
-          ? [viewTabs, runningTestsComp, <SmartTestingWorkspace key={`smart-${currentSummary.hexId}`} summaryHexId={currentSummary.hexId} />]
-          : (viewTabs ? [viewTabs, ...resultComponents] : resultComponents)}
+          ? [runningTestsComp, <SmartTestingWorkspace key={`smart-${currentSummary.hexId}`} summaryHexId={currentSummary.hexId} />]
+          : resultComponents}
         backUrl={"/dashboard/testing"}
       />
       <ReRunModal selectedTestRun={selectedTestRun} shouldRefresh={false} />
