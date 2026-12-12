@@ -1342,15 +1342,19 @@ public class StartTestAction extends UserAction {
 
     static final String SMART_BLACK_BOX = "SMART_BLACK_BOX";
 
-    /** The built-in black-box smart test, saved to the account the first time it is used; null if it cannot be. */
+    /**
+     * The built-in black-box smart test, saved to the account when it is first used and updated when the bundled
+     * version changes; null if it cannot be.
+     */
     private String smartBlackBoxTemplate() {
         try {
-            if (YamlTemplateDao.instance.findOne(Filters.eq(Constants.ID, SMART_BLACK_BOX)) != null) return SMART_BLACK_BOX;
             String content;
             try (java.io.InputStream in = StartTestAction.class.getResourceAsStream("/smart_testing/SMART_BLACK_BOX.yaml")) {
                 if (in == null) return null;
                 content = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             }
+            com.akto.dto.test_editor.YamlTemplate saved = YamlTemplateDao.instance.findOne(Filters.eq(Constants.ID, SMART_BLACK_BOX));
+            if (saved != null && content.equals(saved.getContent())) return SMART_BLACK_BOX;
             com.akto.dto.test_editor.TestConfig config = com.akto.dao.test_editor.TestConfigYamlParser.parseTemplate(content);
             User user = getSUser();
             String author = user == null ? "system" : user.getLogin();

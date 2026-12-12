@@ -22,6 +22,11 @@ attributes:
   nature: INTRUSIVE
   plan: PRO
   duration: SLOW
+# every API: smart testing gets a failing request working itself, so no answer is ruled out here
+api_selection_filters:
+  response_code:
+    gte: 0
+
 execute:
   type: single
   requests:
