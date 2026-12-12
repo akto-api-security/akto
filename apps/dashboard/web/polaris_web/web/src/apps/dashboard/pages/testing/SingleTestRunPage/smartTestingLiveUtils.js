@@ -26,6 +26,37 @@ export function mergeEvents(known, fresh) {
     return added.length ? [...known, ...added] : known;
 }
 
+/**
+ * Runs known so far, updated with the ones a poll returned and their numbers (requests sent, attempts, attempts
+ * proven vulnerable, the first finding). Keyed by run key, so a run returned again replaces itself.
+ */
+export function mergeRuns(known, fresh, summaries) {
+    if (!fresh?.length) return known;
+    const numbers = new Map((summaries || []).map((summary) => [summary.runKey, summary]));
+    const next = new Map(known);
+    for (const run of fresh) {
+        const summary = numbers.get(run.runKey);
+        next.set(run.runKey, summary ? { ...run, requests: summary.requests, attempts: summary.attempts,
+            vulnerable: summary.vulnerable, finding: summary.finding || '' } : { ...(known.get(run.runKey) || {}), ...run });
+    }
+    return next;
+}
+
+const messageKey = (message) => `${message.kind || 'MESSAGE'}:${message.timestamp}:${message.text}`;
+
+/** Known messages plus fresh ones, oldest first, without duplicates (polls overlap by a second). */
+export function mergeMessages(known, fresh) {
+    if (!fresh?.length) return known;
+    const seen = new Set(known.map(messageKey));
+    const added = fresh.filter((message) => !seen.has(messageKey(message)));
+    return added.length ? [...known, ...added].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0)) : known;
+}
+
+/** The newest second among items (the backend returns what is at or after it). */
+export function latestTs(items, previous, field = 'timestamp') {
+    return (items || []).reduce((latest, item) => Math.max(latest, item[field] || 0), previous || 0);
+}
+
 /** Where the next poll starts: the newest event's second (the backend returns events at or after it). */
 export function nextCursor(events, previous) {
     return events.reduce((latest, event) => Math.max(latest, event.timestamp || 0), previous || 0);
@@ -110,15 +141,21 @@ export function conversation(runs, events, messages) {
         const ordered = (byRun.get(run.runKey) || []).slice().sort((a, b) => a.seq - b.seq);
         const blocks = blocksOf(ordered);
         const attempts = blocks.filter((block) => block.type === 'attempt');
+        const found = attempts.filter((attempt) => attempt.verdict === 'vulnerable');
+        let requests = 0;
+        for (const block of blocks) requests += block.type === 'requests' ? block.steps.length : (block.type === 'attempt' && block.request ? 1 : 0);
+        // a test's steps are fetched only when its API is opened: until then its numbers come with the run
         return {
             type: 'api',
             key: run.runKey,
             ts: run.startedTs || 0,
             run,
             blocks,
-            skipReason: skipReason(ordered),
-            attempts: attempts.length,
-            vulnerable: attempts.filter((attempt) => attempt.verdict === 'vulnerable').length,
+            skipReason: skipReason(ordered) || (run.status === 'SKIPPED' ? run.statusReason || '' : ''),
+            attempts: Math.max(attempts.length, run.attempts || 0),
+            vulnerable: Math.max(found.length, run.vulnerable || 0),
+            requests: Math.max(requests, run.requests || 0),
+            finding: found[0]?.verdictText || run.finding || '',
         };
     });
     for (const message of messages || []) {
@@ -194,13 +231,7 @@ export function repeatsHeader(block) {
 /** The run's numbers for the stats row: APIs, running, with a finding, skipped, and requests sent. */
 export function runStats(items) {
     const apis = items.filter((item) => item.type === 'api');
-    let requests = 0;
-    for (const item of apis) {
-        for (const block of item.blocks) {
-            if (block.type === 'requests') requests += block.steps.length;
-            else if (block.type === 'attempt' && block.request) requests += 1;
-        }
-    }
+    const requests = apis.reduce((sum, item) => sum + (item.requests || 0), 0);
     return {
         apis: apis.length,
         running: apis.filter((item) => isRunning(item.run)).length,
@@ -310,6 +341,41 @@ export function activityRows(blocks) {
     return rows;
 }
 
+const GROUP_FROM = 3;
+
+/**
+ * Requests sent in a row as one step ("Sent 12 requests"), the way a chat assistant shows the commands it ran: open
+ * it to see each. Fewer than three stay as they are.
+ */
+export function groupRequests(rows) {
+    const grouped = [];
+    let run = [];
+    const close = () => {
+        if (run.length >= GROUP_FROM) grouped.push({ type: 'requests', key: `group:${run[0].key}`, rows: run });
+        else grouped.push(...run);
+        run = [];
+    };
+    for (const row of rows) {
+        if (row.type === 'request') run.push(row);
+        else {
+            close();
+            grouped.push(row);
+        }
+    }
+    close();
+    return grouped;
+}
+
+/** "12 × 200, 2 × 404" for a group of requests, most frequent first. */
+export function requestTally(rows) {
+    const counts = new Map();
+    for (const row of rows) {
+        const { label } = requestResult(row.text);
+        counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([label, count]) => `${count} × ${label}`).join(', ');
+}
+
 /** "14 requests, 3 checks" for a test's activity. */
 export function activitySummary(rows) {
     const count = (type) => rows.filter((row) => row.type === type).length;
@@ -339,7 +405,7 @@ export const apiKeyOf = (method, url) => `${method} ${url}`;
  * the test that answered, its attempt number being the time of the message it answers.
  */
 export function chatTurns(items, events, runs) {
-    const runApi = new Map((runs || []).map((run) => [run.runKey, apiKeyOf(run.method, run.url)]));
+    const runApi = new Map([...(runs || [])].map((run) => [run.runKey, apiKeyOf(run.method, run.url)]));
     const replies = (events || []).filter((event) => (event.phase || '').toLowerCase() === 'reply');
     const used = new Set();
     return items.filter((item) => item.type === 'user').map((item) => {

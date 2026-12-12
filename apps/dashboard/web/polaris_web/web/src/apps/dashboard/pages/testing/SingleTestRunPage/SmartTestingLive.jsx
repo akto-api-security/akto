@@ -13,8 +13,8 @@ import LocalStore from "../../../../main/LocalStorageStore";
 import func from "@/util/func";
 import {
     IDLE_POLL_MS, LIVE_POLL_MS, activityRows, apiKeyOf, chatTurns, activitySummary, apiDetail, apiOutcome, attemptResult, conversation, groupByApi,
-    isRunning, matchesFilter, mergeEvents, nextCursor, requestParts, requestResult, responseSummary, settledRuns, shortRequest,
-    testName, testOutcome, wasStopped, workspaceStats,
+    groupRequests, isRunning, latestTs, matchesFilter, mergeEvents, mergeMessages, mergeRuns, requestParts, requestResult, requestTally,
+    responseSummary, settledRuns, shortRequest, testName, testOutcome, wasStopped, workspaceStats,
 } from "./smartTestingLiveUtils";
 
 const MONO = { fontFamily: "SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace", fontSize: "12.5px", lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 };
@@ -129,9 +129,28 @@ function Finding({ attempt }) {
 }
 
 // One line of a test's activity: a request and its answer, a check, a note, or an attempt (open it for details).
-function ActivityRow({ row, animate }) {
+function ActivityRow({ row, animate, latest }) {
     const [open, setOpen] = useState(false);
     const line = { display: "flex", alignItems: "baseline", gap: 10, minWidth: 0, padding: "6px 0" };
+    if (row.type === "requests") {
+        const shown = open || latest;
+        return (
+            <div style={{ padding: "6px 0" }}>
+                <div role="button" tabIndex={0} aria-expanded={shown} onClick={() => setOpen(!shown)}
+                    onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setOpen(!shown)}
+                    style={{ ...line, padding: 0, cursor: "pointer" }}>
+                    <span style={{ ...SMALL, color: "#202223", fontWeight: 500 }}>{`Sent ${row.rows.length} requests`}</span>
+                    <span style={{ ...SMALL, flex: 1, minWidth: 0, color: TONE_COLOR.subdued, overflow: "hidden", textOverflow: "ellipsis" }}>{requestTally(row.rows)}</span>
+                    <Icon source={shown ? ChevronDownMinor : ChevronRightMinor} color="subdued" />
+                </div>
+                <Collapsible open={shown} id={`requests-${row.key}`}>
+                    <Box paddingInlineStart="3">
+                        {(latest && !open ? row.rows.slice(-5) : row.rows).map((request) => <ActivityRow key={request.key} row={request} />)}
+                    </Box>
+                </Collapsible>
+            </div>
+        );
+    }
     if (row.type === "request") {
         const result = requestResult(row.text);
         const { request, why } = requestParts(row.text);
@@ -182,16 +201,16 @@ function ActivityRow({ row, animate }) {
     );
 }
 
-const SHOWN_ROWS = 200;
-
-// A test's activity, newest last: closed once the test is over and found something, so its finding stands out.
-function Activity({ item, isNew, running }) {
+// A test's activity, newest last: closed once the test is over and found something, so its finding stands out. Its
+// steps are fetched when its API is opened, newest first; earlier ones on request.
+function Activity({ item, isNew, running, steps }) {
     const rows = activityRows(item.blocks);
     const found = item.vulnerable > 0;
     const [open, setOpen] = useState(running || !found);
     useEffect(() => { if (running) setOpen(true); }, [running]);
+    if (!steps.loaded) return <Working label="Loading steps…" />;
     if (!rows.length) return running ? <Working label="Starting…" /> : null;
-    const shown = rows.slice(-SHOWN_ROWS);
+    const shown = groupRequests(rows);
     return (
         <VerticalStack gap="1">
             <Box>
@@ -202,8 +221,15 @@ function Activity({ item, isNew, running }) {
             <Collapsible open={open} id={`activity-${item.key}`}>
                 <Box paddingInlineStart="5">
                     <div style={{ borderLeft: "1px solid #e1e3e5", paddingLeft: 14 }}>
-                        {rows.length > shown.length ? <Text color="subdued" variant="bodySm">{`${rows.length - shown.length} earlier steps not shown`}</Text> : null}
-                        {shown.map((row) => <ActivityRow key={row.key} row={row} animate={isNew(row.key)} />)}
+                        {steps.hasEarlier ? (
+                            <Box paddingBlockEnd="1">
+                                {steps.loadingEarlier ? <Working label="Loading earlier steps…" />
+                                    : <Button plain size="slim" onClick={steps.loadEarlier}>Show earlier steps</Button>}
+                            </Box>
+                        ) : null}
+                        {shown.map((row, index) => (
+                            <ActivityRow key={row.key} row={row} animate={isNew(row.key)} latest={running && index === shown.length - 1} />
+                        ))}
                         {running ? <Box paddingBlockStart="1"><Working label="Working…" /></Box> : null}
                     </div>
                 </Box>
@@ -213,11 +239,11 @@ function Activity({ item, isNew, running }) {
 }
 
 // One test of the API picked: its name, outcome and one-line result; open it for its finding and activity.
-function TestSection({ item, subCategoryMap, open, onToggle, isNew }) {
+function TestSection({ item, subCategoryMap, open, onToggle, isNew, steps }) {
     const running = isRunning(item.run);
     const findings = item.blocks.filter((block) => block.type === "attempt" && block.verdict === "vulnerable");
     const detail = item.run.status === "SKIPPED" ? item.skipReason
-        : findings[0]?.verdictText || (running ? "" : activitySummary(activityRows(item.blocks)));
+        : item.finding || (running ? "" : `${item.requests} request${item.requests === 1 ? "" : "s"}`);
     return (
         <Box borderRadius="2" borderWidth="1" borderColor="border-subdued" background="bg">
             <Pressable onClick={onToggle} accessibilityLabel={`${open ? "Hide" : "Show"} ${testName(item.run.testSubType, subCategoryMap)}`}
@@ -235,7 +261,7 @@ function TestSection({ item, subCategoryMap, open, onToggle, isNew }) {
                 <Box padding="4" paddingBlockStart="0">
                     <VerticalStack gap="3">
                         {findings.map((attempt) => <Finding key={attempt.key} attempt={attempt} />)}
-                        <Activity item={item} isNew={isNew} running={running} />
+                        <Activity item={item} isNew={isNew} running={running} steps={steps} />
                     </VerticalStack>
                 </Box>
             </Collapsible>
@@ -308,8 +334,6 @@ function ChatThread({ turns, showApi, ended }) {
     );
 }
 
-const firstFinding = (item) => item.blocks.find((block) => block.type === "attempt" && block.verdict === "vulnerable")?.verdictText || "";
-
 // The run at a glance: where it stands, what it found (each finding opens its API) and the messages sent to it.
 function Overview({ runLine, ended, findings, messages, subCategoryMap, onOpen }) {
     return (
@@ -326,7 +350,7 @@ function Overview({ runLine, ended, findings, messages, subCategoryMap, onOpen }
                                     <div style={{ flex: 1, minWidth: 0 }}>
                                         <GetPrettifyEndpoint method={item.run.method} url={item.run.url} maxWidth="40vw" methodBoxWidth="auto" />
                                         <Text variant="bodySm" fontWeight="medium">{testName(item.run.testSubType, subCategoryMap)}</Text>
-                                        <Text variant="bodySm" color="subdued" truncate>{firstFinding(item)}</Text>
+                                        <Text variant="bodySm" color="subdued" truncate>{item.finding}</Text>
                                     </div>
                                     <Badge status="critical">{item.vulnerable === 1 ? "Vulnerable" : `${item.vulnerable} vulnerabilities`}</Badge>
                                 </div>
@@ -347,50 +371,181 @@ function Overview({ runLine, ended, findings, messages, subCategoryMap, onOpen }
     );
 }
 
-// Polls the run's smart testing: every API's steps, the messages sent to its agents and the run's state.
+// Polls what the workspace shows before an API is opened: the run's tests (only those changed since the last poll,
+// a page at a time until it has them all) with their numbers, the messages sent to its agents, the replies and the
+// run's state. A test's steps are not fetched here (useApiSteps).
 function useSmartTestingRun(summaryHexId) {
-    const [runs, setRuns] = useState([]);
-    const [events, setEvents] = useState([]);
+    const [runs, setRuns] = useState(() => new Map());
+    const [replies, setReplies] = useState([]);
     const [messages, setMessages] = useState([]);
     const [runState, setRunState] = useState(null);
+    const [totalRuns, setTotalRuns] = useState(0);
     const [loaded, setLoaded] = useState(false);
-    const poll = useRef({ cursor: 0, timer: null, cancelled: false });
-    const fetchLive = useCallback(async () => {
+    const [complete, setComplete] = useState(false);
+    const poll = useRef({ cursor: {}, timer: null, cancelled: false, running: false });
+    const fetchState = useCallback(async () => {
         const state = poll.current;
         let resp = null;
         try {
-            resp = await api.fetchSmartTestingLive(summaryHexId, state.cursor);
+            resp = await api.fetchSmartTestingRunState(summaryHexId, state.cursor);
         } catch {
             resp = null;
         }
         if (state.cancelled) return;
+        let delay = state.running ? LIVE_POLL_MS : IDLE_POLL_MS;
         if (resp) {
-            const fresh = resp.smartTestingEvents || [];
-            state.cursor = nextCursor(fresh, state.cursor);
-            setRuns(resp.smartTestingRuns || []);
-            setEvents((known) => mergeEvents(known, fresh));
-            setMessages(resp.smartTestingMessages || []);
+            const fresh = resp.smartTestingRuns || [];
+            const freshMessages = resp.smartTestingMessages || [];
+            const freshReplies = resp.smartTestingEvents || [];
+            state.cursor = {
+                // while paging, after the last run returned; then from its second on (the poll overlaps a second)
+                runsAfterTs: resp.runsCursorTs || state.cursor.runsAfterTs || 0,
+                ...(resp.runsHasMore && resp.runsCursorId ? { runsAfterId: resp.runsCursorId } : {}),
+                messagesAfterTs: latestTs(freshMessages, state.cursor.messagesAfterTs),
+                repliesAfterTs: latestTs(freshReplies, state.cursor.repliesAfterTs),
+            };
+            setRuns((known) => {
+                const next = mergeRuns(known, fresh, resp.runSummaries);
+                state.running = [...next.values()].some(isRunning);
+                return next;
+            });
+            setReplies((known) => mergeEvents(known, freshReplies));
+            setMessages((known) => mergeMessages(known, freshMessages));
             setRunState(resp.summaryState || null);
+            setTotalRuns(resp.totalRuns || 0);
             setLoaded(true);
+            setComplete(!resp.runsHasMore);
+            if (resp.runsHasMore) delay = 0; // the rest of the tests at once
         }
-        const anyRunning = (resp?.smartTestingRuns || []).some(isRunning);
-        state.timer = setTimeout(fetchLive, anyRunning ? LIVE_POLL_MS : IDLE_POLL_MS);
+        state.timer = setTimeout(fetchState, delay);
     }, [summaryHexId]);
     useEffect(() => {
         const state = poll.current;
         state.cancelled = false;
-        fetchLive();
+        fetchState();
         return () => {
             state.cancelled = true;
             clearTimeout(state.timer);
         };
-    }, [fetchLive]);
+    }, [fetchState]);
     // fetch at once (after the watcher sent something), then keep polling as before
     const refresh = useCallback(() => {
         clearTimeout(poll.current.timer);
-        fetchLive();
-    }, [fetchLive]);
-    return { runs, events, messages, runState, loaded, refresh };
+        fetchState();
+    }, [fetchState]);
+    return { runs, replies, messages, runState, totalRuns, loaded, complete, refresh };
+}
+
+const NO_STEPS = { loaded: false, hasEarlier: false, loadingEarlier: false, loadEarlier: () => {} };
+
+// The steps of the tests of the API opened: fetched when it is opened (each test's newest page and its findings),
+// then only what is new while a test runs or changed since; earlier pages on request. Kept when another API is
+// opened, so going back is instant.
+function useApiSteps(summaryHexId, tests) {
+    const [events, setEvents] = useState([]);
+    const [pages, setPages] = useState({}); // runKey -> { maxSeq, minSeq, hasEarlier, updatedTs, loadingEarlier }
+    const seen = useRef(new Set()); // steps there when a test's steps were first fetched: shown at once, not typed in
+    const known = useRef({});
+    known.current = pages;
+    const timer = useRef(null);
+    const testKey = tests.map((item) => `${item.run.runKey}:${item.run.updatedTs || 0}:${item.run.status}`).join(",");
+
+    const absorb = useCallback((resp, first) => {
+        const fresh = resp?.smartTestingEvents || [];
+        if (first) fresh.forEach((event) => seen.current.add(`${event.runKey}:${event.seq}`));
+        setEvents((have) => mergeEvents(have, fresh));
+        setPages((have) => {
+            const next = { ...have };
+            for (const page of resp?.runPages || []) {
+                const mine = fresh.filter((event) => event.runKey === page.runKey).map((event) => event.seq);
+                const old = next[page.runKey] || {};
+                next[page.runKey] = {
+                    ...old,
+                    maxSeq: Math.max(old.maxSeq || 0, ...mine),
+                    minSeq: Math.min(old.minSeq || Number.MAX_SAFE_INTEGER, ...mine),
+                    hasEarlier: "hasEarlier" in page ? page.hasEarlier : old.hasEarlier,
+                    hasNewer: Boolean(page.hasNewer),
+                    loadingEarlier: false,
+                };
+            }
+            return next;
+        });
+        return (resp?.runPages || []).some((page) => page.hasNewer);
+    }, []);
+
+    useEffect(() => {
+        let cancelled = false;
+        const tick = async () => {
+            const have = known.current;
+            // tests not fetched yet, still running, or changed since they were fetched
+            const due = tests.filter((item) => !have[item.run.runKey] || isRunning(item.run)
+                || (item.run.updatedTs || 0) > (have[item.run.runKey].updatedTs || 0) || have[item.run.runKey].hasNewer);
+            if (!due.length) return;
+            const keys = due.slice(0, 20).map((item) => item.run.runKey);
+            const after = keys.map((key) => have[key]?.maxSeq || 0);
+            let more = false;
+            try {
+                const resp = await api.fetchSmartTestingRunEvents(summaryHexId, keys, after);
+                if (cancelled) return;
+                // the first fetch of a test: what it holds is history; after that, what arrives is new
+                const firstKeys = new Set(keys.filter((key) => !have[key]));
+                const first = (resp?.smartTestingEvents || []).filter((event) => firstKeys.has(event.runKey));
+                first.forEach((event) => seen.current.add(`${event.runKey}:${event.seq}`));
+                more = absorb(resp, false);
+                const stamps = new Map(due.map((item) => [item.run.runKey, item.run.updatedTs || 0]));
+                setPages((pagesNow) => {
+                    const next = { ...pagesNow };
+                    for (const key of keys) next[key] = { ...(next[key] || { maxSeq: 0, hasEarlier: false }), updatedTs: stamps.get(key) };
+                    return next;
+                });
+            } catch {
+                // the next tick tries again
+            }
+            if (cancelled) return;
+            const stillRunning = due.some((item) => isRunning(item.run));
+            if (more || stillRunning || due.length > keys.length) timer.current = setTimeout(tick, more ? 100 : LIVE_POLL_MS);
+        };
+        tick();
+        return () => {
+            cancelled = true;
+            clearTimeout(timer.current);
+        };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [summaryHexId, testKey, absorb]);
+
+    const stepsOf = useCallback((runKey) => {
+        const page = pages[runKey];
+        if (!page) return NO_STEPS;
+        return {
+            loaded: true,
+            hasEarlier: Boolean(page.hasEarlier),
+            loadingEarlier: Boolean(page.loadingEarlier),
+            loadEarlier: async () => {
+                setPages((have) => ({ ...have, [runKey]: { ...have[runKey], loadingEarlier: true } }));
+                try {
+                    const resp = await api.fetchSmartTestingRunEvents(summaryHexId, [runKey], [0], page.minSeq);
+                    absorb(resp, true);
+                } catch {
+                    setPages((have) => ({ ...have, [runKey]: { ...have[runKey], loadingEarlier: false } }));
+                    func.setToast(true, true, "Earlier steps could not be loaded. Try again.");
+                }
+            },
+        };
+    }, [pages, summaryHexId, absorb]);
+    const isNew = useCallback((key) => !seen.current.has(key), []);
+    return { events, stepsOf, isNew };
+}
+
+// Whether the view has every test of the run yet, so the numbers above can be trusted.
+function LoadState({ loaded, complete, have, total, live }) {
+    if (!loaded) return <Working label="Loading tests…" />;
+    if (!complete) return <Working label={`Loading tests: ${have.toLocaleString()} of ${total.toLocaleString()}`} />;
+    if (!total) return null;
+    return (
+        <Text variant="bodySm" color="subdued">
+            {`All ${total.toLocaleString()} test${total === 1 ? "" : "s"} loaded.${live ? " New steps appear as they happen." : ""}`}
+        </Text>
+    );
 }
 
 const FILTERS = [["all", "APIs"], ["running", "Testing now"], ["vulnerable", "Vulnerable"], ["skipped", "Skipped"]];
@@ -399,32 +554,32 @@ const OVERVIEW = "overview";
 // A test run's smart testing: its numbers, the APIs being tested, the tests of the one picked (or the run at a
 // glance), and a box to message every agent of the run while it is running.
 function SmartTestingWorkspace({ summaryHexId }) {
-    const { runs, events, messages, runState, loaded, refresh } = useSmartTestingRun(summaryHexId);
+    const { runs: runMap, replies, messages, runState, totalRuns, loaded, complete, refresh } = useSmartTestingRun(summaryHexId);
+    const runs = useMemo(() => [...runMap.values()].sort((a, b) => (b.startedTs || 0) - (a.startedTs || 0)), [runMap]);
     const subCategoryMap = LocalStore.getState().subCategoryMap;
     const [filter, setFilter] = useState("all");
     const [selected, setSelected] = useState(OVERVIEW);
     const [toggled, setToggled] = useState({}); // tests opened or closed by hand
-    const firstKeys = useRef(null); // steps already there when the view opened: shown at once, not typed in
     const scroller = useRef(null);
     const nearBottom = useRef(true);
 
     const stopped = wasStopped(messages) || runState === "STOPPED";
     const ended = stopped || (runState !== null && !["RUNNING", "SCHEDULED"].includes(runState));
-    const items = useMemo(() => conversation(settledRuns(runs, ended), events, messages), [runs, events, messages, ended]);
+    const shownRuns = useMemo(() => settledRuns(runs, ended), [runs, ended]);
+    // the opened API's tests, before their steps: which steps to fetch
+    const openTests = useMemo(() => {
+        const opened = shownRuns.filter((run) => apiKeyOf(run.method, run.url) === selected);
+        return opened.map((run) => ({ run }));
+    }, [shownRuns, selected]);
+    const { events, stepsOf, isNew } = useApiSteps(summaryHexId, openTests);
+    const items = useMemo(() => conversation(shownRuns, events, messages), [shownRuns, events, messages]);
     const groups = useMemo(() => groupByApi(items), [items]);
     const stats = workspaceStats(groups, items);
     const listed = useMemo(() => groups.filter((group) => matchesFilter(group, filter)), [groups, filter]);
     const current = groups.find((group) => group.key === selected) || null;
     const findings = items.filter((item) => item.type === "api" && item.vulnerable > 0);
-    const turns = useMemo(() => chatTurns(items, events, runs), [items, events, runs]);
+    const turns = useMemo(() => chatTurns(items, replies, runs), [items, replies, runs]);
     const apiTurns = current ? turns.filter((turn) => turn.api === apiKeyOf(current.method, current.url)) : [];
-
-    useEffect(() => {
-        if (loaded && firstKeys.current === null) {
-            firstKeys.current = new Set(items.flatMap((item) => (item.type === "api" ? item.blocks.map((b) => b.key) : [item.key])));
-        }
-    }, [loaded, items]);
-    const isNew = (key) => firstKeys.current !== null && !firstKeys.current.has(key);
 
     // follow new steps and replies, unless the watcher scrolled up to read
     useEffect(() => {
@@ -484,6 +639,7 @@ function SmartTestingWorkspace({ summaryHexId }) {
     return (
         <VerticalStack gap="4">
             <SummaryCardInfo summaryItems={summaryItems} />
+            <LoadState loaded={loaded} complete={complete} have={runs.length} total={totalRuns} live={!ended} />
             <div style={{ display: "grid", gridTemplateColumns: "minmax(260px, 340px) minmax(0, 1fr)", gap: 16,
                 height: "calc(100vh - 330px)", minHeight: 520 }}>
                 <Card padding="0">
@@ -529,7 +685,8 @@ function SmartTestingWorkspace({ summaryHexId }) {
                                 <VerticalStack gap="3">
                                     {current.tests.map((item) => (
                                         <TestSection key={item.key} item={item} subCategoryMap={subCategoryMap} open={isOpen(item)}
-                                            onToggle={() => setToggled((known) => ({ ...known, [item.key]: !isOpen(item) }))} isNew={isNew} />
+                                            onToggle={() => setToggled((known) => ({ ...known, [item.key]: !isOpen(item) }))} isNew={isNew}
+                                            steps={stepsOf(item.key)} />
                                     ))}
                                     {apiTurns.length ? (
                                         <Box paddingBlockStart="3">
