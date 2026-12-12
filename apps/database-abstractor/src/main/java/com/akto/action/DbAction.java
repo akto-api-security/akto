@@ -231,6 +231,9 @@ public class DbAction extends ActionSupport {
     private String moduleId;
 
     @Getter @Setter
+    private Map<String, String> envOverrides = new HashMap<>();
+
+    @Getter @Setter
     private List<SessionDocument> sessionDocuments;
 
     @Getter @Setter
@@ -734,6 +737,18 @@ public class DbAction extends ActionSupport {
             moduleInfoList = DbLayer.fetchAndUpdateModuleForReboot(moduleType, miniRuntimeName, moduleId);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "error in fetchAndUpdateModuleForReboot " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    // Endpoint Shield: the values an admin set for this device on the dashboard, and nothing else.
+    // The agent reads them once at startup so a reinstall keeps the dashboard's settings.
+    public String fetchModuleEnvOverrides() {
+        try {
+            envOverrides = DbLayer.fetchModuleEnvOverrides(moduleType, moduleId);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "error in fetchModuleEnvOverrides " + e.toString());
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();

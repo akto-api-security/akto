@@ -713,6 +713,41 @@ public class DbLayer {
         return moduleInfoList != null ? moduleInfoList : new ArrayList<>();
     }
     
+    // additionalData.envOverrides: the env values an admin set for this device on the dashboard
+    // (written by the dashboard next to additionalData.env). Heartbeats update additionalData per
+    // key for MCP_ENDPOINT_SHIELD and never send this key, so it survives them - unlike
+    // additionalData.env, which the agent re-seeds with its local values after a reinstall.
+    public static final String ENV_OVERRIDES = "envOverrides";
+
+    // Returns only the dashboard-set values for one Endpoint Shield device, so an agent starting
+    // after a fresh install or reinstall can restore them. Read-only: the reboot flag (pending
+    // dashboard pushes, fetchAndUpdateModuleForReboot) is left alone. Empty for any other module
+    // type, an unknown device, or a device the dashboard never changed.
+    public static Map<String, String> fetchModuleEnvOverrides(ModuleInfo.ModuleType moduleType, String moduleId) {
+        Map<String, String> result = new HashMap<>();
+        if (moduleType != ModuleInfo.ModuleType.MCP_ENDPOINT_SHIELD || moduleId == null || moduleId.isEmpty()) {
+            return result;
+        }
+        ModuleInfo moduleInfo = ModuleInfoDao.instance.findOne(
+                Filters.and(
+                        Filters.eq(ModuleInfoDao.ID, moduleId),
+                        Filters.eq(ModuleInfo.MODULE_TYPE, moduleType.name())),
+                Projections.include(ModuleInfo.ADDITIONAL_DATA + "." + ENV_OVERRIDES));
+        if (moduleInfo == null || moduleInfo.getAdditionalData() == null) {
+            return result;
+        }
+        Object raw = moduleInfo.getAdditionalData().get(ENV_OVERRIDES);
+        if (!(raw instanceof Map)) {
+            return result;
+        }
+        for (Map.Entry<?, ?> entry : ((Map<?, ?>) raw).entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                result.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+            }
+        }
+        return result;
+    }
+
     public static ModuleInfo updateModuleInfoForHeartbeatV2(ModuleInfo moduleInfo) {
         try {
             // Clean up expired heartbeats (older than 6 minutes)
