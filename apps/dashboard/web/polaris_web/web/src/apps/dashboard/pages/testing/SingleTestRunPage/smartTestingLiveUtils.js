@@ -59,6 +59,7 @@ export function blocksOf(events) {
             continue;
         }
         requests = null;
+        if (phase === 'reply') continue; // a reply to the watcher: shown in the conversation
         if (phase === 'plan' && !(event.attempt > 0) && !/^Started a helper agent/.test(text)) continue;
         if (phase === 'status' && /^(Finished|Skipped):/.test(text)) continue; // shown as the test's outcome
         if (phase === 'repair') {
@@ -122,11 +123,13 @@ export function conversation(runs, events, messages) {
     });
     for (const message of messages || []) {
         const stop = message.kind === 'STOP';
+        const { api, text } = messageScope(message.text);
         items.push({
             type: 'user',
             key: `message:${message.kind || 'MESSAGE'}:${message.timestamp}:${message.text}`,
             ts: message.timestamp || 0,
-            text: stop ? 'Stopped this test run' : message.text,
+            text: stop ? 'Stopped this test run' : text,
+            api,
             stop,
         });
     }
@@ -315,4 +318,34 @@ export function activitySummary(rows) {
     const parts = [`${requests} request${requests === 1 ? '' : 's'}`];
     if (checks) parts.push(`${checks} check${checks === 1 ? '' : 's'}`);
     return parts.join(', ');
+}
+
+// A message about one API starts with this line (the dashboard writes it): "@api <METHOD> <url>".
+const API_SCOPE = '@api ';
+
+/** A message's API ("<METHOD> <url>", or "" for the whole test run) and its text without the scope line. */
+export function messageScope(text) {
+    const value = text || '';
+    if (!value.startsWith(API_SCOPE)) return { api: '', text: value };
+    const newline = value.indexOf('\n');
+    const first = newline < 0 ? value : value.slice(0, newline);
+    return { api: first.slice(API_SCOPE.length).trim(), text: newline < 0 ? '' : value.slice(newline + 1).trim() };
+}
+
+export const apiKeyOf = (method, url) => `${method} ${url}`;
+
+/**
+ * The conversation with the watcher: each message and smart testing's reply to it. A reply is a "reply" step of
+ * the test that answered, its attempt number being the time of the message it answers.
+ */
+export function chatTurns(items, events, runs) {
+    const runApi = new Map((runs || []).map((run) => [run.runKey, apiKeyOf(run.method, run.url)]));
+    const replies = (events || []).filter((event) => (event.phase || '').toLowerCase() === 'reply');
+    const used = new Set();
+    return items.filter((item) => item.type === 'user').map((item) => {
+        const reply = item.stop ? null : replies.find((event) => !used.has(event) && event.attempt === item.ts
+            && (!item.api || runApi.get(event.runKey) === item.api));
+        if (reply) used.add(reply);
+        return { ...item, reply: reply ? reply.content : '', replyTs: reply ? reply.timestamp : 0 };
+    });
 }

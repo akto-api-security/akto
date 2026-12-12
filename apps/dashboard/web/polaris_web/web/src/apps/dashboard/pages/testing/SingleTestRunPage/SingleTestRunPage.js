@@ -36,7 +36,7 @@ import observeApi from "../../observe/api";
 import observeFunc from "../../observe/transform";
 import func from '@/util/func';
 import { useParams } from 'react-router';
-import { useState, useEffect, useRef, useMemo, useReducer } from 'react';
+import { Fragment, useState, useEffect, useRef, useMemo, useReducer } from 'react';
 import transform from "../transform";
 import PageWithMultipleCards from "../../../components/layouts/PageWithMultipleCards";
 import WorkflowTestBuilder from "../workflow_test/WorkflowTestBuilder";
@@ -985,8 +985,9 @@ function SingleTestRunPage() {
 
   const [showTestingEndpointsModal, setShowTestingEndpointsModal] = useState(false)
 
-  const resultTable = (
-    <>
+  // the page's dialogs (More tests, Configurations, See APIs, Re-Calculate): opened from More actions in either view
+  const pageDialogs = (
+    <Fragment key="page-dialogs">
       <RunTest
         key={"run-test"}
         activeFromTesting={activeFromTesting}
@@ -1009,6 +1010,31 @@ function SingleTestRunPage() {
         setShowTestingEndpointsModal={setShowTestingEndpointsModal}
         testingEndpoints={testingRunResultSummariesObj?.testingRun?.testingEndpoints}
       />
+      <Modal
+        open={confirmationModal}
+        onClose={() => setConfirmationModal(false)}
+        title="Re-Calculate issues count"
+        primaryAction={{
+          content: 'Re-Calculate',
+          onAction: () => handleRefreshTableCount(currentSummary.hexId),
+        }}
+        secondaryActions={[
+          {
+            content: 'Cancel',
+            onAction: () => setConfirmationModal(false),
+          },
+        ]}
+      >
+        <Modal.Section>
+          <Text>{"Are you sure you want to re-calculate issues count? This will recalculate the total number of issues based on the latest" + mapLabel('test results', getDashboardCategory()) + " and may affect the FIXED or IGNORED issues in the current testing run"}</Text>
+        </Modal.Section>
+      </Modal>
+    </Fragment>
+  )
+
+  const resultTable = (
+    <>
+      {pageDialogs}
       <GithubServerTable
         key={"table"}
         pageLimit={selectedTab === 'vulnerable' ? 150 : 50}
@@ -1042,25 +1068,6 @@ function SingleTestRunPage() {
         callFromOutside={updateTable}
         onExportCsv={exportTestRunResults}
       />
-      <Modal
-        open={confirmationModal}
-        onClose={() => setConfirmationModal(false)}
-        title="Re-Calculate issues count"
-        primaryAction={{
-          content: 'Re-Calculate',
-          onAction: () => handleRefreshTableCount(currentSummary.hexId),
-        }}
-        secondaryActions={[
-          {
-            content: 'Cancel',
-            onAction: () => setConfirmationModal(false),
-          },
-        ]}
-      >
-        <Modal.Section>
-          <Text>{"Are you sure you want to re-calculate issues count? This will recalculate the total number of issues based on the latest" + mapLabel('test results', getDashboardCategory()) + " and may affect the FIXED or IGNORED issues in the current testing run"}</Text>
-        </Modal.Section>
-      </Modal>
     </>
   )
 
@@ -1468,7 +1475,7 @@ function SingleTestRunPage() {
         primaryAction={!workflowTest ? <Box paddingInlineEnd={1}><Button primary onClick={() => exportTestRunResults()}>Export results</Button></Box> : undefined}
         secondaryActions={!workflowTest ? (viewSwitch ? <HorizontalStack gap="2" blockAlign="center" wrap={false}>{viewSwitch}{moreActionsComp}</HorizontalStack> : moreActionsComp) : undefined}
         components={smartView
-          ? [runningTestsComp, <SmartTestingWorkspace key={`smart-${currentSummary.hexId}`} summaryHexId={currentSummary.hexId} />]
+          ? [pageDialogs, runningTestsComp, <SmartTestingWorkspace key={`smart-${currentSummary.hexId}`} summaryHexId={currentSummary.hexId} />]
           : resultComponents}
         backUrl={"/dashboard/testing"}
       />

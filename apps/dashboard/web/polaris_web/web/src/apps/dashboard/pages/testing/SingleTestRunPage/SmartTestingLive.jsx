@@ -8,10 +8,11 @@ import "../../dashboard/ask/askOverlay.css";
 import GetPrettifyEndpoint from "../../observe/GetPrettifyEndpoint";
 import AgenticUserMessage from "../../agentic/components/AgenticUserMessage";
 import AgenticSearchInput from "../../agentic/components/AgenticSearchInput";
+import AgenticResponseContent from "../../agentic/components/AgenticResponseContent";
 import LocalStore from "../../../../main/LocalStorageStore";
 import func from "@/util/func";
 import {
-    IDLE_POLL_MS, LIVE_POLL_MS, activityRows, activitySummary, apiDetail, apiOutcome, attemptResult, conversation, groupByApi,
+    IDLE_POLL_MS, LIVE_POLL_MS, activityRows, apiKeyOf, chatTurns, activitySummary, apiDetail, apiOutcome, attemptResult, conversation, groupByApi,
     isRunning, matchesFilter, mergeEvents, nextCursor, requestParts, requestResult, responseSummary, settledRuns, shortRequest,
     testName, testOutcome, wasStopped, workspaceStats,
 } from "./smartTestingLiveUtils";
@@ -271,6 +272,42 @@ function ListRow({ selected, onSelect, label, children }) {
     );
 }
 
+const WAIT_FOR_REPLY_SECS = 90;
+
+// The conversation with smart testing: each message and its reply, or that it is being read.
+function ChatThread({ turns, showApi, ended }) {
+    const now = Math.floor(Date.now() / 1000);
+    return (
+        <VerticalStack gap="4">
+            {turns.map((turn) => (turn.stop ? (
+                <Text key={turn.key} color="subdued" alignment="center" variant="bodySm">You stopped this test run</Text>
+            ) : (
+                <VerticalStack key={turn.key} gap="2">
+                    <AgenticUserMessage content={turn.text} />
+                    {showApi && turn.api ? (
+                        <HorizontalStack align="end"><Text variant="bodySm" color="subdued">{`About ${shortRequest(turn.api)}`}</Text></HorizontalStack>
+                    ) : null}
+                    {turn.reply ? (
+                        <Box paddingInlineEnd="16">
+                            <VerticalStack gap="1">
+                                <Text variant="bodySm" fontWeight="semibold" color="subdued">Smart testing</Text>
+                                <AgenticResponseContent content={turn.reply} />
+                            </VerticalStack>
+                        </Box>
+                    ) : ended ? null : now - turn.ts < WAIT_FOR_REPLY_SECS ? (
+                        <Working label="Reading your message…" />
+                    ) : (
+                        <Text color="subdued" variant="bodySm">
+                            {turn.api ? "No test of this API has read it yet. A test of it that starts later will."
+                                : "No test has read it yet. The next test that starts will."}
+                        </Text>
+                    )}
+                </VerticalStack>
+            )))}
+        </VerticalStack>
+    );
+}
+
 const firstFinding = (item) => item.blocks.find((block) => block.type === "attempt" && block.verdict === "vulnerable")?.verdictText || "";
 
 // The run at a glance: where it stands, what it found (each finding opens its API) and the messages sent to it.
@@ -301,9 +338,9 @@ function Overview({ runLine, ended, findings, messages, subCategoryMap, onOpen }
                 )}
             </VerticalStack>
             {messages.length ? (
-                <VerticalStack gap="2">
-                    <Text as="h3" variant="headingSm">Your messages to the agents</Text>
-                    {messages.map((item) => <AgenticUserMessage key={item.key} content={item.text} />)}
+                <VerticalStack gap="3">
+                    <Text as="h3" variant="headingSm">Conversation</Text>
+                    <ChatThread turns={messages} showApi ended={ended} />
                 </VerticalStack>
             ) : null}
         </VerticalStack>
@@ -379,7 +416,8 @@ function SmartTestingWorkspace({ summaryHexId }) {
     const listed = useMemo(() => groups.filter((group) => matchesFilter(group, filter)), [groups, filter]);
     const current = groups.find((group) => group.key === selected) || null;
     const findings = items.filter((item) => item.type === "api" && item.vulnerable > 0);
-    const sent = items.filter((item) => item.type === "user");
+    const turns = useMemo(() => chatTurns(items, events, runs), [items, events, runs]);
+    const apiTurns = current ? turns.filter((turn) => turn.api === apiKeyOf(current.method, current.url)) : [];
 
     useEffect(() => {
         if (loaded && firstKeys.current === null) {
@@ -388,19 +426,20 @@ function SmartTestingWorkspace({ summaryHexId }) {
     }, [loaded, items]);
     const isNew = (key) => firstKeys.current !== null && !firstKeys.current.has(key);
 
-    // follow new steps of the API picked, unless the watcher scrolled up to read
+    // follow new steps and replies, unless the watcher scrolled up to read
     useEffect(() => {
         const el = scroller.current;
-        if (el && current && nearBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    }, [items, current]);
+        if (el && nearBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }, [items, current, turns]);
     const onScroll = () => {
         const el = scroller.current;
         if (el) nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
     };
+    // an API being tested follows its newest steps; anything else opens at its top (its finding, or the overview)
     const select = (key) => {
-        nearBottom.current = key !== OVERVIEW;
+        nearBottom.current = Boolean(groups.find((group) => group.key === key)?.running);
         setSelected(key);
-        if (key === OVERVIEW && scroller.current) scroller.current.scrollTo({ top: 0 });
+        if (!nearBottom.current && scroller.current) scroller.current.scrollTo({ top: 0 });
     };
 
     const [draft, setDraft] = useState("");
@@ -410,16 +449,16 @@ function SmartTestingWorkspace({ summaryHexId }) {
         if (!text || sending) return;
         setSending(true);
         try {
-            await api.sendSmartTestingRunMessage(summaryHexId, text);
+            await api.sendSmartTestingRunMessage(summaryHexId, text, current ? { method: current.method, url: current.url } : undefined);
             setDraft("");
-            setSelected(OVERVIEW);
+            nearBottom.current = true;
             refresh();
         } catch {
             func.setToast(true, true, "The message was not sent. Check that the test run is still running and send it again.");
         } finally {
             setSending(false);
         }
-    }, [summaryHexId, sending, refresh]);
+    }, [summaryHexId, sending, refresh, current]);
 
     const endedLine = stopped ? "This test run was stopped" : "This test run has finished";
     const runLine = ended ? `${endedLine}.`
@@ -492,10 +531,18 @@ function SmartTestingWorkspace({ summaryHexId }) {
                                         <TestSection key={item.key} item={item} subCategoryMap={subCategoryMap} open={isOpen(item)}
                                             onToggle={() => setToggled((known) => ({ ...known, [item.key]: !isOpen(item) }))} isNew={isNew} />
                                     ))}
+                                    {apiTurns.length ? (
+                                        <Box paddingBlockStart="3">
+                                            <VerticalStack gap="3">
+                                                <Text as="h3" variant="headingSm">Messages about this API</Text>
+                                                <ChatThread turns={apiTurns} ended={ended} />
+                                            </VerticalStack>
+                                        </Box>
+                                    ) : null}
                                 </VerticalStack>
                             ) : null}
                             {loaded && !current ? (
-                                <Overview runLine={runLine} ended={ended} findings={findings} messages={sent} subCategoryMap={subCategoryMap}
+                                <Overview runLine={runLine} ended={ended} findings={findings} messages={turns} subCategoryMap={subCategoryMap}
                                     onOpen={(item) => select(`${item.run.method} ${item.run.url}`)} />
                             ) : null}
                         </div>
@@ -511,8 +558,12 @@ function SmartTestingWorkspace({ summaryHexId }) {
                                     disabled={!loaded}
                                     inputWidth="100%"
                                     containerStyle={{ display: "block" }}
-                                    placeholder="Message the agents: an id or account to use, what to focus on, what to avoid…"
-                                    helperText="Every agent of this run reads it, including agents of APIs that start later."
+                                    placeholder={current
+                                        ? `Message the tests of ${current.method} ${shortRequest(current.url)}: an id to use, what to try, or ask how it is going…`
+                                        : "Message every test of this run: an id or account to use, what to focus on, or ask what it found…"}
+                                    helperText={current
+                                        ? "Only this API's tests read it, including ones that start later. Pick Overview to message every test."
+                                        : "Every test of this run reads it, including tests that start later."}
                                 />
                             )}
                         </Box>

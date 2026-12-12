@@ -32,11 +32,15 @@ public class SmartTestingLiveAction extends UserAction {
     static final int MAX_EVENTS = 2000;
     static final int MAX_MESSAGES = 200;
     static final int MAX_MESSAGE_CHARS = 2000;
+    // first line of a message about one API; smart testing gives such a message only to that API's tests
+    static final String API_SCOPE = "@api ";
 
     // request
     private String testingRunResultSummaryHexId;
     private int afterTs; // events at or after this time (seconds); the client drops the ones it already has
     private String text;
+    private String apiMethod; // with apiUrl: a message about one API, which only that API's tests read
+    private String apiUrl;
 
     // response
     private List<SmartTestingRun> smartTestingRuns;
@@ -84,7 +88,7 @@ public class SmartTestingLiveAction extends UserAction {
         return SUCCESS.toUpperCase();
     }
 
-    /** A message to every agent of the run: more context, or another direction. */
+    /** A message to every agent of the run, or (with apiMethod and apiUrl) to the agents testing one API. */
     public String sendSmartTestingRunMessage() {
         String message = StringUtils.trimToEmpty(text);
         if (summaryId().isEmpty() || message.isEmpty()) {
@@ -98,6 +102,15 @@ public class SmartTestingLiveAction extends UserAction {
         if (!isOpen(stateOfSummary())) {
             addActionError("This test run is not running, so its agents cannot read messages");
             return ERROR.toUpperCase();
+        }
+        String method = StringUtils.trimToEmpty(apiMethod).toUpperCase();
+        String url = StringUtils.trimToEmpty(apiUrl);
+        if (!method.isEmpty() || !url.isEmpty()) {
+            if (!method.matches("[A-Z]{3,10}") || url.isEmpty() || url.contains("\n") || url.length() > 2000) {
+                addActionError("The API of the message is not valid");
+                return ERROR.toUpperCase();
+            }
+            message = API_SCOPE + method + " " + url + "\n" + message;
         }
         User user = getSUser();
         SmartTestingMessage doc = new SmartTestingMessage();
@@ -113,6 +126,8 @@ public class SmartTestingLiveAction extends UserAction {
     public void setTestingRunResultSummaryHexId(String testingRunResultSummaryHexId) { this.testingRunResultSummaryHexId = testingRunResultSummaryHexId; }
     public void setAfterTs(int afterTs) { this.afterTs = afterTs; }
     public void setText(String text) { this.text = text; }
+    public void setApiMethod(String apiMethod) { this.apiMethod = apiMethod; }
+    public void setApiUrl(String apiUrl) { this.apiUrl = apiUrl; }
 
     public List<SmartTestingRun> getSmartTestingRuns() { return smartTestingRuns; }
     public List<SmartTestingEvent> getSmartTestingEvents() { return smartTestingEvents; }

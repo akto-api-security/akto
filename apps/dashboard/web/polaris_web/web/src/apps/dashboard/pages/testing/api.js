@@ -54,11 +54,12 @@ export default {
         })
         return resp
     },
-    async sendSmartTestingRunMessage(testingRunResultSummaryHexId, text) {
+    // api: { method, url } for a message about one API (only its tests read it); none: every test of the run
+    async sendSmartTestingRunMessage(testingRunResultSummaryHexId, text, api) {
         const resp = await request({
             url: '/api/sendSmartTestingRunMessage',
             method: 'post',
-            data: { testingRunResultSummaryHexId, text }
+            data: { testingRunResultSummaryHexId, text, ...(api ? { apiMethod: api.method, apiUrl: api.url } : {}) }
         })
         return resp
     },
