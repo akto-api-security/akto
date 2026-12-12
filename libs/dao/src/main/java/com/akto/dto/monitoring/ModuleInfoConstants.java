@@ -13,6 +13,30 @@ public class ModuleInfoConstants {
         add("AKTO_API_TOKEN");
     }};
 
+    // additionalData.envOverrides: the Endpoint Shield values an admin set on the dashboard, kept
+    // apart from additionalData.env (which the agent re-seeds with its local values after a
+    // reinstall). The agent reads them back at startup (database-abstractor
+    // fetchModuleEnvOverrides) so a reinstall keeps the dashboard's settings.
+    public static final String ENV_OVERRIDES_KEY = "envOverrides";
+
+    // Never recorded as overrides: the token and connection URLs belong to the install that
+    // carries them (restoring an old one would cut a reinstalled device off), and
+    // UPDATE_TO_LATEST_VERSION is a one-shot trigger the agent clears after the update.
+    public static final Set<String> ENDPOINT_SHIELD_NOT_RESTORED_ENV_KEYS = new HashSet<String>() {{
+        add("AKTO_API_TOKEN");
+        add("DATABASE_ABSTRACTOR_SERVICE_URL");
+        add("AKTO_API_BASE_URL");
+        add("UPDATE_TO_LATEST_VERSION");
+    }};
+
+    public static boolean isRestorableEndpointShieldEnvKey(String key) {
+        Map<String, String> allowed = ALLOWED_ENV_KEYS_BY_MODULE.get(ModuleInfo.ModuleType.MCP_ENDPOINT_SHIELD);
+        return key != null
+                && allowed != null && allowed.containsKey(key)
+                && !SECRET_ENV_KEYS.contains(key)
+                && !ENDPOINT_SHIELD_NOT_RESTORED_ENV_KEYS.contains(key);
+    }
+
     // Whitelist of environment variables that are safe to expose/collect
     // This is the single source of truth for allowed environment variables
     // Organized by module type
