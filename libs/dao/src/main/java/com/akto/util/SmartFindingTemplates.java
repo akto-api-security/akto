@@ -181,6 +181,56 @@ public final class SmartFindingTemplates {
         return CLASSES.containsKey(key) ? PREFIX + key : null;
     }
 
+    // Akto's own smart testing templates whose name says exactly what a class's proof shows: a result of the class is
+    // filed under it when the account has it. They are smart tests, so only smart testing retests (and can close) the
+    // issue. Every other class has no existing template that names only what was proved, and uses its own above.
+    static final Map<String, String> EXISTING;
+    static {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("BOLA", "SMART_REPLACE_AUTH_TOKEN");  // "BOLA by changing auth token - Smart Testing": another identity's token reaches the object
+        m.put("BFLA", "SMART_VERTICAL_PRIVILEGE_ESCALATION");  // "Vertical Privilege Escalation - Smart Testing"
+        EXISTING = Collections.unmodifiableMap(m);
+    }
+
+    /** The templates a proved result of this class may be filed under, best first; empty for an unknown class. */
+    public static List<String> candidates(String vulnClass) {
+        String own = idFor(vulnClass);
+        if (own == null) return Collections.emptyList();
+        List<String> out = new ArrayList<>();
+        String existing = EXISTING.get(vulnClass.trim().toUpperCase());
+        if (existing != null) out.add(existing);
+        out.add(own);
+        return out;
+    }
+
+    /**
+     * The template (id and its Akto category) a proved result of this class is filed under: the first candidate the
+     * account has. `categoryOfSaved` gives a saved template's category name, or null if the account does not have it.
+     * Null when none is there: the result stays under the test that ran.
+     */
+    public static String[] resolve(String vulnClass, java.util.function.Function<String, String> categoryOfSaved) {
+        for (String id : candidates(vulnClass)) {
+            try {
+                String category = categoryOfSaved.apply(id);
+                if (category != null && !category.isEmpty()) return new String[]{id, category};
+            } catch (Throwable t) {
+                // this candidate cannot be read: try the next
+            }
+        }
+        return null;
+    }
+
+    /** A saved template's category name from its YAML, or null if it does not parse. */
+    public static String categoryOfContent(String content) {
+        try {
+            TestConfig config = content == null ? null : TestConfigYamlParser.parseTemplate(content);
+            return config == null || config.getInfo() == null || config.getInfo().getCategory() == null
+                    ? null : config.getInfo().getCategory().getName();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     public static List<String> ids() {
         List<String> ids = new ArrayList<>();
         for (String key : CLASSES.keySet()) ids.add(PREFIX + key);

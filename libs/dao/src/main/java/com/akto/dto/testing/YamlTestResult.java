@@ -7,15 +7,15 @@ public class YamlTestResult {
     List<GenericTestResult> testResults;
     WorkflowTest workflowTest;
     List<AiSummaryEntry> aiSummaryTraces;
-    // Black-box smart testing: the display template of the class the result proved, or null (not stored).
-    String smartFindingTestSubType;
+    // Black-box smart testing: the vulnerability class the result proved (e.g. SQL_INJECTION), or null (not stored).
+    String smartFindingClass;
 
-    public String getSmartFindingTestSubType() {
-        return smartFindingTestSubType;
+    public String getSmartFindingClass() {
+        return smartFindingClass;
     }
 
-    public void setSmartFindingTestSubType(String smartFindingTestSubType) {
-        this.smartFindingTestSubType = smartFindingTestSubType;
+    public void setSmartFindingClass(String smartFindingClass) {
+        this.smartFindingClass = smartFindingClass;
     }
 
     public YamlTestResult() {
