@@ -65,6 +65,8 @@ export function nextCursor(events, previous) {
 const verdictOf = (text) => {
     if (/^Vulnerable:/.test(text)) return 'vulnerable';
     if (/^Not vulnerable:/.test(text)) return 'safe';
+    // proved, but not filed by the final checks (e.g. the same flaw was already reported on another API)
+    if (/^Not reported:/.test(text)) return 'not_reported';
     return null;
 };
 
@@ -111,7 +113,7 @@ export function blocksOf(events) {
             else if (phase === 'observation') attempt.response = text;
             else if (verdictOf(text)) {
                 attempt.verdict = verdictOf(text);
-                attempt.verdictText = text.replace(/^(Not vulnerable|Vulnerable):\s*/, '');
+                attempt.verdictText = text.replace(/^(Not vulnerable|Vulnerable|Not reported):\s*/, '');
             } else attempt.checks.push(text);
         } else if (phase === 'user') {
             blocks.push({ type: 'read', key, text });
@@ -217,6 +219,7 @@ export function responseSummary(text) {
 export function attemptResult(attempt) {
     if (attempt.verdict === 'vulnerable') return { tone: 'critical', label: 'Vulnerable' };
     if (attempt.verdict === 'safe') return { tone: 'success', label: 'Not vulnerable' };
+    if (attempt.verdict === 'not_reported') return { tone: 'subdued', label: 'Not reported' };
     if (wasRefused(attempt)) return { tone: 'subdued', label: 'Not sent · safety rule' };
     const { status } = responseSummary(attempt.response);
     if (status) return { tone: 'subdued', label: `HTTP ${status}` };
