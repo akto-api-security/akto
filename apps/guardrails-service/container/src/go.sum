@@ -29,8 +29,8 @@ github.com/Masterminds/sprig/v3 v3.3.0 h1:mQh0Yrg1XPo6vjYXgtf5OtijNAKJRNcTdOOGZe
 github.com/Masterminds/sprig/v3 v3.3.0/go.mod h1:Zy1iXRYNqNLUolqCpL4uhk6SHUMAOSCzdgBfDb35Lz0=
 github.com/STARRY-S/zip v0.2.3 h1:luE4dMvRPDOWQdeDdUxUoZkzUIpTccdKdhHHsQJ1fm4=
 github.com/STARRY-S/zip v0.2.3/go.mod h1:lqJ9JdeRipyOQJrYSOtpNAiaesFO6zVDsE8GIGFaoSk=
-github.com/akto-api-security/akto-gateway/mcp-endpoint-shield v0.0.0-20261204092240-30ecfb0c35aa h1:jjrltoaciLitUngpyvd514M9iJNcIB6kfFpXfQ88wJ4=
-github.com/akto-api-security/akto-gateway/mcp-endpoint-shield v0.0.0-20261204092240-30ecfb0c35aa/go.mod h1:O5FSxC74NW+8wL9PwB0mhfkyG/uZDJDSIflnvW8n164=
+github.com/akto-api-security/akto-gateway/mcp-endpoint-shield v0.0.0-20261211150426-233aa32cd9da h1:uTtdcH9v+Qxd2RvTsYvIiVsLBNCvv8E0e4wGAptGtRg=
+github.com/akto-api-security/akto-gateway/mcp-endpoint-shield v0.0.0-20261211150426-233aa32cd9da/go.mod h1:aMnSzyXgcWaCNeWuLfYkzo7mgpK6Dr0dnw4ulyHQ/YU=
 github.com/andybalholm/brotli v1.2.8 h1:H9F6r7RNwzSRsx/lytpIYkbjNFMt2yNBwsJ2+0gpx78=
 github.com/andybalholm/brotli v1.2.8/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUSvPlQ1pLaKY=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=
