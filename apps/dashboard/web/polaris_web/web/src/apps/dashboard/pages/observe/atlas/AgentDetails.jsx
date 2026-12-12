@@ -731,8 +731,13 @@ function AgentDetails({
     const configureEnvFields = useMemo(() => {
         if (!selectedAgent) return allowedEnvFields;
         const isExtension = isExtensionAgent(selectedAgent.deviceId, selectedAgent.agentVersion);
+        // ENABLE_WSL: the Windows agent installs Akto inside its users' WSL2 distros.
+        // Meaningless on other devices (a WSL distro reports as its own Linux device).
+        const os = (selectedAgent.os || "").toLowerCase();
+        const knownNonWindows = os !== "" && os !== "-" && !os.startsWith("windows");
         return (allowedEnvFields || []).filter((field) => {
             if (isExtension && (field.key === "ENABLE_AUTO_UPDATE" || field.key === "UPDATE_TO_LATEST_VERSION")) return false;
+            if (field.key === "ENABLE_WSL" && (isExtension || knownNonWindows)) return false;
             return true;
         });
     }, [allowedEnvFields, selectedAgent]);
