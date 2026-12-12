@@ -5,10 +5,12 @@ import api from "../api";
 import FlyLayout from "../../../components/layouts/FlyLayout";
 import GetPrettifyEndpoint from "../../observe/GetPrettifyEndpoint";
 import AgenticUserMessage from "../../agentic/components/AgenticUserMessage";
+import AgenticSearchInput from "../../agentic/components/AgenticSearchInput";
 import LocalStore from "../../../../main/LocalStorageStore";
+import func from "@/util/func";
 import {
     IDLE_POLL_MS, LIVE_POLL_MS, attemptResult, conversation, isRunning, mergeEvents, nextCursor, repeatsHeader,
-    responseSummary, shortRequest, statusBadge, testName, totals,
+    requestParts, requestResult, responseSummary, shortRequest, statusBadge, testName, totals, wasStopped,
 } from "./smartTestingLiveUtils";
 
 const MONO = { fontFamily: "SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace", fontSize: "12.5px", lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 };
@@ -68,7 +70,7 @@ function RepairBlock({ block, animate, active }) {
     return (
         <Box padding="2" paddingInlineStart="3" borderRadius="2" background="bg-subdued">
             <VerticalStack gap="2">
-                <Button plain monochrome removeUnderline size="slim" onClick={() => setOpen(!open)}
+                <Button plain monochrome removeUnderline size="slim" textAlign="left" onClick={() => setOpen(!open)}
                     icon={open ? ChevronDownMinor : ChevronRightMinor}>
                     {`Getting the request to work · ${block.steps.length} step${block.steps.length === 1 ? "" : "s"}`}
                 </Button>
@@ -77,6 +79,45 @@ function RepairBlock({ block, animate, active }) {
                         {block.steps.map((step, index) => (
                             <Prose key={step.key} text={step.text} subdued small animate={animate && index === block.steps.length - 1} />
                         ))}
+                    </VerticalStack>
+                </Collapsible>
+            </VerticalStack>
+        </Box>
+    );
+}
+
+// The requests an agent sends, as they go out: one line each, newest last; open while the API is being tested.
+function RequestsBlock({ block, active }) {
+    const [open, setOpen] = useState(active);
+    useEffect(() => { if (active) setOpen(true); }, [active]);
+    const shown = block.steps.slice(-200);
+    return (
+        <Box padding="2" paddingInlineStart="3" borderRadius="2" background="bg-subdued">
+            <VerticalStack gap="2">
+                <Button plain monochrome removeUnderline size="slim" textAlign="left" onClick={() => setOpen(!open)}
+                    icon={open ? ChevronDownMinor : ChevronRightMinor}>
+                    {`Requests sent · ${block.steps.length}`}
+                </Button>
+                <Collapsible open={open} id={`requests-${block.key}`}>
+                    <VerticalStack gap="1">
+                        {block.steps.length > shown.length ? (
+                            <Text color="subdued" variant="bodySm">{`${block.steps.length - shown.length} earlier requests not shown`}</Text>
+                        ) : null}
+                        {shown.map((step) => {
+                            const result = requestResult(step.text);
+                            const { request, why } = requestParts(step.text);
+                            return (
+                                <div key={step.key} title={step.text} style={{ display: "flex", alignItems: "baseline", gap: 10, minWidth: 0 }}>
+                                    <span style={{ ...MONO, flexShrink: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                        {request}
+                                    </span>
+                                    <span style={{ ...SMALL, flex: 1, minWidth: 0, color: TONE_COLOR.subdued, overflow: "hidden", textOverflow: "ellipsis" }}>
+                                        {why}
+                                    </span>
+                                    <Status tone={result.tone} label={result.label} />
+                                </div>
+                            );
+                        })}
                     </VerticalStack>
                 </Collapsible>
             </VerticalStack>
@@ -157,6 +198,7 @@ function ApiSection({ item, subCategoryMap, open, onToggle, isNew }) {
     const badge = statusBadge(run.status);
     const last = blocks[blocks.length - 1];
     const lastAttempt = [...blocks].reverse().find((block) => block.type === "attempt");
+    const lastRequests = [...blocks].reverse().find((block) => block.type === "requests");
     const counts = [item.attempts ? `${item.attempts} attempt${item.attempts === 1 ? "" : "s"}` : null].filter(Boolean).join("");
     return (
         <Box borderRadius="3" borderWidth="1" borderColor="border-subdued" background="bg">
@@ -187,6 +229,7 @@ function ApiSection({ item, subCategoryMap, open, onToggle, isNew }) {
                                 return <Attempt key={block.key} attempt={block} animate={animate} startOpen={startOpen} />;
                             }
                             if (block.type === "repair") return <RepairBlock key={block.key} block={block} animate={animate} active={running && block === last} />;
+                            if (block.type === "requests") return <RequestsBlock key={block.key} block={block} active={running && block === lastRequests} />;
                             if (block.type === "read") return <Note key={block.key} block={{ text: "Read your message" }} animate={false} />;
                             return <Note key={block.key} block={block} animate={animate} />;
                         })}
@@ -231,6 +274,46 @@ function LivePanel({ summaryHexId }) {
         state.timer = setTimeout(fetchLive, anyRunning ? LIVE_POLL_MS : IDLE_POLL_MS);
     }, [summaryHexId]);
 
+    // fetch at once (after the watcher sent something), then keep polling as before
+    const refresh = useCallback(() => {
+        clearTimeout(poll.current.timer);
+        fetchLive();
+    }, [fetchLive]);
+
+    const [draft, setDraft] = useState("");
+    const [sending, setSending] = useState(false);
+    const send = useCallback(async (value) => {
+        const text = (value || "").trim();
+        if (!text || sending) return;
+        setSending(true);
+        try {
+            await api.sendSmartTestingRunMessage(summaryHexId, text);
+            setDraft("");
+            nearBottom.current = true;
+            refresh();
+        } catch {
+            func.setToast(true, true, "The message could not be sent. Try again.");
+        } finally {
+            setSending(false);
+        }
+    }, [summaryHexId, sending, refresh]);
+
+    const stop = useCallback(() => {
+        func.showConfirmationModal(
+            "Stop smart testing for this test run? Agents that are testing now stop and remove what they created; what they proved is kept. APIs of this run that have not started yet are not tested by smart testing.",
+            "Stop smart testing",
+            async () => {
+                try {
+                    await api.stopSmartTestingRun(summaryHexId);
+                    func.setToast(true, false, "Smart testing is stopping for this test run");
+                    refresh();
+                } catch {
+                    func.setToast(true, true, "Smart testing could not be stopped. Try again.");
+                }
+            },
+        );
+    }, [summaryHexId, refresh]);
+
     useEffect(() => {
         const state = poll.current;
         state.cancelled = false;
@@ -264,17 +347,22 @@ function LivePanel({ summaryHexId }) {
     const lastApiKey = [...items].reverse().find((item) => item.type === "api")?.key;
     const isOpen = (item) => (item.key in toggled ? toggled[item.key] : isRunning(item.run) || item.key === lastApiKey);
 
+    const stopped = wasStopped(messages);
     const summaryLine = sum.apis === 0
-        ? "Waiting for the first API to start"
+        ? (stopped ? "Smart testing was stopped for this test run" : "Waiting for the first API to start")
         : [`${sum.apis} API${sum.apis === 1 ? "" : "s"}`, sum.running ? `${sum.running} running` : "none running",
             sum.vulnerable ? `${sum.vulnerable} vulnerable` : null].filter(Boolean).join(" · ");
 
     return (
         <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 120px)" }}>
             <Box paddingBlockEnd="3">
-                <HorizontalStack gap="2" blockAlign="center">
-                    {sum.running ? <Spinner size="small" /> : null}
-                    <Text color="subdued">{summaryLine}</Text>
+                <HorizontalStack align="space-between" blockAlign="center" wrap={false}>
+                    <HorizontalStack gap="2" blockAlign="center">
+                        {sum.running ? <Spinner size="small" /> : null}
+                        <Text color="subdued">{summaryLine}</Text>
+                        {stopped ? <Status tone="warning" label="Stop requested" /> : null}
+                    </HorizontalStack>
+                    {loaded && !stopped ? <Button size="slim" destructive outline onClick={stop}>Stop smart testing</Button> : null}
                 </HorizontalStack>
             </Box>
             <div ref={scroller} onScroll={onScroll} style={{ flex: 1, overflowY: "auto", paddingRight: 4 }}>
@@ -291,12 +379,26 @@ function LivePanel({ summaryHexId }) {
                     )))}
                 </VerticalStack>
             </div>
+            <Box paddingBlockStart="3">
+                <AgenticSearchInput
+                    value={draft}
+                    onChange={setDraft}
+                    onSubmit={send}
+                    isStreaming={sending}
+                    disabled={!loaded || stopped}
+                    inputWidth="100%"
+                    containerStyle={{ display: "block" }}
+                    placeholder={stopped ? "Smart testing was stopped for this test run"
+                        : "Message the agents: an id or account to use, what to focus on, what to avoid…"}
+                    helperText="Every agent of this run reads it, including agents of APIs that start later."
+                />
+            </Box>
         </div>
     );
 }
 
-// The "Live" flyout of a test run: every API's smart-testing agent as one conversation. (Messages to the agents are
-// supported end to end — sendSmartTestingRunMessage — and shown here; the input to send them is left out for now.)
+// The "Live" flyout of a test run: every API's smart-testing agent as one conversation, as it happens. The person
+// watching can message every agent of the run (more context, another direction) or stop smart testing for the run.
 function SmartTestingLive({ show, setShow, summaryHexId }) {
     return (
         <FlyLayout

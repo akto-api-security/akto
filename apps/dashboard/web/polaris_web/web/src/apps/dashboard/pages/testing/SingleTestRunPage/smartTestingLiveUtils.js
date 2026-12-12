@@ -57,10 +57,20 @@ export function blocksOf(events) {
     const blocks = [];
     const attempts = new Map();
     let repair = null;
+    let requests = null; // requests sent in a row, as they happen: one block that grows
     for (const event of events) {
         const phase = (event.phase || '').toLowerCase();
         const text = event.content || '';
         const key = eventKey(event);
+        if (phase === 'action' && !(event.attempt > 0)) {
+            if (!requests) {
+                requests = { type: 'requests', key, steps: [] };
+                blocks.push(requests);
+            }
+            requests.steps.push({ key, text });
+            continue;
+        }
+        requests = null;
         if (phase === 'repair') {
             if (!repair) {
                 repair = { type: 'repair', key, steps: [] };
@@ -119,9 +129,41 @@ export function conversation(runs, events, messages) {
         };
     });
     for (const message of messages || []) {
-        items.push({ type: 'user', key: `message:${message.timestamp}:${message.text}`, ts: message.timestamp || 0, text: message.text });
+        const stop = message.kind === 'STOP';
+        items.push({
+            type: 'user',
+            key: `message:${message.kind || 'MESSAGE'}:${message.timestamp}:${message.text}`,
+            ts: message.timestamp || 0,
+            text: stop ? 'Stop smart testing for this test run' : message.text,
+            stop,
+        });
     }
     return items.sort((a, b) => a.ts - b.ts || (a.type === 'user' ? 1 : -1));
+}
+
+/** Whether the person watching stopped smart testing for the run. */
+export function wasStopped(messages) {
+    return (messages || []).some((message) => message.kind === 'STOP');
+}
+
+/** One request line: "GET /api/v2/items → HTTP 200 (replay)" -> its status tone and label. */
+export function requestResult(text) {
+    if (/^Not sent:/.test(text || '')) return { tone: 'subdued', label: 'Not sent' };
+    const status = ((text || '').match(/HTTP (\d{3})/) || [])[1];
+    if (!status) return { tone: 'subdued', label: 'No answer' };
+    if (status.startsWith('2')) return { tone: 'success', label: status };
+    return { tone: status.startsWith('5') ? 'warning' : 'subdued', label: status };
+}
+
+/**
+ * A request line in two parts: the request ("POST /api/v2/items") and why it was sent or not ("agent", "replay", or
+ * the safety rule that kept it back). Its result is shown apart (requestResult).
+ */
+export function requestParts(text) {
+    const value = (text || '').replace(/^Not sent:\s*/, '');
+    const match = value.match(/^(\S+\s+\S+)(?:\s+→\s+(?:HTTP \d{3}|no answer))?(?:\s+\((.*)\))?\s*$/);
+    if (!match) return { request: shortRequest(value), why: '' };
+    return { request: shortRequest(match[1]), why: match[2] || '' };
 }
 
 /** Totals for the header. */
