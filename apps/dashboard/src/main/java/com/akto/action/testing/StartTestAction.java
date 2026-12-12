@@ -1355,7 +1355,11 @@ public class StartTestAction extends UserAction {
             }
             User user = getSUser();
             String author = user == null ? "system" : user.getLogin();
-            smartFindingTemplates(author);
+            try {
+                smartFindingTemplates(author);
+            } catch (Throwable t) {  // display templates never stop a test from starting
+                loggerMaker.errorAndAddToDb("Smart testing display templates could not be saved: " + t, LogDb.DASHBOARD);
+            }
             com.akto.dto.test_editor.YamlTemplate saved = YamlTemplateDao.instance.findOne(Filters.eq(Constants.ID, SMART_BLACK_BOX));
             if (saved != null && content.equals(saved.getContent())) return SMART_BLACK_BOX;
             com.akto.dto.test_editor.TestConfig config = com.akto.dao.test_editor.TestConfigYamlParser.parseTemplate(content);
@@ -1397,8 +1401,8 @@ public class StartTestAction extends UserAction {
                         Updates.set(com.akto.dto.test_editor.YamlTemplate.INFO, config.getInfo()),
                         Updates.set(com.akto.dto.test_editor.YamlTemplate.INACTIVE, true),
                         Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.SOURCE, com.akto.util.enums.GlobalEnums.YamlTemplateSource.CUSTOM)));
-            } catch (Exception e) {
-                loggerMaker.errorAndAddToDb(e, "Smart testing display template " + id + " could not be saved: " + e, LogDb.DASHBOARD);
+            } catch (Throwable e) {
+                loggerMaker.errorAndAddToDb("Smart testing display template " + id + " could not be saved: " + e, LogDb.DASHBOARD);
             }
         }
     }

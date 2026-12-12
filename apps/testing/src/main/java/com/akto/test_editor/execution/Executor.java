@@ -244,7 +244,11 @@ public class Executor {
             List<TestResult> automatedAgenticResults = pentestResult.getTestResults();
             aiSummaryTraces = pentestResult.getAiSummaryTraces();
             smartTestingSkipReason = pentestResult.getSkipReason();
-            smartFindingTestSubType = com.akto.util.SmartFindingTemplates.idFor(pentestResult.getVulnerabilityClass());
+            try {
+                smartFindingTestSubType = com.akto.util.SmartFindingTemplates.idFor(pentestResult.getVulnerabilityClass());
+            } catch (Throwable t) {  // the result then stays under the test that ran
+                smartFindingTestSubType = null;
+            }
             if (automatedAgenticResults != null && !automatedAgenticResults.isEmpty()) {
                 requestSent = true;
                 String originalMessage = origRawApi.getOriginalMessage();
