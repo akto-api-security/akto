@@ -36,7 +36,7 @@ import observeApi from "../../observe/api";
 import observeFunc from "../../observe/transform";
 import func from '@/util/func';
 import { useParams } from 'react-router';
-import { useState, useEffect, useRef, useMemo, useReducer } from 'react';
+import { Fragment, useState, useEffect, useRef, useMemo, useReducer } from 'react';
 import transform from "../transform";
 import PageWithMultipleCards from "../../../components/layouts/PageWithMultipleCards";
 import WorkflowTestBuilder from "../workflow_test/WorkflowTestBuilder";
@@ -51,7 +51,8 @@ import TestingStore from "../testingStore";
 import { useSearchParams } from "react-router-dom";
 import TestRunResultPage from "../TestRunResultPage/TestRunResultPage";
 import { isRunAutomatedTestsEnabled, shouldShowSmartTestingExecutionTrace } from "../TestRunResultPage/smartTestingUtils";
-import SmartTestingLive from "./SmartTestingLive";
+import SmartTestingWorkspace from "./SmartTestingLive";
+import GuardrailSwitch from "../../guardrails/components/GuardrailSwitch";
 import RunLearningsCard from "../redteam_learnings/RunLearningsCard";
 import LocalStore from "../../../../main/LocalStorageStore";
 import { produce } from "immer"
@@ -170,7 +171,7 @@ function SingleTestRunPage() {
   const [workflowTest, setWorkflowTest] = useState(false);
   const [secondaryPopover, setSecondaryPopover] = useState(false)
   const [logsModalActive, setLogsModalActive] = useState(false)
-  const [liveActive, setLiveActive] = useState(false)
+  const [view, setView] = useState('results') // 'results' or 'smart': the run's smart testing workspace
   const setErrorsObject = TestingStore((state) => state.setErrorsObject)
   const setTestingEndpointsApisList = TestingStore((state) => state.setTestingEndpointsApisList)
   const currentTestingRuns = []
@@ -625,6 +626,18 @@ function SingleTestRunPage() {
 
   const showSmartTestingLive = Boolean(currentSummary?.hexId)
     && shouldShowSmartTestingExecutionTrace(testingRunResultSummariesObj?.testingRun?.runAutomatedTests)
+  const smartView = showSmartTestingLive && view === 'smart'
+  // turns the page into the run's smart testing view (its agents, live while the run is running) and back
+  const viewSwitch = showSmartTestingLive ? (
+    <Box paddingInlineEnd="3">
+      <HorizontalStack gap="2" blockAlign="center" wrap={false}>
+        <GuardrailSwitch checked={smartView} onChange={(on) => setView(on ? 'smart' : 'results')}
+          ariaLabel="Smart testing view" tone="accent" />
+        <Text as="span" fontWeight="medium">Smart testing view</Text>
+        {currentSummary?.state === 'RUNNING' ? <Badge status="success" size="small">Live</Badge> : null}
+      </HorizontalStack>
+    </Box>
+  ) : null
 
   // Reopens the issues behind the selected results in the Ignored Issues tab, the same as "Reopen"
   // in the result flyout, then recounts this run so the results move back to Vulnerable.
@@ -972,8 +985,9 @@ function SingleTestRunPage() {
 
   const [showTestingEndpointsModal, setShowTestingEndpointsModal] = useState(false)
 
-  const resultTable = (
-    <>
+  // the page's dialogs (More tests, Configurations, See APIs, Re-Calculate): opened from More actions in either view
+  const pageDialogs = (
+    <Fragment key="page-dialogs">
       <RunTest
         key={"run-test"}
         activeFromTesting={activeFromTesting}
@@ -996,6 +1010,31 @@ function SingleTestRunPage() {
         setShowTestingEndpointsModal={setShowTestingEndpointsModal}
         testingEndpoints={testingRunResultSummariesObj?.testingRun?.testingEndpoints}
       />
+      <Modal
+        open={confirmationModal}
+        onClose={() => setConfirmationModal(false)}
+        title="Re-Calculate issues count"
+        primaryAction={{
+          content: 'Re-Calculate',
+          onAction: () => handleRefreshTableCount(currentSummary.hexId),
+        }}
+        secondaryActions={[
+          {
+            content: 'Cancel',
+            onAction: () => setConfirmationModal(false),
+          },
+        ]}
+      >
+        <Modal.Section>
+          <Text>{"Are you sure you want to re-calculate issues count? This will recalculate the total number of issues based on the latest" + mapLabel('test results', getDashboardCategory()) + " and may affect the FIXED or IGNORED issues in the current testing run"}</Text>
+        </Modal.Section>
+      </Modal>
+    </Fragment>
+  )
+
+  const resultTable = (
+    <>
+      {pageDialogs}
       <GithubServerTable
         key={"table"}
         pageLimit={selectedTab === 'vulnerable' ? 150 : 50}
@@ -1029,25 +1068,6 @@ function SingleTestRunPage() {
         callFromOutside={updateTable}
         onExportCsv={exportTestRunResults}
       />
-      <Modal
-        open={confirmationModal}
-        onClose={() => setConfirmationModal(false)}
-        title="Re-Calculate issues count"
-        primaryAction={{
-          content: 'Re-Calculate',
-          onAction: () => handleRefreshTableCount(currentSummary.hexId),
-        }}
-        secondaryActions={[
-          {
-            content: 'Cancel',
-            onAction: () => setConfirmationModal(false),
-          },
-        ]}
-      >
-        <Modal.Section>
-          <Text>{"Are you sure you want to re-calculate issues count? This will recalculate the total number of issues based on the latest" + mapLabel('test results', getDashboardCategory()) + " and may affect the FIXED or IGNORED issues in the current testing run"}</Text>
-        </Modal.Section>
-      </Modal>
     </>
   )
 
@@ -1183,7 +1203,7 @@ function SingleTestRunPage() {
       setAllResultsLength(Object.values(testRunResultsCount).reduce((acc, val) => acc + val, 0))
     }
   }, [testRunResultsCount])
-  const useComponents = (!workflowTest && allResultsLength === undefined && (selectedTestRun.run_type && selectedTestRun.run_type === 'One-time')) ? [<EmptyData key="empty" />] : components
+  const resultComponents = (!workflowTest && allResultsLength === undefined && (selectedTestRun.run_type && selectedTestRun.run_type === 'One-time')) ? [<EmptyData key="empty" />] : components
   const headingComp = (
     <Box paddingBlockStart={1}>
       <VerticalStack gap="2">
@@ -1453,19 +1473,13 @@ function SingleTestRunPage() {
       <PageWithMultipleCards
         title={headingComp}
         primaryAction={!workflowTest ? <Box paddingInlineEnd={1}><Button primary onClick={() => exportTestRunResults()}>Export results</Button></Box> : undefined}
-        secondaryActions={!workflowTest ? (showSmartTestingLive ? (
-          <>
-            <Button onClick={() => setLiveActive(true)}>Live</Button>
-            {moreActionsComp}
-          </>
-        ) : moreActionsComp) : undefined}
-        components={useComponents}
+        secondaryActions={!workflowTest ? (viewSwitch ? <HorizontalStack gap="2" blockAlign="center" wrap={false}>{viewSwitch}{moreActionsComp}</HorizontalStack> : moreActionsComp) : undefined}
+        components={smartView
+          ? [pageDialogs, runningTestsComp, <SmartTestingWorkspace key={`smart-${currentSummary.hexId}`} summaryHexId={currentSummary.hexId} />]
+          : resultComponents}
         backUrl={"/dashboard/testing"}
       />
       <ReRunModal selectedTestRun={selectedTestRun} shouldRefresh={false} />
-      {showSmartTestingLive ? (
-        <SmartTestingLive show={liveActive} setShow={setLiveActive} summaryHexId={currentSummary.hexId} />
-      ) : null}
       {currentSummary?.hexId ? (
         <TestRunLogs
           open={logsModalActive}

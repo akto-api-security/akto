@@ -937,7 +937,8 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                 primaryAction={{
                     content: activeFromTesting ? "Save" : scheduleString(),
                     onAction: activeFromTesting ? handleModifyConfig : handleRun,
-                    disabled: (testMode && activeFromTesting && (testSuiteIds.length !== 0)) || (countAllSelectedTests() === 0 && testSuiteIds.length === 0  ) || !testRun.authMechanismPresent,
+                    // with smart testing on, no tests chosen is black-box: smart testing decides what to test
+                    disabled: (testMode && activeFromTesting && (testSuiteIds.length !== 0)) || (countAllSelectedTests() === 0 && testSuiteIds.length === 0 && !(testRun.runAutomatedTests && !activeFromTesting)) || !testRun.authMechanismPresent,
                     ...whenAllowed(canCall(activeFromTesting ? 'api/modifyTestingRunConfig' : 'api/startTest'))
                 }}
                 secondaryActions={[
@@ -945,7 +946,11 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                         content: `${countAllSelectedTests()} ${mapLabel("tests selected", getDashboardCategory())}` ,
                         disabled: true,
                         plain: true,
-                    } : null,
+                    } : (testRun.runAutomatedTests && !activeFromTesting && testSuiteIds.length === 0 ? {
+                        content: "No tests selected: smart testing decides what to test",
+                        disabled: true,
+                        plain: true,
+                    } : null),
                     {
                         content: 'Cancel',
                         onAction: () => toggleRunTest(),

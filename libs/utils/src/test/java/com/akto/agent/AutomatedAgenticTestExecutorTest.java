@@ -147,6 +147,16 @@ class AutomatedAgenticTestExecutorTest {
     }
 
     @Test
+    void aBlackBoxResultNamesTheClassItProved() {
+        reply = "{\"attempts\": [{\"vulnerable\": true, \"percentageMatch\": 0, \"errors\": [], \"severity\": \"HIGH\"}],"
+                + " \"aiSummaryTraces\": [], \"skipped\": false, \"finding\": {\"vulnerabilityClass\": \"SQL_INJECTION\"}}";
+        assertEquals("SQL_INJECTION", executor().executeAgenticTest(captured(), "SMART_BLACK_BOX", null).getVulnerabilityClass());
+        assertEquals("SMART_FINDING_SQL_INJECTION", com.akto.util.SmartFindingTemplates.idFor("SQL_INJECTION"));
+        reply = "{\"attempts\": [], \"aiSummaryTraces\": [], \"skipped\": false}";
+        assertNull(executor().executeAgenticTest(captured(), "SMART_BLACK_BOX", null).getVulnerabilityClass());
+    }
+
+    @Test
     void verifyingAFindingSendsBothRequestsAndNoPrompt() throws Exception {
         reply = "{\"attempts\": [{\"vulnerable\": true}], \"aiSummaryTraces\": []}";
         PentestExecutionResult result = executor().verifyFinding(captured(), captured(), "X");

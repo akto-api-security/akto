@@ -7,6 +7,16 @@ public class YamlTestResult {
     List<GenericTestResult> testResults;
     WorkflowTest workflowTest;
     List<AiSummaryEntry> aiSummaryTraces;
+    // Black-box smart testing: the display template of the class the result proved, or null (not stored).
+    String smartFindingTestSubType;
+
+    public String getSmartFindingTestSubType() {
+        return smartFindingTestSubType;
+    }
+
+    public void setSmartFindingTestSubType(String smartFindingTestSubType) {
+        this.smartFindingTestSubType = smartFindingTestSubType;
+    }
 
     public YamlTestResult() {
         
