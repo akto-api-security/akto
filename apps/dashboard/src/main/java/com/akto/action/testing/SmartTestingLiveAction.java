@@ -5,13 +5,18 @@ import com.akto.dao.context.Context;
 import com.akto.dao.testing.SmartTestingEventDao;
 import com.akto.dao.testing.SmartTestingMessageDao;
 import com.akto.dao.testing.SmartTestingRunDao;
+import com.akto.dao.testing.TestingRunResultSummariesDao;
 import com.akto.dto.User;
 import com.akto.dto.testing.SmartTestingEvent;
 import com.akto.dto.testing.SmartTestingMessage;
 import com.akto.dto.testing.SmartTestingRun;
+import com.akto.dto.testing.TestingRun;
+import com.akto.dto.testing.TestingRunResultSummary;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Sorts;
 import org.apache.commons.lang3.StringUtils;
+import org.bson.types.ObjectId;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -37,9 +42,21 @@ public class SmartTestingLiveAction extends UserAction {
     private List<SmartTestingRun> smartTestingRuns;
     private List<SmartTestingEvent> smartTestingEvents;
     private List<SmartTestingMessage> smartTestingMessages;
+    private String summaryState; // the test run's state: messages are taken only while it is scheduled or running
 
     private String summaryId() {
         return StringUtils.trimToEmpty(testingRunResultSummaryHexId);
+    }
+
+    private String stateOfSummary() {
+        if (!ObjectId.isValid(summaryId())) return null;
+        TestingRunResultSummary summary = TestingRunResultSummariesDao.instance.findOne(
+                Filters.eq("_id", new ObjectId(summaryId())), Projections.include(TestingRunResultSummary.STATE));
+        return summary == null || summary.getState() == null ? null : summary.getState().name();
+    }
+
+    private static boolean isOpen(String state) {
+        return state == null || TestingRun.State.RUNNING.name().equals(state) || TestingRun.State.SCHEDULED.name().equals(state);
     }
 
     /** The run's APIs (newest first), their steps since afterTs, and the messages sent to the run. */
@@ -63,6 +80,7 @@ public class SmartTestingLiveAction extends UserAction {
                 Filters.eq(SmartTestingMessage.RUN_KEY, SmartTestingMessage.summaryRunKey(summaryId())),
                 0, MAX_MESSAGES, Sorts.descending(SmartTestingMessage.TIMESTAMP));
         Collections.reverse(smartTestingMessages);
+        summaryState = stateOfSummary();
         return SUCCESS.toUpperCase();
     }
 
@@ -75,6 +93,10 @@ public class SmartTestingLiveAction extends UserAction {
         }
         if (message.length() > MAX_MESSAGE_CHARS) {
             addActionError("Message is longer than " + MAX_MESSAGE_CHARS + " characters");
+            return ERROR.toUpperCase();
+        }
+        if (!isOpen(stateOfSummary())) {
+            addActionError("This test run is not running, so its agents cannot read messages");
             return ERROR.toUpperCase();
         }
         User user = getSUser();
@@ -95,4 +117,5 @@ public class SmartTestingLiveAction extends UserAction {
     public List<SmartTestingRun> getSmartTestingRuns() { return smartTestingRuns; }
     public List<SmartTestingEvent> getSmartTestingEvents() { return smartTestingEvents; }
     public List<SmartTestingMessage> getSmartTestingMessages() { return smartTestingMessages; }
+    public String getSummaryState() { return summaryState; }
 }

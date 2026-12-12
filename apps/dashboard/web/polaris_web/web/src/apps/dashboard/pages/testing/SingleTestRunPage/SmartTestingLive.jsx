@@ -245,6 +245,7 @@ function LivePanel({ summaryHexId }) {
     const [runs, setRuns] = useState([]);
     const [events, setEvents] = useState([]);
     const [messages, setMessages] = useState([]);
+    const [runState, setRunState] = useState(null);
     const [loaded, setLoaded] = useState(false);
     const [toggled, setToggled] = useState({}); // API sections opened or closed by hand
     const firstKeys = useRef(null); // blocks already there when the view opened: shown at once, not typed in
@@ -268,6 +269,7 @@ function LivePanel({ summaryHexId }) {
             setRuns(resp.smartTestingRuns || []);
             setEvents((known) => mergeEvents(known, fresh));
             setMessages(resp.smartTestingMessages || []);
+            setRunState(resp.summaryState || null);
             setLoaded(true);
         }
         const anyRunning = (resp?.smartTestingRuns || []).some(isRunning);
@@ -331,9 +333,11 @@ function LivePanel({ summaryHexId }) {
     const lastApiKey = [...items].reverse().find((item) => item.type === "api")?.key;
     const isOpen = (item) => (item.key in toggled ? toggled[item.key] : isRunning(item.run) || item.key === lastApiKey);
 
-    const stopped = wasStopped(messages);
+    const stopped = wasStopped(messages) || runState === "STOPPED";
+    const ended = stopped || (runState !== null && !["RUNNING", "SCHEDULED"].includes(runState));
+    const endedLine = stopped ? "This test run was stopped" : "This test run has finished";
     const summaryLine = sum.apis === 0
-        ? (stopped ? "This test run was stopped" : "Waiting for the first API to start")
+        ? (ended ? endedLine : "Waiting for the first API to start")
         : [`${sum.apis} API${sum.apis === 1 ? "" : "s"}`, sum.running ? `${sum.running} running` : "none running",
             sum.vulnerable ? `${sum.vulnerable} vulnerable` : null].filter(Boolean).join(" · ");
 
@@ -344,7 +348,7 @@ function LivePanel({ summaryHexId }) {
                     <HorizontalStack gap="2" blockAlign="center">
                         {sum.running ? <Spinner size="small" /> : null}
                         <Text color="subdued">{summaryLine}</Text>
-                        {stopped ? <Status tone="warning" label="Test run stopped" /> : null}
+                        {stopped ? <Status tone="warning" label="Test run stopped" /> : (ended ? <Status tone="success" label="Test run finished" /> : null)}
                     </HorizontalStack>
                 </HorizontalStack>
             </Box>
@@ -362,20 +366,25 @@ function LivePanel({ summaryHexId }) {
                     )))}
                 </VerticalStack>
             </div>
-            <Box paddingBlockStart="3">
-                <AgenticSearchInput
-                    value={draft}
-                    onChange={setDraft}
-                    onSubmit={send}
-                    isStreaming={sending}
-                    disabled={!loaded || stopped}
-                    inputWidth="100%"
-                    containerStyle={{ display: "block" }}
-                    placeholder={stopped ? "This test run was stopped"
-                        : "Message the agents: an id or account to use, what to focus on, what to avoid…"}
-                    helperText="Every agent of this run reads it, including agents of APIs that start later."
-                />
-            </Box>
+            {ended ? (
+                <Box paddingBlockStart="3">
+                    <Text color="subdued" alignment="center">{endedLine}. Messages reach the agents only while a test run is running.</Text>
+                </Box>
+            ) : (
+                <Box paddingBlockStart="3">
+                    <AgenticSearchInput
+                        value={draft}
+                        onChange={setDraft}
+                        onSubmit={send}
+                        isStreaming={sending}
+                        disabled={!loaded}
+                        inputWidth="100%"
+                        containerStyle={{ display: "block" }}
+                        placeholder="Message the agents: an id or account to use, what to focus on, what to avoid…"
+                        helperText="Every agent of this run reads it, including agents of APIs that start later."
+                    />
+                </Box>
+            )}
         </div>
     );
 }

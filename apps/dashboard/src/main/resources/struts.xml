@@ -8569,7 +8569,7 @@
                 <param name="includeProperties">^actionErrors.*</param>
             </result>
             <result name="SUCCESS" type="json">
-                <param name="includeProperties">^smartTestingRuns.*,^smartTestingEvents.*,^smartTestingMessages.*</param>
+                <param name="includeProperties">^smartTestingRuns.*,^smartTestingEvents.*,^smartTestingMessages.*,^summaryState.*</param>
             </result>
             <result name="ERROR" type="json">
                 <param name="statusCode">422</param>
