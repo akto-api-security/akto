@@ -205,3 +205,30 @@ export function attemptResult(attempt) {
 export function repeatsHeader(block) {
     return block.type === 'note' && /^Testing [A-Z]+ /.test(block.text);
 }
+
+/** The run's numbers for the stats row: APIs, running, with a finding, skipped, and requests sent. */
+export function runStats(items) {
+    const apis = items.filter((item) => item.type === 'api');
+    let requests = 0;
+    for (const item of apis) {
+        for (const block of item.blocks) {
+            if (block.type === 'requests') requests += block.steps.length;
+            else if (block.type === 'attempt' && block.request) requests += 1;
+        }
+    }
+    return {
+        apis: apis.length,
+        running: apis.filter((item) => isRunning(item.run)).length,
+        vulnerable: apis.filter((item) => item.vulnerable > 0).length,
+        skipped: apis.filter((item) => item.run.status === 'SKIPPED').length,
+        requests,
+    };
+}
+
+/** Whether an API belongs in the list under a stats filter. */
+export function matchesFilter(item, filter) {
+    if (filter === 'running') return isRunning(item.run);
+    if (filter === 'vulnerable') return item.vulnerable > 0;
+    if (filter === 'skipped') return item.run.status === 'SKIPPED';
+    return true;
+}

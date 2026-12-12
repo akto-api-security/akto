@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, Collapsible, HorizontalStack, Icon, Spinner, Text, VerticalStack } from "@shopify/polaris";
+import { Box, Button, Card, Collapsible, HorizontalStack, Icon, Spinner, Text, VerticalStack } from "@shopify/polaris";
 import { ChevronDownMinor, ChevronRightMinor } from "@shopify/polaris-icons";
 import api from "../api";
-import FlyLayout from "../../../components/layouts/FlyLayout";
+import SummaryCardInfo from "../../../components/shared/SummaryCardInfo";
+import Pressable from "../../dashboard/ask/components/Pressable";
+import "../../dashboard/ask/askOverlay.css";
 import GetPrettifyEndpoint from "../../observe/GetPrettifyEndpoint";
 import AgenticUserMessage from "../../agentic/components/AgenticUserMessage";
 import AgenticSearchInput from "../../agentic/components/AgenticSearchInput";
@@ -10,7 +12,7 @@ import LocalStore from "../../../../main/LocalStorageStore";
 import func from "@/util/func";
 import {
     IDLE_POLL_MS, LIVE_POLL_MS, attemptResult, conversation, isRunning, mergeEvents, nextCursor, repeatsHeader,
-    requestParts, requestResult, responseSummary, shortRequest, statusBadge, testName, totals, wasStopped,
+    matchesFilter, requestParts, requestResult, responseSummary, runStats, shortRequest, statusBadge, testName, wasStopped,
 } from "./smartTestingLiveUtils";
 
 const MONO = { fontFamily: "SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace", fontSize: "12.5px", lineHeight: 1.55, whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 };
@@ -191,68 +193,101 @@ function Attempt({ attempt, animate, startOpen }) {
     );
 }
 
-function ApiSection({ item, subCategoryMap, open, onToggle, isNew }) {
-    const { run } = item;
+// One API's steps: what its agent did, the requests it sent, its attempts and their results.
+function ApiBlocks({ item, isNew }) {
+    const running = isRunning(item.run);
     const blocks = item.blocks.filter((block) => !repeatsHeader(block));
-    const running = isRunning(run);
-    const badge = statusBadge(run.status);
     const last = blocks[blocks.length - 1];
     const lastAttempt = [...blocks].reverse().find((block) => block.type === "attempt");
     const lastRequests = [...blocks].reverse().find((block) => block.type === "requests");
-    const counts = [item.attempts ? `${item.attempts} attempt${item.attempts === 1 ? "" : "s"}` : null].filter(Boolean).join("");
+    return (
+        <VerticalStack gap="3">
+            {blocks.map((block) => {
+                const animate = isNew(block.key);
+                if (block.type === "attempt") {
+                    const startOpen = block.verdict === "vulnerable" || (running && block === lastAttempt);
+                    return <Attempt key={block.key} attempt={block} animate={animate} startOpen={startOpen} />;
+                }
+                if (block.type === "repair") return <RepairBlock key={block.key} block={block} animate={animate} active={running && block === last} />;
+                if (block.type === "requests") return <RequestsBlock key={block.key} block={block} active={running && block === lastRequests} />;
+                if (block.type === "read") return <Note key={block.key} block={{ text: "Read your message" }} animate={false} />;
+                return <Note key={block.key} block={block} animate={animate} />;
+            })}
+            {running ? <Working label={blocks.length ? "Working…" : "Starting…"} /> : null}
+        </VerticalStack>
+    );
+}
+
+function ApiState({ item }) {
+    if (isRunning(item.run)) return <Spinner size="small" accessibilityLabel="Running" />;
+    if (item.vulnerable > 0) return <Status tone="critical" label={`${item.vulnerable} vulnerable`} />;
+    const badge = statusBadge(item.run.status);
+    return <Status tone={badge.tone || "subdued"} label={badge.label} />;
+}
+
+function ApiHeading({ item, subCategoryMap, maxWidth }) {
+    return (
+        <div style={{ minWidth: 0 }}>
+            <GetPrettifyEndpoint method={item.run.method} url={item.run.url} maxWidth={maxWidth} methodBoxWidth="auto" />
+            <Text variant="bodySm" color="subdued" truncate>{testName(item.run.testSubType, subCategoryMap)}</Text>
+        </div>
+    );
+}
+
+// The whole run in one place: each API as a section that opens, and the messages sent to the agents.
+function ApiSection({ item, subCategoryMap, open, onToggle, isNew }) {
     return (
         <Box borderRadius="3" borderWidth="1" borderColor="border-subdued" background="bg">
             <div onClick={onToggle} style={{ cursor: "pointer" }} role="button" tabIndex={0}
                 onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onToggle()}>
-                <Box padding="3" paddingInlineStart="3" paddingInlineEnd="4">
+                <Box padding="3" paddingInlineEnd="4">
                     <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
                         <Box><Icon source={open ? ChevronDownMinor : ChevronRightMinor} color="subdued" /></Box>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                            <GetPrettifyEndpoint method={run.method} url={run.url} maxWidth="34vw" methodBoxWidth="auto" />
-                            <Text variant="bodySm" color="subdued" truncate>{testName(run.testSubType, subCategoryMap)}</Text>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 14, flexShrink: 0 }}>
-                            {counts ? <span style={{ ...SMALL, color: TONE_COLOR.subdued }}>{counts}</span> : null}
-                            {item.vulnerable > 0 ? <Status tone="critical" label={`${item.vulnerable} vulnerable`} /> : null}
-                            {running ? <Spinner size="small" /> : <Status tone={badge.tone || "subdued"} label={badge.label} />}
-                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}><ApiHeading item={item} subCategoryMap={subCategoryMap} maxWidth="40vw" /></div>
+                        <div style={{ flexShrink: 0 }}><ApiState item={item} /></div>
                     </div>
                 </Box>
             </div>
             <Collapsible open={open} id={`api-${item.key}`}>
-                <Box padding="4" paddingBlockStart="1">
-                    <VerticalStack gap="3">
-                        {blocks.map((block) => {
-                            const animate = isNew(block.key);
-                            if (block.type === "attempt") {
-                                const startOpen = block.verdict === "vulnerable" || (running && block === lastAttempt);
-                                return <Attempt key={block.key} attempt={block} animate={animate} startOpen={startOpen} />;
-                            }
-                            if (block.type === "repair") return <RepairBlock key={block.key} block={block} animate={animate} active={running && block === last} />;
-                            if (block.type === "requests") return <RequestsBlock key={block.key} block={block} active={running && block === lastRequests} />;
-                            if (block.type === "read") return <Note key={block.key} block={{ text: "Read your message" }} animate={false} />;
-                            return <Note key={block.key} block={block} animate={animate} />;
-                        })}
-                        {running ? <Working label={blocks.length ? "Working…" : "Starting…"} /> : null}
-                    </VerticalStack>
-                </Box>
+                <Box padding="4" paddingBlockStart="1"><ApiBlocks item={item} isNew={isNew} /></Box>
             </Collapsible>
         </Box>
     );
 }
 
-function LivePanel({ summaryHexId }) {
+// One line in the API list: the method and the path (cut to fit; whole on hover), and the test under it.
+function ApiLine({ item, subCategoryMap }) {
+    const path = shortRequest(item.run.url || "");
+    return (
+        <div style={{ minWidth: 0 }} title={`${item.run.method} ${path}`}>
+            <div style={{ display: "flex", gap: 6, minWidth: 0, fontSize: "13px", lineHeight: 1.45 }}>
+                <span style={{ fontWeight: 600, flexShrink: 0 }}>{item.run.method}</span>
+                <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", direction: "rtl", textAlign: "left" }}>
+                    {`\u200e${path}`}
+                </span>
+            </div>
+            <Text variant="bodySm" color="subdued" truncate>{testName(item.run.testSubType, subCategoryMap)}</Text>
+        </div>
+    );
+}
+
+function ListRow({ selected, onSelect, label, children }) {
+    return (
+        <Pressable onClick={onSelect} accessibilityLabel={label}
+            background={selected ? "bg-subdued-active" : "bg"} hoverBackground={selected ? "bg-subdued-active" : "bg-subdued"}
+            borderBlockEndWidth="1" borderColor="border-subdued" padding="3" paddingInlineStart="4">
+            {children}
+        </Pressable>
+    );
+}
+
+// Polls the run's smart testing: every API's steps, the messages sent to its agents and the run's state.
+function useSmartTestingRun(summaryHexId) {
     const [runs, setRuns] = useState([]);
     const [events, setEvents] = useState([]);
     const [messages, setMessages] = useState([]);
     const [runState, setRunState] = useState(null);
     const [loaded, setLoaded] = useState(false);
-    const [toggled, setToggled] = useState({}); // API sections opened or closed by hand
-    const firstKeys = useRef(null); // blocks already there when the view opened: shown at once, not typed in
-    const scroller = useRef(null);
-    const nearBottom = useRef(true);
-    const subCategoryMap = LocalStore.getState().subCategoryMap;
-
     const poll = useRef({ cursor: 0, timer: null, cancelled: false });
     const fetchLive = useCallback(async () => {
         const state = poll.current;
@@ -275,12 +310,64 @@ function LivePanel({ summaryHexId }) {
         const anyRunning = (resp?.smartTestingRuns || []).some(isRunning);
         state.timer = setTimeout(fetchLive, anyRunning ? LIVE_POLL_MS : IDLE_POLL_MS);
     }, [summaryHexId]);
-
+    useEffect(() => {
+        const state = poll.current;
+        state.cancelled = false;
+        fetchLive();
+        return () => {
+            state.cancelled = true;
+            clearTimeout(state.timer);
+        };
+    }, [fetchLive]);
     // fetch at once (after the watcher sent something), then keep polling as before
     const refresh = useCallback(() => {
         clearTimeout(poll.current.timer);
         fetchLive();
     }, [fetchLive]);
+    return { runs, events, messages, runState, loaded, refresh };
+}
+
+const FILTERS = [["all", "APIs"], ["running", "Running"], ["vulnerable", "Vulnerable"], ["skipped", "Skipped"]];
+const WHOLE_RUN = "whole-run";
+
+// A test run's smart testing: its numbers, the APIs being tested, the steps of the one picked (or of the whole run),
+// and a box to message every agent of the run while it is running.
+function SmartTestingWorkspace({ summaryHexId }) {
+    const { runs, events, messages, runState, loaded, refresh } = useSmartTestingRun(summaryHexId);
+    const subCategoryMap = LocalStore.getState().subCategoryMap;
+    const [filter, setFilter] = useState("all");
+    const [selected, setSelected] = useState(WHOLE_RUN);
+    const [toggled, setToggled] = useState({}); // whole-run sections opened or closed by hand
+    const firstKeys = useRef(null); // steps already there when the view opened: shown at once, not typed in
+    const scroller = useRef(null);
+    const nearBottom = useRef(true);
+
+    const items = useMemo(() => conversation(runs, events, messages), [runs, events, messages]);
+    const apis = useMemo(() => items.filter((item) => item.type === "api"), [items]);
+    const stats = runStats(items);
+    const listed = useMemo(() => [...apis].reverse().filter((item) => matchesFilter(item, filter)), [apis, filter]);
+    const current = apis.find((item) => item.key === selected) || null;
+
+    useEffect(() => {
+        if (loaded && firstKeys.current === null) {
+            firstKeys.current = new Set(items.flatMap((item) => (item.type === "api" ? item.blocks.map((b) => b.key) : [item.key])));
+        }
+    }, [loaded, items]);
+    const isNew = (key) => firstKeys.current !== null && !firstKeys.current.has(key);
+
+    // follow new steps, unless the watcher scrolled up to read
+    useEffect(() => {
+        const el = scroller.current;
+        if (el && nearBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }, [items, selected]);
+    const onScroll = () => {
+        const el = scroller.current;
+        if (el) nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    };
+    const select = (key) => {
+        nearBottom.current = true;
+        setSelected(key);
+    };
 
     const [draft, setDraft] = useState("");
     const [sending, setSending] = useState(false);
@@ -292,116 +379,123 @@ function LivePanel({ summaryHexId }) {
             await api.sendSmartTestingRunMessage(summaryHexId, text);
             setDraft("");
             nearBottom.current = true;
+            setSelected(WHOLE_RUN);
             refresh();
         } catch {
-            func.setToast(true, true, "The message could not be sent. Try again.");
+            func.setToast(true, true, "The message was not sent. Check that the test run is still running and send it again.");
         } finally {
             setSending(false);
         }
     }, [summaryHexId, sending, refresh]);
 
-    useEffect(() => {
-        const state = poll.current;
-        state.cancelled = false;
-        fetchLive();
-        return () => {
-            state.cancelled = true;
-            clearTimeout(state.timer);
-        };
-    }, [fetchLive]);
-
-    const items = useMemo(() => conversation(runs, events, messages), [runs, events, messages]);
-    const sum = totals(items);
-
-    useEffect(() => {
-        if (loaded && firstKeys.current === null) {
-            firstKeys.current = new Set(items.flatMap((item) => (item.type === "api" ? item.blocks.map((b) => b.key) : [item.key])));
-        }
-    }, [loaded, items]);
-    const isNew = (key) => firstKeys.current !== null && !firstKeys.current.has(key);
-
-    // follow the conversation, unless the watcher scrolled up to read
-    useEffect(() => {
-        const el = scroller.current;
-        if (el && nearBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    }, [items]);
-    const onScroll = () => {
-        const el = scroller.current;
-        if (el) nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
-    };
+    const stopped = wasStopped(messages) || runState === "STOPPED";
+    const ended = stopped || (runState !== null && !["RUNNING", "SCHEDULED"].includes(runState));
+    const endedLine = stopped ? "This test run was stopped" : "This test run has finished";
+    const runLine = ended ? endedLine
+        : stats.running ? `Testing ${stats.running} API${stats.running === 1 ? "" : "s"} now`
+            : stats.apis ? "Waiting for the next API" : "Waiting for the first API to start";
 
     const lastApiKey = [...items].reverse().find((item) => item.type === "api")?.key;
     const isOpen = (item) => (item.key in toggled ? toggled[item.key] : isRunning(item.run) || item.key === lastApiKey);
 
-    const stopped = wasStopped(messages) || runState === "STOPPED";
-    const ended = stopped || (runState !== null && !["RUNNING", "SCHEDULED"].includes(runState));
-    const endedLine = stopped ? "This test run was stopped" : "This test run has finished";
-    const summaryLine = sum.apis === 0
-        ? (ended ? endedLine : "Waiting for the first API to start")
-        : [`${sum.apis} API${sum.apis === 1 ? "" : "s"}`, sum.running ? `${sum.running} running` : "none running",
-            sum.vulnerable ? `${sum.vulnerable} vulnerable` : null].filter(Boolean).join(" · ");
+    const summaryItems = [
+        ...FILTERS.map(([key, title]) => ({
+            title,
+            data: stats[key === "all" ? "apis" : key],
+            color: key === "vulnerable" && stats.vulnerable ? "critical" : undefined,
+            onClick: () => setFilter(filter === key && key !== "all" ? "all" : key),
+            selected: filter === key,
+        })),
+        { title: "Requests sent", data: stats.requests },
+    ];
 
     return (
-        <div style={{ display: "flex", flexDirection: "column", height: "calc(100vh - 120px)" }}>
-            <Box paddingBlockEnd="3">
-                <HorizontalStack align="space-between" blockAlign="center" wrap={false}>
-                    <HorizontalStack gap="2" blockAlign="center">
-                        {sum.running ? <Spinner size="small" /> : null}
-                        <Text color="subdued">{summaryLine}</Text>
-                        {stopped ? <Status tone="warning" label="Test run stopped" /> : (ended ? <Status tone="success" label="Test run finished" /> : null)}
-                    </HorizontalStack>
-                </HorizontalStack>
-            </Box>
-            <div ref={scroller} onScroll={onScroll} style={{ flex: 1, overflowY: "auto", paddingRight: 4 }}>
-                <VerticalStack gap="3">
-                    {!loaded ? <Working label="Connecting…" /> : null}
-                    {loaded && items.length === 0 ? (
-                        <Text color="subdued">The agents' steps appear here as soon as smart testing starts on this run's APIs.</Text>
-                    ) : null}
-                    {items.map((item) => (item.type === "user" ? (
-                        <AgenticUserMessage key={item.key} content={item.text} />
-                    ) : (
-                        <ApiSection key={item.key} item={item} subCategoryMap={subCategoryMap} open={isOpen(item)}
-                            onToggle={() => setToggled((known) => ({ ...known, [item.key]: !isOpen(item) }))} isNew={isNew} />
-                    )))}
-                </VerticalStack>
+        <VerticalStack gap="4">
+            <SummaryCardInfo summaryItems={summaryItems} />
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(240px, 320px) minmax(0, 1fr)", gap: 16,
+                height: "calc(100vh - 290px)", minHeight: 520 }}>
+                <Card padding="0">
+                    <div style={{ height: "100%", overflowY: "auto" }}>
+                        <ListRow selected={selected === WHOLE_RUN} onSelect={() => select(WHOLE_RUN)} label="Show the whole run">
+                            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                    <Text fontWeight="semibold">Whole run</Text>
+                                    <Text variant="bodySm" color="subdued">{runLine}</Text>
+                                </div>
+                                {stats.running && !ended ? <Spinner size="small" accessibilityLabel="Running" /> : null}
+                            </div>
+                        </ListRow>
+                        {listed.map((item) => (
+                            <ListRow key={item.key} selected={selected === item.key} onSelect={() => select(item.key)}
+                                label={`Show ${item.run.method} ${item.run.url}`}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                                    <div style={{ flex: 1, minWidth: 0 }}><ApiLine item={item} subCategoryMap={subCategoryMap} /></div>
+                                    <div style={{ flexShrink: 0 }}><ApiState item={item} /></div>
+                                </div>
+                            </ListRow>
+                        ))}
+                        {loaded && !listed.length ? (
+                            <Box padding="4">
+                                <Text color="subdued">{apis.length ? "No API matches this filter. Select APIs above to see them all."
+                                    : "APIs appear here as smart testing starts on them."}</Text>
+                            </Box>
+                        ) : null}
+                    </div>
+                </Card>
+                <Card padding="0">
+                    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+                        <Box padding="4" borderBlockEndWidth="1" borderColor="border-subdued">
+                            {current ? (
+                                <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                                    <div style={{ flex: 1, minWidth: 0 }}><ApiHeading item={current} subCategoryMap={subCategoryMap} maxWidth="48vw" /></div>
+                                    <div style={{ flexShrink: 0 }}><ApiState item={current} /></div>
+                                </div>
+                            ) : (
+                                <HorizontalStack align="space-between" blockAlign="center">
+                                    <Text variant="headingSm">Whole run</Text>
+                                    {stopped ? <Status tone="warning" label="Stopped" /> : ended ? <Status tone="success" label="Finished" /> : null}
+                                </HorizontalStack>
+                            )}
+                        </Box>
+                        <div ref={scroller} onScroll={onScroll} style={{ flex: 1, overflowY: "auto", padding: 16 }}>
+                            {!loaded ? <Working label="Connecting…" /> : null}
+                            {loaded && current ? <ApiBlocks item={current} isNew={isNew} /> : null}
+                            {loaded && !current && items.length === 0 ? (
+                                <Text color="subdued">Each API's steps appear here as smart testing works on it.</Text>
+                            ) : null}
+                            {loaded && !current ? (
+                                <VerticalStack gap="3">
+                                    {items.map((item) => (item.type === "user" ? (
+                                        <AgenticUserMessage key={item.key} content={item.text} />
+                                    ) : (
+                                        <ApiSection key={item.key} item={item} subCategoryMap={subCategoryMap} open={isOpen(item)}
+                                            onToggle={() => setToggled((known) => ({ ...known, [item.key]: !isOpen(item) }))} isNew={isNew} />
+                                    )))}
+                                </VerticalStack>
+                            ) : null}
+                        </div>
+                        <Box padding="4" borderBlockStartWidth="1" borderColor="border-subdued">
+                            {ended ? (
+                                <Text color="subdued" alignment="center">{`${endedLine}. Messages reach the agents only while a test run is running.`}</Text>
+                            ) : (
+                                <AgenticSearchInput
+                                    value={draft}
+                                    onChange={setDraft}
+                                    onSubmit={send}
+                                    isStreaming={sending}
+                                    disabled={!loaded}
+                                    inputWidth="100%"
+                                    containerStyle={{ display: "block" }}
+                                    placeholder="Message the agents: an id or account to use, what to focus on, what to avoid…"
+                                    helperText="Every agent of this run reads it, including agents of APIs that start later."
+                                />
+                            )}
+                        </Box>
+                    </div>
+                </Card>
             </div>
-            {ended ? (
-                <Box paddingBlockStart="3">
-                    <Text color="subdued" alignment="center">{endedLine}. Messages reach the agents only while a test run is running.</Text>
-                </Box>
-            ) : (
-                <Box paddingBlockStart="3">
-                    <AgenticSearchInput
-                        value={draft}
-                        onChange={setDraft}
-                        onSubmit={send}
-                        isStreaming={sending}
-                        disabled={!loaded}
-                        inputWidth="100%"
-                        containerStyle={{ display: "block" }}
-                        placeholder="Message the agents: an id or account to use, what to focus on, what to avoid…"
-                        helperText="Every agent of this run reads it, including agents of APIs that start later."
-                    />
-                </Box>
-            )}
-        </div>
+        </VerticalStack>
     );
 }
 
-// The "Live" flyout of a test run: every API's smart-testing agent as one conversation, as it happens. The person
-// watching can message every agent of the run (more context, another direction). Stopping the test run (its Stop
-// action) also stops the agents that are testing now.
-function SmartTestingLive({ show, setShow, summaryHexId }) {
-    return (
-        <FlyLayout
-            title="Smart testing · live"
-            width="min(1000px, 72vw)"
-            show={show}
-            setShow={setShow}
-            components={show ? [<LivePanel key={summaryHexId} summaryHexId={summaryHexId} />] : []}
-        />
-    );
-}
-
-export default SmartTestingLive;
+export default SmartTestingWorkspace;

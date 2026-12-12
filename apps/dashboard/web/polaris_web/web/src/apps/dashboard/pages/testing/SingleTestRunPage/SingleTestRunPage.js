@@ -16,6 +16,7 @@ import {
   Tooltip,
   Banner,
   Modal,
+  ButtonGroup,
 } from '@shopify/polaris';
 
 import {
@@ -51,7 +52,7 @@ import TestingStore from "../testingStore";
 import { useSearchParams } from "react-router-dom";
 import TestRunResultPage from "../TestRunResultPage/TestRunResultPage";
 import { isRunAutomatedTestsEnabled, shouldShowSmartTestingExecutionTrace } from "../TestRunResultPage/smartTestingUtils";
-import SmartTestingLive from "./SmartTestingLive";
+import SmartTestingWorkspace from "./SmartTestingLive";
 import RunLearningsCard from "../redteam_learnings/RunLearningsCard";
 import LocalStore from "../../../../main/LocalStorageStore";
 import { produce } from "immer"
@@ -170,7 +171,7 @@ function SingleTestRunPage() {
   const [workflowTest, setWorkflowTest] = useState(false);
   const [secondaryPopover, setSecondaryPopover] = useState(false)
   const [logsModalActive, setLogsModalActive] = useState(false)
-  const [liveActive, setLiveActive] = useState(false)
+  const [view, setView] = useState('results') // 'results' or 'smart': the run's smart testing workspace
   const setErrorsObject = TestingStore((state) => state.setErrorsObject)
   const setTestingEndpointsApisList = TestingStore((state) => state.setTestingEndpointsApisList)
   const currentTestingRuns = []
@@ -625,6 +626,7 @@ function SingleTestRunPage() {
 
   const showSmartTestingLive = Boolean(currentSummary?.hexId)
     && shouldShowSmartTestingExecutionTrace(testingRunResultSummariesObj?.testingRun?.runAutomatedTests)
+  const smartView = showSmartTestingLive && view === 'smart'
 
   // Reopens the issues behind the selected results in the Ignored Issues tab, the same as "Reopen"
   // in the result flyout, then recounts this run so the results move back to Vulnerable.
@@ -1183,7 +1185,7 @@ function SingleTestRunPage() {
       setAllResultsLength(Object.values(testRunResultsCount).reduce((acc, val) => acc + val, 0))
     }
   }, [testRunResultsCount])
-  const useComponents = (!workflowTest && allResultsLength === undefined && (selectedTestRun.run_type && selectedTestRun.run_type === 'One-time')) ? [<EmptyData key="empty" />] : components
+  const resultComponents = (!workflowTest && allResultsLength === undefined && (selectedTestRun.run_type && selectedTestRun.run_type === 'One-time')) ? [<EmptyData key="empty" />] : components
   const headingComp = (
     <Box paddingBlockStart={1}>
       <VerticalStack gap="2">
@@ -1455,17 +1457,19 @@ function SingleTestRunPage() {
         primaryAction={!workflowTest ? <Box paddingInlineEnd={1}><Button primary onClick={() => exportTestRunResults()}>Export results</Button></Box> : undefined}
         secondaryActions={!workflowTest ? (showSmartTestingLive ? (
           <>
-            <Button onClick={() => setLiveActive(true)}>Live</Button>
+            <ButtonGroup segmented>
+              <Button pressed={!smartView} onClick={() => setView('results')}>Results</Button>
+              <Button pressed={smartView} onClick={() => setView('smart')}>Smart testing</Button>
+            </ButtonGroup>
             {moreActionsComp}
           </>
         ) : moreActionsComp) : undefined}
-        components={useComponents}
+        components={smartView
+          ? [runningTestsComp, <SmartTestingWorkspace key={`smart-${currentSummary.hexId}`} summaryHexId={currentSummary.hexId} />]
+          : resultComponents}
         backUrl={"/dashboard/testing"}
       />
       <ReRunModal selectedTestRun={selectedTestRun} shouldRefresh={false} />
-      {showSmartTestingLive ? (
-        <SmartTestingLive show={liveActive} setShow={setLiveActive} summaryHexId={currentSummary.hexId} />
-      ) : null}
       {currentSummary?.hexId ? (
         <TestRunLogs
           open={logsModalActive}
