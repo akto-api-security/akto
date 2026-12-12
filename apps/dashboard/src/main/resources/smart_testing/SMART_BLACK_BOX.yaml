@@ -1,0 +1,30 @@
+id: SMART_BLACK_BOX
+info:
+  name: "Black-box testing - Smart Testing"
+  description: "Smart testing decides what to test on each API: it reads the collection's APIs, gets the request working, and tests every kind of vulnerability that can apply to it."
+  details: "No test needs to be chosen. For each API, the agents use the scan's context (every API of the collection, the API's docs when it publishes them, the objects the scan created) to get the request working, then try the vulnerability classes that fit its parameters, data and roles, step by step. Only findings proved against controls are reported, each with the class it shows."
+  impact: "Depends on the vulnerability found: each finding names its class and impact."
+  category:
+    name: BLACK_BOX
+    shortName: Black-box
+    displayName: Black-box testing
+  subCategory: SMART_BLACK_BOX
+  severity: HIGH
+  agenticTestingAllowed: true
+  onlySmartTestingAllowed: true
+  tags:
+    - OWASP top 10
+  references:
+    - https://owasp.org/API-Security/editions/2023/en/0x11-t10/
+  cwe:
+    - CWE-284
+attributes:
+  nature: INTRUSIVE
+  plan: PRO
+  duration: SLOW
+execute:
+  type: single
+  requests:
+    - req:
+        - add_header:
+            x-akto-smart-testing: black-box

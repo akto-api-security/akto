@@ -23,17 +23,6 @@ const RunTestConfiguration = ({ testRun, setTestRun, runTypeOptions, hourlyTimes
             if (agents.length > 0) setSmartAgentOptions([{ label: "Default smart testing", value: DEFAULT_SMART_TESTING }, ...agents])
         }).catch(() => {})
     }, [testRun.runAutomatedTests])
-
-    // Black-box: no tests to choose; smart testing decides what to test on each API (one smart test per API)
-    const BLACK_BOX = "SMART_BLACK_BOX"
-    const allTests = Object.values(testRun.tests || {}).flat()
-    const blackBoxAvailable = allTests.some(test => test.value === BLACK_BOX)
-    const blackBox = blackBoxAvailable && allTests.every(test => test.selected === (test.value === BLACK_BOX))
-    const setBlackBox = (on) => setTestRun(prev => ({
-        ...prev,
-        tests: Object.fromEntries(Object.entries(prev.tests || {}).map(([category, tests]) => [category,
-            tests.map(test => ({ ...test, selected: on ? test.value === BLACK_BOX : (test.value === BLACK_BOX ? false : test.selected) }))])),
-    }))
     // a value saved for the run that isn't one of the options (e.g. set in the DB) is shown as its own option, in
     // order; it stays listed after picking another option, so it can be picked again
     const savedMaxConcurrentRequests = String(testRun.maxConcurrentRequests ?? -1)
@@ -470,14 +459,6 @@ const RunTestConfiguration = ({ testRun, setTestRun, runTypeOptions, hourlyTimes
                         checked={testRun.runAutomatedTests}
                         onChange={(val) => setTestRun(prev => ({ ...prev, runAutomatedTests: val }))}
                     />
-                    {testRun.runAutomatedTests && blackBoxAvailable &&
-                        <Checkbox
-                            label="Black-box: let smart testing decide what to test"
-                            helpText="No tests to choose. On each API, smart testing reads the collection's APIs and docs, gets the request working, and tests every kind of vulnerability that fits it."
-                            checked={blackBox}
-                            onChange={setBlackBox}
-                        />
-                    }
                     {testRun.runAutomatedTests &&
                         <HorizontalGrid columns={2}>
                             <Dropdown

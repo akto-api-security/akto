@@ -390,6 +390,18 @@ public class StartTestAction extends UserAction {
         int scheduleTimestamp = this.startTimestamp == 0 ? Context.now() : this.startTimestamp;
         handleCallFromAktoGpt();
 
+        // smart testing with no tests chosen is black-box testing: smart testing decides what to test on each API
+        if (this.runAutomatedTests && this.testingRunHexId == null
+                && (this.selectedTests == null || this.selectedTests.isEmpty())
+                && (this.testSuiteIds == null || this.testSuiteIds.isEmpty())) {
+            String blackBox = smartBlackBoxTemplate();
+            if (blackBox == null) {
+                addActionError("Select at least one test");
+                return ERROR.toUpperCase();
+            }
+            this.selectedTests = new ArrayList<>(Collections.singletonList(blackBox));
+        }
+
         TestingRun localTestingRun = null;
         if (this.testingRunHexId != null) {
             try {
@@ -1326,6 +1338,34 @@ public class StartTestAction extends UserAction {
         testingRuns = TestingRunDao.instance.findAll(filter);
 
         return SUCCESS.toUpperCase();
+    }
+
+    static final String SMART_BLACK_BOX = "SMART_BLACK_BOX";
+
+    /** The built-in black-box smart test, saved to the account the first time it is used; null if it cannot be. */
+    private String smartBlackBoxTemplate() {
+        try {
+            if (YamlTemplateDao.instance.findOne(Filters.eq(Constants.ID, SMART_BLACK_BOX)) != null) return SMART_BLACK_BOX;
+            String content;
+            try (java.io.InputStream in = StartTestAction.class.getResourceAsStream("/smart_testing/SMART_BLACK_BOX.yaml")) {
+                if (in == null) return null;
+                content = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            }
+            com.akto.dto.test_editor.TestConfig config = com.akto.dao.test_editor.TestConfigYamlParser.parseTemplate(content);
+            User user = getSUser();
+            String author = user == null ? "system" : user.getLogin();
+            YamlTemplateDao.instance.updateOne(Filters.eq(Constants.ID, SMART_BLACK_BOX), Updates.combine(
+                    Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.CREATED_AT, Context.now()),
+                    Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.AUTHOR, author),
+                    Updates.set(com.akto.dto.test_editor.YamlTemplate.UPDATED_AT, Context.now()),
+                    Updates.set(com.akto.dto.test_editor.YamlTemplate.CONTENT, content),
+                    Updates.set(com.akto.dto.test_editor.YamlTemplate.INFO, config.getInfo()),
+                    Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.SOURCE, com.akto.util.enums.GlobalEnums.YamlTemplateSource.CUSTOM)));
+            return SMART_BLACK_BOX;
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Black-box smart test could not be saved: " + e, LogDb.DASHBOARD);
+            return null;
+        }
     }
 
     @Audit(description = "User stopped a test", resource = Resource.TESTING_RUN, operation = Operation.UPDATE, metadataGenerators = {"getTestingRunHexId"})
