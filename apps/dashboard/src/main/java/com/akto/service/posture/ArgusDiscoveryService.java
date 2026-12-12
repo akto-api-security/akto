@@ -46,7 +46,8 @@ public class ArgusDiscoveryService {
             Comparator.comparingDouble((ApiCollection c) -> c.getPostureScore() == null ? 0 : c.getPostureScore()).reversed();
     private static final Map<String, String> PLATFORM_NAMES = Map.of(
             "N8N", "n8n", "LANGCHAIN", "LangChain", "COPILOT_STUDIO", "Copilot Studio",
-            "AWS_BEDROCK", "AWS Bedrock", "AZURE_FOUNDRY", "Azure AI Foundry", "aws-vpc", "AWS VPC", "k8s-svc", "Kubernetes");
+            "AWS_BEDROCK", "AWS Bedrock", "AZURE_FOUNDRY", "Azure AI Foundry", "GCP_VERTEX_AI", "Google Cloud Vertex AI",
+            "aws-vpc", "AWS VPC", "k8s-svc", "Kubernetes");
 
     public BasicDBObject build(InsightDataBundle bundle, int now) {
         return build(bundle, now, null);

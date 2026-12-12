@@ -8,6 +8,8 @@ import com.akto.dto.jobs.JobStatus;
 import com.akto.dto.jobs.ScheduleType;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensymphony.xwork2.Action;
 import lombok.Getter;
 import lombok.Setter;
@@ -30,6 +32,7 @@ import static com.akto.jobs.executors.AIAgentConnectorUtils.*;
 public class AIAgentConnectorImportAction extends UserAction {
 
     private static final LoggerMaker loggerMaker = new LoggerMaker(AIAgentConnectorImportAction.class, LogDb.DASHBOARD);
+    private static final ObjectMapper STRICT_JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     // Action parameters
     private String connectorType;
@@ -78,6 +81,11 @@ public class AIAgentConnectorImportAction extends UserAction {
     private String azureClientSecret;
     private String azureSubscriptionIds;
 
+    // Google Cloud Vertex AI-specific parameters (service-account JSON key)
+    private String gcpServiceAccountKey;
+    private String gcpProjectIds;
+    private String gcpLocations;
+
     // Vertex AI Custom Deployed Model-specific parameters
     private String vertexAIProjectId;
     private String vertexAIBigQueryDataset;
@@ -125,7 +133,7 @@ public class AIAgentConnectorImportAction extends UserAction {
             // Determine recurring interval (use provided value or default)
             int interval = (recurringIntervalSeconds != null && recurringIntervalSeconds > 0)
                 ? recurringIntervalSeconds
-                : (CONNECTOR_TYPE_AZURE_FOUNDRY.equals(connectorType) ? DEFAULT_AZURE_FOUNDRY_INTERVAL_SECONDS : DEFAULT_RECURRING_INTERVAL_SECONDS);
+                : defaultIntervalSeconds(connectorType);
 
             String jobType = getJobTypeForConnector(connectorType);
 
@@ -310,6 +318,15 @@ public class AIAgentConnectorImportAction extends UserAction {
                 config.put(CONFIG_AZURE_SUBSCRIPTION_IDS, azureSubscriptionIds);
                 break;
 
+            case CONNECTOR_TYPE_GCP_VERTEX_AI:
+                boolean gcpConfigured = applyGcpVertexAiConfig(config, gcpServiceAccountKey, gcpProjectIds, gcpLocations);
+                // This action is serialised back to the browser as the response; the key must not be echoed
+                gcpServiceAccountKey = null;
+                if (!gcpConfigured) {
+                    return null;
+                }
+                break;
+
             case CONNECTOR_TYPE_VERTEX_AI_CUSTOM_DEPLOYED_MODEL:
                 if (vertexAIProjectId == null || vertexAIProjectId.isEmpty() ||
                     vertexAIBigQueryDataset == null || vertexAIBigQueryDataset.isEmpty() ||
@@ -377,6 +394,56 @@ public class AIAgentConnectorImportAction extends UserAction {
 
     private static String trimToEmpty(String v) {
         return v == null ? "" : v.trim();
+    }
+
+    // Foundry and Google Cloud Vertex AI poll cloud control planes, so they default to 10 minutes; the rest to 5 seconds
+    static int defaultIntervalSeconds(String connectorType) {
+        if (CONNECTOR_TYPE_AZURE_FOUNDRY.equals(connectorType)) {
+            return DEFAULT_AZURE_FOUNDRY_INTERVAL_SECONDS;
+        }
+        if (CONNECTOR_TYPE_GCP_VERTEX_AI.equals(connectorType)) {
+            return DEFAULT_GCP_VERTEX_AI_INTERVAL_SECONDS;
+        }
+        return DEFAULT_RECURRING_INTERVAL_SECONDS;
+    }
+
+    /**
+     * Puts the Google Cloud Vertex AI settings in the job config; false when they are unusable (nothing is logged from the key).
+     * The service-account key is a multi-line JSON document: it is stored exactly as received (no trim, no re-serialisation),
+     * it is only checked to be a JSON object. It is a secret: AIAgentConnectorConfigMap lists it as private.
+     */
+    static boolean applyGcpVertexAiConfig(Map<String, String> config, String serviceAccountKey, String projectIds, String locations) {
+        String projects = trimToEmpty(projectIds).replaceAll("\\s*,\\s*", ",");
+        String regions = trimToEmpty(locations).replaceAll("\\s*,\\s*", ",");
+        if (!isJsonObject(serviceAccountKey)) {
+            loggerMaker.error("Missing or invalid Google Cloud Vertex AI configuration (service account key must be a JSON object)", LogDb.DASHBOARD);
+            return false;
+        }
+        if (!isGcpNameList(projects) || !isGcpNameList(regions)) {
+            loggerMaker.error("Invalid Google Cloud Vertex AI project IDs or locations", LogDb.DASHBOARD);
+            return false;
+        }
+        config.put(CONFIG_GCP_SERVICE_ACCOUNT_KEY, serviceAccountKey);
+        config.put(CONFIG_GCP_PROJECT_IDS, projects);
+        config.put(CONFIG_GCP_LOCATIONS, regions);
+        return true;
+    }
+
+    // A service-account key is one JSON object (vertex-shield itself accepts only service_account keys that use Google's token endpoint)
+    static boolean isJsonObject(String v) {
+        if (v == null || v.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            return STRICT_JSON.readTree(v).isObject();
+        } catch (Exception e) {
+            return false; // never log e: Jackson quotes a snippet of the input, which here is a secret
+        }
+    }
+
+    // Empty, or comma separated project ids / locations (e.g. "prod-433206,my-project", "us-central1,europe-west4"); they end up in API URLs
+    static boolean isGcpNameList(String v) {
+        return v != null && (v.isEmpty() || Arrays.stream(v.split(",", -1)).allMatch(t -> t.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")));
     }
 
     // Azure tenant, client and subscription ids are GUIDs
