@@ -20,8 +20,9 @@ public class SmartFindingTemplatesTest {
             assertEquals(SmartFindingTemplates.PREFIX + vulnClass, config.getId());
             assertEquals(config.getId(), config.getInfo().getSubCategory());
             assertNotNull(config.getInfo().getRemediation());
-            assertNull("display only: nothing to run", config.getExecute());
-            assertNull("display only: selects no API", config.getApiSelectionFilters());
+            assertNotNull("an ordinary smart template: it runs", config.getExecute());
+            assertNotNull("an ordinary smart template: it selects APIs", config.getApiSelectionFilters());
+            assertTrue(config.getInfo().getOnlySmartTestingAllowed() && config.getInfo().getAgenticTestingAllowed());
         }
         assertEquals(SmartFindingTemplates.CLASSES.size(), SmartFindingTemplates.ids().size());
     }

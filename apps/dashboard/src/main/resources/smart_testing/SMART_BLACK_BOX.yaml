@@ -5,9 +5,9 @@ info:
   details: "No test needs to be chosen. For each API, the agents use the scan's context (every API of the collection, the API's docs when it publishes them, the objects the scan created) to get the request working, then try the vulnerability classes that fit its parameters, data and roles, step by step. Only findings proved against controls are reported, each with the class it shows."
   impact: "Depends on the vulnerability found: each finding names its class and impact."
   category:
-    name: BLACK_BOX
-    shortName: Black-box
-    displayName: Black-box testing
+    name: UC
+    shortName: Uncategorized
+    displayName: Uncategorized (UC)
   subCategory: SMART_BLACK_BOX
   severity: HIGH
   agenticTestingAllowed: true

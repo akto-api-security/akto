@@ -1358,7 +1358,7 @@ public class StartTestAction extends UserAction {
             try {
                 smartFindingTemplates(author);
             } catch (Throwable t) {  // display templates never stop a test from starting
-                loggerMaker.errorAndAddToDb("Smart testing display templates could not be saved: " + t, LogDb.DASHBOARD);
+                loggerMaker.errorAndAddToDb("Smart testing templates could not be saved: " + t, LogDb.DASHBOARD);
             }
             com.akto.dto.test_editor.YamlTemplate saved = YamlTemplateDao.instance.findOne(Filters.eq(Constants.ID, SMART_BLACK_BOX));
             if (saved != null && content.equals(saved.getContent())) return SMART_BLACK_BOX;
@@ -1378,31 +1378,34 @@ public class StartTestAction extends UserAction {
     }
 
     /**
-     * The display templates a black-box run stores its proved results under, one per vulnerability class: saved
-     * inactive, so they show on results and issues but are never offered in Run test or run. A template whose YAML
-     * does not read back is not saved (its results keep the runner template).
+     * The smart templates a black-box run stores its proved results under, one per vulnerability class: ordinary
+     * active smart templates in Akto's own categories, so every page shows them like any other test. A template whose
+     * YAML does not read back is not saved (its results keep the runner template).
      */
     private void smartFindingTemplates(String author) {
         for (String id : com.akto.util.SmartFindingTemplates.ids()) {
             try {
                 String content = com.akto.util.SmartFindingTemplates.yaml(id.substring(com.akto.util.SmartFindingTemplates.PREFIX.length()));
                 if (content == null) {
-                    loggerMaker.errorAndAddToDb("Smart testing display template " + id + " is not valid; not saved", LogDb.DASHBOARD);
+                    loggerMaker.errorAndAddToDb("Smart testing template " + id + " is not valid; not saved", LogDb.DASHBOARD);
                     continue;
                 }
                 com.akto.dto.test_editor.YamlTemplate saved = YamlTemplateDao.instance.findOne(Filters.eq(Constants.ID, id));
-                if (saved != null && content.equals(saved.getContent()) && saved.getInactive()) continue;
+                if (saved != null && content.equals(saved.getContent())) continue;  // a user's deactivation stays
+                // the first saved copies were display-only and inactive; an ordinary smart template is active
+                boolean activate = saved == null || saved.getContent() == null || !saved.getContent().contains("api_selection_filters");
                 com.akto.dto.test_editor.TestConfig config = com.akto.dao.test_editor.TestConfigYamlParser.parseTemplate(content);
-                YamlTemplateDao.instance.updateOne(Filters.eq(Constants.ID, id), Updates.combine(
+                java.util.List<Bson> updates = new java.util.ArrayList<>(java.util.Arrays.asList(
                         Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.CREATED_AT, Context.now()),
                         Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.AUTHOR, author),
                         Updates.set(com.akto.dto.test_editor.YamlTemplate.UPDATED_AT, Context.now()),
                         Updates.set(com.akto.dto.test_editor.YamlTemplate.CONTENT, content),
                         Updates.set(com.akto.dto.test_editor.YamlTemplate.INFO, config.getInfo()),
-                        Updates.set(com.akto.dto.test_editor.YamlTemplate.INACTIVE, true),
                         Updates.setOnInsert(com.akto.dto.test_editor.YamlTemplate.SOURCE, com.akto.util.enums.GlobalEnums.YamlTemplateSource.CUSTOM)));
+                if (activate) updates.add(Updates.set(com.akto.dto.test_editor.YamlTemplate.INACTIVE, false));
+                YamlTemplateDao.instance.updateOne(Filters.eq(Constants.ID, id), Updates.combine(updates));
             } catch (Throwable e) {
-                loggerMaker.errorAndAddToDb("Smart testing display template " + id + " could not be saved: " + e, LogDb.DASHBOARD);
+                loggerMaker.errorAndAddToDb("Smart testing template " + id + " could not be saved: " + e, LogDb.DASHBOARD);
             }
         }
     }

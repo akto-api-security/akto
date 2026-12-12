@@ -14,11 +14,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Display templates for what black-box smart testing proves. A black-box run is started by one runner template, and
- * each API's result is stored under the template of the vulnerability class it proved, so the result and its issue
- * show that class's name, category, severity and remediation. These templates are saved inactive: they are never
- * offered in Run test and never run. Their YAML is generated from the fixed table below (never from model text) and
- * is used only when Akto's own parser reads it back unchanged.
+ * One smart testing template per vulnerability class smart testing can prove. A black-box run is started by one
+ * runner template, and each API's proved result is stored under the template of the class it proved, so the result
+ * and its issue show that class's name, category, severity and remediation everywhere Akto shows tests. They are
+ * ordinary active smart templates in Akto's own categories, like every other smart template; run on their own, each
+ * tests only its class. Their YAML is generated from the fixed table below (never from model text) and is used only
+ * when Akto's own parser reads it back with the same id, category, severity, name, filter and execution.
  */
 public final class SmartFindingTemplates {
 
@@ -220,14 +221,32 @@ public final class SmartFindingTemplates {
         info.put("tags", Collections.singletonList("Smart testing"));
         info.put("references", Collections.singletonList("https://owasp.org/API-Security/editions/2023/en/0x11-t10/"));
         info.put("cwe", e.cwe);
+        info.put("agenticTestingAllowed", true);
+        info.put("onlySmartTestingAllowed", true);
         Map<String, Object> attributes = new LinkedHashMap<>();
-        attributes.put("nature", "NON_INTRUSIVE");
+        attributes.put("nature", "INTRUSIVE");
         attributes.put("plan", "PRO");
-        attributes.put("duration", "FAST");
+        attributes.put("duration", "SLOW");
+        // every API: smart testing gets a failing request working itself, so no answer is ruled out here
+        Map<String, Object> responseCode = new LinkedHashMap<>();
+        responseCode.put("gte", 0);
+        Map<String, Object> filters = new LinkedHashMap<>();
+        filters.put("response_code", responseCode);
+        Map<String, Object> header = new LinkedHashMap<>();
+        header.put("x-akto-smart-testing", id.substring(PREFIX.length()).toLowerCase());
+        Map<String, Object> addHeader = new LinkedHashMap<>();
+        addHeader.put("add_header", header);
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("req", Collections.singletonList(addHeader));
+        Map<String, Object> execute = new LinkedHashMap<>();
+        execute.put("type", "single");
+        execute.put("requests", Collections.singletonList(request));
         Map<String, Object> template = new LinkedHashMap<>();
         template.put("id", id);
         template.put("info", info);
         template.put("attributes", attributes);
+        template.put("api_selection_filters", filters);
+        template.put("execute", execute);
         try {
             return new ObjectMapper(new YAMLFactory()).writeValueAsString(template);
         } catch (Exception ex) {
@@ -245,7 +264,9 @@ public final class SmartFindingTemplates {
                     && e.category.getName().equals(config.getInfo().getCategory().getName())
                     && e.severity.equals(config.getInfo().getSeverity())
                     && config.getInfo().getName() != null && config.getInfo().getName().startsWith(e.name)
-                    && config.getAttributes() != null;
+                    && Boolean.TRUE.equals(config.getInfo().getOnlySmartTestingAllowed())
+                    && Boolean.TRUE.equals(config.getInfo().getAgenticTestingAllowed())
+                    && config.getApiSelectionFilters() != null && config.getExecute() != null;
         } catch (Exception ex) {
             return false;
         }
