@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import hashlib
+import contextlib
 import json
 import logging
 import os
@@ -11,6 +12,11 @@ import urllib.request
 from typing import Any, Dict, Set, Tuple, Union
 from akto_machine_id import get_machine_id, get_username
 from akto_heartbeat import send_heartbeat
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 # Configuration
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -121,6 +127,24 @@ def get_connector_config(connector: str) -> dict:
 
 def _session_state_path(log_dir: str) -> str:
     return os.path.join(log_dir, "akto_session_state.json")
+
+
+@contextlib.contextmanager
+def _state_file_lock(path: str):
+    lock_fd = None
+    if fcntl is not None:
+        try:
+            lock_fd = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        except OSError:
+            if lock_fd is not None:
+                os.close(lock_fd)
+                lock_fd = None
+    try:
+        yield
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
 
 
 def _load_session_row(log_dir: str, session_id: str, logger) -> Dict[str, Any]:
@@ -432,7 +456,7 @@ def load_warn_pending(warn_state_path: str, logger) -> Set[str]:
 
 
 def save_warn_pending(warn_state_path: str, hashes: Set[str], logger) -> None:
-    tmp_path = warn_state_path + ".tmp"
+    tmp_path = f"{warn_state_path}.{os.getpid()}.tmp"
     try:
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump({"warn_pending": sorted(hashes)}, f, indent=0)
@@ -465,15 +489,16 @@ def apply_warn_resubmit_flow(
     if not _is_warn_behaviour(behaviour):
         return False, reason
 
-    pending = load_warn_pending(warn_state_path, logger)
-    if fingerprint in pending:
-        pending.discard(fingerprint)
-        save_warn_pending(warn_state_path, pending, logger)
-        logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
-        return True, ""
+    with _state_file_lock(warn_state_path):
+        pending = load_warn_pending(warn_state_path, logger)
+        if fingerprint in pending:
+            pending.discard(fingerprint)
+            save_warn_pending(warn_state_path, pending, logger)
+            logger.info("Warn flow: allowing resubmit; removed fingerprint from map")
+            return True, ""
 
-    pending.add(fingerprint)
-    save_warn_pending(warn_state_path, pending, logger)
+        pending.add(fingerprint)
+        save_warn_pending(warn_state_path, pending, logger)
     logger.info("Warn flow: first occurrence — blocked, resend same tool call to bypass")
     return False, reason
 
