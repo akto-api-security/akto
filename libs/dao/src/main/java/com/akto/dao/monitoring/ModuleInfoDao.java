@@ -67,9 +67,12 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
     // Ported from the dashboard's AgentUsersDao.findDeviceIdsByTags live-device join — module_info
     // is updated on every heartbeat, unlike AgenticUsers.devices which is only ever backfilled
     // once, so guardrail tag-targeting resolves against this instead of the stored field.
+    // Only name and additionalData.username are read, so only those are fetched: the rest of
+    // additionalData (installed apps, logins, env, ...) can be tens of KB per device, and loading
+    // it for every device on every guardrail poll exhausted the heap.
     public Map<String, Set<String>> fetchUsernameToDeviceIdsForEndpointShield() {
         List<ModuleInfo> modules = findAll(Filters.eq(ModuleInfo.MODULE_TYPE, ModuleType.MCP_ENDPOINT_SHIELD),
-            Projections.include(ModuleInfo.NAME, ModuleInfo.ADDITIONAL_DATA));
+            Projections.include(ModuleInfo.NAME, ModuleInfo.ADDITIONAL_DATA + ".username"));
         Map<String, Set<String>> result = new HashMap<>();
         for (ModuleInfo m : modules) {
             Map<String, Object> ad = m.getAdditionalData();
@@ -82,10 +85,10 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
         return result;
     }
 
-    // Ported from the dashboard: each username's reported email.
+    // Ported from the dashboard: each username's reported email. Fetches only the two fields read.
     public Map<String, String> fetchUsernameToEmailForEndpointShield() {
         List<ModuleInfo> modules = findAll(Filters.eq(ModuleInfo.MODULE_TYPE, ModuleType.MCP_ENDPOINT_SHIELD),
-            Projections.include(ModuleInfo.ADDITIONAL_DATA));
+            Projections.include(ModuleInfo.ADDITIONAL_DATA + ".username", ModuleInfo.ADDITIONAL_DATA + ".email"));
         Map<String, String> result = new HashMap<>();
         for (ModuleInfo m : modules) {
             Map<String, Object> ad = m.getAdditionalData();
