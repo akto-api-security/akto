@@ -390,6 +390,18 @@ public class StartTestAction extends UserAction {
         int scheduleTimestamp = this.startTimestamp == 0 ? Context.now() : this.startTimestamp;
         handleCallFromAktoGpt();
 
+        // smart testing with no tests chosen runs every active smart test (each result stays under its own test)
+        if (this.runAutomatedTests && this.testingRunHexId == null
+                && (this.selectedTests == null || this.selectedTests.isEmpty())
+                && (this.testSuiteIds == null || this.testSuiteIds.isEmpty())) {
+            List<String> smartTests = activeSmartTests();
+            if (smartTests.isEmpty()) {
+                addActionError("Select at least one test");
+                return ERROR.toUpperCase();
+            }
+            this.selectedTests = new ArrayList<>(smartTests);
+        }
+
         TestingRun localTestingRun = null;
         if (this.testingRunHexId != null) {
             try {
@@ -1328,6 +1340,29 @@ public class StartTestAction extends UserAction {
         return SUCCESS.toUpperCase();
     }
 
+    static final String SMART_TEST_PREFIX = "SMART_";
+    // a smart test is one that only smart testing runs
+    static final java.util.regex.Pattern ONLY_SMART_TESTING = java.util.regex.Pattern.compile("onlySmartTestingAllowed:\\s*true");
+
+    /** The account's active smart tests, by id; empty if they cannot be read. */
+    private List<String> activeSmartTests() {
+        List<String> ids = new ArrayList<>();
+        try {
+            for (com.akto.dto.test_editor.YamlTemplate template : YamlTemplateDao.instance.findAll(
+                    Filters.and(Filters.regex(Constants.ID, "^" + SMART_TEST_PREFIX), Filters.ne(com.akto.dto.test_editor.YamlTemplate.INACTIVE, true)),
+                    Projections.include(Constants.ID, com.akto.dto.test_editor.YamlTemplate.CONTENT))) {
+                if (template.getContent() != null && ONLY_SMART_TESTING.matcher(template.getContent()).find()) {
+                    ids.add(template.getId());
+                }
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Smart tests could not be read: " + e, LogDb.DASHBOARD);
+            return new ArrayList<>();
+        }
+        Collections.sort(ids);
+        return ids;
+    }
+
     @Audit(description = "User stopped a test", resource = Resource.TESTING_RUN, operation = Operation.UPDATE, metadataGenerators = {"getTestingRunHexId"})
     public String stopTest() {
         Bson filter = Filters.or(
@@ -1343,7 +1378,9 @@ public class StartTestAction extends UserAction {
                     Filters.eq(TestingRunResultSummary.TESTING_RUN_ID,testingId),
                     filter
                 );
+                List<TestingRunResultSummary> stoppedSummaries = TestingRunResultSummariesDao.instance.findAll(testingSummaryFilter);
                 TestingRunResultSummariesDao.instance.updateManyNoUpsert(testingSummaryFilter, Updates.set(TestingRunResultSummary.STATE, State.STOPPED));
+                tellSmartTestingToStop(stoppedSummaries);
                 return SUCCESS.toUpperCase();
             } catch (Exception e) {
                 loggerMaker.errorAndAddToDb(e, "ERROR: Stop test failed - " + e.toString(), LogDb.DASHBOARD);
@@ -1352,6 +1389,27 @@ public class StartTestAction extends UserAction {
 
         addActionError("Unable to stop test run");
         return ERROR.toLowerCase();
+    }
+
+    /**
+     * Smart tests already running when a test run is stopped are told to stop too: the smart testing service reads
+     * this message, ends them (keeping what they proved, removing what they created) and skips the run's later tests.
+     */
+    private void tellSmartTestingToStop(List<TestingRunResultSummary> summaries) {
+        try {
+            User user = getSUser();
+            for (TestingRunResultSummary summary : summaries) {
+                SmartTestingMessage message = new SmartTestingMessage();
+                message.setRunKey(SmartTestingMessage.summaryRunKey(summary.getHexId()));
+                message.setKind(SmartTestingMessage.Kind.STOP);
+                message.setText("");
+                message.setTimestamp(Context.now());
+                message.setCreatedBy(user == null ? null : user.getLogin());
+                SmartTestingMessageDao.instance.insertOne(message);
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Unable to tell smart testing to stop: " + e, LogDb.DASHBOARD);
+        }
     }
 
     Map<String, Set<String>> metadataFilters;
