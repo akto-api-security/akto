@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akto-api-security/akto-endpoint-shield/agentparser"
+	"github.com/akto-api-security/akto-endpoint-shield/agentparser/agents"
 	"github.com/akto-api-security/akto-endpoint-shield/mcp/credentials"
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi"
@@ -228,20 +230,12 @@ func (s *Source) processMatches(r dbabstractor.FileInspectionResult, target Targ
 			continue
 		}
 		home := homeOf(r, target, m)
-		if target.Login != nil {
-			if email, ok := target.Login(content, s.logInfo); ok {
-				s.setLogin(r.DeviceID, home, target.AgentName, email)
-			}
-		}
 		source := m.Path
 		if strings.HasPrefix(m.Path, keychainPathPrefix) && home != "" {
 			// one Keychain item per OS user; without the home, users of one device overwrite each other
 			source = home + "#" + m.Path
 		}
-		if target.Extractor == nil {
-			continue
-		}
-		findings := target.Extractor(m.Path, content)
+		findings := s.extract(r, target, m, content, home)
 		s.logger.Debug("NHI: extractor ran",
 			zap.String("path", m.Path),
 			zap.Int("findings", len(findings)))
@@ -263,6 +257,33 @@ func (s *Source) processMatches(r dbabstractor.FileInspectionResult, target Targ
 			DeviceOS:      r.OS,
 		}, findings)
 	}
+}
+
+// extract parses one match: with the shield's shared agentparser when it has a parser for the result's
+// agent and the match's role, else with the target's own extractor. An agent login's owner is
+// remembered for the agent's other files on the same device and home.
+func (s *Source) extract(r dbabstractor.FileInspectionResult, target Target, m dbabstractor.FileInspectionMatch,
+	content []byte, home string) []extract.Finding {
+	role := agentparser.Role(strings.ToLower(m.Role))
+	if r.Agent == "" || !agents.Supports(r.Agent, role) {
+		if target.Extractor == nil {
+			return nil
+		}
+		return target.Extractor(m.Path, content)
+	}
+	in := agentparser.Input{Role: role, Source: m.Path, Content: content}
+	parsed, err := agents.Parse(r.Agent, in)
+	if err != nil {
+		s.logger.Sugar().Warnw("NHI: parse failed", agentparser.LogFields(err)...)
+		return nil
+	}
+	for _, issue := range parsed.Issues {
+		s.logger.Sugar().Debugw("NHI: parse issue", agentparser.IssueLogFields(r.Agent, in, issue)...)
+	}
+	if parsed.Owner != nil && parsed.Owner.Address != "" {
+		s.setLogin(r.DeviceID, home, target.AgentName, parsed.Owner.Address)
+	}
+	return nhi.FindingsFromCredentials(parsed.Credentials)
 }
 
 // fetchContent prefers the inline copy already in the result document and only
@@ -320,8 +341,6 @@ type Target struct {
 	AgentName  string
 	AgentType  string
 	Extractor  extract.ExtractorFunc
-	// Login is set on the target that holds the agent's login (e.g. ~/.claude.json for Claude Code).
-	Login extract.LoginFunc
 	// ClientType is the shield's client type for agent rules (the rule's agent value).
 	ClientType string
 	// UsedFor is what this source's credentials give access to, unless the parser says per credential.

@@ -12,11 +12,12 @@ import (
 // agentRoleTargets maps an agent rule's (agent, role), which the shield copies onto its results, to
 // the parser. Agent rules are the per-agent paths from tests-library (Settings > File Inspection);
 // the shield reads them, so they are not registered here. A role without an entry is not parsed yet.
+// A role with no Extractor is parsed by the shield's shared agentparser (agents.Supports).
 // Agent keys are the shield's client types (as in discovery), matched ignoring case.
 var agentRoleTargets = map[string]map[string]Target{
 	"claude-cli-user": {
-		"agent_login":     {SourceType: "claude_login", Login: extract.ClaudeCodeLogin},
-		"mcp_credentials": {SourceType: "claude_credentials", Extractor: extract.ClaudeCredentials},
+		"agent_login":     {SourceType: "claude_login"},
+		"mcp_credentials": {SourceType: "claude_credentials"},
 		"mcp_config":      {SourceType: "mcp_config", Extractor: extract.ClaudeCodeConfig},
 	},
 	"Codex": {

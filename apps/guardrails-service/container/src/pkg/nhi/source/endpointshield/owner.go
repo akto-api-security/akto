@@ -3,6 +3,8 @@ package endpointshield
 import (
 	"strings"
 
+	"github.com/akto-api-security/akto-endpoint-shield/agentparser"
+
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
 )
 
@@ -26,12 +28,12 @@ func (s *Source) login(deviceID, home, agent string) string {
 	return s.logins[loginKey(deviceID, home, agent)]
 }
 
-// loginsFirst orders a page so login files are parsed before the credentials they own.
+// loginsFirst orders a page so agent login files are parsed before the credentials they own.
 func (s *Source) loginsFirst(results []dbabstractor.FileInspectionResult) []dbabstractor.FileInspectionResult {
 	ordered := make([]dbabstractor.FileInspectionResult, 0, len(results))
 	var rest []dbabstractor.FileInspectionResult
 	for _, r := range results {
-		if t, ok := s.resultTarget(r); ok && t.Login != nil {
+		if isLogin(r) {
 			ordered = append(ordered, r)
 		} else {
 			rest = append(rest, r)
@@ -40,13 +42,9 @@ func (s *Source) loginsFirst(results []dbabstractor.FileInspectionResult) []dbab
 	return append(ordered, rest...)
 }
 
-// resultTarget is the parser for a result: from its agent and role when the shield set them, else
-// from the rule guardrails registered.
-func (s *Source) resultTarget(r dbabstractor.FileInspectionResult) (Target, bool) {
-	if r.Agent != "" {
-		return agentTarget(r)
-	}
-	return s.lookupTarget(r.RuleID)
+// isLogin reports whether an agent result is the agent's login file (all matches of a rule share its role).
+func isLogin(r dbabstractor.FileInspectionResult) bool {
+	return r.Agent != "" && len(r.Matches) > 0 && strings.EqualFold(r.Matches[0].Role, string(agentparser.RoleLogin))
 }
 
 // homeOf is the home of the OS user whose agent produced the result: reported by the shield, or
@@ -65,8 +63,4 @@ func homeOf(r dbabstractor.FileInspectionResult, t Target, m dbabstractor.FileIn
 func osUserOf(home string) string {
 	home = strings.TrimRight(strings.ReplaceAll(home, "\\", "/"), "/")
 	return home[strings.LastIndex(home, "/")+1:]
-}
-
-func (s *Source) logInfo(msg string, keysAndValues ...any) {
-	s.logger.Sugar().Infow(msg, keysAndValues...)
 }
