@@ -95,6 +95,12 @@ public class LoggerMaker  {
 
     private LogDb db;
 
+    /**
+     * Set by cyborg at startup when the log pipeline is enabled: sends LogDb.DASHBOARD rows to the logs Mongo
+     * (via Kafka). Null (the default) = legacy behaviour: write logs_dashboard in this process's own Mongo.
+     */
+    public static volatile java.util.function.Consumer<Log> dashboardLogOverride = null;
+
     public enum LogDb {
         TESTING,RUNTIME,DASHBOARD,BILLING, ANALYSER, DB_ABS, THREAT_DETECTION, DATA_INGESTION, CYBORG, PUPPETEER, AGENTIC_TESTING, GUARDRAILS_SERVICE
     }
@@ -324,7 +330,12 @@ public class LoggerMaker  {
                     dataActor.insertRuntimeLog(log);
                     break;
                 case DASHBOARD: 
-                    DashboardLogsDao.instance.insertOne(log, WriteConcern.W1);
+                    java.util.function.Consumer<Log> dashboardOverride = dashboardLogOverride;
+                    if (dashboardOverride != null) {
+                        dashboardOverride.accept(log);
+                    } else {
+                        DashboardLogsDao.instance.insertOne(log, WriteConcern.W1);
+                    }
                     break;
                 case DATA_INGESTION:
                     dataActor.insertDataIngestionLog(log);

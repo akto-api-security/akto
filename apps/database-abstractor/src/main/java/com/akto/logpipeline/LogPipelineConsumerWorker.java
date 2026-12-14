@@ -8,6 +8,8 @@ import com.akto.dao.AgenticTestingLogsDao;
 import com.akto.dao.AnalyserLogsDao;
 import com.akto.dao.DastLogsDao;
 import com.akto.dao.DataIngestionLogsDao;
+import com.akto.dao.CyborgLogsDao;
+import com.akto.dao.DashboardLogsDao;
 import com.akto.dao.GuardrailsServiceLogsDao;
 import com.akto.dao.LogsDao;
 import com.akto.dao.MiniTestingOrchestratorLogsDao;
@@ -97,7 +99,7 @@ public class LogPipelineConsumerWorker implements Runnable {
     private enum Target {
         RUNTIME, RUNTIME_PERSISTENT, TESTING, PROTECTION, ENDPOINT_SHIELD,
         ANALYSER, DATA_INGESTION, AGENTIC_TESTING, PUPPETEER, SMART_TESTING, DAST, MINI_TESTING_ORCHESTRATOR,
-        GUARDRAILS_SERVICE
+        GUARDRAILS_SERVICE, CYBORG, DASHBOARD
     }
 
     private final Kind kind;
@@ -315,6 +317,12 @@ public class LogPipelineConsumerWorker implements Runnable {
                     case LogPipeline.GUARDRAILS_SERVICE_LOG:
                         forAccount.computeIfAbsent(Target.GUARDRAILS_SERVICE, k -> new ArrayList<>()).add(toLog(p));
                         break;
+                    case LogPipeline.CYBORG_LOG:
+                        forAccount.computeIfAbsent(Target.CYBORG, k -> new ArrayList<>()).add(toLog(p));
+                        break;
+                    case LogPipeline.DASHBOARD_LOG:
+                        forAccount.computeIfAbsent(Target.DASHBOARD, k -> new ArrayList<>()).add(toLog(p));
+                        break;
                     default:
                         skipped.incrementAndGet();
                 }
@@ -383,6 +391,12 @@ public class LogPipelineConsumerWorker implements Runnable {
             case GUARDRAILS_SERVICE:
                 GuardrailsServiceLogsDao.instance.insertMany((List<Log>) (List<?>) rows, WriteConcern.W1, opts);
                 break;
+            case CYBORG:
+                CyborgLogsDao.instance.insertMany((List<Log>) (List<?>) rows, WriteConcern.W1, opts);
+                break;
+            case DASHBOARD:
+                DashboardLogsDao.instance.insertMany((List<Log>) (List<?>) rows, WriteConcern.W1, opts);
+                break;
             default:
                 break;
         }
@@ -409,6 +423,8 @@ public class LogPipelineConsumerWorker implements Runnable {
                 case DAST: DastLogsDao.instance.createIndicesIfAbsent(); break;
                 case MINI_TESTING_ORCHESTRATOR: MiniTestingOrchestratorLogsDao.instance.createIndicesIfAbsent(); break;
                 case GUARDRAILS_SERVICE: GuardrailsServiceLogsDao.instance.createIndicesIfAbsent(); break;
+                case CYBORG: CyborgLogsDao.instance.createIndicesIfAbsent(); break;
+                case DASHBOARD: DashboardLogsDao.instance.createIndicesIfAbsent(); break;
                 default: break;
             }
             ensured.add(key);

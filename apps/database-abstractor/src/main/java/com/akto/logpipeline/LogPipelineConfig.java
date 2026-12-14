@@ -8,14 +8,15 @@ import java.util.Set;
 /**
  * Environment-driven configuration for the log/metrics Kafka pipeline.
  *
- * The single switch is {@code LOG_PIPELINE_ACCOUNTS}:
+ * The single switch is {@code LOG_KAFKA_BROKER_URL} (the log pipeline Kafka):
  * <ul>
- *   <li>unset / empty : the pipeline is off for every account (legacy direct-to-Mongo behaviour)</li>
- *   <li>{@code *}     : on for every account</li>
- *   <li>{@code 1000000,1758595089} : on only for the listed account ids</li>
+ *   <li>unset / empty : the pipeline is off (legacy direct-to-Mongo behaviour)</li>
+ *   <li>set           : the pipeline is on for every account</li>
  * </ul>
- * For an account that is not enabled, the log/metrics API handlers behave exactly as before. While no account is
- * enabled nothing in this package is initialised: no Kafka producer, no threads, no connections.
+ * While it is off nothing in this package is initialised: no Kafka producer, no threads, no connections.
+ *
+ * {@code LOG_PIPELINE_ACCOUNTS} is still parsed (ACCOUNTS / ALL_ACCOUNTS) for visibility, but it no longer
+ * decides routing.
  *
  * Everything else here is only read when the pipeline is enabled (producer side) or when the
  * consumer process is started.
@@ -31,15 +32,17 @@ public final class LogPipelineConfig {
     /** Explicit account ids (ignored when ALL_ACCOUNTS). Tokens that are not numbers are skipped. */
     public static final Set<Integer> ACCOUNTS = parseIds(ACCOUNTS_RAW);
 
-    /** True when at least one account is enabled (used to decide whether to install the metrics override). */
-    public static final boolean ENABLED = ALL_ACCOUNTS || !ACCOUNTS.isEmpty();
+    public static final String BROKER_URL = env("LOG_KAFKA_BROKER_URL", null);
 
-    /** Per-account decision. Null account id (no request context) is never enabled. */
+    /** True when the log pipeline Kafka is configured: then every account's logs/metrics go through it. */
+    public static final boolean ENABLED = BROKER_URL != null;
+
+    /**
+     * Routing decision for an account: every account when the pipeline is enabled (no per-account list).
+     * Null account id (no request context) is never routed: the consumer needs an account to pick the database.
+     */
     public static boolean isEnabledFor(Integer accountId) {
-        if (accountId == null) {
-            return false;
-        }
-        return ALL_ACCOUNTS || ACCOUNTS.contains(accountId);
+        return ENABLED && accountId != null;
     }
 
     static boolean parseAll(String raw) {
@@ -65,7 +68,6 @@ public final class LogPipelineConfig {
         return Collections.unmodifiableSet(ids);
     }
 
-    public static final String BROKER_URL = env("LOG_KAFKA_BROKER_URL", null);
     public static final String TOPIC_LOGS = env("LOG_KAFKA_TOPIC_LOGS", "akto.logs");
     public static final String TOPIC_METRICS = env("LOG_KAFKA_TOPIC_METRICS", "akto.metrics");
 

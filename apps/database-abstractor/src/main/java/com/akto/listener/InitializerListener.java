@@ -12,11 +12,13 @@ import org.slf4j.LoggerFactory;
 import com.akto.DaoInit;
 import com.akto.dao.AccountsDao;
 import com.akto.dao.BrowserExtensionConfigCommonDao;
+import com.akto.dao.DashboardLogsDao;
 import com.akto.dao.SkillValidationCacheDao;
 import com.akto.dao.TestingRunWebhookDao;
 import com.akto.dao.context.Context;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.data_actor.DbLayer;
+import com.akto.log.LoggerMaker;
 import com.akto.logpipeline.LogPipeline;
 import com.akto.logpipeline.LogPipelineConfig;
 import com.akto.logpipeline.LogPipelineConsumerMain;
@@ -29,6 +31,7 @@ import com.akto.utils.EndpointRemoteCommandCleanupCron;
 import com.akto.utils.SkillWatchCron;
 import com.akto.utils.TagMismatchCron;
 import com.akto.utils.TokenBlocklistCron;
+import com.mongodb.WriteConcern;
 import com.mongodb.ConnectionString;
 import io.micrometer.core.instrument.binder.mongodb.MongoMetricsConnectionPoolListener;
 
@@ -54,12 +57,29 @@ public class InitializerListener implements ServletContextListener {
         DictionaryFilter.readDictionaryBinary();
 
         if (LogPipeline.isEnabled()) {
-            // log pipeline on for some accounts: their metrics_data goes via Kafka -> logs DB, the rest is stored as before
+            // log pipeline on (LOG_KAFKA_BROKER_URL set): metrics_data goes via Kafka -> logs DB for every account.
+            // A thread with no account cannot be routed and is stored as before.
             DbLayer.metricsStoreOverride = m -> {
                 if (LogPipeline.isEnabledForCurrentAccount()) {
                     LogPipeline.publishMetricsData(Context.accountId.get(), m);
                 } else {
                     DbLayer.storeMetricsDataDirect(m);
+                }
+            };
+            // cyborg's own logs (logs_cyborg) follow the same route
+            DbLayer.cyborgLogOverride = log -> {
+                if (LogPipeline.isEnabledForCurrentAccount()) {
+                    LogPipeline.publishLog(LogPipeline.CYBORG_LOG, Context.accountId.get(), log, false);
+                } else {
+                    DbLayer.insertCyborgLogDirect(log);
+                }
+            };
+            // and so do LogDb.DASHBOARD rows written by cyborg code (logs_dashboard)
+            LoggerMaker.dashboardLogOverride = log -> {
+                if (LogPipeline.isEnabledForCurrentAccount()) {
+                    LogPipeline.publishLog(LogPipeline.DASHBOARD_LOG, Context.accountId.get(), log, false);
+                } else {
+                    DashboardLogsDao.instance.insertOne(log, WriteConcern.W1);
                 }
             };
         }

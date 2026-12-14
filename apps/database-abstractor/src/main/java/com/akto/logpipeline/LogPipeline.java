@@ -45,17 +45,19 @@ public final class LogPipeline {
     public static final String DAST_LOG = "insertDastLog";
     public static final String MINI_TESTING_ORCHESTRATOR_LOG = "insertMiniTestingOrchestratorLog";
     public static final String GUARDRAILS_SERVICE_LOG = "insertGuardrailsServiceLog";
+    public static final String CYBORG_LOG = "insertCyborgLog";
+    public static final String DASHBOARD_LOG = "insertDashboardLog";
 
     private static final Gson gson = new Gson();
     // MetricData has enums + nested ModuleInfo: use Jackson (same family the Struts JSON layer used to read it), skip nulls.
     private static final ObjectMapper metricMapper = new ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_NULL);
 
-    /** True when at least one account is enabled (LOG_PIPELINE_ACCOUNTS non-empty). */
+    /** True when the log pipeline Kafka is configured (LOG_KAFKA_BROKER_URL set). */
     public static boolean isEnabled() {
         return LogPipelineConfig.ENABLED;
     }
 
-    /** Per-account decision for the account of the current request/thread. */
+    /** True for every account once the pipeline is enabled; false when the thread has no account. */
     public static boolean isEnabledForCurrentAccount() {
         return LogPipelineConfig.ENABLED && LogPipelineConfig.isEnabledFor(Context.accountId.get());
     }
