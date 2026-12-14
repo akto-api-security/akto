@@ -61,8 +61,8 @@ func TestDBCoreStoresOnlyTraceDebugLines(t *testing.T) {
 	logger := zap.New(s.NewCore(zapcore.DebugLevel))
 
 	logger.Debug("internal debug")
-	logger.Named(TraceLoggerName).Debug("trace debug")
-	logger.Named("svc").Named(TraceLoggerName).Debug("nested trace debug")
+	logger.Named(DebugLoggerName).Debug("trace debug")
+	logger.Named("svc").Named(DebugLoggerName).Debug("nested trace debug")
 	logger.Info("info line")
 	logger.Warn("warn line")
 

@@ -2392,13 +2392,13 @@ func (s *Service) reportSessionVerdict(reportCtx *mcp.ValidationContext, result 
 // activityID, err); activityID is non-empty only for a pending Human Approval verdict.
 func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRequestParams, sessionID string, requestID string) (*mcp.ValidationResult, string, error) {
 	start := time.Now()
-	s.traceReceived(traceFlowRequest, params, sessionID, requestID)
-	result, activityID, err := s.validateRequest(ctx, params, sessionID, requestID)
-	s.traceVerdict(traceFlowRequest, sessionID, requestID, result, activityID, err, time.Since(start))
+	info := &checkInfo{}
+	result, activityID, err := s.validateRequest(ctx, params, sessionID, requestID, info)
+	s.logCheck(checkLineFor(checkedRequest, params, sessionID, requestID, info, result, activityID, err, time.Since(start)))
 	return result, activityID, err
 }
 
-func (s *Service) validateRequest(ctx context.Context, params *models.ValidateRequestParams, sessionID string, requestID string) (*mcp.ValidationResult, string, error) {
+func (s *Service) validateRequest(ctx context.Context, params *models.ValidateRequestParams, sessionID string, requestID string, info *checkInfo) (*mcp.ValidationResult, string, error) {
 	start := time.Now()
 	payload := params.RequestPayload
 	contextSource := params.ContextSource
@@ -2425,7 +2425,7 @@ func (s *Service) validateRequest(ctx context.Context, params *models.ValidateRe
 		if s.skipPaths.shouldSkip(host, params.Path) {
 			s.logger.Info("ValidateRequest - host+path in GUARDRAILS_SKIP_PATHS, skipping guardrails",
 				zap.String("host", host), zap.String("path", params.Path), zap.String("method", params.Method))
-			s.traceSkipped(traceFlowRequest, sessionID, requestID, "host+path in GUARDRAILS_SKIP_PATHS")
+			info.skip("host+path is in GUARDRAILS_SKIP_PATHS")
 			return &mcp.ValidationResult{Allowed: true, ModifiedPayload: payload}, "", nil
 		}
 	}
@@ -2486,7 +2486,7 @@ func (s *Service) validateRequest(ctx context.Context, params *models.ValidateRe
 	// so all subsequent checks only fire for rules that belong to them.
 	policies, ok := s.enforcedPolicies(policies, valCtx, params.PolicyName)
 	if !ok {
-		s.traceSkipped(traceFlowRequest, sessionID, requestID, "no active policy matches the requested policy names")
+		info.skip("no active policy matches the requested policy names")
 		return &mcp.ValidationResult{Allowed: true, ModifiedPayload: payload}, "", nil
 	}
 	if isShellToolCall(params.RequestPayload) {
@@ -2499,7 +2499,7 @@ func (s *Service) validateRequest(ctx context.Context, params *models.ValidateRe
 		zap.String("sessionID", sessionID),
 		zap.Int("appliedCount", len(policies)),
 		zap.Strings("appliedPolicies", policyNames(policies)))
-	s.tracePoliciesApplied(traceFlowRequest, sessionID, requestID, valCtx.McpServerName, policies)
+	info.applied(valCtx.McpServerName, policies)
 
 	// Check account-type guardrail after server filtering so the policy's server
 	// selection is respected (a personal-account policy scoped to server A should
@@ -2694,13 +2694,13 @@ func (s *Service) validateRequest(ctx context.Context, params *models.ValidateRe
 // for the (result, activityID, err) contract.
 func (s *Service) ValidateResponse(ctx context.Context, params *models.ValidateRequestParams, responseBody string, sessionID string, requestID string) (*mcp.ValidationResult, string, error) {
 	start := time.Now()
-	s.traceReceived(traceFlowResponse, params, sessionID, requestID)
-	result, activityID, err := s.validateResponse(ctx, params, responseBody, sessionID, requestID)
-	s.traceVerdict(traceFlowResponse, sessionID, requestID, result, activityID, err, time.Since(start))
+	info := &checkInfo{}
+	result, activityID, err := s.validateResponse(ctx, params, responseBody, sessionID, requestID, info)
+	s.logCheck(checkLineFor(checkedResponse, params, sessionID, requestID, info, result, activityID, err, time.Since(start)))
 	return result, activityID, err
 }
 
-func (s *Service) validateResponse(ctx context.Context, params *models.ValidateRequestParams, responseBody string, sessionID string, requestID string) (*mcp.ValidationResult, string, error) {
+func (s *Service) validateResponse(ctx context.Context, params *models.ValidateRequestParams, responseBody string, sessionID string, requestID string, info *checkInfo) (*mcp.ValidationResult, string, error) {
 	start := time.Now()
 	contextSource := params.ContextSource
 
@@ -2724,7 +2724,7 @@ func (s *Service) validateResponse(ctx context.Context, params *models.ValidateR
 	if s.skipPaths.enabled() && strings.TrimSpace(params.PolicyName) == "" {
 		host := hostFromRequestHeaders(params.RequestHeaders)
 		if s.skipPaths.shouldSkip(host, params.Path) {
-			s.traceSkipped(traceFlowResponse, sessionID, requestID, "host+path in GUARDRAILS_SKIP_PATHS")
+			info.skip("host+path is in GUARDRAILS_SKIP_PATHS")
 			s.logger.Info("ValidateResponse - host+path in GUARDRAILS_SKIP_PATHS, skipping guardrails",
 				zap.String("host", host), zap.String("path", params.Path), zap.String("method", params.Method))
 			return &mcp.ValidationResult{Allowed: true, ModifiedPayload: responseBody}, "", nil
@@ -2770,10 +2770,10 @@ func (s *Service) validateResponse(ctx context.Context, params *models.ValidateR
 	// Narrow to the policies that apply to this server/device/user (or that the request names).
 	policies, ok := s.enforcedPolicies(policies, valCtx, params.PolicyName)
 	if !ok {
-		s.traceSkipped(traceFlowResponse, sessionID, requestID, "no active policy matches the requested policy names")
+		info.skip("no active policy matches the requested policy names")
 		return &mcp.ValidationResult{Allowed: true, ModifiedPayload: responseBody}, "", nil
 	}
-	s.tracePoliciesApplied(traceFlowResponse, sessionID, requestID, valCtx.McpServerName, policies)
+	info.applied(valCtx.McpServerName, policies)
 
 	s.logger.Info("ValidateResponse - calling ProcessResponse",
 		zap.String("path", params.Path),
@@ -2893,14 +2893,17 @@ func (s *Service) ValidateRequestWithPolicy(
 	if providedPolicy != nil {
 		providedPolicyName = providedPolicy.Name
 	}
-	s.trace("received",
-		"flow", traceFlowRequestWithPolicy,
-		"requestID", requestID,
-		"sessionID", sessionID,
-		"contextSource", contextSource,
-		"policyName", providedPolicyName)
 	result, err := s.validateRequestWithPolicy(ctx, payload, contextSource, sessionID, requestID, skipThreat, providedPolicy)
-	s.traceVerdict(traceFlowRequestWithPolicy, sessionID, requestID, result, "", err, time.Since(start))
+	s.logCheck(checkLine{
+		checked:   checkedRequestPolicyTest,
+		source:    contextSource,
+		requestID: requestID,
+		sessionID: sessionID,
+		policies:  []string{providedPolicyName},
+		result:    result,
+		err:       err,
+		took:      time.Since(start),
+	})
 	return result, err
 }
 
@@ -3187,7 +3190,6 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 			zap.String("mcpServerName", mcpServerName),
 			zap.Int("policiesCount", len(itemPolicies)),
 			zap.Strings("policyNames", policyNames(itemPolicies)))
-		s.traceBatchItemReceived(i, data, itemContextSource, mcpServerName, itemPolicies)
 
 		var reqResult, respResult *mcp.ValidationResult
 
@@ -3230,7 +3232,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 				result.RequestBehaviour = behaviour
 				s.reportPersonalAccountThreat(reqPayload, reqHeaders, data.IP, data.Path, data.Method,
 					data.StatusCode, itemContextSource, mcpServerName, "", policyName, behaviour, severity, blockReason, skipThreat)
-				s.traceBatchVerdict(traceFlowBatchRequest, i, data, reqResult, nil)
+				s.logBatchCheck(checkedRequest, data, itemContextSource, mcpServerName, itemPolicies, reqResult, nil)
 				results = append(results, result)
 				continue
 			}
@@ -3256,7 +3258,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 				result.RequestBehaviour = behaviour
 				s.reportPublicShareThreat(reqPayload, reqHeaders, data.IP, data.Path, data.Method,
 					data.StatusCode, itemContextSource, mcpServerName, "", policyName, behaviour, severity, blockReason, skipThreat)
-				s.traceBatchVerdict(traceFlowBatchRequest, i, data, reqResult, nil)
+				s.logBatchCheck(checkedRequest, data, itemContextSource, mcpServerName, itemPolicies, reqResult, nil)
 				results = append(results, result)
 				continue
 			}
@@ -3267,7 +3269,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 					zap.Int("index", i),
 					zap.Error(err))
 				result.RequestError = err.Error()
-				s.traceBatchVerdict(traceFlowBatchRequest, i, data, nil, err)
+				s.logBatchCheck(checkedRequest, data, itemContextSource, mcpServerName, itemPolicies, nil, err)
 			} else {
 				s.logger.Debug("ProcessRequest result",
 					zap.Int("index", i),
@@ -3284,7 +3286,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 					Behaviour:       processResult.Behaviour,
 					Incomplete:      processResult.Incomplete,
 				}
-				s.traceBatchVerdict(traceFlowBatchRequest, i, data, reqResult, nil)
+				s.logBatchCheck(checkedRequest, data, itemContextSource, mcpServerName, itemPolicies, reqResult, nil)
 				result.RequestAllowed = reqResult.Allowed
 				result.RequestModified = reqResult.Modified
 				result.RequestModifiedPayload = reqResult.ModifiedPayload
@@ -3300,7 +3302,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 			if err != nil {
 				s.logger.Error("Failed to validate response", zap.Error(err))
 				result.ResponseError = err.Error()
-				s.traceBatchVerdict(traceFlowBatchResponse, i, data, nil, err)
+				s.logBatchCheck(checkedResponse, data, itemContextSource, mcpServerName, itemPolicies, nil, err)
 			} else {
 				respResult = &mcp.ValidationResult{
 					Allowed:         !processResult.IsBlocked,
@@ -3311,7 +3313,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 					Behaviour:       processResult.Behaviour,
 					Incomplete:      processResult.Incomplete,
 				}
-				s.traceBatchVerdict(traceFlowBatchResponse, i, data, respResult, nil)
+				s.logBatchCheck(checkedResponse, data, itemContextSource, mcpServerName, itemPolicies, respResult, nil)
 				result.ResponseAllowed = respResult.Allowed
 				result.ResponseModified = respResult.Modified
 				result.ResponseModifiedPayload = respResult.ModifiedPayload

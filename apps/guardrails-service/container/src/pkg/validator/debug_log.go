@@ -14,59 +14,69 @@ import (
 )
 
 const (
-	traceFlowRequest           = "request"
-	traceFlowResponse          = "response"
-	traceFlowRequestWithPolicy = "requestWithPolicy"
-	traceFlowBatchRequest      = "batchRequest"
-	traceFlowBatchResponse     = "batchResponse"
+	checkedRequest           = "REQUEST"
+	checkedResponse          = "RESPONSE"
+	checkedRequestPolicyTest = "REQUEST (POLICY TEST)"
 
 	decisionBlocked          = "BLOCKED"
-	decisionModified         = "MODIFIED"
+	decisionModified         = "MODIFIED (REDACTED)"
 	decisionAllowed          = "ALLOWED"
-	decisionAllowedUnchecked = "ALLOWED_UNCHECKED"
-	decisionPendingApproval  = "PENDING_APPROVAL"
+	decisionAllowedUnchecked = "ALLOWED (NOT FULLY CHECKED)"
+	decisionPendingApproval  = "PENDING APPROVAL"
+	decisionSkipped          = "SKIPPED"
 	decisionError            = "ERROR"
 )
 
-func (s *Service) trace(event string, kv ...any) {
-	if s.logger == nil {
-		return
-	}
-	l := s.logger.Named(logsink.TraceLoggerName)
-	if !l.Core().Enabled(zapcore.DebugLevel) {
-		return
-	}
-	l.Debug("[GUARDRAIL_TRACE] " + event + formatTraceKV(kv))
+type checkInfo struct {
+	server   string
+	policies []string
+	skipped  string
 }
 
-func formatTraceKV(kv []any) string {
-	var b strings.Builder
-	for i := 0; i+1 < len(kv); i += 2 {
-		val := fmt.Sprint(kv[i+1])
-		if val == "" {
-			continue
-		}
-		if strings.ContainsAny(val, " \t\n\"=") {
-			val = fmt.Sprintf("%q", val)
-		}
-		b.WriteString(" ")
-		b.WriteString(fmt.Sprint(kv[i]))
-		b.WriteString("=")
-		b.WriteString(val)
+func (c *checkInfo) applied(server string, policies []types.Policy) {
+	if c == nil {
+		return
 	}
-	return b.String()
+	c.server = server
+	c.policies = policyNames(policies)
 }
 
-func traceDecision(r *mcp.ValidationResult, activityID string, err error) string {
+func (c *checkInfo) skip(why string) {
+	if c != nil {
+		c.skipped = why
+	}
+}
+
+type checkLine struct {
+	checked    string
+	method     string
+	path       string
+	server     string
+	source     string
+	account    string
+	requestID  string
+	sessionID  string
+	policies   []string
+	skipped    string
+	result     *mcp.ValidationResult
+	activityID string
+	err        error
+	took       time.Duration
+}
+
+func checkDecision(c checkLine) string {
+	r := c.result
 	switch {
-	case err != nil || r == nil:
+	case c.err != nil || r == nil:
 		return decisionError
-	case activityID != "":
+	case c.activityID != "":
 		return decisionPendingApproval
 	case !r.Allowed:
 		return decisionBlocked
 	case r.Modified:
 		return decisionModified
+	case c.skipped != "":
+		return decisionSkipped
 	case r.Incomplete:
 		return decisionAllowedUnchecked
 	default:
@@ -74,92 +84,90 @@ func traceDecision(r *mcp.ValidationResult, activityID string, err error) string
 	}
 }
 
-func appendResultKV(kv []any, r *mcp.ValidationResult, err error) []any {
-	if r != nil {
-		kv = append(kv,
-			"policy", r.Metadata.PolicyName,
-			"rule", r.Metadata.RuleViolated,
-			"reason", r.Metadata.Reason,
-			"blockMessage", r.Reason,
-			"behaviour", r.Behaviour,
-			"severity", r.Metadata.Severity)
+func formatCheckLine(c checkLine) string {
+	fields := [][2]string{
+		{"DECISION", checkDecision(c)},
+		{"CHECKED", c.checked},
+		{"ENDPOINT", strings.TrimSpace(c.method + " " + c.path)},
+		{"SERVER", c.server},
+		{"POLICIES CHECKED", strings.Join(c.policies, ", ")},
+	}
+	if r := c.result; r != nil {
+		fields = append(fields,
+			[2]string{"VIOLATED POLICY", r.Metadata.PolicyName},
+			[2]string{"RULE", r.Metadata.RuleViolated},
+			[2]string{"REASON", r.Metadata.Reason},
+			[2]string{"MESSAGE SHOWN", r.Reason},
+			[2]string{"ACTION", r.Behaviour},
+			[2]string{"SEVERITY", r.Metadata.Severity})
 		if r.Metadata.RiskScore > 0 {
-			kv = append(kv, "riskScore", r.Metadata.RiskScore)
+			fields = append(fields, [2]string{"RISK SCORE", fmt.Sprintf("%.2f", r.Metadata.RiskScore)})
 		}
 	}
-	if err != nil {
-		kv = append(kv, "error", err.Error())
+	fields = append(fields, [2]string{"WHY SKIPPED", c.skipped})
+	if c.err != nil {
+		fields = append(fields, [2]string{"ERROR", c.err.Error()})
 	}
-	return kv
-}
-
-func (s *Service) traceReceived(flow string, params *models.ValidateRequestParams, sessionID, requestID string) {
-	s.trace("received",
-		"flow", flow,
-		"requestID", requestID,
-		"sessionID", sessionID,
-		"account", params.AktoAccountID,
-		"contextSource", params.ContextSource,
-		"method", params.Method,
-		"path", params.Path,
-		"policyName", params.PolicyName)
-}
-
-func (s *Service) tracePoliciesApplied(flow, sessionID, requestID, mcpServerName string, policies []types.Policy) {
-	s.trace("policies applied",
-		"flow", flow,
-		"requestID", requestID,
-		"sessionID", sessionID,
-		"mcpServer", mcpServerName,
-		"count", len(policies),
-		"policies", strings.Join(policyNames(policies), ","))
-}
-
-func (s *Service) traceSkipped(flow, sessionID, requestID, why string) {
-	s.trace("skipped",
-		"flow", flow,
-		"requestID", requestID,
-		"sessionID", sessionID,
-		"why", why)
-}
-
-func (s *Service) traceVerdict(flow, sessionID, requestID string, r *mcp.ValidationResult, activityID string, err error, latency time.Duration) {
-	kv := []any{
-		"flow", flow,
-		"requestID", requestID,
-		"sessionID", sessionID,
-		"decision", traceDecision(r, activityID, err),
+	fields = append(fields,
+		[2]string{"SOURCE", c.source},
+		[2]string{"ACCOUNT", c.account},
+		[2]string{"REQUEST ID", c.requestID},
+		[2]string{"SESSION ID", c.sessionID})
+	if c.took > 0 {
+		fields = append(fields, [2]string{"TOOK", fmt.Sprintf("%dms", c.took.Milliseconds())})
 	}
-	kv = appendResultKV(kv, r, err)
-	kv = append(kv, "latencyMs", latency.Milliseconds())
-	s.trace("verdict", kv...)
-}
 
-func (s *Service) traceBatchItemReceived(index int, data models.IngestDataBatch, contextSource, mcpServerName string, policies []types.Policy) {
-	s.trace("received",
-		"flow", "batch",
-		"index", index,
-		"account", auth.AccountIDFromServiceToken(),
-		"contextSource", contextSource,
-		"mcpServer", mcpServerName,
-		"method", data.Method,
-		"path", data.Path)
-	s.trace("policies applied",
-		"flow", "batch",
-		"index", index,
-		"mcpServer", mcpServerName,
-		"count", len(policies),
-		"policies", strings.Join(policyNames(policies), ","))
-}
-
-func (s *Service) traceBatchVerdict(flow string, index int, data models.IngestDataBatch, r *mcp.ValidationResult, err error) {
-	kv := []any{
-		"flow", flow,
-		"index", index,
-		"method", data.Method,
-		"path", data.Path,
-		"decision", traceDecision(r, "", err),
+	parts := make([]string, 0, len(fields))
+	for _, f := range fields {
+		val := strings.Join(strings.Fields(f[1]), " ")
+		if val == "" {
+			continue
+		}
+		parts = append(parts, f[0]+": "+val)
 	}
-	kv = appendResultKV(kv, r, err)
-	s.trace("verdict", kv...)
+	return "[GUARDRAIL_DEBUG] " + strings.Join(parts, " | ")
+}
+
+func (s *Service) logCheck(c checkLine) {
+	if s.logger == nil {
+		return
+	}
+	l := s.logger.Named(logsink.DebugLoggerName)
+	if !l.Core().Enabled(zapcore.DebugLevel) {
+		return
+	}
+	l.Debug(formatCheckLine(c))
+}
+
+func (s *Service) logBatchCheck(checked string, data models.IngestDataBatch, source, server string, policies []types.Policy, r *mcp.ValidationResult, err error) {
+	s.logCheck(checkLine{
+		checked:  checked,
+		method:   data.Method,
+		path:     data.Path,
+		server:   server,
+		source:   source,
+		account:  auth.AccountIDFromServiceToken(),
+		policies: policyNames(policies),
+		result:   r,
+		err:      err,
+	})
+}
+
+func checkLineFor(checked string, params *models.ValidateRequestParams, sessionID, requestID string, info *checkInfo, r *mcp.ValidationResult, activityID string, err error, took time.Duration) checkLine {
+	return checkLine{
+		checked:    checked,
+		method:     params.Method,
+		path:       params.Path,
+		server:     info.server,
+		source:     params.ContextSource,
+		account:    params.AktoAccountID,
+		requestID:  requestID,
+		sessionID:  sessionID,
+		policies:   info.policies,
+		skipped:    info.skipped,
+		result:     r,
+		activityID: activityID,
+		err:        err,
+		took:       took,
+	}
 }
