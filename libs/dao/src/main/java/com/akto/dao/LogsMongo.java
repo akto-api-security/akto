@@ -45,7 +45,7 @@ import org.slf4j.LoggerFactory;
  * "*" => every account, "1000000,1758595089" => only those accounts. Other accounts keep using the main Mongo.
  *
  * When set, ONLY the DAOs in ROUTED (exact classes, not subclasses) resolve their collection from the logs
- * Mongo: all log DAOs except AwsApiGatewayLogsDao and GuardrailsServiceLogsDao, plus TrafficMetricsDao.
+ * Mongo: all log DAOs except AwsApiGatewayLogsDao, plus TrafficMetricsDao.
  * Database-per-account naming and collection names are unchanged. The connection string is never logged.
  */
 public class LogsMongo {
@@ -60,12 +60,12 @@ public class LogsMongo {
     private static final boolean ALL_ACCOUNTS = parseAll(ACCOUNTS_RAW);
     private static final Set<Integer> ACCOUNTS = parseIds(ACCOUNTS_RAW);
 
-    // exact classes only (no subclass matching). Deliberately NOT routed: AwsApiGatewayLogsDao, GuardrailsServiceLogsDao (nothing writes them any more)
+    // exact classes only (no subclass matching). Deliberately NOT routed: AwsApiGatewayLogsDao (nothing writes it any more)
     private static final Set<Class<?>> ROUTED = new HashSet<>(Arrays.asList(
             LogsDao.class, RuntimeLogsDao.class, ProtectionLogsDao.class, EndpointShieldLogsDao.class, TrafficMetricsDao.class,
             DashboardLogsDao.class, BillingLogsDao.class, DataIngestionLogsDao.class, AnalyserLogsDao.class,
             AgenticTestingLogsDao.class, PupeteerLogsDao.class, SmartTestingLogsDao.class, DastLogsDao.class,
-            MiniTestingOrchestratorLogsDao.class,
+            MiniTestingOrchestratorLogsDao.class, GuardrailsServiceLogsDao.class,
             MetricDataDao.class));
 
     private static volatile MongoClient client;
