@@ -78,7 +78,7 @@ public class OktaLogin {
         paramMap.put("client_id", oktaConfig.getClientId());
         paramMap.put("redirect_uri",oktaConfig.getRedirectUri());
         paramMap.put("response_type", "code");
-        paramMap.put("scope", "openid%20email%20profile");
+        paramMap.put("scope", oktaConfig.loginScope());
         int accountId = 1000000;
         if(oktaConfig.getAccountId() != 0){
             accountId = oktaConfig.getAccountId();
@@ -122,7 +122,7 @@ public class OktaLogin {
         paramMap.put("client_id", oktaConfig.getClientId());
         paramMap.put("redirect_uri",oktaConfig.getRedirectUri());
         paramMap.put("response_type", "code");
-        paramMap.put("scope", "openid%20email%20profile");
+        paramMap.put("scope", oktaConfig.loginScope());
         BasicDBObject stateObj = new BasicDBObject("accountId", String.valueOf(oktaConfig.getAccountId()));
         String stateVal = String.valueOf(oktaConfig.getAccountId());
 

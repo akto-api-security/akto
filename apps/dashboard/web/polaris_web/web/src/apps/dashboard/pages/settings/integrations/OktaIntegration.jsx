@@ -63,8 +63,9 @@ function OktaIntegration() {
      * every org user. Disabled until a Management API token exists, since the sync needs one. */
     const [syncGroupsToUserTags, setSyncGroupsToUserTags] = useState(false)
     const [removeAccessWithoutGroup, setRemoveAccessWithoutGroup] = useState(false)
+    const [groupsFromIdToken, setGroupsFromIdToken] = useState(false)
     // saved values, so Cancel puts the checkboxes back
-    const [savedToggles, setSavedToggles] = useState({ syncGroupsToUserTags: false, removeAccessWithoutGroup: false })
+    const [savedToggles, setSavedToggles] = useState({ syncGroupsToUserTags: false, removeAccessWithoutGroup: false, groupsFromIdToken: false })
     /** Fetched from Okta Management API (all groups) when Edit + API token; used to autosuggest group name. */
     const [oktaGroupNames, setOktaGroupNames] = useState([])
     const [loadingOktaGroups, setLoadingOktaGroups] = useState(false)
@@ -156,7 +157,8 @@ function OktaIntegration() {
                 setSavedOktaGroupToAktoScopeRoleMap(scopeMap)
                 setSyncGroupsToUserTags(resp.syncGroupsToUserTags === true)
                 setRemoveAccessWithoutGroup(resp.removeAccessWithoutGroup === true)
-                setSavedToggles({ syncGroupsToUserTags: resp.syncGroupsToUserTags === true, removeAccessWithoutGroup: resp.removeAccessWithoutGroup === true })
+                setGroupsFromIdToken(resp.groupsFromIdToken === true)
+                setSavedToggles({ syncGroupsToUserTags: resp.syncGroupsToUserTags === true, removeAccessWithoutGroup: resp.removeAccessWithoutGroup === true, groupsFromIdToken: resp.groupsFromIdToken === true })
                 setComponentType(2)
             }
         } catch {
@@ -210,7 +212,7 @@ function OktaIntegration() {
             let toastMsg = 'Group mappings saved successfully!'
             let resp
             const removeAccess = removeAccessWithoutGroup && mappingCount > 0
-            const baseOpts = { syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess, oktaGroupToAktoScopeRoleMap }
+            const baseOpts = { syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess, groupsFromIdToken, oktaGroupToAktoScopeRoleMap }
             if (!hasSavedManagementToken) {
                 const t = editApiToken.trim()
                 resp = await settingRequests.saveOktaGroupRoleMapping(
@@ -235,7 +237,7 @@ function OktaIntegration() {
             setSavedOktaGroupToAktoUserRoleMap({ ...oktaGroupToAktoUserRoleMap })
             setSavedOktaGroupToAktoScopeRoleMap({ ...oktaGroupToAktoScopeRoleMap })
             setRemoveAccessWithoutGroup(removeAccess)
-            setSavedToggles({ syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess })
+            setSavedToggles({ syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess, groupsFromIdToken })
             setEditMode(false)
             resetMappingDraft()
             setEditApiToken('')
@@ -252,6 +254,7 @@ function OktaIntegration() {
         setOktaGroupToAktoScopeRoleMap({ ...savedOktaGroupToAktoScopeRoleMap })
         setSyncGroupsToUserTags(savedToggles.syncGroupsToUserTags)
         setRemoveAccessWithoutGroup(savedToggles.removeAccessWithoutGroup)
+        setGroupsFromIdToken(savedToggles.groupsFromIdToken)
         setEditMode(false)
         setEditApiToken('')
         setOktaGroupNames([])
@@ -391,6 +394,17 @@ function OktaIntegration() {
                         : 'Users not in any mapped group get the Security Engineer role at login.'}
                 </Text>
             </HorizontalStack>
+            <HorizontalStack gap="2" blockAlign="center" wrap>
+                <Text variant="bodySm" fontWeight="semibold" color="subdued">Read groups from the ID token</Text>
+                <Badge status={savedToggles.groupsFromIdToken ? 'success' : 'info'}>
+                    {savedToggles.groupsFromIdToken ? 'On' : 'Off'}
+                </Badge>
+                <Text variant="bodySm" color="subdued">
+                    {savedToggles.groupsFromIdToken
+                        ? 'Groups come from the Okta app\'s Groups claim when the access token has none.'
+                        : 'Groups come from the access token or the Management API token.'}
+                </Text>
+            </HorizontalStack>
             {hasSavedManagementToken && (
                 <HorizontalStack gap="2" blockAlign="center" wrap>
                     <Text variant="bodySm" fontWeight="semibold" color="subdued">Sync Okta groups to device tags</Text>
@@ -496,6 +510,12 @@ function OktaIntegration() {
                 helpText={tokenWillBePresentInEdit
                     ? 'Every Okta group is kept in sync as a "group" tag for every user in the background.'
                     : 'Set a Management API token above to enable this.'}
+            />
+            <Checkbox
+                label="Read groups from the ID token"
+                checked={groupsFromIdToken}
+                onChange={setGroupsFromIdToken}
+                helpText="Use this if you don't use an authorization server ID or a Management API token. In Okta, open the Akto app, go to Sign On, and under OpenID Connect ID Token set the Groups claim filter (name: groups). Users get their mapped roles at their next login."
             />
             <Checkbox
                 label="Remove access for users not in a mapped group"
