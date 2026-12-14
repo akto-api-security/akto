@@ -10,6 +10,8 @@ import (
 // Nanosecond precision in stored log text; API timestamp field stays epoch seconds.
 const logTimeLayout = "2006-01-02 15:04:05.000000000"
 
+const TraceLoggerName = "guardrail-trace"
+
 type dbCore struct {
 	level zapcore.Level
 	sink  *AsyncSink
@@ -29,10 +31,14 @@ func (c *dbCore) With(fields []zapcore.Field) zapcore.Core {
 }
 
 func (c *dbCore) Check(ent zapcore.Entry, ce *zapcore.CheckedEntry) *zapcore.CheckedEntry {
-	if c.Enabled(ent.Level) {
+	if c.Enabled(ent.Level) && storesEntry(ent) {
 		return ce.AddCore(ent, c)
 	}
 	return ce
+}
+
+func storesEntry(ent zapcore.Entry) bool {
+	return ent.Level > zapcore.DebugLevel || strings.HasSuffix(ent.LoggerName, TraceLoggerName)
 }
 
 func (c *dbCore) Write(ent zapcore.Entry, fields []zapcore.Field) error {
