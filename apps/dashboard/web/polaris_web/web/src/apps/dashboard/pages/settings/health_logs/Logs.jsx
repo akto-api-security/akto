@@ -37,7 +37,6 @@ const LOG_GROUP_LABELS = {
     ANALYSER: "Analyser",
     ENDPOINT_SHIELD: "Endpoint Shield",
     ACCOUNT_JOB_EXECUTOR: "Account Job Executor",
-    CYBORG: "Cyborg",
 }
 
 const Logs = () => {

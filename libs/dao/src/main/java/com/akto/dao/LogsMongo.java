@@ -66,7 +66,7 @@ public class LogsMongo {
             LogsDao.class, RuntimeLogsDao.class, ProtectionLogsDao.class, EndpointShieldLogsDao.class, TrafficMetricsDao.class,
             DashboardLogsDao.class, BillingLogsDao.class, DataIngestionLogsDao.class, AnalyserLogsDao.class,
             AgenticTestingLogsDao.class, PupeteerLogsDao.class, SmartTestingLogsDao.class, DastLogsDao.class,
-            MiniTestingOrchestratorLogsDao.class, GuardrailsServiceLogsDao.class, CyborgLogsDao.class,
+            MiniTestingOrchestratorLogsDao.class, GuardrailsServiceLogsDao.class,
             MetricDataDao.class));
 
     private static volatile MongoClient client;

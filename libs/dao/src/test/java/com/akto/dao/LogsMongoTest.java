@@ -43,7 +43,6 @@ public class LogsMongoTest {
         Context.accountId.set(1000000);
         try {
             assertFalse(LogsMongo.isRouted(DashboardLogsDao.instance));
-            assertFalse(LogsMongo.isRouted(CyborgLogsDao.instance));
             assertFalse(LogsMongo.isRouted(LogsDao.instance));
         } finally {
             Context.accountId.remove();
