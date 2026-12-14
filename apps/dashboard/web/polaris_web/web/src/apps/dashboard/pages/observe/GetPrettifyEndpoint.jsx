@@ -15,7 +15,9 @@ export const getMethod = (url, method, apiType) => {
     if(isMCPSecurityCategory() || isAgenticSecurityCategory() || isEndpointSecurityCategory()){
         // Path only — a query string (e.g. Gemini's "bl=...-server_...") can false-match these keywords.
         const path = String(url || "").split("?")[0];
-        if(path.includes("/plugin/")){
+        if(isEndpointSecurityCategory() && path.startsWith("/vulnerable-apps/")){
+            return "VULN";
+        }else if(path.includes("/plugin/")){
             return "PLUGIN";
         }else if(path.includes("/config/")){
             return "CONFIG";
