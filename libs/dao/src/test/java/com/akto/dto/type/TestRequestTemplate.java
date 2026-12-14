@@ -1,5 +1,6 @@
 package com.akto.dto.type;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import java.util.HashMap;
@@ -7,6 +8,7 @@ import java.util.Map;
 
 import com.akto.dto.type.SingleTypeInfo.SuperType;
 import com.akto.dto.type.URLMethods.Method;
+import com.mongodb.BasicDBObject;
 
 import org.junit.Test;
 
@@ -48,4 +50,28 @@ public class TestRequestTemplate {
 
     }
 
+    @Test
+    public void testGetQueryJSONKeepsEqualsSignsInValues() {
+        BasicDBObject query = RequestTemplate.getQueryJSON("/api/items?cursor=eyJpZCI6MX0=&filter=status=active&page=2");
+
+        assertEquals("eyJpZCI6MX0=", query.get("cursor"));
+        assertEquals("status=active", query.get("filter"));
+        assertEquals("2", query.get("page"));
+    }
+
+    @Test
+    public void testGetQueryJSONKeepsQuestionMarksInValues() {
+        BasicDBObject query = RequestTemplate.getQueryJSON("/login?next=/cart?step=2&lang=en");
+
+        assertEquals("/cart?step=2", query.get("next"));
+        assertEquals("en", query.get("lang"));
+    }
+
+    @Test
+    public void testGetQueryJSONSkipsParamsWithoutValue() {
+        BasicDBObject query = RequestTemplate.getQueryJSON("/api/items?flag&empty=&page=2");
+
+        assertEquals(1, query.size());
+        assertEquals("2", query.get("page"));
+    }
 }
