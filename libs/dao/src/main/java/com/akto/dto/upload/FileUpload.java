@@ -33,6 +33,7 @@ public class FileUpload {
         POSTMAN_COLLECTION,
         SWAGGER_FILE,
         AGENT_URL,
+        AGENT_URL_TEST,
     }
 
     protected boolean ingestionComplete;
