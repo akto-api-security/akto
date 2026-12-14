@@ -7,7 +7,6 @@ import TestRoleDropdown from '../../../components/shared/TestRoleDropdown';
 import MiniTestingSelector from './MiniTestingSelector';
 
 const SampleDataComponent = lazy(() => import('../../../components/shared/SampleDataComponent'))
-const SampleDataList = lazy(() => import('../../../components/shared/SampleDataList'))
 
 const MAX_HEADERS = 5
 const AGENT_TYPES = [{ label: 'HTTP', value: 'HTTP' }, { label: 'WebSocket', value: 'WEBSOCKET' }]
@@ -177,7 +176,9 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
             await new Promise(resolve => setTimeout(resolve, IMPORT_POLL_INTERVAL_MS))
             const res = await api.fetchAgentImportStatus(uploadId)
             if (res.uploadStatus === 'SUCCEEDED' || res.uploadStatus === 'FAILED') {
-                setImportResult(res.sampleMessage ? { message: res.sampleMessage } : null)
+                setImportResult(res.sampleMessage
+                    ? { message: res.sampleMessage, isWebSocket: func.isWebSocketApiType(JSON.parse(res.sampleMessage).type) }
+                    : null)
             }
             if (res.uploadStatus === 'SUCCEEDED') {
                 return !res.warning
@@ -459,11 +460,19 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
 
                 {importResult?.message && (
                     <Suspense fallback={null}>
-                        <SampleDataList
-                            sampleData={[{ message: importResult.message, highlightPaths: [] }]}
-                            heading="Request / Response"
-                            vertical
-                        />
+                        <VerticalStack gap="2">
+                            <Text variant="headingSm">Request / Response</Text>
+                            {['request', 'response'].map((type) => (
+                                <SampleDataComponent
+                                    key={type}
+                                    type={type}
+                                    sampleData={{ message: importResult.message, highlightPaths: [] }}
+                                    isWebSocket={importResult.isWebSocket}
+                                    readOnly
+                                    minHeight="200px"
+                                />
+                            ))}
+                        </VerticalStack>
                     </Suspense>
                 )}
             </VerticalStack>
