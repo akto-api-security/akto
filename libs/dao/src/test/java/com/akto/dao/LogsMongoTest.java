@@ -3,6 +3,7 @@ package com.akto.dao;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.akto.dao.context.Context;
 import java.util.Arrays;
 import org.junit.Test;
 
@@ -27,10 +28,25 @@ public class LogsMongoTest {
         assertTrue(LogsMongo.parseAll("1000000, *"));
     }
 
-    /** Default env (nothing set): no account is enabled, including a missing account context. */
+    /** No per-account list any more: every account qualifies, a missing account context never does. */
     @Test
-    public void nothingEnabledByDefault() {
-        assertFalse(LogsMongo.isAccountEnabled(1000000));
+    public void everyAccountQualifiesExceptNoContext() {
+        assertTrue(LogsMongo.isAccountEnabled(1000000));
+        assertTrue(LogsMongo.isAccountEnabled(1758595089));
         assertFalse(LogsMongo.isAccountEnabled(null));
+    }
+
+    /** Default env (LOG_MONGO_CONN not set): nothing is routed, for any account, so every DAO stays on the main Mongo. */
+    @Test
+    public void nothingRoutedWithoutConnection() {
+        assertFalse(LogsMongo.isEnabled());
+        Context.accountId.set(1000000);
+        try {
+            assertFalse(LogsMongo.isRouted(DashboardLogsDao.instance));
+            assertFalse(LogsMongo.isRouted(CyborgLogsDao.instance));
+            assertFalse(LogsMongo.isRouted(LogsDao.instance));
+        } finally {
+            Context.accountId.remove();
+        }
     }
 }
