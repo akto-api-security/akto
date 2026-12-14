@@ -290,21 +290,20 @@ public class HttpRequestResponseUtils {
             return rawRequest;
         }
 
-        String myStringDecoded = null;
-        try {
-            myStringDecoded = URLDecoder.decode(rawRequest, "UTF-8");
-        } catch (Exception e) {
-            // If decoding fails, return the original string
-            return rawRequest;
-        }
-
-        String[] parts = myStringDecoded.split("&");
         Map<String,String> valueMap = new HashMap<>();
 
-        for(String part: parts){
-            String[] keyVal = part.split("="); // The equal separates key and values
-            if (keyVal.length == 2) {
-                valueMap.put(keyVal[0], keyVal[1]);
+        // Split on the raw '&' and the first raw '=' before decoding, so that encoded
+        // separators (%26, %3D) and '=' padding stay part of the value.
+        for (String part : rawRequest.split("&")) {
+            String[] keyVal = part.split("=", 2);
+            if (keyVal.length != 2 || keyVal[0].isEmpty() || keyVal[1].isEmpty()) {
+                continue;
+            }
+            try {
+                valueMap.put(URLDecoder.decode(keyVal[0], "UTF-8"), URLDecoder.decode(keyVal[1], "UTF-8"));
+            } catch (Exception e) {
+                // If decoding fails, return the original string
+                return rawRequest;
             }
         }
 

@@ -6,6 +6,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.HashMap;
+import java.util.Map;
+
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -130,9 +134,23 @@ public class HttpRequestResponseUtilsTest {
         String result = HttpRequestResponseUtils.convertFormUrlEncodedToJson(input);
 
         assertNotNull(result);
-        // Should handle the case where values contain '=' characters
-        assertTrue(result.contains("key1"));
-        assertTrue(result.contains("key2"));
+        JsonNode jsonNode = mapper.readTree(result);
+        assertEquals("value1", jsonNode.path("key1").asText());
+        assertEquals("data==", jsonNode.path("base64").asText());
+        assertEquals("value2", jsonNode.path("key2").asText());
+    }
+
+    @Test
+    public void testConvertFormUrlEncodedToJsonKeepsEncodedSeparatorsInValues() throws Exception {
+        // %26 is '&' and %3D is '=': they are part of the value, not pair separators
+        String input = "comment=fish%26chips&filter=status%3Dactive&page=2";
+        String result = HttpRequestResponseUtils.convertFormUrlEncodedToJson(input);
+
+        Map<String, String> expected = new HashMap<>();
+        expected.put("comment", "fish&chips");
+        expected.put("filter", "status=active");
+        expected.put("page", "2");
+        assertEquals(expected, mapper.readValue(result, new TypeReference<Map<String, String>>() {}));
     }
 
     @Test
