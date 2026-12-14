@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
+import org.json.JSONObject;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LlmServiceChainsTest {
@@ -140,22 +141,52 @@ class LlmServiceChainsTest {
     }
 
     @Test
-    void firstCallNeverBlocksOnTheLoader() throws Exception {
+    void firstCallLoadsTheConfigInlineInsteadOfRunningOnTheDefault() throws Exception {
+        LlmServiceChains.refresher = r -> fail("the first load must not be left to the background");
+        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"));
+        assertEquals(Arrays.asList("haiku", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
+    }
+
+    @Test
+    void laterReloadsStayOffTheCallPath() throws Exception {
+        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"));
+        LlmServiceChains.chainFor(SVC, NANO);
         List<Runnable> queued = new ArrayList<>();
         LlmServiceChains.refresher = queued::add;
-        AtomicInteger loads = new AtomicInteger();
-        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"));
-        Function<String, LlmServiceConfig> inner = LlmServiceChains.loader;
-        LlmServiceChains.loader = s -> { loads.incrementAndGet(); return inner.apply(s); };
+        configure(SVC, anthropic("other", "claude-haiku-5-5", "k"));
+        now.addAndGet(LlmServiceChains.CONFIG_TTL_MS + 1);
 
-        assertEquals(Collections.singletonList("GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
-        assertEquals(0, loads.get());
+        assertEquals(Arrays.asList("haiku", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
         assertEquals(1, queued.size());
-        LlmServiceChains.chainFor(SVC, NANO); // refresh still in flight: no second one queued
+        LlmServiceChains.chainFor(SVC, NANO); // reload still in flight: no second one queued
         assertEquals(1, queued.size());
 
         queued.get(0).run();
-        assertEquals(Arrays.asList("haiku", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
+        assertEquals(Arrays.asList("other", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
+    }
+
+    @Test
+    void callsArrivingTogetherShareOneLoadAndAllGetTheConfig() throws Exception {
+        AtomicInteger loads = new AtomicInteger();
+        LlmServiceChains.loader = s -> {
+            loads.incrementAndGet();
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return new LlmServiceConfig(s, Collections.singletonList(anthropic("haiku", "claude-haiku-5-5", "k")));
+        };
+        List<String> firstEntries = Collections.synchronizedList(new ArrayList<>());
+        List<Thread> threads = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            Thread t = new Thread(() -> firstEntries.add(labels(LlmServiceChains.chainFor(SVC, NANO)).get(0)));
+            threads.add(t);
+            t.start();
+        }
+        for (Thread t : threads) t.join(10_000);
+        assertEquals(Collections.nCopies(5, "haiku"), firstEntries);
+        assertEquals(1, loads.get());
     }
 
     // --- fallback ---
@@ -363,5 +394,75 @@ class LlmServiceChainsTest {
         AtomicInteger tried = new AtomicInteger();
         LlmServiceChains.call("svc-two", NANO, t -> { if (t.getName().equals("a")) tried.incrementAndGet(); return "ok"; });
         assertEquals(1, tried.get());
+    }
+
+    // --- OpenAI ---
+
+    private static Model openai(String name, String model, String key) {
+        Map<String, String> p = new HashMap<>();
+        p.put(Model.PARAM_MODEL, model);
+        if (key != null) p.put(Model.PARAM_API_KEY, key);
+        return new Model(name, ModelType.OPENAI, p);
+    }
+
+    @Test
+    void openAiInTheChainIsUsedInsteadOfAnthropic() throws Exception {
+        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"), openai("codex", "gpt-5-codex", "k"));
+        assertEquals(Arrays.asList("codex", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
+    }
+
+    @Test
+    void anthropicIsUsedWhenTheChainHasNoUsableOpenAi() throws Exception {
+        configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"), openai("no-key", "gpt-5-codex", null));
+        assertEquals(Arrays.asList("haiku", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
+    }
+
+    @Test
+    void listedAzureTiersStayAsTheBackupAfterTheChosenProvider() throws Exception {
+        configure(SVC, azure("mini", "GPT_4O_MINI"), anthropic("haiku", "claude-haiku-5-5", "k"), openai("codex", "gpt-5-codex", "k"));
+        assertEquals(Arrays.asList("codex", "mini", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
+    }
+
+    @Test
+    void openAiChatCompletionsTextAndTruncation() throws Exception {
+        assertEquals("hi", OpenAiClient.parseResponse(
+                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}"));
+        assertThrows(LlmCallException.class, () -> OpenAiClient.parseResponse(
+                "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"content\":\"partial\"}}]}"));
+        Model m = openai("m", "gpt-4o-mini", "k");
+        JSONObject request = OpenAiClient.buildRequest(m, "p");
+        assertEquals("user", request.getJSONArray("messages").getJSONObject(0).getString("role"));
+        assertEquals("none", request.getString("reasoning_effort"));
+        assertFalse(request.getBoolean("store"));
+    }
+
+    @Test
+    void openAiHostComesFromTheEnvElseUsResidency() {
+        String path = "/v1/chat/completions";
+        assertEquals("https://us.api.openai.com" + path, OpenAiClient.defaultUrl(null));
+        assertEquals("https://us.api.openai.com" + path, OpenAiClient.defaultUrl("  "));
+        assertEquals("https://api.openai.com" + path, OpenAiClient.defaultUrl("api.openai.com"));
+        assertEquals("https://api.openai.com" + path, OpenAiClient.defaultUrl("https://api.openai.com/"));
+    }
+
+    @Test
+    void chatCompletionsUrlGetsHttpsWhenItHasNoScheme() {
+        String url = "proxy.example.com/v1/chat/completions";
+        assertEquals("https://" + url, Model.httpsUrl(url));
+        assertEquals("https://" + url, Model.httpsUrl("  https://" + url + " "));
+        assertEquals("HTTPS://" + url, Model.httpsUrl("HTTPS://" + url));
+        assertNull(Model.httpsUrl("http://" + url));
+        assertNull(Model.httpsUrl("ftp://" + url));
+        assertNull(Model.httpsUrl(" "));
+    }
+
+    @Test
+    void configuredOpenAiEntriesIgnoreAChatUrlFromTheConfig() throws Exception {
+        Model codex = openai("codex", "gpt-5.4-nano", "k");
+        codex.getParams().put(Model.PARAM_CHAT_COMPLETIONS_URL, "https://example.com/v1/chat/completions");
+        configure(SVC, codex);
+        Model used = LlmServiceChains.chainFor(SVC, NANO).get(0);
+        assertNull(used.getParams().get(Model.PARAM_CHAT_COMPLETIONS_URL));
+        assertEquals("k", used.readApiKey());
     }
 }
