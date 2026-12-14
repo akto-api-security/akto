@@ -39,12 +39,14 @@ import com.akto.mixpanel.AktoMixpanel;
 import com.akto.notifications.slack.NewUserJoiningAlert;
 import com.akto.notifications.slack.SlackAlerts;
 import com.akto.notifications.slack.SlackSender;
+import com.akto.notifications.slack.UserBlockedDomainNotAllowedAlert;
 import com.akto.usage.UsageMetricCalculator;
 import com.akto.util.DashboardMode;
 import com.akto.util.LoginRedirectUtils;
 import com.akto.util.Util;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.util.http_request.CustomHttpRequest;
+import com.akto.utils.AlertUtils;
 import com.akto.utils.Auth0;
 import com.akto.utils.GithubLogin;
 import com.akto.utils.JWT;
@@ -294,6 +296,13 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         return cookie;
     }
 
+    // the email comes from the callback URL, so only well-formed emails are reported, once per email
+    private void sendDomainNotAllowedAlert(String email) {
+        if (InviteUserAction.EMAIL_PATTERN.matcher(email).matches() && AlertUtils.shouldSendAlert(email, DOMAIN_NOT_ALLOWED_ERROR)) {
+            SlackSender.sendAlert(1_000_000, new UserBlockedDomainNotAllowedAlert(email, StringUtils.substringAfter(email, "@")), null, true);
+        }
+    }
+
     public String registerViaAuth0() throws Exception {
         logger.debugAndAddToDb("registerViaAuth0 called");
         String error = servletRequest.getParameter(ERROR_STR);
@@ -301,15 +310,17 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         BasicDBObject parsedState = getParsedState();
         if(StringUtils.isNotEmpty(error) || StringUtils.isNotEmpty(errorDescription)) {
             if(ACCESS_DENIED_ERROR.equals(error)) {
+                if (StringUtils.startsWith(errorDescription, DOMAIN_NOT_ALLOWED_ERROR)) {
+                    sendDomainNotAllowedAlert(StringUtils.substringAfter(errorDescription, DOMAIN_NOT_ALLOWED_ERROR + ":"));
+                    servletResponse.sendRedirect(getErrorPageRedirectUrl(ACCESS_REQUESTED_URI, parsedState));
+                    return SUCCESS;
+                }
                 switch (StringUtils.defaultString(errorDescription)){
                     case VERIFY_EMAIL_ERROR:
                         servletResponse.sendRedirect(getErrorPageRedirectUrl(CHECK_INBOX_URI, parsedState));
                         return SUCCESS;
                     case BUSINESS_EMAIL_REQUIRED_ERROR:
                         servletResponse.sendRedirect(getErrorPageRedirectUrl(BUSINESS_EMAIL_URI, parsedState));
-                        return SUCCESS;
-                    case DOMAIN_NOT_ALLOWED_ERROR:
-                        servletResponse.sendRedirect(getErrorPageRedirectUrl(ACCESS_REQUESTED_URI, parsedState));
                         return SUCCESS;
                     default:
                         return ERROR;
