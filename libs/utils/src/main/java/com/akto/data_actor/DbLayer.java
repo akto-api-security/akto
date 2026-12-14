@@ -1935,7 +1935,23 @@ public class DbLayer {
         ProtectionLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 
+    /**
+     * Set by cyborg at startup when the log pipeline is enabled: sends cyborg's own logs to the logs Mongo
+     * (via Kafka). Null (the default) = legacy behaviour: write to this process's own Mongo.
+     */
+    public static volatile Consumer<Log> cyborgLogOverride = null;
+
     public static void insertCyborgLog(Log log) {
+        Consumer<Log> override = cyborgLogOverride;
+        if (override != null) {
+            override.accept(log);
+            return;
+        }
+        insertCyborgLogDirect(log);
+    }
+
+    /** Legacy storage: write to this process's own Mongo. */
+    public static void insertCyborgLogDirect(Log log) {
         CyborgLogsDao.instance.insertOne(log, WriteConcern.W1);
     }
 

@@ -15,7 +15,7 @@ import org.junit.Test;
 
 public class LogPipelineTest {
 
-    /** Default (no LOG_PIPELINE_ACCOUNTS) must leave legacy behaviour untouched. */
+    /** Default (no LOG_KAFKA_BROKER_URL) must leave legacy behaviour untouched. */
     @Test
     public void disabledByDefault() {
         assertFalse(LogPipeline.isEnabled());
@@ -45,16 +45,37 @@ public class LogPipelineTest {
         assertEquals("insertGuardrailsServiceLog", LogPipeline.GUARDRAILS_SERVICE_LOG);
     }
 
+    /** cyborg's own logs get their own dispatch key, distinct from every other log type. */
+    @Test
+    public void cyborgLogTriggerIsDistinct() {
+        assertEquals("insertCyborgLog", LogPipeline.CYBORG_LOG);
+        assertFalse(LogPipeline.CYBORG_LOG.equals(LogPipeline.GUARDRAILS_SERVICE_LOG));
+        assertFalse(LogPipeline.CYBORG_LOG.equals(LogPipeline.RUNTIME_LOG));
+    }
+
+    /** LogDb.DASHBOARD rows written by cyborg get their own dispatch key. */
+    @Test
+    public void dashboardLogTriggerIsDistinct() {
+        assertEquals("insertDashboardLog", LogPipeline.DASHBOARD_LOG);
+        assertFalse(LogPipeline.DASHBOARD_LOG.equals(LogPipeline.CYBORG_LOG));
+    }
+
     @Test
     public void consumerModeOffByDefault() {
         assertFalse(LogPipelineConfig.CONSUMER_MODE);
     }
 
-    /** No account is enabled by default, and no request context never counts as enabled. */
+    /**
+     * Routing no longer depends on LOG_PIPELINE_ACCOUNTS: it follows ENABLED (LOG_KAFKA_BROKER_URL) for
+     * every account. Off by default here, and no request context never counts as enabled.
+     */
     @Test
-    public void noAccountEnabledByDefault() {
-        assertFalse(LogPipelineConfig.isEnabledFor(1000000));
+    public void routingFollowsEnabledForEveryAccount() {
+        assertEquals(LogPipelineConfig.BROKER_URL != null, LogPipelineConfig.ENABLED);
+        assertEquals(LogPipelineConfig.ENABLED, LogPipelineConfig.isEnabledFor(1000000));
+        assertEquals(LogPipelineConfig.ENABLED, LogPipelineConfig.isEnabledFor(1758595089));
         assertFalse(LogPipelineConfig.isEnabledFor(null));
+        assertFalse(LogPipelineConfig.isEnabledFor(1000000));
     }
 
     /**
