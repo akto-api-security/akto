@@ -106,8 +106,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     public static final String ACCESS_DENIED_ERROR = "access_denied";
     public static final String VERIFY_EMAIL_ERROR = "VERIFY_EMAIL";
     public static final String BUSINESS_EMAIL_REQUIRED_ERROR = "BUSINESS_EMAIL_REQUIRED";
-    // sent by the Auth0 post-login Action when the email domain is not on the allowed list,
-    // either alone or as "DOMAIN_NOT_ALLOWED:<email>" so the blocked user can be reported on Slack
+    // sent by the Auth0 post-login Action when the email domain is not on the allowed list
     public static final String DOMAIN_NOT_ALLOWED_ERROR = "DOMAIN_NOT_ALLOWED";
     public static final String ERROR_STR = "error";
     public static final String ERROR_DESCRIPTION = "error_description";
@@ -299,14 +298,8 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
 
     // the email comes from the callback URL, so only well-formed emails are reported, once per email
     private void sendDomainNotAllowedAlert(String email) {
-        if (!InviteUserAction.EMAIL_PATTERN.matcher(email).matches()) {
-            logger.infoAndAddToDb("Auth0 blocked a login from a domain that is not allowed; no valid email to report");
-            return;
-        }
-        String userEmail = email.toLowerCase();
-        logger.infoAndAddToDb("Auth0 blocked login for " + userEmail + ": email domain is not allowed");
-        if (AlertUtils.shouldSendAlert(userEmail, DOMAIN_NOT_ALLOWED_ERROR)) {
-            SlackSender.sendAlert(1_000_000, new UserBlockedDomainNotAllowedAlert(userEmail, StringUtils.substringAfter(userEmail, "@")), null, true);
+        if (InviteUserAction.EMAIL_PATTERN.matcher(email).matches() && AlertUtils.shouldSendAlert(email, DOMAIN_NOT_ALLOWED_ERROR)) {
+            SlackSender.sendAlert(1_000_000, new UserBlockedDomainNotAllowedAlert(email, StringUtils.substringAfter(email, "@")), null, true);
         }
     }
 

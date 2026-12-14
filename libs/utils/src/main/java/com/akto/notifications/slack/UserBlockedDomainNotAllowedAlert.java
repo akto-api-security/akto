@@ -8,10 +8,6 @@ import java.util.List;
 
 import static com.akto.notifications.slack.SlackAlertType.USER_BLOCKED_DOMAIN_NOT_ALLOWED_ALERT;
 
-/**
- * Slack alert for a login that the Auth0 post-login Action denied because the email domain
- * is not on the allowed list
- */
 public class UserBlockedDomainNotAllowedAlert extends SlackAlerts {
     private final String color;
     private final List<FieldsModel> fieldsModelList = new ArrayList<>();
