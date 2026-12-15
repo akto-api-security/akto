@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -47,5 +48,41 @@ func TestFormatDBLogMessageTimestampSeconds(t *testing.T) {
 	}
 	if ent.Time.Format(logTimeLayout) != "2026-05-26 06:31:02.500123456" {
 		t.Fatalf("log text must include nanoseconds, got %s", ent.Time.Format(logTimeLayout))
+	}
+}
+
+func TestDBCoreStoresOnlyTraceDebugLines(t *testing.T) {
+	s := &AsyncSink{
+		enabled: true,
+		ch:      make(chan Entry, 8),
+		stopCh:  make(chan struct{}),
+	}
+	s.logCountResetUnix.Store(time.Now().Unix())
+	logger := zap.New(s.NewCore(zapcore.DebugLevel))
+
+	logger.Debug("internal debug")
+	logger.Named(DebugLoggerName).Debug("trace debug")
+	logger.Named("svc").Named(DebugLoggerName).Debug("nested trace debug")
+	logger.Info("info line")
+	logger.Warn("warn line")
+
+	close(s.ch)
+	var got []Entry
+	for e := range s.ch {
+		got = append(got, e)
+	}
+	if len(got) != 4 {
+		t.Fatalf("expected 4 stored lines, got %d: %+v", len(got), got)
+	}
+	for _, e := range got {
+		if strings.Contains(e.Message, "internal debug") {
+			t.Fatalf("untraced debug line must not be stored: %q", e.Message)
+		}
+	}
+	if got[0].Key != "debug" || !strings.Contains(got[0].Message, "trace debug") {
+		t.Fatalf("unexpected trace entry: %+v", got[0])
+	}
+	if got[2].Key != "info" || got[3].Key != "warn" {
+		t.Fatalf("non-debug lines must keep their keys: %+v", got[2:])
 	}
 }
