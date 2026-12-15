@@ -1,5 +1,9 @@
 """Secrets local scanner — exercises detect-secrets (real library)."""
 
+import json
+
+import pytest
+
 from scanners import secrets
 
 
@@ -84,3 +88,48 @@ def test_empty_text_passes():
     r = run("   ")
     assert r["is_valid"] is True
     assert r["details"]["types"] == []
+
+
+# Hex values labelled as hashes or ids are not credentials; keyed or unlabelled hex still is.
+_SHA256 = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+_HEX_KEY = "a3f9c27e81b4d06f5e2c9a8b7d1e4f60"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps({"sha256": _SHA256}),
+        json.dumps({"run": {"count": 12, "sha256": _SHA256}}, indent=1),
+        json.dumps({"agentId": "9d4e1f7a2b6c3e08f", "isAsync": True}),
+        json.dumps({"requestId": _HEX_KEY}),
+        f"commit_sha = '{_SHA256}'",
+        f'checksum: "{_SHA256}"',
+        json.dumps({"imageDigest": _SHA256, "etag": _HEX_KEY}),
+    ],
+)
+def test_labelled_hash_or_id_hex_passes(text):
+    r = run(text)
+    assert r["is_valid"] is True, r["details"]["types"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        json.dumps({"api_key": _HEX_KEY}),
+        json.dumps({"secret_hash": _SHA256}),
+        json.dumps({"sessionId": _HEX_KEY}),
+        f'token = "{_HEX_KEY}"',
+        f'"{_SHA256}"',
+        json.dumps({"sha256": _SHA256, "note": _HEX_KEY}),
+    ],
+)
+def test_keyed_or_unlabelled_hex_still_flagged(text):
+    r = run(text)
+    assert r["is_valid"] is False
+    assert "Hex High Entropy String" in r["details"]["types"]
+
+
+def test_hash_label_does_not_hide_other_detectors():
+    r = run(json.dumps({"commit": "AKIAIOSFODNN7EXAMPLE"}))
+    assert r["is_valid"] is False
+    assert "AWS Access Key" in r["details"]["types"]
