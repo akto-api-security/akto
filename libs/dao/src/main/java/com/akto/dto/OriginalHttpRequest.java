@@ -8,6 +8,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.google.gson.Gson;
 import com.mongodb.BasicDBObject;
+import org.bson.codecs.pojo.annotations.BsonIgnore;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -275,6 +276,7 @@ public class OriginalHttpRequest {
         return findHeaderValue("x-forwarded-proto");
     }
 
+    @BsonIgnore
     public String getFullUrlIncludingDomain() throws Exception {
         if (!url.startsWith("http")) {
             return OriginalHttpRequest.makeUrlAbsolute(url, findHostFromHeader(), findProtocolFromHeader());
