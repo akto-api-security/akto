@@ -73,10 +73,11 @@ public class InfraMetricsFilter implements Filter {
             Timer.builder("http.server.request.duration")
                     .description("HTTP server request duration")
                     .tags(tags)
-                    // Bucket boundaries: 100ms, 600ms, 1s, 3s, 6s, 10s (plus +Inf).
+                    // Prometheus adds the +Inf bucket automatically.
                     .serviceLevelObjectives(
-                            Duration.ofMillis(100), Duration.ofMillis(600), Duration.ofMillis(1000),
-                            Duration.ofMillis(3000), Duration.ofMillis(6000), Duration.ofMillis(10000))
+                            Duration.ofMillis(300), Duration.ofSeconds(1), Duration.ofSeconds(5),
+                            Duration.ofSeconds(10), Duration.ofSeconds(30), Duration.ofSeconds(60),
+                            Duration.ofSeconds(90))
                     .register(InfraMetricsListener.registry)
                     .record(duration, TimeUnit.MILLISECONDS);
         } catch (Exception e) {
