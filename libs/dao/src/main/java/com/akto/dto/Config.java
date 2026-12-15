@@ -434,6 +434,12 @@ public abstract class Config {
         private boolean removeAccessWithoutGroup;
         public static final String OKTA_GROUP_TO_AKTO_SCOPE_ROLE_MAP = "oktaGroupToAktoScopeRoleMap";
         private Map<String, Map<String, String>> oktaGroupToAktoScopeRoleMap;
+        /*
+         * Opt-in: also read the groups claim from the ID token (the Okta app's "Groups claim filter"), for orgs
+         * whose access token can't carry groups (no authorization server ID) and that don't use a Management API token.
+         */
+        public static final String GROUPS_FROM_ID_TOKEN = "groupsFromIdToken";
+        private boolean groupsFromIdToken;
 
         public static final String CONFIG_ID = ConfigType.OKTA.name() + CONFIG_SALT;
 
@@ -570,6 +576,23 @@ public abstract class Config {
         }
         public void setOktaGroupToAktoScopeRoleMap(Map<String, Map<String, String>> oktaGroupToAktoScopeRoleMap) {
             this.oktaGroupToAktoScopeRoleMap = oktaGroupToAktoScopeRoleMap;
+        }
+
+        public boolean isGroupsFromIdToken() {
+            return groupsFromIdToken;
+        }
+        public void setGroupsFromIdToken(boolean groupsFromIdToken) {
+            this.groupsFromIdToken = groupsFromIdToken;
+        }
+
+        /*
+         * Scopes for the Okta authorize request. The org authorization server (no authorization server ID) adds the
+         * app's groups claim to the ID token only when the groups scope is asked for, so it is added only in that case.
+         * Not a bean getter, so it is never persisted.
+         */
+        public String loginScope() {
+            boolean orgAuthorizationServer = authorisationServerId == null || authorisationServerId.isEmpty();
+            return groupsFromIdToken && orgAuthorizationServer ? "openid%20email%20profile%20groups" : "openid%20email%20profile";
         }
     }
 
