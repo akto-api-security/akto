@@ -75,9 +75,10 @@ public class InfraMetricsFilter implements Filter {
                     .tags(tags)
                     // Prometheus adds the +Inf bucket automatically.
                     .serviceLevelObjectives(
-                            Duration.ofMillis(300), Duration.ofSeconds(1), Duration.ofSeconds(5),
-                            Duration.ofSeconds(10), Duration.ofSeconds(30), Duration.ofSeconds(60),
-                            Duration.ofSeconds(90))
+                            Duration.ofMillis(100), Duration.ofMillis(300), Duration.ofMillis(600),
+                            Duration.ofSeconds(1), Duration.ofSeconds(3), Duration.ofSeconds(5),
+                            Duration.ofSeconds(10), Duration.ofSeconds(15), Duration.ofSeconds(30),
+                            Duration.ofSeconds(60), Duration.ofSeconds(90))
                     .register(InfraMetricsListener.registry)
                     .record(duration, TimeUnit.MILLISECONDS);
         } catch (Exception e) {
