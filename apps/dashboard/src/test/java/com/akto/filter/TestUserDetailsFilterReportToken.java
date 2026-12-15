@@ -37,6 +37,7 @@ import com.akto.action.ProfileAction;
 import com.akto.billing.UsageMetricUtils;
 import com.akto.dao.ConfigsDao;
 import com.akto.dao.RBACDao;
+import com.akto.dao.RbacCacheVersionDao;
 import com.akto.dao.UsersDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.Config;
@@ -67,6 +68,7 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
 
     private KeyPair signingKey;
     private MockedStatic<Constants> dashboardKeys;
+    private MockedStatic<UsageMetricUtils> grants;
 
     @Before
     public void setup() throws Exception {
@@ -82,11 +84,17 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
         RBACDao.instance.insertOne(new RBAC(admin.getId(), RBAC.Role.ADMIN.name(), ACCOUNT_ID));
         dashboardKeys = mockStatic(Constants.class);
         useNewSigningKey();
+        grants = mockStatic(UsageMetricUtils.class);
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC))
+                .thenReturn(FeatureAccess.fullAccess);
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ARGUS_WEEKLY_REPORT"))
+                .thenReturn(FeatureAccess.fullAccess);
     }
 
     @After
-    public void closeKeys() {
+    public void tearDown() {
         RBACDao.clearAccountCache(ACCOUNT_ID);
+        if (grants != null) grants.close();
         if (dashboardKeys != null) dashboardKeys.close();
     }
 
@@ -202,12 +210,9 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
         when(request.getAttribute(any(String.class))).thenAnswer(call -> attributes.get(call.getArgument(0)));
         assertFalse(UserDetailsFilter.isVerifiedReportPage(request));
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
-             MockedStatic<ProfileAction> profile = mockStatic(ProfileAction.class);
-             MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class)) {
+             MockedStatic<ProfileAction> profile = mockStatic(ProfileAction.class)) {
             mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
             profile.when(() -> ProfileAction.executeMeta1(any(), any(), any(), any())).thenReturn(true);
-            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(anyInt(), any(String.class)))
-                    .thenReturn(FeatureAccess.fullAccess);
             new UserDetailsFilter().doFilter(request, result.response, (req, res) -> {
                 assertTrue(UserDetailsFilter.isVerifiedReportPage(request));
                 HomeAction home = new HomeAction();
@@ -224,12 +229,23 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     }
 
     @Test
-    public void scheduledPageRequiresTheArgusEntitlement() throws Exception {
-        try (MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class)) {
-            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(anyInt(), any(String.class)))
-                    .thenReturn(FeatureAccess.noAccess);
-            assertBlocked(request(ReportRenderToken.PAGE_PATH, reportToken()));
-        }
+    public void revokingArgusBlocksTheScheduledPageAndApi() throws Exception {
+        String token = reportToken();
+        assertReached(request(REPORT_API, token));
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC))
+                .thenReturn(FeatureAccess.noAccess);
+        assertBlocked(request(ReportRenderToken.PAGE_PATH, token));
+        assertBlocked(request(REPORT_API, token));
+    }
+
+    @Test
+    public void revokingWeeklyReportsBlocksTheScheduledPageAndApi() throws Exception {
+        String token = reportToken();
+        assertReached(request(REPORT_API, token));
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ARGUS_WEEKLY_REPORT"))
+                .thenReturn(FeatureAccess.noAccess);
+        assertBlocked(request(ReportRenderToken.PAGE_PATH, token));
+        assertBlocked(request(REPORT_API, token));
     }
 
     @Test
@@ -243,6 +259,29 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
         String token = reportToken();
         RBACDao.instance.deleteAll(new BasicDBObject());
         assertBlocked(request(REPORT_API, token));
+    }
+
+    @Test
+    public void scheduledPageChecksForRemoteDemotionBeforeUsingCachedAdmin() throws Exception {
+        String token = reportToken();
+        assertReached(request(REPORT_API, token));
+        int userId = UsersDao.instance.findOne("login", USER).getId();
+        RBACDao.instance.deleteAll(new BasicDBObject());
+        RBACDao.instance.insertOne(new RBAC(userId, RBAC.Role.MEMBER.name(), ACCOUNT_ID));
+        assertEquals(RBAC.Role.ADMIN, RBACDao.getCurrentRoleForUser(userId, ACCOUNT_ID));
+
+        try (MockedStatic<RbacCacheVersionDao> versions = mockStatic(RbacCacheVersionDao.class);
+             MockedStatic<ProfileAction> profile = mockStatic(ProfileAction.class)) {
+            profile.when(() -> ProfileAction.executeMeta1(any(), any(), any(), any())).thenReturn(true);
+            // Simulate the next version check observing a change from another dashboard instance.
+            versions.when(() -> RbacCacheVersionDao.syncIfChanged(ACCOUNT_ID)).thenAnswer(call -> {
+                RBACDao.clearAccountCache(ACCOUNT_ID);
+                return null;
+            });
+            assertBlocked(request(ReportRenderToken.PAGE_PATH, token));
+            versions.verify(() -> RbacCacheVersionDao.syncIfChanged(ACCOUNT_ID));
+            profile.verifyNoInteractions();
+        }
     }
 
     @Test

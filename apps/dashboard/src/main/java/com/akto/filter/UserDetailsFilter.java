@@ -5,6 +5,7 @@ import com.akto.action.ProfileAction;
 import com.akto.action.SignupAction;
 import com.akto.dao.ApiTokensDao;
 import com.akto.dao.RBACDao;
+import com.akto.dao.RbacCacheVersionDao;
 import com.akto.dao.SignupDao;
 import com.akto.dao.UsersDao;
 import com.akto.dao.billing.OrganizationsDao;
@@ -130,12 +131,13 @@ public class UserDetailsFilter implements Filter {
         Context.accountId.set(accountId);
         Context.userId.set(user.getId());
         boolean reportPage = ReportRenderToken.PAGE_PATH.equals(requestURI);
+        RbacCacheVersionDao.syncIfChanged(accountId);
         if (RBACDao.getCurrentRoleForUser(user.getId(), accountId) != RBAC.Role.ADMIN) {
             WeeklyReportLog.authFailure(request, "ADMIN_REQUIRED", 403);
             response.sendError(403);
             return;
         }
-        if (reportPage && !WeeklyReportCategory.AGENTIC.isEnabledFor(accountId)) {
+        if (!WeeklyReportCategory.AGENTIC.isEnabledFor(accountId)) {
             WeeklyReportLog.authFailure(request, "ENTITLEMENT_REQUIRED", 403);
             response.sendError(403);
             return;
