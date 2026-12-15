@@ -3,6 +3,7 @@ package endpointshield
 import (
 	"testing"
 
+	"github.com/akto-api-security/akto-endpoint-shield/agentparser"
 	"github.com/golang-jwt/jwt/v5"
 	"go.uber.org/zap"
 
@@ -13,7 +14,7 @@ import (
 const testHome = "/Users/tester"
 
 func testSource() *Source {
-	return &Source{logger: zap.NewNop(), logins: map[string]string{}}
+	return &Source{logger: zap.NewNop(), logins: map[string]string{}, servers: map[string][]agentparser.MCPServer{}}
 }
 
 func agentResult(agent, role string) dbabstractor.FileInspectionResult {
