@@ -1,6 +1,8 @@
 package nhi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 
 	"github.com/akto-api-security/akto-endpoint-shield/db_abstractor"
@@ -39,7 +41,8 @@ func NewPublisher(client *dbabstractor.Client, logger *zap.Logger) *Publisher {
 //
 // Per-finding behaviour:
 //   - empty Secret → silently skipped (extractor bug, but not fatal), unless the finding is
-//     SecretNotRead (known by name only), which is published without prefix, suffix or hash
+//     SecretNotRead (known by name only), which is published without prefix or suffix and with
+//     notReadHash in place of the secret's hash
 //   - per-source defaults from pctx fill in fields the extractor left blank
 //   - the raw Secret is consumed by Redact() and is not referenced again
 //
@@ -56,6 +59,7 @@ func (p *Publisher) Publish(pctx PublishContext, findings []extract.Finding) {
 		var prefix, suffix, hash string
 		switch {
 		case f.SecretNotRead:
+			hash = notReadHash(pctx, f)
 		case strings.TrimSpace(f.Secret) == "":
 			continue
 		default:
@@ -156,4 +160,11 @@ func defaultAccessLevel(identityType string) string {
 	default:
 		return "READ_WRITE"
 	}
+}
+
+// notReadHash stands in for the secret's hash on a credential known by name only: cyborg requires a
+// hash, and this one is stable across scans and never equals a real credential's hash.
+func notReadHash(pctx PublishContext, f extract.Finding) string {
+	sum := sha256.Sum256([]byte("secret-not-read|" + pctx.DeviceID + "|" + pctx.Source + "|" + f.IdentityName))
+	return hex.EncodeToString(sum[:])
 }
