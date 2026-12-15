@@ -102,6 +102,7 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
     const [newRegexPattern, setNewRegexPattern] = useState("");
     const [enableSecrets, setEnableSecrets] = useState(false);
     const [secretsConfidenceScore, setSecretsConfidenceScore] = useState(0.7);
+    const [secretsHighPrecision, setSecretsHighPrecision] = useState(false);
     const [enableAnonymize, setEnableAnonymize] = useState(false);
     const [anonymizeConfidenceScore, setAnonymizeConfidenceScore] = useState(0.7);
 
@@ -399,6 +400,7 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
         setRegexPatterns([]);
         setNewRegexPattern("");
         setEnableSecrets(false);
+        setSecretsHighPrecision(false);
         setSecretsConfidenceScore(0.7);
         setEnableAnonymize(false);
         setAnonymizeConfidenceScore(0.7);
@@ -544,6 +546,7 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
         setScannerState(policy.anonymizeDetection, setEnableAnonymize, setAnonymizeConfidenceScore);
         setScannerState(policy.banCodeDetection, setEnableBanCode, setBanCodeConfidenceScore);
         setScannerState(policy.secretsDetection, setEnableSecrets, setSecretsConfidenceScore);
+        setSecretsHighPrecision(policy.secretsDetection?.highPrecision === true);
         setScannerState(policy.sentimentDetection, setEnableSentiment, setSentimentConfidenceScore);
         setEnableTokenLimit(policy.tokenLimitDetection?.enabled || false);
         setTokenLimitThreshold(policy.tokenLimitDetection?.threshold || 4096);
@@ -680,7 +683,8 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
                 },
                 secretsDetection: {
                     enabled: enableSecrets,
-                    confidenceScore: secretsConfidenceScore
+                    confidenceScore: secretsConfidenceScore,
+                    highPrecision: secretsHighPrecision
                 },
                 sentimentDetection: {
                     enabled: enableSentiment,
@@ -907,6 +911,8 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
                         setNewRegexPattern={setNewRegexPattern}
                         enableSecrets={enableSecrets}
                         setEnableSecrets={setEnableSecrets}
+                        secretsHighPrecision={secretsHighPrecision}
+                        setSecretsHighPrecision={setSecretsHighPrecision}
                         secretsConfidenceScore={secretsConfidenceScore}
                         setSecretsConfidenceScore={setSecretsConfidenceScore}
                         enableAnonymize={enableAnonymize}

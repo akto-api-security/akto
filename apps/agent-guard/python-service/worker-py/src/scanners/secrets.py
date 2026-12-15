@@ -13,11 +13,15 @@ files. The built-in detectors below cover the common, high-impact secret types.
 import os
 import re
 import tempfile
+from threading import Lock
 from typing import Any
 
 REDACT_MASK = "******"
 
-_PLUGINS = [
+# detect-secrets uses process-global settings even inside transient_settings.
+_SETTINGS_LOCK = Lock()
+
+_PLUGINS: list[dict[str, Any]] = [
     {"name": "SoftlayerDetector"},
     {"name": "StripeDetector"},
     {"name": "NpmDetector"},
@@ -46,6 +50,15 @@ _PLUGINS = [
     {"name": "TelegramBotTokenDetector"},
     {"name": "Base64HighEntropyString", "limit": 4.5},
     {"name": "HexHighEntropyString", "limit": 3.0},
+]
+
+_HIGH_PRECISION_LIMITS = {
+    "Base64HighEntropyString": 5.2,
+    "HexHighEntropyString": 3.6,
+}
+_HIGH_PRECISION_PLUGINS = [
+    {**plugin, "limit": _HIGH_PRECISION_LIMITS[plugin["name"]]} if plugin["name"] in _HIGH_PRECISION_LIMITS else plugin
+    for plugin in _PLUGINS
 ]
 
 
@@ -77,12 +90,14 @@ def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]
             "details": {"scanner_type": scanner_type, "types": [], "secrets": []},
         }
 
+    high_precision = config.get("highPrecision") is True
+    plugins = _HIGH_PRECISION_PLUGINS if high_precision else _PLUGINS
     secrets = SecretsCollection()
     tmp = tempfile.NamedTemporaryFile(delete=False)
     try:
         tmp.write(text.encode("utf-8"))
         tmp.close()
-        with transient_settings({"plugins_used": _PLUGINS}):
+        with _SETTINGS_LOCK, transient_settings({"plugins_used": plugins}):
             secrets.scan_file(tmp.name)
 
         hits = []  # (type, line, value)
@@ -96,13 +111,17 @@ def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]
 
     flagged = bool(hits)
     sanitized = _redact(text, [v for _t, _ln, v in hits]) if flagged else text
+    types = sorted({t for t, _ln, _v in hits})
+    details = {
+        "scanner_type": scanner_type,
+        "types": types,
+        "secrets": [{"type": t, "line": ln} for t, ln, _v in hits],
+    }
+    if high_precision and flagged:
+        details["reason"] = "Potential secret detected by " + ", ".join(types) + "."
     return {
         "is_valid": not flagged,
         "risk_score": 1.0 if flagged else 0.0,
         "sanitized_text": sanitized,
-        "details": {
-            "scanner_type": scanner_type,
-            "types": sorted({t for t, _ln, _v in hits}),
-            "secrets": [{"type": t, "line": ln} for t, ln, _v in hits],
-        },
+        "details": details,
     }

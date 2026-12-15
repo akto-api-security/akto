@@ -1,5 +1,7 @@
 """Secrets local scanner — exercises detect-secrets (real library)."""
 
+import pytest
+
 from scanners import secrets
 
 
@@ -84,3 +86,32 @@ def test_empty_text_passes():
     r = run("   ")
     assert r["is_valid"] is True
     assert r["details"]["types"] == []
+
+
+@pytest.mark.parametrize(
+    "value, detector",
+    [
+        ("aG4bx1YZ7vcM8L0pqESIz6J9nQefT2Kd", "Base64 High Entropy String"),
+        ("db2081954c76", "Hex High Entropy String"),
+    ],
+)
+def test_high_precision_only_suppresses_entropy_hits_for_this_scan(value, detector):
+    text = f'value = "{value}"'
+    assert run(text)["details"]["types"] == [detector]
+    assert secrets.scan("prompt", text, {"highPrecision": True})["is_valid"]
+    assert run(text)["details"]["types"] == [detector]
+
+
+@pytest.mark.parametrize(
+    "value, detector",
+    [
+        ("AKIAIOSFODNN7EXAMPLE", "AWS Access Key"),
+        ("gD1kVTs3n8MhQL9ycbJr4ZP5mN02uvUwXEKCeBiHSlO6oI7xfaqGzRFY", "Base64 High Entropy String"),
+    ],
+)
+def test_high_precision_retains_secret_detection_and_reports_detector(value, detector):
+    result = secrets.scan("prompt", f'value = "{value}"', {"highPrecision": True})
+    assert not result["is_valid"]
+    assert detector in result["details"]["reason"]
+    assert value not in result["details"]["reason"]
+    assert value not in result["sanitized_text"]
