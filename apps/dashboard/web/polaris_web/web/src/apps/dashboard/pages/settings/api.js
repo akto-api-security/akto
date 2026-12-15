@@ -424,6 +424,9 @@ const settingRequests = {
         if (Object.prototype.hasOwnProperty.call(opts, 'removeAccessWithoutGroup')) {
             data.removeAccessWithoutGroup = opts.removeAccessWithoutGroup === true
         }
+        if (Object.prototype.hasOwnProperty.call(opts, 'groupsFromIdToken')) {
+            data.groupsFromIdToken = opts.groupsFromIdToken === true
+        }
         if (Object.prototype.hasOwnProperty.call(opts, 'managementApiToken')) {
             const t = opts.managementApiToken
             // Struts cannot distinguish JSON null from omitted String fields; send "" to mean "clear stored token".

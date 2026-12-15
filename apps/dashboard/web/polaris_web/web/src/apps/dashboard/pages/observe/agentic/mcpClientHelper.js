@@ -24,6 +24,8 @@ const KNOWN_CLIENTS = {
         variants: ['claude', 'claudecli', 'claude-cli', 'claude-cli-user', 'claude-cli-project', 'claude-cli-local', 'claude-cli-enterprise', 'claude-plugin', 'claude-code'],
     },
     claude_cowork: { displayName: 'Claude Cowork', domain: 'claude.ai', agentType: CLIENT_TYPES.AI_AGENT },
+    // Claude inference hooks name the host by app ({user}.ai-agent.cowork), not by the claude_cowork tag.
+    cowork: { displayName: 'Claude Cowork', domain: 'claude.ai', agentType: CLIENT_TYPES.AI_AGENT },
     // Tag as documented in the Tool Tags Mapping (Atlas) Notion doc — appears to be a typo for
     // "anthropic.com" upstream; kept verbatim since matching must be exact against the raw tag.
     claude3: { displayName: 'Claude Compliance', domain: 'anthropic.com', agentType: CLIENT_TYPES.AI_AGENT, variants: ['anthrophic.com'] },

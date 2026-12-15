@@ -41,11 +41,12 @@ import org.slf4j.LoggerFactory;
  * Optional separate MongoDB for logs and traffic metrics, selected by env LOG_MONGO_CONN (a Mongo
  * connection string). Unset/blank => disabled and every DAO behaves exactly as before (clients[0]).
  *
- * Which accounts use it is decided by env LOG_PIPELINE_ACCOUNTS (same variable as cyborg): unset/empty => no account,
- * "*" => every account, "1000000,1758595089" => only those accounts. Other accounts keep using the main Mongo.
+ * When LOG_MONGO_CONN is set, every account uses it (no per-account list). LOG_PIPELINE_ACCOUNTS is still parsed
+ * (ACCOUNTS / ALL_ACCOUNTS) for visibility, but it no longer decides routing. A thread with no account context
+ * keeps using the main Mongo.
  *
  * When set, ONLY the DAOs in ROUTED (exact classes, not subclasses) resolve their collection from the logs
- * Mongo: all log DAOs except AwsApiGatewayLogsDao and GuardrailsServiceLogsDao, plus TrafficMetricsDao.
+ * Mongo: all log DAOs except AwsApiGatewayLogsDao, plus TrafficMetricsDao.
  * Database-per-account naming and collection names are unchanged. The connection string is never logged.
  */
 public class LogsMongo {
@@ -60,12 +61,12 @@ public class LogsMongo {
     private static final boolean ALL_ACCOUNTS = parseAll(ACCOUNTS_RAW);
     private static final Set<Integer> ACCOUNTS = parseIds(ACCOUNTS_RAW);
 
-    // exact classes only (no subclass matching). Deliberately NOT routed: AwsApiGatewayLogsDao, GuardrailsServiceLogsDao (nothing writes them any more)
+    // exact classes only (no subclass matching). Deliberately NOT routed: AwsApiGatewayLogsDao (nothing writes it any more)
     private static final Set<Class<?>> ROUTED = new HashSet<>(Arrays.asList(
             LogsDao.class, RuntimeLogsDao.class, ProtectionLogsDao.class, EndpointShieldLogsDao.class, TrafficMetricsDao.class,
             DashboardLogsDao.class, BillingLogsDao.class, DataIngestionLogsDao.class, AnalyserLogsDao.class,
             AgenticTestingLogsDao.class, PupeteerLogsDao.class, SmartTestingLogsDao.class, DastLogsDao.class,
-            MiniTestingOrchestratorLogsDao.class,
+            MiniTestingOrchestratorLogsDao.class, GuardrailsServiceLogsDao.class,
             MetricDataDao.class));
 
     private static volatile MongoClient client;
@@ -138,15 +139,15 @@ public class LogsMongo {
         return Collections.unmodifiableSet(ids);
     }
 
-    /** Per-account decision. A missing account context never uses the logs Mongo. */
+    /**
+     * Account decision: every account once LOG_MONGO_CONN is set (no per-account list any more).
+     * A missing account context never uses the logs Mongo.
+     */
     static boolean isAccountEnabled(Integer accountId) {
-        if (accountId == null) {
-            return false;
-        }
-        return ALL_ACCOUNTS || ACCOUNTS.contains(accountId);
+        return accountId != null;
     }
 
-    /** True when this DAO instance must use the logs Mongo (feature on AND account enabled AND exact class is one of the routed DAOs). */
+    /** True when this DAO instance must use the logs Mongo (feature on AND an account context AND exact class is one of the routed DAOs). */
     public static boolean isRouted(MCollection<?> dao) {
         if (!ENABLED) return false;
         if (!isAccountEnabled(Context.accountId.get())) return false;

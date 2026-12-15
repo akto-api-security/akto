@@ -668,6 +668,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
 
             Map<String,Object> tokenData = CustomHttpRequest.postRequestEncodedType(domainUrl + "/token", params);
             String accessToken = tokenData.get("access_token").toString();
+            String idToken = tokenData.get("id_token") != null ? tokenData.get("id_token").toString() : null;
             Map<String, Object> userInfo = CustomHttpRequest.getRequest(domainUrl + "/userinfo", "Bearer " + accessToken, false);
             String email = userInfo.get("email").toString();
             String username = userInfo.get("preferred_username").toString();
@@ -690,7 +691,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             }
 
             shouldLogin = "true";
-            List<String> oktaGroups = resolveOktaGroups(oktaConfig, oktaUserId, accessToken);
+            List<String> oktaGroups = resolveOktaGroups(oktaConfig, oktaUserId, accessToken, idToken, userInfo);
             Map<String, String> oktaGroupToAktoUserRoleMap = oktaConfig.getOktaGroupToAktoUserRoleMap();
             String resolvedRole = fetchOktaRole(oktaGroups, oktaGroupToAktoUserRoleMap);
             logger.infoAndAddToDb("[Okta SSO] email=" + email + ", username=" + username + ", oktaGroups=" + oktaGroups
@@ -827,13 +828,28 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     /**
      * Resolves the caller's Okta group names once per login: uses the {@code groups} claim
      * already present in the access token JWT if Okta's authorization server was configured to
-     * include it, and only falls back to a Management API call (extra network round-trip, needs
-     * an API token) when that claim is absent or empty.
+     * include it, then (only when {@code groupsFromIdToken} is on) the {@code groups} claim of the
+     * ID token or, when Okta sent a thin ID token, of the userinfo response, and only falls back to
+     * a Management API call (extra network round-trip, needs an API token) when none has groups.
      */
-    private List<String> resolveOktaGroups(Config.OktaConfig oktaConfig, String oktaUserId, String accessToken) {
+    List<String> resolveOktaGroups(Config.OktaConfig oktaConfig, String oktaUserId, String accessToken, String idToken,
+                                   Map<String, Object> userInfo) {
         List<String> groupsFromJwt = extractGroupsFromAccessTokenJwt(accessToken);
         if (!groupsFromJwt.isEmpty()) {
             return groupsFromJwt;
+        }
+        if (oktaConfig.isGroupsFromIdToken()) {
+            // the ID token and userinfo come straight from Okta over TLS, same trust as the access token above
+            List<String> groupsFromIdToken = extractGroupsFromAccessTokenJwt(idToken);
+            if (!groupsFromIdToken.isEmpty()) {
+                return groupsFromIdToken;
+            }
+            List<String> groupsFromUserInfo = groupsFromUserInfo(userInfo);
+            if (!groupsFromUserInfo.isEmpty()) {
+                return groupsFromUserInfo;
+            }
+            logger.infoAndAddToDb("[Okta SSO] Groups from ID token is on, but neither the ID token nor userinfo has a groups claim"
+                    + (idToken == null ? " (no ID token returned)" : "") + ". Check the Okta app's Groups claim filter.", LogDb.DASHBOARD);
         }
         if (StringUtils.isEmpty(oktaConfig.getManagementApiToken()) || oktaUserId == null) {
             return Collections.emptyList();
@@ -842,7 +858,18 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                 oktaConfig.getManagementBaseUrl(), oktaConfig.getManagementApiToken(), oktaUserId);
     }
 
-    /** Reads the {@code groups} claim out of a JWT access token's payload, if present. */
+    /** The {@code groups} claim of an Okta userinfo response, if present. */
+    private static List<String> groupsFromUserInfo(Map<String, Object> userInfo) {
+        Object groups = userInfo == null ? null : userInfo.get("groups");
+        if (!(groups instanceof List)) return Collections.emptyList();
+        List<String> result = new ArrayList<>();
+        for (Object group : (List<?>) groups) {
+            if (group != null) result.add(group.toString());
+        }
+        return result;
+    }
+
+    /** Reads the {@code groups} claim out of a JWT's (access or ID token) payload, if present. */
     private static List<String> extractGroupsFromAccessTokenJwt(String accessToken) {
         if (StringUtils.isEmpty(accessToken)) return Collections.emptyList();
         String[] parts = accessToken.split("\\.");
@@ -858,7 +885,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             }
             return groups;
         } catch (Exception e) {
-            logger.errorAndAddToDb("[Okta SSO] Failed to parse groups claim from access token: " + e.getMessage(), LogDb.DASHBOARD);
+            logger.errorAndAddToDb("[Okta SSO] Failed to parse groups claim from token: " + e.getMessage(), LogDb.DASHBOARD);
             return Collections.emptyList();
         }
     }
@@ -1239,8 +1266,8 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         paramMap.put("client_id", oktaConfig.getClientId());
         paramMap.put("redirect_uri", oktaConfig.getRedirectUri());
         paramMap.put("response_type", "code");
-        paramMap.put("scope", "openid%20email%20profile");
-        logger.info("OAuth parameters set - client_id, redirect_uri, response_type: code, scope: openid%20email%20profile");
+        paramMap.put("scope", oktaConfig.loginScope());
+        logger.info("OAuth parameters set - client_id, redirect_uri, response_type: code, scope: " + oktaConfig.loginScope());
 
         logger.info("Building state parameter");
         String stateParam;

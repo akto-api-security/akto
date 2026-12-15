@@ -224,11 +224,27 @@ const api = {
         })
     },
 
-    importFromUrl(url, testRoleId, requestBody, customHeaders, collectionName, customResponseBody, customResponseStatusCode, customResponseHeaders, miniTestingName, httpMethod) {
+    importFromUrl(url, testRoleId, requestBody, customHeaders, collectionName, customResponseBody, customResponseStatusCode, customResponseHeaders, miniTestingName, httpMethod, testOnly = false) {
         return request({
             url: '/api/importFromUrl',
             method: 'post',
-            data: {url, testRoleId, requestBody, customHeaders, collectionName, customResponseBody, customResponseStatusCode, customResponseHeaders, miniTestingName, method: httpMethod}
+            data: {url, testRoleId, requestBody, customHeaders, collectionName, customResponseBody, customResponseStatusCode, customResponseHeaders, miniTestingName, method: httpMethod, testOnly}
+        })
+    },
+
+    importTestedAgent(uploadId, collectionName) {
+        return request({
+            url: '/api/importTestedAgent',
+            method: 'post',
+            data: {uploadId, collectionName}
+        })
+    },
+
+    previewAgentImport(url, testRoleId, requestBody, customHeaders, httpMethod) {
+        return request({
+            url: '/api/previewAgentImport',
+            method: 'post',
+            data: {url, testRoleId, requestBody, customHeaders, method: httpMethod}
         })
     },
 

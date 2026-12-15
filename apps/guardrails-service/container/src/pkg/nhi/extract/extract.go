@@ -22,7 +22,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/akto-api-security/akto-endpoint-shield/mcp/claudecli"
 	"gopkg.in/yaml.v3"
 )
 
@@ -79,16 +78,6 @@ type Finding struct {
 	UsedFor string
 }
 
-// LoginFunc reads the signed-in user's email from an agent's login file. The email becomes the
-// owner of that agent's identities found on the same device and home.
-type LoginFunc func(content []byte, log claudecli.Logger) (email string, ok bool)
-
-// ClaudeCodeLogin reads the Claude account from ~/.claude.json via the shared claudecli.ParseLogin.
-func ClaudeCodeLogin(content []byte, log claudecli.Logger) (string, bool) {
-	account, ok := claudecli.ParseLogin(content, log)
-	return account.EmailAddress, ok
-}
-
 // ExtractorFunc parses one piece of raw material and returns its findings.
 // origin is a free-form locator (file path / URL / cache key) that extractors
 // can use for context — most ignore it. Implementations must be defensive:
@@ -110,7 +99,8 @@ func isLikelyCredentialName(k string) bool {
 	return credKeyRE.MatchString(k)
 }
 
-func isLikelyCredentialValue(v string) bool {
+// IsLikelyCredentialValue reports whether v is long enough and free of whitespace to be a secret rather than a placeholder.
+func IsLikelyCredentialValue(v string) bool {
 	v = strings.TrimSpace(v)
 	return len(v) >= 12 && !strings.ContainsAny(v, " \t\n")
 }
@@ -251,7 +241,7 @@ func extractMCPServers(servers map[string]mcpServerEntry) []Finding {
 	var out []Finding
 	for serverName, srv := range servers {
 		for k, v := range srv.Env {
-			if !isLikelyCredentialName(k) || !isLikelyCredentialValue(v) {
+			if !isLikelyCredentialName(k) || !IsLikelyCredentialValue(v) {
 				continue
 			}
 			out = append(out, Finding{
@@ -273,7 +263,7 @@ func extractMCPServers(servers map[string]mcpServerEntry) []Finding {
 				scheme = parts[0]
 				tok = parts[1]
 			}
-			if !isLikelyCredentialValue(tok) {
+			if !IsLikelyCredentialValue(tok) {
 				continue
 			}
 			identityType := "API Key" // raw token with no scheme prefix
@@ -665,7 +655,7 @@ func OpenAIAuth(_ string, content []byte) []Finding {
 	var out []Finding
 	for k, v := range doc {
 		s, ok := v.(string)
-		if !ok || !isLikelyCredentialName(k) || !isLikelyCredentialValue(s) {
+		if !ok || !isLikelyCredentialName(k) || !IsLikelyCredentialValue(s) {
 			continue
 		}
 		out = append(out, Finding{
@@ -700,7 +690,7 @@ func DotEnv(_ string, content []byte) []Finding {
 		}
 		v = strings.TrimSpace(v)
 		v = strings.Trim(v, `"'`)
-		if !isLikelyCredentialName(k) || !isLikelyCredentialValue(v) {
+		if !isLikelyCredentialName(k) || !IsLikelyCredentialValue(v) {
 			continue
 		}
 		out = append(out, Finding{
@@ -734,7 +724,7 @@ func FlatYAMLCredentials(_ string, content []byte) []Finding {
 		if !ok {
 			continue
 		}
-		if !isLikelyCredentialName(k) || !isLikelyCredentialValue(s) {
+		if !isLikelyCredentialName(k) || !IsLikelyCredentialValue(s) {
 			continue
 		}
 		out = append(out, Finding{
@@ -753,101 +743,6 @@ func FlatYAMLCredentials(_ string, content []byte) []Finding {
 // Claude Code credentials.json (OAuth tokens)
 // ============================================================================
 
-// ClaudeCredentials extracts the OAuth tokens Claude Code stores after login: the current store
-// ({claudeAiOauth, mcpOAuth}, parsed by the shield's shared claudecli.ParseCredentials) and the
-// legacy flat ~/.claude/credentials.json.
-func ClaudeCredentials(_ string, content []byte) []Finding {
-	var out []Finding
-	if creds, err := claudecli.ParseCredentials(content); err == nil {
-		for _, c := range creds {
-			if f, ok := claudeCredentialFinding(c); ok {
-				out = append(out, f)
-			}
-		}
-	}
-	var doc struct {
-		AccessToken  string `json:"accessToken"`
-		RefreshToken string `json:"refreshToken"`
-		OAuthToken   string `json:"oauth_token"`
-		Token        string `json:"token"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(content), &doc); err != nil {
-		return out
-	}
-	if doc.AccessToken != "" && isLikelyCredentialValue(doc.AccessToken) {
-		out = append(out, Finding{
-			IdentityName: "claude_code.accessToken",
-			IdentityType: "OAuth Token",
-			RiskLevel:    "HIGH",
-			Secret:       doc.AccessToken,
-			ExpiryDate:   extractJWTExpiry(doc.AccessToken),
-			Metadata:     map[string]any{"field": "accessToken"},
-		})
-	}
-	if doc.RefreshToken != "" && isLikelyCredentialValue(doc.RefreshToken) {
-		out = append(out, Finding{
-			IdentityName: "claude_code.refreshToken",
-			IdentityType: "OAuth Token",
-			RiskLevel:    "HIGH",
-			Secret:       doc.RefreshToken,
-			ExpiryDate:   extractJWTExpiry(doc.RefreshToken),
-			Metadata:     map[string]any{"field": "refreshToken"},
-		})
-	}
-	if doc.OAuthToken != "" && isLikelyCredentialValue(doc.OAuthToken) {
-		out = append(out, Finding{
-			IdentityName: "claude_code.oauth_token",
-			IdentityType: "OAuth Token",
-			RiskLevel:    "HIGH",
-			Secret:       doc.OAuthToken,
-			ExpiryDate:   extractJWTExpiry(doc.OAuthToken),
-			Metadata:     map[string]any{"field": "oauth_token"},
-		})
-	}
-	if doc.Token != "" && isLikelyCredentialValue(doc.Token) {
-		out = append(out, Finding{
-			IdentityName: "claude_code.token",
-			IdentityType: "Bearer Token",
-			RiskLevel:    "HIGH",
-			Secret:       doc.Token,
-			ExpiryDate:   extractJWTExpiry(doc.Token),
-			Metadata:     map[string]any{"field": "token"},
-		})
-	}
-	return out
-}
-
-// claudeCredentialFinding maps one parsed Claude credential to a Finding.
-func claudeCredentialFinding(c claudecli.Credential) (Finding, bool) {
-	if !isLikelyCredentialValue(c.Secret) {
-		return Finding{}, false
-	}
-	meta := map[string]any{"field": c.SecretField}
-	for k, v := range map[string]string{
-		"mcpServer": c.ServerName, "serverUrl": c.ServerURL, "scope": c.Scope, "clientId": c.ClientID,
-		"issuer": c.Issuer, "storeKey": c.StoreKey, "subscriptionType": c.SubscriptionType,
-	} {
-		if v != "" {
-			meta[k] = v
-		}
-	}
-	if c.AccessTokenExpiresAt > 0 {
-		meta["accessTokenExpiresAt"] = int(c.AccessTokenExpiresAt)
-	}
-	return Finding{
-		IdentityName:  c.Name,
-		IdentityType:  "OAuth Token",
-		RiskLevel:     "HIGH",
-		Secret:        c.Secret,
-		ExpiryDate:    int(c.RefreshTokenExpiresAt),
-		Metadata:      meta,
-		MCPServerName: c.ServerName,
-		MCPServerURL:  c.ServerURL,
-		MCPServerHost: c.ServerHost,
-		UsedFor:       string(c.UsedFor),
-	}, true
-}
-
 // ============================================================================
 // GitHub Copilot hosts.json (JSON, not YAML like gh CLI)
 // ============================================================================
@@ -864,7 +759,7 @@ func GitHubCopilotHosts(_ string, content []byte) []Finding {
 	}
 	var out []Finding
 	for host, h := range doc {
-		if h.OAuthToken == "" || !isLikelyCredentialValue(h.OAuthToken) {
+		if h.OAuthToken == "" || !IsLikelyCredentialValue(h.OAuthToken) {
 			continue
 		}
 		name := host
@@ -901,7 +796,7 @@ func AWSSSOMcache(_ string, content []byte) []Finding {
 	var out []Finding
 	for _, field := range []string{"accessToken", "token", "clientSecret"} {
 		v, _ := doc[field].(string)
-		if v == "" || !isLikelyCredentialValue(v) {
+		if v == "" || !IsLikelyCredentialValue(v) {
 			continue
 		}
 		name := field
@@ -961,7 +856,7 @@ func walkYAMLNode(node *yaml.Node, parentKey string, out *[]Finding) {
 			key := keyNode.Value
 			if valNode.Kind == yaml.ScalarNode {
 				v := valNode.Value
-				if isLikelyCredentialName(key) && isLikelyCredentialValue(v) {
+				if isLikelyCredentialName(key) && IsLikelyCredentialValue(v) {
 					label := key
 					if parentKey != "" {
 						label = parentKey + "." + key

@@ -84,6 +84,10 @@ public class AIAgentConnectorExecutor extends AccountJobExecutor {
                 executeBinaryConnector(job, config, BINARY_NAME_AZURE_FOUNDRY);
                 break;
 
+            case "GCP_VERTEX_AI":
+                executeBinaryConnector(job, config, BINARY_NAME_GCP_VERTEX_AI);
+                break;
+
             case "SALESFORCE":
                 executeSalesforceConnector(job, config);
                 break;
