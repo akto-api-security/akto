@@ -57,7 +57,9 @@ public class RbacEnums {
         // threat detection configuration, retention and account-wide threat actions; defaults to THREAT_PROTECTION access
         THREAT_SETTINGS(AccessGroups.THREAT_PROTECTION),
         // pre/post request scripts; admins edit by default, other roles read unless a custom role changes it
-        TEST_SCRIPTS(AccessGroups.TEST_SCRIPTS);
+        TEST_SCRIPTS(AccessGroups.TEST_SCRIPTS),
+        AGENTIC_ASSETS(AccessGroups.INVENTORY),
+        AGENTIC_OBSERVABILITY(AccessGroups.INVENTORY);
 
         private final AccessGroups accessGroup;
 
