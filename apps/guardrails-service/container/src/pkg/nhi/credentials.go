@@ -12,10 +12,13 @@ import (
 func FindingsFromCredentials(creds []agentparser.Credential) []extract.Finding {
 	var out []extract.Finding
 	for _, c := range creds {
-		if !extract.IsLikelyCredentialValue(c.Secret) {
+		if !c.NotRead && !extract.IsLikelyCredentialValue(c.Secret) {
 			continue
 		}
 		meta := map[string]any{"field": c.Field}
+		if c.NotRead {
+			meta["secretNotRead"] = true
+		}
 		for k, v := range map[string]string{
 			"mcpServer": c.ServerName, "serverUrl": c.ServerURL, "scope": c.Scope, "clientId": c.ClientID,
 			"issuer": c.Issuer, "storeKey": c.StoreKey, "subscriptionType": c.Subscription,
@@ -33,6 +36,7 @@ func FindingsFromCredentials(creds []agentparser.Credential) []extract.Finding {
 			IdentityType:  identityType,
 			RiskLevel:     risk,
 			Secret:        c.Secret,
+			SecretNotRead: c.NotRead,
 			ExpiryDate:    int(c.ExpiresAt),
 			Metadata:      meta,
 			MCPServerName: c.ServerName,

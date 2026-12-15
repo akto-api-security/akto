@@ -14,6 +14,13 @@ import (
 
 const keychainPathPrefix = "keychain:"
 
+// isKeychainListing reports a match from a listing rule ("keychain:<service>/<account>"): it names
+// an item without its value, so it arrives with no content.
+func isKeychainListing(path string) bool {
+	service, ok := strings.CutPrefix(path, keychainPathPrefix)
+	return ok && strings.Contains(service, "/")
+}
+
 func loginKey(deviceID, home, agent string) string { return deviceID + "|" + home + "|" + agent }
 
 func (s *Source) setLogin(deviceID, home, agent, email string) {

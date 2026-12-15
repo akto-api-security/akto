@@ -226,7 +226,7 @@ func (s *Source) processMatches(r dbabstractor.FileInspectionResult, target Targ
 				zap.Error(err))
 			continue
 		}
-		if len(content) == 0 {
+		if len(content) == 0 && !isKeychainListing(m.Path) {
 			continue
 		}
 		home := homeOf(r, target, m)

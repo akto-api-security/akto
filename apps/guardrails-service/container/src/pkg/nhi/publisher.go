@@ -38,7 +38,8 @@ func NewPublisher(client *dbabstractor.Client, logger *zap.Logger) *Publisher {
 // envelope, and pushes them to cyborg in batches of up to maxBatchSize.
 //
 // Per-finding behaviour:
-//   - empty Secret → silently skipped (extractor bug, but not fatal)
+//   - empty Secret → silently skipped (extractor bug, but not fatal), unless the finding is
+//     SecretNotRead (known by name only), which is published without prefix, suffix or hash
 //   - per-source defaults from pctx fill in fields the extractor left blank
 //   - the raw Secret is consumed by Redact() and is not referenced again
 //
@@ -52,10 +53,14 @@ func (p *Publisher) Publish(pctx PublishContext, findings []extract.Finding) {
 
 	batch := make([]any, 0, len(findings))
 	for _, f := range findings {
-		if strings.TrimSpace(f.Secret) == "" {
+		var prefix, suffix, hash string
+		switch {
+		case f.SecretNotRead:
+		case strings.TrimSpace(f.Secret) == "":
 			continue
+		default:
+			prefix, suffix, hash = Redact(f.Secret)
 		}
-		prefix, suffix, hash := Redact(f.Secret)
 		identity := NhiIdentity{
 			IdentityName:  f.IdentityName,
 			IdentityType:  f.IdentityType,
