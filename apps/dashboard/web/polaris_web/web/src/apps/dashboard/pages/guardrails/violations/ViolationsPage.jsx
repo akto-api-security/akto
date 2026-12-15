@@ -100,8 +100,17 @@ function detectOs(host) {
     return null;
 }
 
+function getClaudeInferenceHookClient(host) {
+    // MCP hosts use <hook>.<client>.<server>, while model traffic uses <hook>.ai-agent.<client>.
+    const match = host?.match(/^inference-hook-[^.]+\.(?:ai-agent\.)?(claude-app|cowork|claude[-_]cowork)(?=\.|$)/i);
+    if (!match) return null;
+    return match[1].toLowerCase() === "claude-app" ? "claude-app" : "claude_cowork";
+}
+
 function getAssetServiceName(raw) {
     if (!raw) return null;
+    const inferenceHookClient = getClaudeInferenceHookClient(raw);
+    if (inferenceHookClient) return inferenceHookClient;
     const hex = raw.match(/^[0-9a-f]{32}\.(.+)$/i);
     if (hex) return hex[1].split('.')[0];
     const parts = raw.split('.');
@@ -553,6 +562,9 @@ function deriveSkillOrToolName(url) {
     if (!url) return null;
     const skillMatch = url.match(/\/skills\/([^/?#]+)/i);
     if (skillMatch) return skillMatch[1];
+    // MCP JSON-RPC paths (/tools/call/<tool>, /mcp/tools/call): the verb is never the asset; no tool name falls back to the host.
+    const rpcMatch = url.match(/\/tools\/(?:call|list)(?:\/([^/?#]+))?(?=[?#]|\/?$)/i);
+    if (rpcMatch) return rpcMatch[1] || null;
     const toolMatch = url.match(/\/tools\/([^/?#]+)/i);
     if (toolMatch) return toolMatch[1];
     const mcpToolMatch = url.match(/\/mcp\/([^/?#]+)/i);
@@ -607,8 +619,10 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
     const userDisplay = (resolvedUser && resolvedUser !== "-") ? resolvedUser : (rawHost ? rawHost.split('.')[0] : "-");
 
     const rawAsset = collectionsMap?.[event.apiCollectionId] || meta.agenticAsset || meta.agentName || event.host || null;
-    const agenticAssetTag = rawAsset ? getAssetServiceName(rawAsset) : null;
-    const skillOrToolName = deriveSkillOrToolName(event.url);
+    const inferenceHookClient = getClaudeInferenceHookClient(event.host);
+    const agenticAssetTag = inferenceHookClient || getAssetServiceName(rawAsset);
+    const isClaudeToolRpc = inferenceHookClient && /^\/(?:mcp\/)?tools\/(?:call|list)(?=[/?#]|$)/i.test(event.url || "");
+    const skillOrToolName = isClaudeToolRpc ? null : deriveSkillOrToolName(event.url);
 
     const isPromptOrTool = typeLabel === "Prompt" || typeLabel === "Tool";
     // extractPromptBody unpacks a chat-shaped body ({messages: [...]}) to the actual last user
@@ -662,7 +676,7 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
         actor: event.actor || "",
         user: userDisplay,
         userHost: rawHost,
-        agenticAsset: skillOrToolName || formatAssetDisplayName(rawAsset),
+        agenticAsset: skillOrToolName || (agenticAssetTag ? formatDisplayName(agenticAssetTag) : null),
         agenticAssetRaw: rawAsset,
         agenticAssetTag: skillOrToolName ? (typeLabel === "Skill" ? "skill" : typeLabel === "Tool" ? "tool" : agenticAssetTag) : agenticAssetTag,
         action,
