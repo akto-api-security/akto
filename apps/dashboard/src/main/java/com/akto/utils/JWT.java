@@ -3,6 +3,7 @@ package com.akto.utils;
 import com.akto.onprem.Constants;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 
 import java.io.*;
@@ -45,7 +46,16 @@ public class JWT {
 
     public static Jws<Claims> parseJwt(String jwsString, String publicKeyPath)
             throws NoSuchAlgorithmException, InvalidKeySpecException, IOException {
+        Jws<Claims> jwt = parseSignedJwt(jwsString, publicKeyPath);
+        // A report credential shares the signing key but must never authenticate a normal login.
+        if (ReportRenderToken.AUTH_ROLE.equals(jwt.getBody().getSubject())) {
+            throw new JwtException("Report tokens must be verified on a report route");
+        }
+        return jwt;
+    }
 
+    static Jws<Claims> parseSignedJwt(String jwsString, String publicKeyPath)
+            throws NoSuchAlgorithmException, InvalidKeySpecException, IOException {
         PublicKey publicKey= getPublicKey(publicKeyPath);
 
         return Jwts.parser()
