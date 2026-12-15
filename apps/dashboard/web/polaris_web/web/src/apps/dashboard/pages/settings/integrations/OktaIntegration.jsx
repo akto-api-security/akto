@@ -79,11 +79,13 @@ function OktaIntegration() {
         { text: "Go to your Okta admin console. Go inside 'Applications' tab and click on 'Create App Integration' button." },
         { text: "In 'Sign-in Method', choose 'OIDC - OpenID Connect' and in 'Application type', choose 'Web Application'." },
         { text: "In 'App integration name' field, fill 'Akto'." },
+        { text: "In 'Client definition', choose 'Use Okta-generated client ID'." },
+        { text: "Leave 'Proof of possession (DPoP)' unchecked, and in 'Grant type' keep only 'Authorization Code'." },
         { text: "In 'Sign-in redirect URIs' field, fill the below URL below.", component: <CopyCommand command={redirectUri} /> },
-        { text: "In 'Initiate login URI' field, fill the below URL below. (Required only if you are using 'Login initiated by Okta' option)", component: <CopyCommand command={initiateLoginUri} /> },
+        { text: "In 'Initiate login URI' field, fill the below URL below. (Required only if you are using 'Login initiated by Okta' option, and keep 'Login flow' as 'Redirect to app to initiate login (OIDC Compliant)')", component: <CopyCommand command={initiateLoginUri} /> },
         { text: "In 'Assignments' choose the access you required and then click on 'Save'." },
         { text: "Copy the 'CLIENT_ID' and 'CLIENT_SECRET'." },
-        { text: "Add a groups claim to your Okta authorization server access token so Akto can map Okta groups to Akto roles." },
+        { text: "To map Okta groups to Akto roles, send the user's groups. With an authorization server ID, add a 'groups' claim to that server's access token. Without one, in the app's 'Sign On' tab under 'OpenID Connect ID Token', set the Groups claim filter to 'groups', 'Matches regex', '.*', then turn on 'Read groups from the ID token' in Akto." },
         { text: "Optional API token (Security → API → Tokens): Akto reads groups from the access token first; if the token has no groups, it fetches membership from Okta’s Management API at login." },
     ]
 
