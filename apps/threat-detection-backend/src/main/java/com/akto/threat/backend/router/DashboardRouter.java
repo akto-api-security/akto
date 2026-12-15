@@ -43,6 +43,7 @@ import org.bson.json.JsonWriterSettings;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
 import com.akto.threat.backend.tasks.QRadarForwarder;
+import com.akto.threat.backend.tasks.SentinelForwarder;
 import io.vertx.ext.web.RequestBody;
 import io.vertx.ext.web.Router;
 import java.util.List;
@@ -77,6 +78,11 @@ public class DashboardRouter implements ARouter {
     /** http(s):// for an HTTP Receiver; tcp://host:port or tls://host:port for a TCP or TLS Syslog log source. */
     private static boolean isQRadarUrl(String url) {
         return url != null && (url.matches("(?i)^https?://\\S+$") || url.matches("(?i)^(tcp|tls)://[^\\s:/]+:\\d+/?$"));
+    }
+
+    private static Document sentinelRequest(io.vertx.ext.web.RoutingContext ctx) {
+        String body = ctx.body().asString();
+        return body == null || body.isEmpty() ? new Document() : Document.parse(body);
     }
 
     private static Long longHeader(io.vertx.ext.web.RoutingContext ctx, String name) {
@@ -557,6 +563,49 @@ public class DashboardRouter implements ARouter {
                     return;
                 }
                 String error = QRadarForwarder.sendTestEvent(ctx.get("accountId"), url, req.getString("authToken"));
+                ctx.response().setStatusCode(200).end(new JsonObject().put("error", error).encode());
+            });
+
+        router
+            .post("/fetchSentinelIntegration")
+            .blockingHandler(ctx -> ctx.response().setStatusCode(200)
+                .end(SentinelForwarder.fetchConfig(ctx.get("accountId")).toJson()));
+
+        router
+            .post("/saveSentinelIntegration")
+            .blockingHandler(ctx -> {
+                Document req = sentinelRequest(ctx);
+                if (req.containsKey("toggleStream")) {
+                    String error = SentinelForwarder.toggleStream(ctx.get("accountId"), req.getString("toggleStream"),
+                        Boolean.TRUE.equals(req.get("enabled")));
+                    if (error != null) {
+                        ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", error).encode());
+                        return;
+                    }
+                    ctx.response().setStatusCode(200)
+                        .end(SentinelForwarder.fetchConfig(ctx.get("accountId")).toJson());
+                    return;
+                }
+                String invalid = SentinelForwarder.validate(ctx.get("accountId"), req);
+                if (invalid != null) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", invalid).encode());
+                    return;
+                }
+                Document saved = SentinelForwarder.saveConfig(ctx.get("accountId"), req,
+                    Boolean.TRUE.equals(req.getBoolean("enabled")));
+                ctx.response().setStatusCode(200).end(saved.toJson());
+            });
+
+        router
+            .post("/testSentinelIntegration")
+            .blockingHandler(ctx -> {
+                Document req = sentinelRequest(ctx);
+                String invalid = SentinelForwarder.validate(ctx.get("accountId"), req);
+                if (invalid != null) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", invalid).encode());
+                    return;
+                }
+                String error = SentinelForwarder.sendTestEvent(ctx.get("accountId"), req);
                 ctx.response().setStatusCode(200).end(new JsonObject().put("error", error).encode());
             });
 
