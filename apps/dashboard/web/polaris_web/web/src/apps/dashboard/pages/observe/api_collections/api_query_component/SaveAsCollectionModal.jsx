@@ -1,5 +1,6 @@
 import { VerticalStack, Text, Modal, TextField } from "@shopify/polaris";
 import React, { useState } from 'react'
+import { MAX_COLLECTION_NAME_LENGTH } from "../Utils"
 
 
 function SaveAsCollectionModal(props) {
@@ -28,9 +29,9 @@ function SaveAsCollectionModal(props) {
                         value={newCollectionName}
                         onChange={(val) => setNewCollectionName(val)}
                         autoComplete="off"
-                        maxLength="24"
+                        maxLength={MAX_COLLECTION_NAME_LENGTH}
                         suffix={(
-                            <Text>{newCollectionName.length}/24</Text>
+                            <Text>{newCollectionName.length}/{MAX_COLLECTION_NAME_LENGTH}</Text>
                         )}
                         autoFocus
                         {...newCollectionName.length === 0 ? { error: "Collection name cannot be empty" } : {}}

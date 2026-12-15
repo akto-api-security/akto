@@ -7,6 +7,7 @@ import api from "../api";
 import func from "@/util/func"
 import PersistStore from "../../../../main/PersistStore"
 import { mapLabel, getDashboardCategory } from "../../../../main/labelHelper"
+import { MAX_COLLECTION_NAME_LENGTH } from "./Utils"
 
 const Operation = {
     ADD: "ADD",
@@ -97,7 +98,7 @@ function ApiGroupModal(props){
                     value={apiGroupName}
                     onChange={(input) => setApiGroupName(input)}
                     autoComplete="off"
-                    maxLength="25"
+                    maxLength={MAX_COLLECTION_NAME_LENGTH}
                 />
             </Box>
         )
