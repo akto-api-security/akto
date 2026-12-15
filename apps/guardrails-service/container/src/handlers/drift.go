@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -17,6 +19,10 @@ import (
 )
 
 const maxEndpointObservationBytes = 128 * 1024
+
+type traceStateRecorder interface {
+	Record(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error)
+}
 
 type endpointObservation struct {
 	Tag             string `json:"tag"`
@@ -56,32 +62,32 @@ func (h *ValidationHandler) ObserveEndpointHook(c *gin.Context) {
 		return
 	}
 	sessionID, event, err := drift.ParseEndpointObservation(req.Tag, req.RequestHeaders, req.RequestPayload, req.ResponsePayload, req.Time)
-	status := h.logEndpointHook(strconv.Itoa(account), sessionID, event, err, "ingestion", start)
+	status, stateStatus := h.recordEndpointHook(c.Request.Context(), strconv.Itoa(account), account, sessionID, event, err, "ingestion", start)
 	if status == "unsupported_event" || err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"status": status})
 		return
 	}
-	c.JSON(http.StatusAccepted, gin.H{"status": status})
+	c.JSON(http.StatusAccepted, gin.H{"status": status, "state_status": stateStatus})
 }
 
-func (h *ValidationHandler) observeEndpointHook(account string, req *models.ValidateRequestParams, response string, responseSide bool) {
+func (h *ValidationHandler) observeEndpointHook(ctx context.Context, account string, verifiedAccount int, req *models.ValidateRequestParams, response string, responseSide bool) {
 	if os.Getenv("INTENT_DRIFT_MODE") != "shadow" {
 		return
 	}
 
 	start := time.Now()
 	sessionID, event, err := drift.ParseEndpointHook(req.Tag, req.RequestHeaders, req.RequestPayload, response, req.Time, responseSide)
-	h.logEndpointHook(account, sessionID, event, err, "inline", start)
+	h.recordEndpointHook(ctx, account, verifiedAccount, sessionID, event, err, "inline", start)
 }
 
-func (h *ValidationHandler) logEndpointHook(account, sessionID string, event drift.TraceEvent, err error, delivery string, start time.Time) string {
-	status := "observed"
+func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account string, verifiedAccount int, sessionID string, event drift.TraceEvent, err error, delivery string, start time.Time) (status, stateStatus string) {
+	status = "observed"
 	switch {
 	case err != nil:
 		status = err.Error()
 	case event.Kind == "":
 		if delivery == "inline" {
-			return "unsupported_event"
+			return "unsupported_event", "not_attempted"
 		}
 		status = "unsupported_event"
 	case account == "":
@@ -93,6 +99,11 @@ func (h *ValidationHandler) logEndpointHook(account, sessionID string, event dri
 	case (event.Kind == drift.ToolProposed || event.Kind == drift.ToolCompleted || event.Kind == drift.ToolFailed) && event.ToolUseID == "":
 		status = "tool_use_id_unavailable"
 	}
+
+	stateStatus = "not_attempted"
+	if status == "observed" {
+		stateStatus = h.recordTraceState(ctx, verifiedAccount, sessionID, event, start)
+	}
 	fields := []zap.Field{
 		zap.String("source", "endpoint_hook"),
 		zap.String("delivery", delivery),
@@ -101,6 +112,7 @@ func (h *ValidationHandler) logEndpointHook(account, sessionID string, event dri
 		zap.String("kind", string(event.Kind)),
 		zap.String("compaction_phase", event.CompactionPhase),
 		zap.String("status", status),
+		zap.String("state_status", stateStatus),
 		zap.Bool("event_time_present", event.EventTimeMS > 0),
 		zap.Bool("message_id_present", event.MessageID != ""),
 	}
@@ -111,5 +123,30 @@ func (h *ValidationHandler) logEndpointHook(account, sessionID string, event dri
 		}
 	}
 	h.logger.Info("drift_event", append(fields, zap.Duration("duration", time.Since(start)))...)
-	return status
+	return status, stateStatus
+}
+
+func (h *ValidationHandler) recordTraceState(ctx context.Context, account int, sessionID string, event drift.TraceEvent, receivedAt time.Time) string {
+	if account <= 0 {
+		return "account_unverified"
+	}
+	if h.driftStore == nil {
+		return "unconfigured"
+	}
+	result, err := h.driftStore.Record(ctx, account, sessionID, event, receivedAt)
+	var networkError net.Error
+	switch {
+	case err == nil:
+		return string(result)
+	case errors.Is(err, drift.ErrStateConflict):
+		return "contention"
+	case errors.Is(err, drift.ErrStateCorrupt):
+		return "corrupt"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &networkError) && networkError.Timeout():
+		return "timeout"
+	default:
+		return "redis_error"
+	}
 }

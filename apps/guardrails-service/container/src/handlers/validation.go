@@ -11,6 +11,7 @@ import (
 	"github.com/akto-api-security/guardrails-service/models"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
 	"github.com/akto-api-security/guardrails-service/pkg/config"
+	"github.com/akto-api-security/guardrails-service/pkg/drift"
 	"github.com/akto-api-security/guardrails-service/pkg/filecache"
 	"github.com/akto-api-security/guardrails-service/pkg/fileprocessor"
 	"github.com/akto-api-security/guardrails-service/pkg/metrics"
@@ -51,6 +52,7 @@ type ValidationHandler struct {
 	// fileCache remembers inspected, allowed files; nil turns it off. policyFingerprint scopes
 	// its entries to the policies that apply, so a policy change misses the cache.
 	fileCache         filecache.Store
+	driftStore        traceStateRecorder
 	policyFingerprint policyFingerprint
 	// validateFileChunk checks one chunk of a file's text (validator.Service.ValidateRequest).
 	validateFileChunk fileRequestValidator
@@ -63,7 +65,7 @@ type policyGate func(contextSource, requestHeaders, tag string) (bool, error)
 type policyFingerprint func(contextSource, requestHeaders, tag string) (string, error)
 
 // NewValidationHandler creates a new validation handler
-func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store) *ValidationHandler {
+func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store, driftStore *drift.StateStore) *ValidationHandler {
 	h := &ValidationHandler{
 		validatorService: validatorService,
 		logger:           logger,
@@ -71,6 +73,9 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 		fileRegistry:     fileRegistry,
 		metrics:          acc,
 		fileCache:        fileCache,
+	}
+	if driftStore != nil {
+		h.driftStore = driftStore
 	}
 	if validatorService != nil {
 		h.policyGate = validatorService.HasApplicablePolicies
@@ -175,7 +180,8 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 		return
 	}
 
-	h.observeEndpointHook(account, &req, "", false)
+	verifiedAccount, _ := auth.AccountIDFromContext(c)
+	h.observeEndpointHook(c.Request.Context(), account, verifiedAccount, &req, "", false)
 
 	if req.RequestPayload == "" {
 		h.logger.Error("ValidateRequest - missing requestPayload",
@@ -448,7 +454,8 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 	if responseBody == "" {
 		responseBody = req.LegacyPayload
 	}
-	h.observeEndpointHook(account, &req, responseBody, true)
+	verifiedAccount, _ := auth.AccountIDFromContext(c)
+	h.observeEndpointHook(c.Request.Context(), account, verifiedAccount, &req, responseBody, true)
 	if responseBody == "" {
 		h.logger.Error("ValidateResponse - missing response body",
 			zap.Int64("latencyMs", time.Since(start).Milliseconds()))

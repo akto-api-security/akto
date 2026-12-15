@@ -1,14 +1,18 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/akto-api-security/guardrails-service/models"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
+	"github.com/akto-api-security/guardrails-service/pkg/drift"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -26,22 +30,23 @@ func TestObserveEndpointHookShadow(t *testing.T) {
 	}
 	for _, mode := range []string{"", "off", "enforce"} {
 		t.Setenv("INTENT_DRIFT_MODE", mode)
-		handler.observeEndpointHook("42", req, "", false)
+		handler.observeEndpointHook(context.Background(), "42", 42, req, "", false)
 	}
 	if logs.Len() != 0 {
 		t.Fatal("shadow observer ran with shadow mode disabled")
 	}
 
 	t.Setenv("INTENT_DRIFT_MODE", "shadow")
-	handler.observeEndpointHook("42", req, "", true)
-	handler.observeEndpointHook("42", req, "", false)
-	handler.observeEndpointHook("", req, "", false)
+	handler.observeEndpointHook(context.Background(), "42", 42, req, "", true)
+	handler.observeEndpointHook(context.Background(), "42", 42, req, "", false)
+	handler.observeEndpointHook(context.Background(), "", 0, req, "", false)
 	entries := logs.FilterMessage("drift_event").All()
 	if len(entries) != 2 {
 		t.Fatalf("got %d events; want one from each request-side call", len(entries))
 	}
 	observed := entries[0].ContextMap()
-	if observed["account"] != "42" || observed["status"] != "observed" || observed["operation"] != "read" {
+	if observed["account"] != "42" || observed["status"] != "observed" || observed["operation"] != "read" ||
+		observed["state_status"] != "unconfigured" {
 		t.Fatalf("unexpected observation: %v", observed)
 	}
 	for key, value := range observed {
@@ -58,7 +63,17 @@ func TestObserveEndpointHookShadow(t *testing.T) {
 
 func TestEndpointObservationReceiver(t *testing.T) {
 	core, logs := observer.New(zap.InfoLevel)
-	handler := &ValidationHandler{logger: zap.New(core)}
+	count := 0
+	handler := &ValidationHandler{
+		logger: zap.New(core),
+		driftStore: recordTraceFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, _ time.Time) (drift.UpdateStatus, error) {
+			count++
+			if account != 42 || session != "s" || event.Kind != drift.ToolFailed {
+				t.Fatalf("unexpected persistence scope: %d, %q, %+v", account, session, event)
+			}
+			return drift.UpdateApplied, nil
+		}),
+	}
 	router := gin.New()
 	router.POST("/observe", func(c *gin.Context) {
 		if c.GetHeader("Authorization") == "test-verified-token" {
@@ -96,8 +111,12 @@ func TestEndpointObservationReceiver(t *testing.T) {
 	if rec := request(string(body)+strings.Repeat(" ", maxEndpointObservationBytes), true); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized body: %d %s", rec.Code, rec.Body)
 	}
-	if rec := request(string(body), true); rec.Code != http.StatusAccepted || strings.Contains(rec.Body.String(), "allowed") {
+	if rec := request(string(body), true); rec.Code != http.StatusAccepted || strings.Contains(rec.Body.String(), "allowed") ||
+		!strings.Contains(rec.Body.String(), `"state_status":"applied"`) {
 		t.Fatalf("expected observation acknowledgement: %d %s", rec.Code, rec.Body)
+	}
+	if count != 1 {
+		t.Fatalf("persisted %d events, want one verified observation", count)
 	}
 	entries := logs.FilterMessage("drift_event").All()
 	if len(entries) != 1 {
@@ -112,5 +131,40 @@ func TestEndpointObservationReceiver(t *testing.T) {
 		if text, ok := value.(string); ok && strings.Contains(text, "private-error") {
 			t.Fatalf("raw error text in %s", key)
 		}
+	}
+}
+
+type recordTraceFunc func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error)
+
+func (f recordTraceFunc) Record(ctx context.Context, account int, session string, event drift.TraceEvent, received time.Time) (drift.UpdateStatus, error) {
+	return f(ctx, account, session, event, received)
+}
+
+func TestInlineShadowStateFailureAndUnverifiedTenant(t *testing.T) {
+	t.Setenv("INTENT_DRIFT_MODE", "shadow")
+	core, logs := observer.New(zap.InfoLevel)
+	writes := 0
+	handler := &ValidationHandler{
+		logger: zap.New(core),
+		driftStore: recordTraceFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, _ time.Time) (drift.UpdateStatus, error) {
+			writes++
+			return "", errors.New("Redis details should stay private")
+		}),
+	}
+	req := &models.ValidateRequestParams{
+		AktoAccountID: "untrusted",
+		RequestHeaders: `{"x-codex-hook":"PreToolUse","x-akto-installer-akto_session_id":"s",
+			"x-akto-installer-prompt_id":"p","x-akto-installer-tool_use_id":"t"}`,
+		RequestPayload: `{"toolName":"read","body":{}}`,
+	}
+	handler.observeEndpointHook(context.Background(), "42", 0, req, "", false)
+	handler.observeEndpointHook(context.Background(), "42", 42, req, "", false)
+	entries := logs.FilterMessage("drift_event").All()
+	if writes != 1 || len(entries) != 2 {
+		t.Fatalf("writes=%d entries=%d", writes, len(entries))
+	}
+	if entries[0].ContextMap()["state_status"] != "account_unverified" ||
+		entries[1].ContextMap()["state_status"] != "redis_error" {
+		t.Fatalf("unexpected persistence statuses: %+v", entries)
 	}
 }
