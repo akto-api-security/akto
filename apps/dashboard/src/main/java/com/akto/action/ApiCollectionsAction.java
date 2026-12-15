@@ -558,7 +558,7 @@ public class ApiCollectionsAction extends UserAction {
         return Action.SUCCESS.toUpperCase();
     }
 
-    static int maxCollectionNameLength = 60;
+    private static final int MAX_COLLECTION_NAME_LENGTH = 512;
     private String collectionName;
 
     private boolean isValidApiCollectionName(){
@@ -568,9 +568,9 @@ public class ApiCollectionsAction extends UserAction {
             return false;
         }
 
-        if (this.collectionName.length() > maxCollectionNameLength) {
+        if (this.collectionName.length() > MAX_COLLECTION_NAME_LENGTH) {
             loggerMaker.infoAndAddToDb("DAST createCollection: invalid - name too long length=" + this.collectionName.length());
-            addActionError("Custom collections max length: " + maxCollectionNameLength);
+            addActionError("Custom collections max length: " + MAX_COLLECTION_NAME_LENGTH);
             return false;
         }
 
