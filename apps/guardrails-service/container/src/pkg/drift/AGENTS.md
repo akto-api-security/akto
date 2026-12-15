@@ -19,6 +19,12 @@ It requires the JWT account identity from the guardrails authentication middlewa
 The receiver logs intake status and acknowledges the observation independently
 of the policy validation routes.
 
+The HTTP proxy forwards shared `/v1/hooks/` events from the ingestion-only
+path on a bounded background queue. It forwards hook and correlation headers
+with the existing connector tags. Payloads are omitted for stop and compaction
+events. Drops, expiry, and receiver acknowledgements are counted
+in `akto.endpoint.shadow.deliveries`.
+
 ## Decisions
 
 - The source prompt ID identifies the user turn. The existing Akto message ID is kept separately because some connectors use it for a generation inside a turn. The source tool-use ID joins proposals and outcomes. Trace storage must scope IDs to the authenticated account, connector, and session.
@@ -32,11 +38,12 @@ of the policy validation routes.
 - Absent optional correlation fields and empty fields carry the same meaning. A missing event time stays unavailable.
 - Only the request pass observes prompt and tool proposal events. Only the response pass observes tool result and stop events. Some hook deployments send events to ingestion without validation.
 - Logs contain intake status and action categories. Use the source and kind to count events, and status to count unavailable or rejected inputs.
-- Deploy the observation reader before enabling a sender. Set `AKTO_GR_AUTHENTICATE=true` and configure `RSA_PUBLIC_KEY` for the receiver. Set `INTENT_DRIFT_MODE=off` to disable shadow observation.
+- Deploy the observation reader before enabling the gateway sender. The receiver requires `AKTO_GR_AUTHENTICATE=true` and `RSA_PUBLIC_KEY`. Enable the sender with `INTENT_DRIFT_FORWARD_INGESTION=true` on a data-ingestion deployment with `AKTO_DI_AUTHENTICATE=true` and a deployment token for the same account. Disable forwarding by turning off the sender flag.
+- Shadow transport is best-effort. Queue drops and expired events create coverage gaps, and concurrent delivery can reorder observations. A receiver acknowledgement may report incomplete correlation.
 - Some endpoint envelopes omit correlation IDs. Gemini model callbacks can repeat during a user turn. They cannot establish a new anchor from model input alone.
 
 ## Open work
 
-- Wire the gateway sender for ingestion-only lifecycle events. Add Claude inference and Compliance API adapters.
+- Extend shadow delivery to ingestion-only legacy hook paths that do not use the shared envelope. Add Claude inference and Compliance API adapters.
 - Trace storage, judges, and policy configuration.
 - Validate the latency and quality budgets against the configured model deployment before enforcement.
