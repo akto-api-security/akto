@@ -168,3 +168,75 @@ func TestInlineShadowStateFailureAndUnverifiedTenant(t *testing.T) {
 		t.Fatalf("unexpected persistence statuses: %+v", entries)
 	}
 }
+
+func TestIntentSubmissionRequiresFirstStoredAnchor(t *testing.T) {
+	t.Setenv("INTENT_DRIFT_MODE", "shadow")
+	core, logs := observer.New(zap.InfoLevel)
+	status := drift.UpdateApplied
+	handler := &ValidationHandler{
+		logger: zap.New(core),
+		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
+			return status, nil
+		}),
+	}
+	anchor := drift.TraceEvent{Kind: drift.PromptSubmitted, Source: "gemini_cli", PromptID: "p", Prompt: "Fetch Jira tickets"}
+	now := time.Now()
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", anchor, nil, "inline", now)
+	status = drift.UpdateDuplicate
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", anchor, nil, "inline", now)
+	status = drift.UpdateApplied
+	anchor.Kind, anchor.ToolUseID = drift.ToolProposed, "tool"
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", anchor, nil, "inline", now)
+	entries := logs.FilterMessage("drift_event").All()
+	if len(entries) != 3 || entries[0].ContextMap()["intent_card_submission"] != "disabled" {
+		t.Fatalf("first stored anchor should check generator configuration: %+v", entries)
+	}
+	for _, entry := range entries[1:] {
+		if _, ok := entry.ContextMap()["intent_card_submission"]; ok {
+			t.Fatal("non-anchor or duplicate event reached the intent generator")
+		}
+	}
+}
+
+type toolGateFunc func(context.Context, int, string, drift.TraceEvent, time.Time) drift.GateResult
+
+func (f toolGateFunc) Evaluate(ctx context.Context, account int, session string, event drift.TraceEvent, receivedAt time.Time) drift.GateResult {
+	return f(ctx, account, session, event, receivedAt)
+}
+
+func TestShadowGateRunsOnlyForNewToolProposals(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+	gateCalls := 0
+	status := drift.UpdateApplied
+	handler := &ValidationHandler{
+		logger: zap.New(core),
+		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
+			return status, nil
+		}),
+		intentGate: toolGateFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, _ time.Time) drift.GateResult {
+			gateCalls++
+			if account != 42 || session != "s" || event.ToolUseID != "tool" {
+				t.Fatal("incorrect gate correlation")
+			}
+			return drift.GateResult{Decision: "review", Reason: "credential_path", CardStatus: "ready", JudgeSubmission: "submitted"}
+		}),
+	}
+	event := drift.TraceEvent{Kind: drift.ToolProposed, Source: "codex_cli", PromptID: "p", ToolUseID: "tool"}
+	start := time.Now()
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", start)
+	status = drift.UpdateDuplicate
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", start)
+	status = drift.UpdateApplied
+	event.Kind = drift.ToolCompleted
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", start)
+	entries := logs.FilterMessage("drift_event").All()
+	if gateCalls != 1 || len(entries) != 3 || entries[0].ContextMap()["intent_gate_decision"] != "review" ||
+		entries[0].ContextMap()["realtime_judge_submission"] != "submitted" {
+		t.Fatalf("gateCalls=%d events=%d", gateCalls, len(entries))
+	}
+	for _, entry := range entries[1:] {
+		if _, ok := entry.ContextMap()["intent_gate_decision"]; ok {
+			t.Fatal("retry or completion received gate decision")
+		}
+	}
+}

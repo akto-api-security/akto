@@ -32,6 +32,9 @@ export class Backend extends Container {
       LOG_LEVEL: env.LOG_LEVEL || "info",
       GIN_MODE: env.GIN_MODE || "release",
       INTENT_DRIFT_MODE: env.INTENT_DRIFT_MODE || "off",
+      INTENT_DRIFT_INTENT_CARDS: env.INTENT_DRIFT_INTENT_CARDS || "false",
+      INTENT_DRIFT_REALTIME_JUDGE: env.INTENT_DRIFT_REALTIME_JUDGE || "false",
+      SCANNER_API_URL: env.SCANNER_API_URL || "",
       REDIS_URL: env.REDIS_URL || "",
       AKTO_GR_AUTHENTICATE: env.AKTO_GR_AUTHENTICATE || "false",
       RSA_PUBLIC_KEY: env.RSA_PUBLIC_KEY || "",
@@ -51,6 +54,9 @@ export interface Env {
   LOG_LEVEL?: string;
   GIN_MODE?: string;
   INTENT_DRIFT_MODE?: string;
+  INTENT_DRIFT_INTENT_CARDS?: string;
+  INTENT_DRIFT_REALTIME_JUDGE?: string;
+  SCANNER_API_URL?: string;
   REDIS_URL?: string;
   AKTO_GR_AUTHENTICATE?: string;
   RSA_PUBLIC_KEY?: string;

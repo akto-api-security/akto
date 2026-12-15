@@ -67,7 +67,7 @@ func TestParseEndpointHookPartialAndRejectedInputs(t *testing.T) {
 	prompt := strings.Repeat("a", maxAnchorBytes-1) + "é tail"
 	session, event, err := ParseEndpointHook("", headers, fmt.Sprintf(`{"body":%q}`, prompt), "", "bad-time", false)
 	if err != nil || session != "s" || event.PromptID != "" || event.EventTimeMS != 0 ||
-		len(event.Prompt) != maxAnchorBytes-1 || !utf8.ValidString(event.Prompt) {
+		len(event.Prompt) != maxAnchorBytes-1 || !utf8.ValidString(event.Prompt) || !event.PromptTruncated {
 		t.Fatalf("unexpected partial prompt: session=%q id=%q timestamp=%d len=%d err=%v",
 			session, event.PromptID, event.EventTimeMS, len(event.Prompt), err)
 	}
@@ -81,6 +81,15 @@ func TestParseEndpointHookPartialAndRejectedInputs(t *testing.T) {
 	}
 	if _, _, err := ParseEndpointHook(`{"hook":"PreToolUse"}`, headers, "", "", "", false); err != errHookHeaders {
 		t.Fatalf("conflicting tag error = %v", err)
+	}
+}
+
+func TestPromptAtAnchorCapIsComplete(t *testing.T) {
+	headers := `{"x-codex-hook":"UserPromptSubmit","x-akto-installer-akto_session_id":"s"}`
+	prompt := strings.Repeat("a", 5*1024)
+	_, event, err := ParseEndpointHook("", headers, fmt.Sprintf(`{"body":%q}`, prompt), "", "", false)
+	if err != nil || event.Prompt != prompt || event.PromptTruncated {
+		t.Fatalf("5 KiB anchor was clipped: len=%d truncated=%t err=%v", len(event.Prompt), event.PromptTruncated, err)
 	}
 }
 

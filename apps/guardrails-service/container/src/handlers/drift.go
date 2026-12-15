@@ -24,6 +24,10 @@ type traceStateRecorder interface {
 	Record(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error)
 }
 
+type toolGate interface {
+	Evaluate(context.Context, int, string, drift.TraceEvent, time.Time) drift.GateResult
+}
+
 type endpointObservation struct {
 	Tag             string `json:"tag"`
 	RequestHeaders  string `json:"requestHeaders"`
@@ -115,6 +119,19 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account stri
 		zap.String("state_status", stateStatus),
 		zap.Bool("event_time_present", event.EventTimeMS > 0),
 		zap.Bool("message_id_present", event.MessageID != ""),
+	}
+	if event.Kind == drift.PromptSubmitted && stateStatus == string(drift.UpdateApplied) {
+		fields = append(fields,
+			zap.Bool("prompt_truncated", event.PromptTruncated),
+			zap.String("intent_card_submission", h.intentGenerator.Submit(verifiedAccount, sessionID, event)))
+	}
+	if h.intentGate != nil && event.Kind == drift.ToolProposed && stateStatus == string(drift.UpdateApplied) {
+		gate := h.intentGate.Evaluate(ctx, verifiedAccount, sessionID, event, start)
+		fields = append(fields, zap.String("intent_gate_decision", gate.Decision),
+			zap.String("intent_gate_reason", gate.Reason), zap.String("intent_card_status", gate.CardStatus))
+		if gate.JudgeSubmission != "" {
+			fields = append(fields, zap.String("realtime_judge_submission", gate.JudgeSubmission))
+		}
 	}
 	if err == nil {
 		if action, ok := drift.Reduce(event); ok {

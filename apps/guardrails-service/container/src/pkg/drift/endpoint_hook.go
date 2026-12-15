@@ -11,7 +11,7 @@ import (
 const (
 	maxHookHeaderBytes  = 16 * 1024
 	maxHookPayloadBytes = 64 * 1024
-	maxAnchorBytes      = 1024
+	maxAnchorBytes      = 5 * 1024
 )
 
 var (
@@ -213,6 +213,7 @@ func decodeHookRequest(request string, event *TraceEvent) error {
 				end--
 			}
 			event.Prompt = event.Prompt[:end]
+			event.PromptTruncated = true
 		}
 	default:
 		event.ToolName, event.Arguments, event.IsMCP = payload.tool()

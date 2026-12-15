@@ -35,12 +35,16 @@ def _build_payload(text: str, config: dict[str, Any]) -> dict:
     return payload
 
 
-def _shape_success(parsed: dict, text: str) -> dict[str, Any]:
+def _shape_success(parsed: dict) -> dict[str, Any]:
+    sanitized = parsed["sanitized_text"]
+    entities_found = parsed["entities_found"]
+    if not isinstance(sanitized, str) or not isinstance(entities_found, list):
+        raise ValueError("invalid anonymizer response shape")
     return {
         "is_valid": True,
         "risk_score": 0.0,
-        "sanitized_text": parsed.get("sanitized_text", text),
-        "details": {"entities_found": parsed.get("entities_found", [])},
+        "sanitized_text": sanitized,
+        "details": {"entities_found": entities_found},
     }
 
 
@@ -67,10 +71,10 @@ async def _scan_anonymize_http(text: str, config: dict[str, Any], base_url: str)
         return _fail_open(text, f"status_{response.status_code}")
 
     try:
-        return _shape_success(response.json(), text)
+        return _shape_success(response.json())
     except Exception as exc:
         metrics_push.COUNTS["anonymizer_errors"].increment(type(exc).__name__)
-        logger.warning(f"[remote] anonymizer response not JSON: {exc}")
+        logger.warning(f"[remote] invalid anonymizer response: {exc}")
         return _fail_open(text, "bad_response")
 
 
@@ -95,9 +99,9 @@ async def _scan_anonymize_cf_binding(text: str, config: dict[str, Any], binding)
         return _fail_open(text, f"status_{response.status}")
 
     try:
-        return _shape_success(json.loads(await response.text()), text)
+        return _shape_success(json.loads(await response.text()))
     except Exception as exc:
-        logger.warning(f"[remote] anonymizer response not JSON: {exc}")
+        logger.warning(f"[remote] invalid anonymizer response: {exc}")
         return _fail_open(text, "bad_response")
 
 

@@ -24,6 +24,7 @@ type TraceEvent struct {
 	ToolUseID       string
 	EventTimeMS     int64
 	Prompt          string
+	PromptTruncated bool
 	ToolName        string
 	IsMCP           bool
 	MCPServer       string

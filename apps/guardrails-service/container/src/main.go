@@ -182,7 +182,18 @@ func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logg
 	} else {
 		logger.Info("File verdict cache on", zap.Int("ttlSec", cfg.File.CacheTTLSec))
 	}
-	validationHandler := handlers.NewValidationHandler(validatorService, logger, cfg, fileRegistry, acc, fileCache, drift.NewRedisStateStore(redisClient))
+	var intentGenerator *drift.IntentGenerator
+	var intentGate *drift.IntentGate
+	if enabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_INTENT_CARDS")); enabled {
+		cards := drift.NewRedisIntentCards(redisClient)
+		intentGenerator = drift.NewIntentGenerator(cards, logger)
+		var judge *drift.RealtimeJudge
+		if enabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_REALTIME_JUDGE")); enabled {
+			judge = drift.NewRealtimeJudge(cards, scannerAPIURL(), logger)
+		}
+		intentGate = drift.NewIntentGate(cards, judge)
+	}
+	validationHandler := handlers.NewValidationHandler(validatorService, logger, cfg, fileRegistry, acc, fileCache, drift.NewRedisStateStore(redisClient), intentGenerator, intentGate)
 
 	var authMiddleware gin.HandlerFunc
 	if cfg.AuthEnabled {

@@ -53,6 +53,8 @@ type ValidationHandler struct {
 	// its entries to the policies that apply, so a policy change misses the cache.
 	fileCache         filecache.Store
 	driftStore        traceStateRecorder
+	intentGenerator   *drift.IntentGenerator
+	intentGate        toolGate
 	policyFingerprint policyFingerprint
 	// validateFileChunk checks one chunk of a file's text (validator.Service.ValidateRequest).
 	validateFileChunk fileRequestValidator
@@ -65,7 +67,7 @@ type policyGate func(contextSource, requestHeaders, tag string) (bool, error)
 type policyFingerprint func(contextSource, requestHeaders, tag string) (string, error)
 
 // NewValidationHandler creates a new validation handler
-func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store, driftStore *drift.StateStore) *ValidationHandler {
+func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store, driftStore *drift.StateStore, intentGenerator *drift.IntentGenerator, intentGate *drift.IntentGate) *ValidationHandler {
 	h := &ValidationHandler{
 		validatorService: validatorService,
 		logger:           logger,
@@ -73,9 +75,13 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 		fileRegistry:     fileRegistry,
 		metrics:          acc,
 		fileCache:        fileCache,
+		intentGenerator:  intentGenerator,
 	}
 	if driftStore != nil {
 		h.driftStore = driftStore
+	}
+	if intentGate != nil {
+		h.intentGate = intentGate
 	}
 	if validatorService != nil {
 		h.policyGate = validatorService.HasApplicablePolicies
