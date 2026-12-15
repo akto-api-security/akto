@@ -386,8 +386,6 @@ const SensitiveInfoStep = ({
     setNewRegexPattern,
     enableSecrets,
     setEnableSecrets,
-    secretsHighPrecision,
-    setSecretsHighPrecision,
     enableAnonymize,
     setEnableAnonymize
 }) => {
@@ -462,27 +460,13 @@ const SensitiveInfoStep = ({
                         }
                         checked={enableSecrets}
                         onChange={setEnableSecrets}
-                        helpText="Detect secrets, API keys, passwords, and other sensitive information in user inputs."
+                        helpText="Detect and block secrets, API keys, passwords, and other sensitive information in user inputs."
                     />
-                    {enableSecrets && (
-                        <Box paddingInlineStart="6">
-                            <SecretsEntropyControl checked={secretsHighPrecision} onChange={setSecretsHighPrecision} />
-                        </Box>
-                    )}
                 </Box>
 
             </VerticalStack>
         </VerticalStack>
     );
 };
-
-export const SecretsEntropyControl = ({ checked, onChange }) => (
-    <Checkbox
-        label="Use stricter entropy thresholds"
-        checked={checked}
-        onChange={onChange}
-        helpText="Reduce alerts on random-looking text. This may miss some secrets without a known format."
-    />
-);
 
 export default SensitiveInfoStep;

@@ -557,7 +557,6 @@ public class GuardrailPolicies {
     public static class SecretsDetection {
         private boolean enabled;
         private double confidenceScore;
-        private boolean highPrecision;
 
         public SecretsDetection(boolean enabled, double confidenceScore) {
             this.enabled = enabled;

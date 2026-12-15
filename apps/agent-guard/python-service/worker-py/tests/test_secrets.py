@@ -89,17 +89,13 @@ def test_empty_text_passes():
 
 
 @pytest.mark.parametrize(
-    "value, detector",
-    [
-        ("aG4bx1YZ7vcM8L0pqESIz6J9nQefT2Kd", "Base64 High Entropy String"),
-        ("db2081954c76", "Hex High Entropy String"),
-    ],
+    "value",
+    ["aG4bx1YZ7vcM8L0pqESIz6J9nQefT2Kd", "db2081954c76"],
 )
-def test_high_precision_only_suppresses_entropy_hits_for_this_scan(value, detector):
-    text = f'value = "{value}"'
-    assert run(text)["details"]["types"] == [detector]
-    assert secrets.scan("prompt", text, {"highPrecision": True})["is_valid"]
-    assert run(text)["details"]["types"] == [detector]
+def test_random_looking_ids_pass_by_default(value):
+    result = run(f'field = "{value}"')
+    assert result["is_valid"]
+    assert result["details"]["types"] == []
 
 
 @pytest.mark.parametrize(
@@ -109,8 +105,8 @@ def test_high_precision_only_suppresses_entropy_hits_for_this_scan(value, detect
         ("gD1kVTs3n8MhQL9ycbJr4ZP5mN02uvUwXEKCeBiHSlO6oI7xfaqGzRFY", "Base64 High Entropy String"),
     ],
 )
-def test_high_precision_retains_secret_detection_and_reports_detector(value, detector):
-    result = secrets.scan("prompt", f'value = "{value}"', {"highPrecision": True})
+def test_secret_detection_reports_detector(value, detector):
+    result = run(f'value = "{value}"')
     assert not result["is_valid"]
     assert detector in result["details"]["reason"]
     assert value not in result["details"]["reason"]

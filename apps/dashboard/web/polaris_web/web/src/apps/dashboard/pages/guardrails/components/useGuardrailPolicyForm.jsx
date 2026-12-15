@@ -213,7 +213,6 @@ export default function useGuardrailPolicyForm({
     const [newRegexPattern, setNewRegexPattern] = useState("");
     const [enableSecrets, setEnableSecrets] = useState(false);
     const [secretsConfidenceScore, setSecretsConfidenceScore] = useState(0.7);
-    const [secretsHighPrecision, setSecretsHighPrecision] = useState(false);
     const [enableAnonymize, setEnableAnonymize] = useState(false);
     const [anonymizeConfidenceScore, setAnonymizeConfidenceScore] = useState(0.7);
 
@@ -343,7 +342,6 @@ export default function useGuardrailPolicyForm({
         regexPatterns,
         enableSecrets,
         secretsConfidenceScore,
-        secretsHighPrecision,
         enableAnonymize,
         anonymizeConfidenceScore,
         // Step 5
@@ -674,7 +672,6 @@ export default function useGuardrailPolicyForm({
         setRegexPatterns([]);
         setNewRegexPattern("");
         setEnableSecrets(false);
-        setSecretsHighPrecision(false);
         setSecretsConfidenceScore(0.7);
         setEnableAnonymize(false);
         setAnonymizeConfidenceScore(0.7);
@@ -837,7 +834,6 @@ export default function useGuardrailPolicyForm({
         setScannerState(policy.anonymizeDetection, setEnableAnonymize, setAnonymizeConfidenceScore);
         setScannerState(policy.banCodeDetection, setEnableBanCode, setBanCodeConfidenceScore);
         setScannerState(policy.secretsDetection, setEnableSecrets, setSecretsConfidenceScore);
-        setSecretsHighPrecision(policy.secretsDetection?.highPrecision === true);
         setScannerState(policy.sentimentDetection, setEnableSentiment, setSentimentConfidenceScore);
         setEnableTokenLimit(policy.tokenLimitDetection?.enabled || false);
         setTokenLimitThreshold(policy.tokenLimitDetection?.threshold || 4096);
@@ -1014,8 +1010,7 @@ export default function useGuardrailPolicyForm({
             },
             secretsDetection: {
                 enabled: enableSecrets,
-                confidenceScore: secretsConfidenceScore,
-                highPrecision: secretsHighPrecision
+                confidenceScore: secretsConfidenceScore
             },
             sentimentDetection: {
                 enabled: enableSentiment,
@@ -1091,7 +1086,7 @@ export default function useGuardrailPolicyForm({
         llmConfidenceScore, llmCompliance, enableLlmRedaction, redactionRules, enableBasePromptRule,
         basePromptConfidenceScore, enableGibberishDetection, gibberishConfidenceScore, enableAnonymize,
         anonymizeConfidenceScore, enableBanCode, banCodeConfidenceScore, enableSecrets,
-        secretsConfidenceScore, secretsHighPrecision, enableSentiment, sentimentConfidenceScore, enableTokenLimit,
+        secretsConfidenceScore, enableSentiment, sentimentConfidenceScore, enableTokenLimit,
         tokenLimitThreshold, enableAnomalyDetection, anomalyToolCallLimit, anomalyErrorLimit,
         enableExternalModel, url, confidenceScore, applyToAllServers, negatedAgentServers,
         negatedMcpServers, negatedLlmServers, blockedHostsAllowOnly, blockPersonalAccounts,
@@ -1285,8 +1280,6 @@ export default function useGuardrailPolicyForm({
                         setNewRegexPattern={setNewRegexPattern}
                         enableSecrets={enableSecrets}
                         setEnableSecrets={setEnableSecrets}
-                        secretsHighPrecision={secretsHighPrecision}
-                        setSecretsHighPrecision={setSecretsHighPrecision}
                         enableAnonymize={enableAnonymize}
                         setEnableAnonymize={setEnableAnonymize}
                     />
@@ -1522,10 +1515,7 @@ export default function useGuardrailPolicyForm({
             gibberishDetection: buildDetectionConfig(enableGibberishDetection, gibberishConfidenceScore),
             anonymizeDetection: buildDetectionConfig(enableAnonymize, anonymizeConfidenceScore),
             banCodeDetection: buildDetectionConfig(enableBanCode, banCodeConfidenceScore),
-            secretsDetection: {
-                ...buildDetectionConfig(enableSecrets, secretsConfidenceScore),
-                highPrecision: secretsHighPrecision
-            },
+            secretsDetection: buildDetectionConfig(enableSecrets, secretsConfidenceScore),
             sentimentDetection: buildDetectionConfig(enableSentiment, sentimentConfidenceScore),
             tokenLimitDetection: { enabled: enableTokenLimit, threshold: tokenLimitThreshold },
             anomalyDetection: {
@@ -1699,7 +1689,6 @@ export default function useGuardrailPolicyForm({
         setEnableCodeFilter(false);
         setEnableBanCode(false);
         setEnableSecrets(false);
-        setSecretsHighPrecision(false);
         setEnablePiiTypes(false);
         setEnableGibberishDetection(false);
         setEnableSentiment(false);
@@ -1802,7 +1791,6 @@ export default function useGuardrailPolicyForm({
         newRegexPattern, setNewRegexPattern,
         enableSecrets, setEnableSecrets,
         secretsConfidenceScore, setSecretsConfidenceScore,
-        secretsHighPrecision, setSecretsHighPrecision,
         enableAnonymize, setEnableAnonymize,
         anonymizeConfidenceScore, setAnonymizeConfidenceScore,
 
