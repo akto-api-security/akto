@@ -20,8 +20,10 @@ var agentRoleTargets = map[string]map[string]Target{
 		"mcp_credentials": {SourceType: "claude_credentials"},
 		"mcp_config":      {SourceType: "mcp_config", Extractor: extract.ClaudeCodeConfig},
 	},
-	"Codex": {
-		"agent_login": {SourceType: "codex_auth", AgentType: "AI_AGENT", Extractor: extract.OpenAIAuth},
+	"codex-cli": {
+		"agent_login":     {SourceType: "codex_auth"},
+		"mcp_config":      {SourceType: "mcp_config"},
+		"mcp_credentials": {SourceType: "codex_mcp_credentials"},
 	},
 	"Cursor CLI": {
 		"mcp_config": {SourceType: "mcp_config", AgentType: "CODE_EDITOR", Extractor: extract.MCPConfig},

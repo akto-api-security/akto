@@ -42,7 +42,8 @@ type Source struct {
 	mu             sync.Mutex
 	cursor         int // last processed executedAt
 	ruleIDToTarget map[string]Target
-	logins         map[string]string // loginKey(device, home, agent) -> email
+	logins         map[string]string                  // loginKey(device, home, agent) -> email
+	servers        map[string][]agentparser.MCPServer // loginKey(device, home, agent) -> servers in the agent's MCP config
 }
 
 // NewSource builds the source. interval <= 0 uses the default cadence (30 min);
@@ -62,6 +63,7 @@ func NewSource(client *dbabstractor.Client, publisher *nhi.Publisher, logger *za
 		logger:         logger,
 		ruleIDToTarget: make(map[string]Target),
 		logins:         make(map[string]string),
+		servers:        make(map[string][]agentparser.MCPServer),
 	}
 }
 
@@ -226,7 +228,7 @@ func (s *Source) processMatches(r dbabstractor.FileInspectionResult, target Targ
 				zap.Error(err))
 			continue
 		}
-		if len(content) == 0 {
+		if len(content) == 0 && !isKeychainListing(m.Path) {
 			continue
 		}
 		home := homeOf(r, target, m)
@@ -283,7 +285,11 @@ func (s *Source) extract(r dbabstractor.FileInspectionResult, target Target, m d
 	if parsed.Owner != nil && parsed.Owner.Address != "" {
 		s.setLogin(r.DeviceID, home, target.AgentName, parsed.Owner.Address)
 	}
-	return nhi.FindingsFromCredentials(parsed.Credentials)
+	if len(parsed.Servers) > 0 {
+		s.setServers(r.DeviceID, home, target.AgentName, parsed.Servers)
+	}
+	creds := agents.LinkServers(r.Agent, parsed.Credentials, s.agentServers(r.DeviceID, home, target.AgentName))
+	return nhi.FindingsFromCredentials(creds)
 }
 
 // fetchContent prefers the inline copy already in the result document and only

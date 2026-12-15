@@ -61,6 +61,10 @@ type Finding struct {
 	// must never escape the publishing pipeline.
 	Secret string
 
+	// SecretNotRead marks a credential known only by name (e.g. a Keychain listing): Secret is
+	// empty and the identity is published without prefix, suffix or hash.
+	SecretNotRead bool
+
 	// ExpiryDate is a Unix timestamp extracted from the credential itself
 	// (JWT exp claim, OAuth expires_at, SSO cache expiresAt). 0 = unknown.
 	ExpiryDate int
