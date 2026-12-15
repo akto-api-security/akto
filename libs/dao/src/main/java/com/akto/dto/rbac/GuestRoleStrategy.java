@@ -17,8 +17,8 @@ public class GuestRoleStrategy implements RoleStrategy{
     public Map<Feature, ReadWriteAccess> getFeatureAccessMap() {
         Map<Feature, ReadWriteAccess> accessMap = new HashMap<>();
         for (AccessGroups group : AccessGroups.getAccessGroups()) {
-            ReadWriteAccess access = ReadWriteAccess.READ ;
-            if(group == AccessGroups.PII_DATA || group == AccessGroups.THREAT_PROTECTION){
+            ReadWriteAccess access = ReadWriteAccess.READ;
+            if(group == AccessGroups.PII_DATA || group == AccessGroups.THREAT_PROTECTION || group == AccessGroups.DEBUG_INFO){
                 access = ReadWriteAccess.NO_ACCESS;
             }
             for (Feature feature : Feature.getFeaturesForAccessGroup(group)) {

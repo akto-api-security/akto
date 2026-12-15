@@ -262,6 +262,9 @@ function AgentDetails({
     const [appVulnRefreshKey, setAppVulnRefreshKey] = useState(0);
     const [cveApp, setCveApp] = useState(null); // the app whose full CVE list is open: { name, version, cves }
 
+    const canCallAgentLogsEndpoints = canCall('api/getAgentLogs');
+    const canCallEndpointShieldDiagnosticsEndpoints = canCall('api/fetchEndpointShieldDiagnostics');
+
     const fetchPage = useCallback(async (afterId, updateTotal = false) => {
         if (!selectedAgent) return;
         setLogsLoading(true);
@@ -823,11 +826,11 @@ function AgentDetails({
                 <Banner
                     status="critical"
                     title="Last deployment failed"
-                    action={{ content: 'View error logs', onAction: showInstallErrors }}
-                    secondaryAction={{
+                    action={canCallAgentLogsEndpoints ? { content: 'View error logs', onAction: showInstallErrors } : undefined}
+                    secondaryAction={canCallEndpointShieldDiagnosticsEndpoints ? {
                         content: 'View diagnostic report',
-                        onAction: () => setSelectedTab(prev => ({ id: 'diagnostics', nonce: prev.nonce + 1 })),
-                    }}
+                        onAction: () => setSelectedTab(prev => ({ id: 'diagnostics', nonce: prev.nonce + 1 }))
+                    } : undefined}
                 >
                     <VerticalStack gap="2">
                         <Text as="p">
@@ -851,6 +854,11 @@ function AgentDetails({
     })() : null;
 
     if (!selectedAgent) return null;
+
+    const disabledTabs = [
+        ...(canCallAgentLogsEndpoints ? [] : [AgentLogsTab.id]),
+        ...(canCallEndpointShieldDiagnosticsEndpoints ? [] : [DiagnosticsTabDef.id]),
+    ];
 
     return (
         <FlyLayout
@@ -915,6 +923,7 @@ function AgentDetails({
                 <LayoutWithTabs
                     key="tabs"
                     tabs={[McpServersTab, DeviceTab, AppsTab, AgentLogsTab, DiagnosticsTabDef, ConfigureTab]}
+                    disabledTabs={disabledTabs}
                     currTab={handleTabChange}
                     selectedTabId={selectedTab.id}
                     selectedTabNonce={selectedTab.nonce}
