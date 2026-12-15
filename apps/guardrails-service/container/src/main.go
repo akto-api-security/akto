@@ -262,6 +262,7 @@ func setupRouter(validationHandler *handlers.ValidationHandler, authMiddleware g
 	{
 		api.POST("/health", validationHandler.HealthCheck)
 		api.POST("/ingestData", validationHandler.IngestData)
+		api.POST("/drift/observe", validationHandler.ObserveEndpointHook)
 		api.POST("/validate/request", validationHandler.ValidateRequest)
 		api.POST("/validate/requestWithPolicy", validationHandler.ValidateRequestWithPolicy)
 		api.POST("/validate/replayWithPolicy", validationHandler.ReplayWithPolicy)

@@ -27,14 +27,17 @@ import (
 // policy fetch already runs under. The body field is untrusted, so cache
 // partitioning, metrics, and logging must key off a deployment-owned identity;
 // the body value survives only when neither source is available (local/dev).
-func applyAuthenticatedAccount(c *gin.Context, params *models.ValidateRequestParams) {
+// The return value contains only an authenticated or deployment-owned account.
+func applyAuthenticatedAccount(c *gin.Context, params *models.ValidateRequestParams) string {
 	if acct, ok := auth.AccountIDFromContext(c); ok {
 		params.AktoAccountID = strconv.Itoa(acct)
-		return
+		return params.AktoAccountID
 	}
-	if acct := auth.AccountIDFromServiceToken(); acct != "" {
+	acct := auth.AccountIDFromServiceToken()
+	if acct != "" {
 		params.AktoAccountID = acct
 	}
+	return acct
 }
 
 // ValidationHandler handles validation requests
@@ -165,12 +168,14 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 		return
 	}
 
-	applyAuthenticatedAccount(c, &req)
+	account := applyAuthenticatedAccount(c, &req)
 
 	if req.ActivityID != "" {
 		h.checkHumanApprovalStatus(c, req.ActivityID)
 		return
 	}
+
+	h.observeEndpointHook(account, &req, "", false)
 
 	if req.RequestPayload == "" {
 		h.logger.Error("ValidateRequest - missing requestPayload",
@@ -431,7 +436,7 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 		return
 	}
 
-	applyAuthenticatedAccount(c, &req)
+	account := applyAuthenticatedAccount(c, &req)
 
 	if req.ActivityID != "" {
 		h.checkHumanApprovalStatus(c, req.ActivityID)
@@ -443,6 +448,7 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 	if responseBody == "" {
 		responseBody = req.LegacyPayload
 	}
+	h.observeEndpointHook(account, &req, responseBody, true)
 	if responseBody == "" {
 		h.logger.Error("ValidateResponse - missing response body",
 			zap.Int64("latencyMs", time.Since(start).Milliseconds()))

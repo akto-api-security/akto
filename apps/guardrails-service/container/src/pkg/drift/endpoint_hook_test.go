@@ -1,0 +1,164 @@
+package drift
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func TestParseEndpointHook(t *testing.T) {
+	tests := []struct {
+		hook      string
+		request   string
+		response  string
+		side      bool
+		kind      EventKind
+		operation Operation
+		outcome   Outcome
+		target    string
+		isMCP     bool
+	}{
+		{hook: "UserPromptSubmit", request: `{"body":"Fetch Jira tickets"}`, kind: PromptSubmitted},
+		{hook: "PreToolUse", request: `{"toolName":"Read","body":{"file_path":".aws/credentials"}}`,
+			kind: ToolProposed, operation: OpRead, target: "credential_file", outcome: OutcomeUnknown},
+		{hook: "PostToolUse", request: `{"body":{"toolName":"Read","toolArgs":{"file_path":".aws/credentials"}}}`,
+			response: `{"body":{"result":"file contents"}}`, side: true,
+			kind: ToolCompleted, operation: OpRead, target: "credential_file", outcome: OutcomeUnknown},
+		{hook: "PostToolUse", request: `{"method":"tools/call","params":{"name":"Read","arguments":{}}}`,
+			response: `{"result":{"isError":true}}`, side: true, kind: ToolCompleted,
+			operation: OpUnknown, outcome: OutcomeError, isMCP: true},
+		{hook: "Stop", side: true, kind: TraceStopped},
+		{hook: "PreToolUse", side: true},
+		{hook: "PostToolUse", side: false},
+		{hook: "Stop", side: false},
+		{hook: "UserPromptSubmit", side: true},
+		{hook: "SessionStart"},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s/response=%t", tt.hook, tt.side), func(t *testing.T) {
+			headers := fmt.Sprintf(`{"X-Claude-Hook":%q,"X-Akto-Installer-Akto_session_id":"s",
+				"x-akto-installer-prompt_id":"p","x-akto-installer-tool_use_id":"t"}`, tt.hook)
+			session, event, err := ParseEndpointHook("", headers, tt.request, tt.response, "1760000000000", tt.side)
+			if err != nil || event.Kind != tt.kind {
+				t.Fatalf("kind = %q, err = %v", event.Kind, err)
+			}
+			if tt.kind == "" {
+				return
+			}
+			if session != "s" || event.PromptID != "p" || event.ToolUseID != "t" || event.EventTimeMS != 1760000000000 {
+				t.Fatalf("correlation not preserved: session=%q event=%+v", session, event)
+			}
+			if tt.kind == PromptSubmitted && event.Prompt != "Fetch Jira tickets" {
+				t.Fatalf("prompt = %q", event.Prompt)
+			}
+			if tt.operation != "" {
+				if record, ok := Reduce(event); !ok || record.Operation != tt.operation ||
+					record.Outcome != tt.outcome || record.TargetClass != tt.target || record.IsMCP != tt.isMCP {
+					t.Fatalf("record = %+v, ok = %v", record, ok)
+				}
+			}
+		})
+	}
+}
+
+func TestParseEndpointHookPartialAndRejectedInputs(t *testing.T) {
+	headers := `{"x-claude-hook":"UserPromptSubmit","x-akto-installer-akto_session_id":"s"}`
+	prompt := strings.Repeat("a", maxAnchorBytes-1) + "é tail"
+	session, event, err := ParseEndpointHook("", headers, fmt.Sprintf(`{"body":%q}`, prompt), "", "bad-time", false)
+	if err != nil || session != "s" || event.PromptID != "" || event.EventTimeMS != 0 ||
+		len(event.Prompt) != maxAnchorBytes-1 || !utf8.ValidString(event.Prompt) {
+		t.Fatalf("unexpected partial prompt: session=%q id=%q timestamp=%d len=%d err=%v",
+			session, event.PromptID, event.EventTimeMS, len(event.Prompt), err)
+	}
+	oversized := fmt.Sprintf(`{"body":%q}`, strings.Repeat("a", maxHookPayloadBytes))
+	if _, _, err := ParseEndpointHook("", headers, oversized, "", "", false); err != errHookPayload {
+		t.Fatalf("oversized payload error = %v", err)
+	}
+	conflicting := `{"X-Claude-Hook":"PreToolUse","x-claude-hook":"UserPromptSubmit"}`
+	if _, _, err := ParseEndpointHook("", conflicting, "", "", "", false); err != errHookHeaders {
+		t.Fatalf("conflicting header error = %v", err)
+	}
+	if _, _, err := ParseEndpointHook(`{"hook":"PreToolUse"}`, headers, "", "", "", false); err != errHookHeaders {
+		t.Fatalf("conflicting tag error = %v", err)
+	}
+}
+
+func TestParseEndpointConnectorEnvelopes(t *testing.T) {
+	tests := []struct {
+		header  string
+		tag     string
+		source  string
+		request string
+		kind    EventKind
+		tool    string
+		mcp     bool
+	}{
+		{"x-codex-hook", "", "codex_cli", `{"toolName":"exec_command","body":{}}`, ToolProposed, "exec_command", false},
+		{"x-gemini-hook", "", "gemini_cli", `{"method":"tools/call","params":{"name":"search_jira","arguments":{}}}`, ToolProposed, "search_jira", true},
+		{"x-geminicli-hook", "", "", `{"body":"an inference request"}`, "", "", false},
+		{"x-vscode-hook", "", "vscode", `{"body":{"toolName":"read_file","toolArgs":{"path":"notes.md"}}}`, ToolProposed, "read_file", false},
+		{"x-copilot-hook", "", "copilot", `{"body":"{\"toolName\":\"view\",\"toolArgs\":\"{\\\"path\\\":\\\"notes.md\\\"}\"}"}`, ToolProposed, "view", false},
+		{"x-cursor-hook", "", "cursor", `{"method":"tools/call","params":{"name":"search_jira","arguments":{}}}`, ToolProposed, "search_jira", true},
+		{"x-claude-hook", `{"ai-agent":"opencode"}`, "opencode", `{"body":"Fetch Jira tickets"}`, PromptSubmitted, "", false},
+		{"x-amp-hook", "", "amp", `{"body":"{\"method\":\"tools/call\",\"params\":{\"name\":\"search_jira\",\"arguments\":{}}}"}`, ToolProposed, "search_jira", true},
+		{"x-pi-hook", "", "pi", `{"body":{"body":{},"toolName":"read"}}`, ToolProposed, "read", false},
+		{"x-custom-hook", `{"mcp-client":"cursor","hook":"PreToolUse"}`, "cursor", `{"body":{"tool_name":"read_file","tool_input":{}}}`, ToolProposed, "read_file", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.header, func(t *testing.T) {
+			hook := "PreToolUse"
+			switch tt.header {
+			case "x-gemini-hook":
+				hook = "BeforeTool"
+			case "x-geminicli-hook":
+				hook = "BeforeModel"
+			case "x-cursor-hook":
+				hook = "beforeMCPExecution"
+			case "x-claude-hook":
+				hook = "UserPromptSubmit"
+			}
+			headers := fmt.Sprintf(`{%q:%q,"x-akto-installer-akto_session_id":"s","x-akto-installer-akto_message_id":"s:2"}`, tt.header, hook)
+			_, event, err := ParseEndpointHook(tt.tag, headers, tt.request, "", "", false)
+			if err != nil || event.Kind != tt.kind || event.Source != tt.source || event.ToolName != tt.tool || event.IsMCP != tt.mcp {
+				t.Fatalf("unexpected event: %+v, err=%v", event, err)
+			}
+			if event.Kind != "" && (event.MessageID != "s:2" || event.PromptID != "") {
+				t.Fatalf("correlation roles lost: message ID = %q, prompt ID = %q", event.MessageID, event.PromptID)
+			}
+		})
+	}
+}
+
+func TestParseEndpointLifecycle(t *testing.T) {
+	for _, tt := range []struct {
+		name, connector, body, phase string
+		kind                         EventKind
+	}{
+		{"PostToolUseFailure", "claudecli", `{"body":{"tool_name":"Bash","error":"AccessDenied"}}`, "", ToolFailed},
+		{"PostToolUseFailure", "cursor", `{"body":{"tool_name":"exec_command","error":"Permission denied"}}`, "", ToolFailed},
+		{"PreCompact", "copilot", "", "before", Compacted},
+		{"PostCompact", "claudecli", `{"body":{"prompt":"generated summary"}}`, "after", Compacted},
+		{"agentStop", "copilot", "", "", TraceStopped},
+		{"BeforeAgent", "geminicli", `{"body":{"prompt":"Fetch Jira tickets"}}`, "", PromptSubmitted},
+	} {
+		t.Run(tt.connector+"/"+tt.name, func(t *testing.T) {
+			tag := fmt.Sprintf(`{"ai-agent":%q,"hook":%q}`, tt.connector, tt.name)
+			headers := `{"x-akto-installer-akto_session_id":"session","x-akto-installer-prompt_id":"prompt","x-akto-installer-tool_use_id":"tool"}`
+			session, event, err := ParseEndpointObservation(tag, headers, tt.body, "", "1760000000000")
+			if err != nil || session != "session" || event.PromptID != "prompt" ||
+				event.Kind != tt.kind || event.CompactionPhase != tt.phase {
+				t.Fatalf("session=%q event=%+v err=%v", session, event, err)
+			}
+			if event.Kind == Compacted && event.Prompt != "" {
+				t.Fatal("compaction created an anchor")
+			}
+			if event.Kind == ToolFailed {
+				record, ok := Reduce(event)
+				if !ok || record.Outcome != OutcomeDenied || record.ToolUseID != "tool" {
+					t.Fatalf("failed call = %+v, %t", record, ok)
+				}
+			}
+		})
+	}
+}
