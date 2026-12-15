@@ -1,16 +1,13 @@
-import { useEffect } from 'react';
 import { Button, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
 import { CancelMajor } from '@shopify/polaris-icons';
 import NewLayoutTooltip from '@/apps/dashboard/pages/observe/agentic/NewLayoutTooltip';
 import { ShieldIcon } from '../../components/icons/GuardrailIcons';
 import SectionNav from './SectionNav';
+import { useBodyClass } from '../../../../hooks/useBodyClass';
 import '../wizard.css';
 import '../../components/createGuardrailPage.css';
 export default function WizardShell({ title, subtitle, groups, progressLabel, progressPct, progressComplete, onSelectStep, main, aside, footer, onClose, oldLayout = false, onOldLayoutChange, }) {
-    useEffect(() => {
-        document.body.classList.add('guardrail-page-open');
-        return () => document.body.classList.remove('guardrail-page-open');
-    }, []);
+    useBodyClass('guardrail-page-open');
     return (<div className="guardrail-page-wrapper gw-wizard">
       <div className="guardrail-page-header">
         <HorizontalStack gap="3" blockAlign="center">

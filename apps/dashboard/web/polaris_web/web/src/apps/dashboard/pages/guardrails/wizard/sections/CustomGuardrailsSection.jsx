@@ -4,7 +4,7 @@ import ControlInfoIcon from '../../components/ControlInfoIcon';
 import { CUSTOM_GUARDRAILS_DESCRIPTIONS } from '../../guardrailDescriptions';
 import { LlmPromptRuleEditor, RedactionRulesEditor, ExternalModelEditor, enableLlmRedactionWithSeed, } from '../../components/steps/CustomGuardrailsStep';
 import SectionLayout from './SectionLayout';
-export default function CustomGuardrailsSection({ onTryPrompt, enableLlmPrompt, setEnableLlmPrompt, llmRule, setLlmRule, setLlmCompliance, enableLlmRedaction, setEnableLlmRedaction, redactionRules, setRedactionRules, enableExternalModel, setEnableExternalModel, url, setUrl, }) {
+export default function CustomGuardrailsSection({ onTryPrompt, enableLlmPrompt, setEnableLlmPrompt, llmRule, setLlmRule, llmCompliance, setLlmCompliance, enableLlmRedaction, setEnableLlmRedaction, redactionRules, setRedactionRules, enableExternalModel, setEnableExternalModel, url, setUrl, }) {
     const handleEnableLlmRedaction = enableLlmRedactionWithSeed(setEnableLlmRedaction, redactionRules, setRedactionRules);
     return (<SectionLayout kicker="Protections" title="Custom guardrails" description="Create custom guardrails using LLM prompts or external model endpoints." stepNumber={6}>
       <ToggleCard enabled={enableLlmPrompt} onToggle={setEnableLlmPrompt} title="LLM prompt based detection" description="Create a custom rule using a prompt that is evaluated against user inputs or model responses." titleAddon={(<ControlInfoIcon {...CUSTOM_GUARDRAILS_DESCRIPTIONS.llmPromptRule} onTryPrompt={onTryPrompt} onEnable={() => {
@@ -12,7 +12,7 @@ export default function CustomGuardrailsSection({ onTryPrompt, enableLlmPrompt, 
                 if (!(llmRule || '').trim())
                     setLlmRule('Block requests for competitor pricing');
             }}/>)}>
-        <LlmPromptRuleEditor llmRule={llmRule} setLlmRule={setLlmRule} setLlmCompliance={setLlmCompliance}/>
+        <LlmPromptRuleEditor llmRule={llmRule} setLlmRule={setLlmRule} llmCompliance={llmCompliance} setLlmCompliance={setLlmCompliance}/>
       </ToggleCard>
 
       <ToggleCard enabled={enableLlmRedaction} onToggle={handleEnableLlmRedaction} title="LLM based redaction" description="Describe what to mask in plain language. Matching text is replaced in place and the request is allowed through, instead of being blocked." titleAddon={(<>

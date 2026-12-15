@@ -320,7 +320,7 @@ export function RegexPatternsEditor({
                         label=""
                         value={newRegexPattern}
                         onChange={setNewRegexPattern}
-                        placeholder="Enter regex pattern (e.g., \\d{3}-\\d{2}-\\d{4})"
+                        placeholder="Enter regex pattern (e.g., \d{3}-\d{2}-\d{4})"
                     />
                 </Box>
                 <Button
