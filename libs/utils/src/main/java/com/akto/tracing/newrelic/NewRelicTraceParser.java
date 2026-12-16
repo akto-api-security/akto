@@ -85,8 +85,11 @@ public final class NewRelicTraceParser {
             boolean error = row.path("error").asBoolean(false) || "ERROR".equalsIgnoreCase(statusCode)
                     || "2".equals(statusCode);
             failed |= error;
-            String name = firstText(row, "gen_ai.tool.name", "name");
             String kind = id.equals(rootId) ? "agent" : spanKind(row);
+            String name = "tool".equals(kind)
+                    ? firstText(row, "gen_ai.tool.name", "name", "gen_ai.operation.name")
+                    : firstText(row, "name", "gen_ai.operation.name");
+            if (name.isEmpty()) name = id.equals(rootId) ? agent : "Span";
             Map<String, Object> tokens = new HashMap<>();
             if ("llm".equals(kind)) {
                 int input = Math.max(0, row.path("gen_ai.usage.input_tokens").asInt());
@@ -101,7 +104,7 @@ public final class NewRelicTraceParser {
                     .traceId(traceId)
                     .parentSpanId(depth > 0 ? traceId + ":" + parent : null)
                     .depth(depth)
-                    .name(name.isEmpty() ? row.path("gen_ai.operation.name").asText("Span") : name)
+                    .name(name)
                     .spanKind(kind)
                     .startTimeMillis(start)
                     .endTimeMillis(start + Math.max(0L, Math.round(row.path("duration.ms").asDouble())))
@@ -117,8 +120,9 @@ public final class NewRelicTraceParser {
         Map<String, Object> metadata = new HashMap<>();
         metadata.put("source", SOURCE);
         metadata.put("sourceTraceId", data.path("sourceTraceId").asText());
+        String rootName = firstText(root, "name");
         Trace trace = Trace.builder().id(traceId).rootSpanId(traceId + ":" + rootId)
-                .name(root.path("name").asText(agent)).aiAgentName(agent).apiCollectionId(collectionId)
+                .name(rootName.isEmpty() ? agent : rootName).aiAgentName(agent).apiCollectionId(collectionId)
                 .startTimeMillis(spans.stream().mapToLong(Span::getStartTimeMillis).min().orElse(0))
                 .endTimeMillis(spans.stream().mapToLong(Span::getEndTimeMillis).max().orElse(0))
                 .status(failed ? "error" : "success").totalSpans(spans.size())
@@ -177,9 +181,12 @@ public final class NewRelicTraceParser {
         }
     }
 
-    private static String firstText(JsonNode row, String preferred, String fallback) {
-        String value = row.path(preferred).asText();
-        return value.isEmpty() ? row.path(fallback).asText() : value;
+    private static String firstText(JsonNode row, String... fields) {
+        for (String field : fields) {
+            String value = row.path(field).asText("").trim();
+            if (!value.isEmpty() && !"null".equalsIgnoreCase(value)) return value;
+        }
+        return "";
     }
 
     private static Map<String, Object> content(JsonNode row, String messages, String tool) {

@@ -1343,7 +1343,8 @@ public class HttpCallParser {
             TraceParseResult result = NewRelicTraceParser.parse(response.getPayload(), apiCollectionId);
             dataActor.upsertNewRelicTrace(result.getTrace(), result.getSpans());
             ServiceGraphBuilder.getInstance().updateServiceGraph(apiCollectionId,
-                    buildServiceGraphFromSpans(result.getSpans(), null));
+                    buildServiceGraphFromSpans(result.getSpans(), null),
+                    edge -> "null".equals(edge.getSourceService()) || "null".equals(edge.getTargetService()));
             FeatureAccess access = UsageMetricUtils.getFeatureAccessSaas(Context.getActualAccountId(), "AGENT_TRAFFIC_LOGS");
             if (access != null && access.getIsGranted()) {
                 String host = getHeaderValue(response.getRequestParams().getHeaders(), "host");
