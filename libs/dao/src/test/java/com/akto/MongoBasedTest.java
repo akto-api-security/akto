@@ -40,15 +40,12 @@ public class MongoBasedTest {
         Context.accountId.set(ACCOUNT_ID);
     }
 
+    // No reset: each class resets on start, and later non-Mongo classes still read the account id.
     @AfterClass
     public static void afterClass() throws Exception {
-        try {
-            if (mongod != null) {
-                mongod.stop();
-                mongodExe.stop();
-            }
-        } finally {
-            resetRequestState();
+        if (mongod != null) {
+            mongod.stop();
+            mongodExe.stop();
         }
     }
 
