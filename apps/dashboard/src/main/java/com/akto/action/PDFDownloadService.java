@@ -17,6 +17,7 @@ import com.akto.dto.User;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.utils.Token;
+import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.mongodb.MongoCommandException;
 import com.mongodb.client.model.Filters;
@@ -65,6 +66,35 @@ public class PDFDownloadService {
         return ApiRequest.postRequest(new HashMap<>(), url, requestBody.toString());
     }
 
+    // Interactive downloads share the authenticated request's session with the printer.
+    private static JSONObject sessionReportRequest(String jobId, String reportUrl, User user) throws Exception {
+        HttpServletRequest request = ServletActionContext.getRequest();
+        HttpSession session = request.getSession();
+        String accessToken = Token.generateAccessToken(user.getLogin(), "true");
+        if (request.getHeader("X-API-KEY") != null) {
+            session.setAttribute("login", Context.now());
+        }
+        return new JSONObject()
+                .put("reportId", jobId)
+                .put("reportUrl", reportUrl)
+                .put("accessToken", accessToken)
+                .put("jsessionId", session.getId());
+    }
+
+    static void startWeeklyDownload(String jobId, String reportUrl, User user) throws Exception {
+        JSONObject start = sessionReportRequest(jobId, reportUrl, user)
+                .put("accountId", Context.accountId.get())
+                .put("contextSource", Context.contextSource.get().name());
+        startWeeklyJob(start);
+    }
+
+    private static void startWeeklyJob(JSONObject start) {
+        JsonNode result = callPuppeteer(start);
+        if (result == null || !"IN_PROGRESS".equals(result.path("status").asText())) {
+            throw new WeeklyReportLog.Failure(result == null ? "NO_PRINTER_RESPONSE" : "PRINTER_REJECTED");
+        }
+    }
+
     /**
      * Starts printing a report page to PDF without a logged-in user: puppeteer-replay opens the page with the
      * given report token. The PDF is then fetched with {@link #pollReportPdf} under the same job id.
@@ -74,7 +104,7 @@ public class PDFDownloadService {
         start.put("reportId", jobId);
         start.put("reportUrl", reportUrl);
         start.put("reportToken", reportToken);
-        callPuppeteer(start);
+        startWeeklyJob(start);
     }
 
     /** puppeteer-replay's state of a job: status (IN_PROGRESS, COMPLETED, FAILED, ERROR), base64PDF, message. */
@@ -84,25 +114,52 @@ public class PDFDownloadService {
         return callPuppeteer(poll);
     }
 
+    // Manual downloads poll in separate requests. Only scheduled jobs can measure the whole render here.
+    static JsonNode pollWeeklyJob(String jobId, String mode, long started) {
+        JsonNode node;
+        try {
+            node = pollReportPdf(jobId);
+        } catch (RuntimeException e) {
+            WeeklyReportLog.job(jobId, mode, "POLL", "FAILED", started, WeeklyReportLog.failureReason(e));
+            throw e;
+        }
+        String status = node == null ? "" : node.path("status").asText("");
+        String stage = "MANUAL".equals(mode) ? "POLL" : "RENDER";
+        if ("COMPLETED".equals(status) && node.hasNonNull("base64PDF")) {
+            WeeklyReportLog.job(jobId, mode, stage, "COMPLETED", started, null);
+        } else if (!"IN_PROGRESS".equals(status)) {
+            WeeklyReportLog.job(jobId, mode, stage, "FAILED", started, WeeklyReportLog.printerFailure(node));
+        }
+        return node;
+    }
+
     /** Prints a report page to PDF with a report token; blocks until it is ready and returns it base64-encoded. */
     public static String renderReportPdf(String reportUrl, String reportToken, int timeoutSeconds) throws Exception {
         String reportId = new ObjectId().toHexString();
-        startReportPdf(reportId, reportUrl, reportToken);
+        long started = System.nanoTime();
+        try {
+            startReportPdf(reportId, reportUrl, reportToken);
+        } catch (RuntimeException e) {
+            WeeklyReportLog.job(reportId, "SCHEDULED", "SUBMIT", "FAILED", started, WeeklyReportLog.failureReason(e));
+            throw e;
+        }
+        WeeklyReportLog.job(reportId, "SCHEDULED", "SUBMIT", "ACCEPTED", started, null);
 
         long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
         while (System.currentTimeMillis() < deadline) {
             Thread.sleep(RENDER_POLL_SECONDS * 1000L);
-            JsonNode node = pollReportPdf(reportId);
+            JsonNode node = pollWeeklyJob(reportId, "SCHEDULED", started);
             String status = node == null || node.get("status") == null ? null : node.get("status").textValue();
             if ("COMPLETED".equals(status)) {
                 return node.get("base64PDF").textValue();
             }
             if (status == null || "FAILED".equals(status) || "ERROR".equals(status)) {
-                String reason = node == null || node.get("message") == null ? "" : ": " + node.get("message").textValue();
-                throw new Exception("PDF generation failed for report id " + reportId + ", status " + status + reason);
+                String reason = WeeklyReportLog.printerFailure(node);
+                throw new WeeklyReportLog.Failure("PDF generation failed, traceId=" + WeeklyReportLog.traceId(reportId) + " reason=" + reason);
             }
         }
-        throw new Exception("PDF generation timed out after " + timeoutSeconds + "s for report id " + reportId);
+        WeeklyReportLog.job(reportId, "SCHEDULED", "RENDER", "FAILED", started, "POLL_TIMEOUT");
+        throw new WeeklyReportLog.Failure("PDF generation timed out after " + timeoutSeconds + "s, traceId=" + WeeklyReportLog.traceId(reportId));
     }
 
     public static <T> PDFDownloadResult downloadPDF(
@@ -156,28 +213,11 @@ public class PDFDownloadService {
             loggerMaker.debugAndAddToDb("Triggering " + reportType + " download for report id - " + reportId, LogDb.DASHBOARD);
 
             try {
-                HttpServletRequest request = ServletActionContext.getRequest();
-                HttpSession session = request.getSession();
-                String jsessionId = session.getId();
-                String accessToken = Token.generateAccessToken(user.getLogin(), "true");
-
-                String apiKey = request.getHeader("X-API-KEY");
-                boolean apiKeyFlag = apiKey != null;
-                if (apiKeyFlag) {
-                    session.setAttribute("login", Context.now());
-                }
-
-                String url = System.getenv("PUPPETEER_REPLAY_SERVICE_URL") + "/downloadReportPDF";
-                JSONObject requestBody = new JSONObject();
-                requestBody.put("reportId", reportId);
+                JSONObject requestBody = sessionReportRequest(reportId, reportUrl, user);
                 requestBody.put("username", username);
-                requestBody.put("accessToken", accessToken);
-                requestBody.put("jsessionId", jsessionId);
                 requestBody.put("organizationName", organizationName);
                 requestBody.put("reportDate", reportDate);
-                requestBody.put("reportUrl", reportUrl);
-                String reqData = requestBody.toString();
-                JsonNode node = ApiRequest.postRequest(new HashMap<>(), url, reqData);
+                JsonNode node = callPuppeteer(requestBody);
                 String status = node.get("status").textValue();
                 return new PDFDownloadResult(null, status, null, reportId);
             } catch (Exception e) {
