@@ -40,6 +40,7 @@ import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_NEW_RELIC
 import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_NEW_RELIC_SERVICE;
 import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_NEW_RELIC_USER_KEY;
 import static com.akto.jobs.executors.AIAgentConnectorConstants.CONNECTOR_TYPE_NEW_RELIC;
+import static com.akto.jobs.executors.AIAgentConnectorUtils.getDataIngestionEndpoint;
 
 final class NewRelicSpanImport {
 
@@ -84,12 +85,10 @@ final class NewRelicSpanImport {
         this.configuredService = optional(config, CONFIG_NEW_RELIC_SERVICE);
         Object selectedAgent = config.get(CONFIG_NEW_RELIC_AGENT);
         this.agent = selectedAgent == null ? "" : selectedAgent.toString();
-        HttpUrl base = HttpUrl.parse(required(config, CONFIG_DATA_INGESTION_SERVICE_URL));
-        if (base == null || !base.username().isEmpty() || !base.password().isEmpty()
-                || base.query() != null || base.fragment() != null) {
+        this.ingestion = getDataIngestionEndpoint(required(config, CONFIG_DATA_INGESTION_SERVICE_URL));
+        if (this.ingestion == null) {
             throw new IllegalArgumentException("Invalid data ingestion URL");
         }
-        this.ingestion = base.newBuilder().addPathSegments("api/ingestData").build();
         this.ingestionToken = required(config, CONFIG_JWT_TOKEN);
     }
 

@@ -1,5 +1,7 @@
 package com.akto.jobs.executors;
 
+import okhttp3.HttpUrl;
+
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -54,5 +56,19 @@ public final class AIAgentConnectorUtils {
         return connectorType == null
                 ? JOB_TYPE_AI_AGENT_CONNECTOR
                 : CONNECTOR_TO_JOB_TYPE.getOrDefault(connectorType, JOB_TYPE_AI_AGENT_CONNECTOR);
+    }
+
+    public static HttpUrl getDataIngestionEndpoint(String url) {
+        HttpUrl base = url == null ? null : HttpUrl.parse(url);
+        if (base == null || !base.username().isEmpty() || !base.password().isEmpty()
+                || base.query() != null || base.fragment() != null) {
+            return null;
+        }
+        String ingestPath = "/api/ingestData";
+        String path = base.encodedPath().replaceFirst("/+$", "");
+        if (!path.endsWith(ingestPath)) {
+            path += ingestPath;
+        }
+        return base.newBuilder().encodedPath(path).build();
     }
 }

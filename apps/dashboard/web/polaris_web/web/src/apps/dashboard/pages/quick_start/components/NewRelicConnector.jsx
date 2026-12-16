@@ -1,4 +1,4 @@
-import { Button, HorizontalStack, Select, Text, VerticalStack } from "@shopify/polaris"
+import { Button, HorizontalStack, Select, Text, TextField, VerticalStack } from "@shopify/polaris"
 import { useState } from "react"
 import PasswordTextField from "@/apps/dashboard/components/layouts/PasswordTextField"
 import func from "@/util/func"
@@ -8,6 +8,7 @@ import api from "../api"
 export default function NewRelicConnector() {
     const { canCall } = usePermissions()
     const [userKey, setUserKey] = useState("")
+    const [dataIngestionUrl, setDataIngestionUrl] = useState("")
     const [accounts, setAccounts] = useState([])
     const [accountId, setAccountId] = useState("")
     const [region, setRegion] = useState("")
@@ -31,7 +32,7 @@ export default function NewRelicConnector() {
                     newRelicUserKey: userKey,
                     newRelicAccountId: accountId,
                     newRelicRegion: region,
-                })
+                }, dataIngestionUrl.trim())
                 changeKey("")
                 func.setToast(true, false, "New Relic trace import scheduled")
             } else {
@@ -58,6 +59,16 @@ export default function NewRelicConnector() {
                 disabled={loading || !canCall("api/discoverNewRelicTraceAccounts")}
                 requiredIndicator
             />
+            <TextField
+                label="Data Ingestion Service URL"
+                value={dataIngestionUrl}
+                onChange={setDataIngestionUrl}
+                helpText="Enter the ingestion URL reachable from your Akto account-job executor."
+                type="url"
+                autoComplete="off"
+                disabled={loading || !canCall("api/initiateAIAgentConnectorImport")}
+                requiredIndicator
+            />
             {accounts.length > 1 && <Select
                 label="New Relic account"
                 placeholder="Select an account"
@@ -73,7 +84,7 @@ export default function NewRelicConnector() {
                     onClick={onSave}
                     loading={loading}
                     {...whenAllowed(allowed)}
-                    disabled={!allowed || loading || !userKey.trim() || (starting && !accountId)}
+                    disabled={!allowed || loading || !userKey.trim() || (starting && (!accountId || !dataIngestionUrl.trim()))}
                 >
                     {starting ? "Start importing" : "Find accounts"}
                 </Button>

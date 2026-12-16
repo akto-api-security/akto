@@ -8,7 +8,6 @@ import com.akto.dto.jobs.JobStatus;
 import com.akto.dto.jobs.ScheduleType;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
-import com.akto.utils.guardrails.GuardrailsServiceClient;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensymphony.xwork2.Action;
@@ -191,19 +190,18 @@ public class AIAgentConnectorImportAction extends UserAction {
      */
     private Map<String, String> buildConfig() {
         boolean newRelic = CONNECTOR_TYPE_NEW_RELIC.equals(connectorType);
-        if (!newRelic && (dataIngestionUrl == null || dataIngestionUrl.isEmpty())) {
+        String ingestionUrl = newRelic ? trimToEmpty(dataIngestionUrl) : dataIngestionUrl;
+        if (newRelic && getDataIngestionEndpoint(ingestionUrl) == null) {
+            addActionError("Enter a valid HTTP or HTTPS Data Ingestion Service URL without credentials, a query, or a fragment.");
+            return null;
+        }
+        if (ingestionUrl == null || ingestionUrl.isEmpty()) {
             loggerMaker.error("Missing required Data Ingestion Service URL", LogDb.DASHBOARD);
             return null;
         }
         
         Map<String, String> config = new HashMap<>();
-        if (newRelic) {
-            String ingestionOverride = trimToEmpty(System.getenv("NEW_RELIC_DATA_INGESTION_URL"));
-            config.put(CONFIG_DATA_INGESTION_SERVICE_URL, ingestionOverride.isEmpty()
-                    ? GuardrailsServiceClient.baseUrl(Context.accountId.get()) : ingestionOverride);
-        } else {
-            config.put(CONFIG_DATA_INGESTION_SERVICE_URL, dataIngestionUrl);
-        }
+        config.put(CONFIG_DATA_INGESTION_SERVICE_URL, ingestionUrl);
 
         // create token here
         List<String> scopes = new ArrayList<>(List.of("GUARDRAIL"));
