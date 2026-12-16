@@ -812,6 +812,11 @@ public class DbActor extends DataActor {
         DbLayer.storeSpans(spans);
     }
 
+    @Override
+    public void upsertNewRelicTrace(Trace trace, List<Span> spans) {
+        DbLayer.upsertNewRelicTrace(trace, spans);
+    }
+
     public boolean updateServiceGraphEdges(int apiCollectionId, Map<String, ApiCollection.ServiceGraphEdgeInfo> serviceGraphEdges) {
         return DbLayer.updateServiceGraphEdges(apiCollectionId, serviceGraphEdges);
     }
