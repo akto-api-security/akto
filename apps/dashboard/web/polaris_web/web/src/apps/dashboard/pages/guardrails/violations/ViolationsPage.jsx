@@ -109,6 +109,20 @@ function getClaudeInferenceHookClient(host) {
 
 const MCP_TOOL_RPC_PATH = /^\/(?:mcp\/)?tools\/(?:call|list)(?=[/?#]|$)/i;
 
+// Clients and labels repeat across rows, so cache them rather than redo the client lookup per row.
+const knownAgentClients = new Map();
+const assetLabels = new Map();
+
+function isKnownAgentClient(client) {
+    if (!knownAgentClients.has(client)) knownAgentClients.set(client, findClientInfo(client)?.agentType === CLIENT_TYPES.AI_AGENT);
+    return knownAgentClients.get(client);
+}
+
+function assetLabel(tag) {
+    if (!assetLabels.has(tag)) assetLabels.set(tag, formatDisplayName(tag));
+    return assetLabels.get(tag);
+}
+
 // MCP tool calls come from <device>.<client>.<server>; when <client> is a known AI agent, that agent is the asset, not the tool.
 function getMcpToolRpcAgent(host, url) {
     if (!host || !MCP_TOOL_RPC_PATH.test(url || "")) return null;
@@ -116,8 +130,7 @@ function getMcpToolRpcAgent(host, url) {
     if (inferenceHookClient) return inferenceHookClient;
     const parts = host.split(".");
     if (parts.length < 3 || extractServiceName(host) === host) return null;
-    const client = parts[1];
-    return findClientInfo(client)?.agentType === CLIENT_TYPES.AI_AGENT ? client : null;
+    return isKnownAgentClient(parts[1]) ? parts[1] : null;
 }
 
 function getAssetServiceName(raw) {
@@ -135,7 +148,7 @@ function getAssetServiceName(raw) {
 
 export function formatAssetDisplayName(raw) {
     if (!raw) return null;
-    return formatDisplayName(getAssetServiceName(raw));
+    return assetLabel(getAssetServiceName(raw));
 }
 
 function AssetCellRenderer({ value, data }) {
@@ -686,7 +699,7 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
         actor: event.actor || "",
         user: userDisplay,
         userHost: rawHost,
-        agenticAsset: skillOrToolName || (agenticAssetTag ? formatDisplayName(agenticAssetTag) : null),
+        agenticAsset: skillOrToolName || (agenticAssetTag ? assetLabel(agenticAssetTag) : null),
         agenticAssetRaw: rawAsset,
         agenticAssetTag: skillOrToolName ? (typeLabel === "Skill" ? "skill" : typeLabel === "Tool" ? "tool" : agenticAssetTag) : agenticAssetTag,
         // The column names the agent for MCP tool calls; approvals target the host, so name its server.
