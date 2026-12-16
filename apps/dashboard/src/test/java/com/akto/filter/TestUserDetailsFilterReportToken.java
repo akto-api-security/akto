@@ -52,6 +52,7 @@ import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.utils.JWT;
 import com.akto.utils.ReportRenderToken;
 import com.akto.utils.Token;
+import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.mongodb.BasicDBObject;
 
@@ -64,6 +65,9 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
 
     private static final String USER = "report-user@example.com";
     private static final String REPORT_API = "/api/fetchArgusPostureSummary";
+    private static final String ATLAS_REPORT_API = "/api/fetchPostureSummary";
+    private static final String ARGUS_PAGE = WeeklyReportCategory.AGENTIC.getReportPath();
+    private static final String ATLAS_PAGE = WeeklyReportCategory.ENDPOINT.getReportPath();
     private static final long MINUTE = 60_000L;
 
     private KeyPair signingKey;
@@ -88,6 +92,10 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
         grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC))
                 .thenReturn(FeatureAccess.fullAccess);
         grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ARGUS_WEEKLY_REPORT"))
+                .thenReturn(FeatureAccess.fullAccess);
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, UsageMetricUtils.FEATURE_ENDPOINT_SECURITY))
+                .thenReturn(FeatureAccess.fullAccess);
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ATLAS_WEEKLY_REPORT"))
                 .thenReturn(FeatureAccess.fullAccess);
     }
 
@@ -201,7 +209,7 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         Result result = new Result();
         String token = reportToken();
-        when(request.getRequestURI()).thenReturn(ReportRenderToken.PAGE_PATH);
+        when(request.getRequestURI()).thenReturn(ARGUS_PAGE);
         when(request.getHeader(ReportRenderToken.HEADER)).thenReturn(token);
         when(request.getSession(true)).thenReturn(result.session);
         Map<String, Object> attributes = new HashMap<>();
@@ -234,7 +242,7 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
         assertReached(request(REPORT_API, token));
         grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC))
                 .thenReturn(FeatureAccess.noAccess);
-        assertBlocked(request(ReportRenderToken.PAGE_PATH, token));
+        assertBlocked(request(ARGUS_PAGE, token));
         assertBlocked(request(REPORT_API, token));
     }
 
@@ -244,7 +252,7 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
         assertReached(request(REPORT_API, token));
         grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ARGUS_WEEKLY_REPORT"))
                 .thenReturn(FeatureAccess.noAccess);
-        assertBlocked(request(ReportRenderToken.PAGE_PATH, token));
+        assertBlocked(request(ARGUS_PAGE, token));
         assertBlocked(request(REPORT_API, token));
     }
 
@@ -278,9 +286,52 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
                 RBACDao.clearAccountCache(ACCOUNT_ID);
                 return null;
             });
-            assertBlocked(request(ReportRenderToken.PAGE_PATH, token));
+            assertBlocked(request(ARGUS_PAGE, token));
             versions.verify(() -> RbacCacheVersionDao.syncIfChanged(ACCOUNT_ID));
             profile.verifyNoInteractions();
+        }
+    }
+
+    private static String atlasReportToken() throws Exception {
+        return ReportRenderToken.create(USER, ACCOUNT_ID, "ENDPOINT");
+    }
+
+    @Test
+    public void anAtlasTokenReachesOnlyAtlasApis() throws Exception {
+        String token = atlasReportToken();
+        assertReached(request(ATLAS_REPORT_API, token));
+        assertBlocked(request(REPORT_API, token));
+        assertBlocked(request(ARGUS_PAGE, token));
+    }
+
+    @Test
+    public void anArgusTokenCannotReachAtlasPageOrApis() throws Exception {
+        String token = reportToken();
+        assertBlocked(request(ATLAS_REPORT_API, token));
+        assertBlocked(request(ATLAS_PAGE, token));
+    }
+
+    @Test
+    public void revokingAtlasBlocksTheScheduledPageAndApi() throws Exception {
+        String token = atlasReportToken();
+        assertReached(request(ATLAS_REPORT_API, token));
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ATLAS_WEEKLY_REPORT"))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertBlocked(request(ATLAS_PAGE, token));
+            assertBlocked(request(ATLAS_REPORT_API, token));
+        }
+    }
+
+    @Test
+    public void atlasIsAllowedOnLocalDeploymentWithoutStigg() throws Exception {
+        String token = atlasReportToken();
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ATLAS_WEEKLY_REPORT"))
+                .thenReturn(FeatureAccess.noAccess);
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(true);
+            assertReached(request(ATLAS_REPORT_API, token));
         }
     }
 

@@ -65,7 +65,7 @@ public class UserDetailsFilter implements Filter {
     private static final String VERIFIED_REPORT_PAGE = UserDetailsFilter.class.getName() + ".verifiedReportPage";
 
     public static boolean isVerifiedReportPage(HttpServletRequest request) {
-        return ReportRenderToken.PAGE_PATH.equals(request.getRequestURI())
+        return ReportRenderToken.isReportPage(request.getRequestURI())
                 && Boolean.TRUE.equals(request.getAttribute(VERIFIED_REPORT_PAGE));
     }
 
@@ -91,14 +91,10 @@ public class UserDetailsFilter implements Filter {
      */
     private static void filterWithReportRenderToken(String token, String requestURI, HttpServletRequest request,
                                                     HttpServletResponse response, FilterChain filterChain) throws IOException, ServletException {
-        if (!ReportRenderToken.isAllowedPath(requestURI)) {
-            WeeklyReportLog.authFailure(request, "ROUTE_NOT_ALLOWED", 403);
-            response.sendError(403);
-            return;
-        }
         User user;
         int accountId;
         CONTEXT_SOURCE contextSource;
+        WeeklyReportCategory category;
         Claims claims;
         try {
             claims = ReportRenderToken.verify(token);
@@ -108,9 +104,20 @@ public class UserDetailsFilter implements Filter {
                 return;
             }
             accountId = (Integer) claims.get("accountId");
-            contextSource = CONTEXT_SOURCE.valueOf(((String) claims.get("contextSource")).toUpperCase());
+            category = ReportRenderToken.categoryFromClaim(claims.get("contextSource"));
+            if (category == null) {
+                WeeklyReportLog.authFailure(request, "INVALID_CLAIMS", 403);
+                response.sendError(403);
+                return;
+            }
+            contextSource = category.getContextSource();
         } catch (Exception e) {
             WeeklyReportLog.authFailure(request, WeeklyReportLog.tokenFailure(e), 403);
+            response.sendError(403);
+            return;
+        }
+        if (!ReportRenderToken.isAllowedPath(requestURI, contextSource)) {
+            WeeklyReportLog.authFailure(request, "ROUTE_NOT_ALLOWED", 403);
             response.sendError(403);
             return;
         }
@@ -130,14 +137,14 @@ public class UserDetailsFilter implements Filter {
         Context.contextSource.set(contextSource);
         Context.accountId.set(accountId);
         Context.userId.set(user.getId());
-        boolean reportPage = ReportRenderToken.PAGE_PATH.equals(requestURI);
+        boolean reportPage = category.getReportPath().equals(requestURI);
         RbacCacheVersionDao.syncIfChanged(accountId);
         if (RBACDao.getCurrentRoleForUser(user.getId(), accountId) != RBAC.Role.ADMIN) {
             WeeklyReportLog.authFailure(request, "ADMIN_REQUIRED", 403);
             response.sendError(403);
             return;
         }
-        if (!WeeklyReportCategory.AGENTIC.isEnabledFor(accountId)) {
+        if (!category.isEnabledFor(accountId)) {
             WeeklyReportLog.authFailure(request, "ENTITLEMENT_REQUIRED", 403);
             response.sendError(403);
             return;
@@ -542,7 +549,7 @@ public class UserDetailsFilter implements Filter {
                 httpServletResponse.sendError(403);
                 return;
             }
-            boolean needsPageDetails = accessTokenFromRequest == null || ReportRenderToken.PAGE_PATH.equals(requestURI);
+            boolean needsPageDetails = accessTokenFromRequest == null || ReportRenderToken.isReportPage(requestURI);
             if (needsPageDetails && !ProfileAction.executeMeta1(utility, user, httpServletRequest, httpServletResponse)) {
                 logReportRejection(httpServletRequest, "PROFILE_INIT_FAILED");
                 rejectNoAccount(httpServletRequest, httpServletResponse);

@@ -1,0 +1,61 @@
+// Shared helpers for product weekly reports (Argus, Atlas).
+import func from '@/util/func'
+
+export const DAY = 24 * 60 * 60
+export const WEEK = 7 * DAY
+export const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+
+/**
+ * Admins of accounts with the given Stigg feature. Pass { localBypass: true } so a local
+ * dashboard can open the report without Stigg (Atlas only).
+ */
+export function weeklyReportAccess(featureLabel, { localBypass = false } = {}) {
+    const isAdmin = window.USER_ROLE === 'ADMIN'
+    const featureGranted = (localBypass && func.checkLocal()) || func.checkForFeatureSaas(featureLabel)
+    return { isAdmin, featureGranted, allowed: isAdmin && featureGranted }
+}
+
+// The Monday (00:00 UTC) of the week given as YYYY-MM-DD, or of last week when none is given.
+export function resolveWeekStart(weekParam) {
+    if (weekParam) {
+        const parsed = Date.parse(weekParam + 'T00:00:00Z')
+        if (!isNaN(parsed)) {
+            const day = new Date(parsed).getUTCDay() // 0 = Sunday
+            return parsed / 1000 - ((day + 6) % 7) * DAY
+        }
+    }
+    const now = new Date()
+    const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000
+    const thisMonday = todayStart - ((now.getUTCDay() + 6) % 7) * DAY
+    return thisMonday - WEEK
+}
+
+// Runs every call even if some fail, so one missing source doesn't blank the report.
+export async function settle(calls) {
+    const keys = Object.keys(calls)
+    const results = await Promise.allSettled(keys.map((k) => calls[k]()))
+    const data = {}
+    const errors = {}
+    results.forEach((r, i) => {
+        if (r.status === 'fulfilled') data[keys[i]] = r.value
+        else errors[keys[i]] = r.reason?.message || r.reason?.response?.data?.actionErrors?.[0] || String(r.reason)
+    })
+    return { data, errors }
+}
+
+export const fmt = (n) => (n === null || n === undefined ? '–' : Number(n).toLocaleString('en-US'))
+export const fmtDate = (ts, withYear) => new Date(ts * 1000).toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC',
+})
+export const periodLabel = (start, end) => `${fmtDate(start)} – ${fmtDate(end, true)}`
+export const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`
+
+export function change(current, previous) {
+    if (current === null || current === undefined || previous === null || previous === undefined) return null
+    return current - previous
+}
+export function changeText(diff, suffix = 'vs last week') {
+    if (diff === null) return 'No data for last week'
+    if (diff === 0) return `No change ${suffix}`
+    return `${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))} ${suffix}`
+}

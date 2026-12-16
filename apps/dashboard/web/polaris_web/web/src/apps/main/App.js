@@ -88,6 +88,8 @@ import ThreatDetectionPage from "../dashboard/pages/threat_detection/ThreatDetec
 import ThreatReport from "../dashboard/pages/threat_detection/threat_report/ThreatReport";
 import ArgusWeeklyReport from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReport";
 import ArgusWeeklyReportView from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReportView";
+import AtlasWeeklyReport from "../dashboard/pages/atlas_weekly_report/AtlasWeeklyReport";
+import AtlasWeeklyReportView from "../dashboard/pages/atlas_weekly_report/AtlasWeeklyReportView";
 
 import {PollingProvider} from "./PollingProvider";
 import Help from "../dashboard/pages/settings/help_and_support/Help";
@@ -211,6 +213,10 @@ const router = createBrowserRouter([
                         // The weekly report email's pages for last week, with a PDF download
                         path: "agentic-posture/weekly-report",
                         element: <ArgusWeeklyReportView/>,
+                    },
+                    {
+                        path: "security-posture/weekly-report",
+                        element: <AtlasWeeklyReportView/>,
                     },
                     {
                         path: "view",
@@ -837,6 +843,11 @@ const router = createBrowserRouter([
                 // Argus weekly report (printed to PDF for the weekly email); not linked from the UI.
                 path: "argus/report/weekly",
                 element: <ArgusWeeklyReport/>
+            },
+            {
+                // Atlas weekly report (printed to PDF for the weekly email); not linked from the UI.
+                path: "atlas/report/weekly",
+                element: <AtlasWeeklyReport/>
             },
             {
                 path: "mcp-oauth/consent",

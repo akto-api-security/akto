@@ -12,8 +12,9 @@ import PersistStore from '@/apps/main/PersistStore'
 import func from '@/util/func'
 import request from '@/util/request'
 import { ArgusWeeklyReportPages } from './ArgusWeeklyReport'
-import { fetchArgusWeeklyReport, resolveWeekStart, WEEK, weeklyReportAccess } from './argusWeeklyReportData'
-import './styles.css'
+import { fetchArgusWeeklyReport, resolveWeekStart, weeklyReportAccess } from './argusWeeklyReportData'
+import { WEEK } from '../weekly_report/shared'
+import '../weekly_report/styles.css'
 
 const POLL_MS = 3000
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000

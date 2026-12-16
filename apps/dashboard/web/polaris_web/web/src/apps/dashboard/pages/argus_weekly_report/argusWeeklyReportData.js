@@ -4,52 +4,19 @@ import dashboardApi from '../dashboard/api'
 import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
-import func from '@/util/func'
+import { DAY, WEEK, SEVERITIES, settle, resolveWeekStart, weeklyReportAccess as sharedWeeklyReportAccess } from '../weekly_report/shared'
 
-export const DAY = 24 * 60 * 60
-export const WEEK = 7 * DAY
-export const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+export { DAY, WEEK, SEVERITIES, resolveWeekStart }
+
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
 const RUNS_TO_SCAN = 10
 const REDTEAM_DASHBOARD_CATEGORY = 'Agentic Security'
 const PROMPT_INJECTION_FILTER = { subCategory: ['PromptInjection'] }
 
-// The weekly report is for admins of accounts with the ARGUS_WEEKLY_REPORT feature, like the email.
-// Checked on both pages that show it: the dashboard view and the print route the email is printed from.
+// Admins of accounts with ARGUS_WEEKLY_REPORT. No local bypass (that is Atlas-only).
 export function weeklyReportAccess() {
-    const isAdmin = window.USER_ROLE === 'ADMIN'
-    const featureGranted = func.checkForFeatureSaas('ARGUS_WEEKLY_REPORT')
-    return { isAdmin, featureGranted, allowed: isAdmin && featureGranted }
-}
-
-// The Monday (00:00 UTC) of the week given as YYYY-MM-DD, or of last week when none is given.
-// The weekly email covers the week that ended the night before it is sent.
-export function resolveWeekStart(weekParam) {
-    if (weekParam) {
-        const parsed = Date.parse(weekParam + 'T00:00:00Z')
-        if (!isNaN(parsed)) {
-            const day = new Date(parsed).getUTCDay() // 0 = Sunday
-            return parsed / 1000 - ((day + 6) % 7) * DAY
-        }
-    }
-    const now = new Date()
-    const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 1000
-    const thisMonday = todayStart - ((now.getUTCDay() + 6) % 7) * DAY
-    return thisMonday - WEEK
-}
-
-// Runs every call even if some fail, so one missing source doesn't blank the report.
-async function settle(calls) {
-    const keys = Object.keys(calls)
-    const results = await Promise.allSettled(keys.map((k) => calls[k]()))
-    const data = {}
-    const errors = {}
-    results.forEach((r, i) => {
-        if (r.status === 'fulfilled') data[keys[i]] = r.value
-        else errors[keys[i]] = r.reason?.message || r.reason?.response?.data?.actionErrors?.[0] || String(r.reason)
-    })
-    return { data, errors }
+    return sharedWeeklyReportAccess('ARGUS_WEEKLY_REPORT')
 }
 
 const sum = (arr) => arr.reduce((a, b) => a + (b || 0), 0)

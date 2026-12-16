@@ -130,6 +130,16 @@ public class TestWeeklyReportCron extends MongoBasedTest {
     }
 
     @Test
+    public void atlasIsSentMondayAt9InTheAccountsTimezone() {
+        WeeklyReportSchedule schedule = new WeeklyReportSchedule();
+        schedule.setCategory("ENDPOINT");
+        ZoneId kolkata = ZoneId.of("Asia/Kolkata");
+        // Wednesday Dec 2, 2026 -> Monday Dec 7, 09:00 IST
+        assertEquals(epoch(2026, 12, 7, 9, kolkata),
+                WeeklyReportCron.nextRunAt(schedule, accountIn("Asia/Kolkata"), new Config.WeeklyReportConfig(), epoch(2026, 12, 2, 10, kolkata), 0));
+    }
+
+    @Test
     public void oneAccountsSendTimeWinsOverTheConfig() {
         WeeklyReportSchedule schedule = new WeeklyReportSchedule();
         schedule.setCategory("AGENTIC");

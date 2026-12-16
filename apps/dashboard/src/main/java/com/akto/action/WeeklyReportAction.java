@@ -42,6 +42,10 @@ public class WeeklyReportAction extends UserAction {
             addActionError("This dashboard has no weekly report");
             return ERROR.toUpperCase();
         }
+        if (!category.isEnabledFor(Context.accountId.get())) {
+            addActionError("The weekly report is not enabled for this account");
+            return "FORBIDDEN";
+        }
         LocalDate weekStart = lastWeek(Context.now());
         jobId = newJobId();
         long started = System.nanoTime();

@@ -53,6 +53,7 @@ public final class WeeklyReportEmail {
         values.put("firstName", firstName(recipient.getName()));
         values.put("productName", report.category.getProductName());
         values.put("shortName", report.category.getShortName());
+        values.put("summary", report.category.getSummary());
         values.put("accountName", report.accountName);
         values.put("period", WeeklyReportTimes.longPeriod(report.weekStart));
         values.put("dashboardUrl", report.dashboardUrl);

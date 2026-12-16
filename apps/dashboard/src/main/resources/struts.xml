@@ -13167,13 +13167,11 @@
         <action name="api/downloadWeeklyReportPdf" class="com.akto.action.WeeklyReportAction" method="downloadWeeklyReportPdf">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />
-            <!-- Admins only, like the weekly email -->
+            <!-- Admins only, like the weekly email. Entitlement is checked in WeeklyReportAction
+                 so it can vary by product (Argus vs Atlas). -->
             <interceptor-ref name="roleAccessInterceptor">
                 <param name="featureLabel">ADMIN_ACTIONS</param>
                 <param name="accessType">READ</param>
-            </interceptor-ref>
-            <interceptor-ref name="usageInterceptor">
-                <param name="featureLabel">ARGUS_WEEKLY_REPORT</param>
             </interceptor-ref>
             <result name="SUCCESS" type="json">
                 <param name="includeProperties">^jobId,^status,^pdf,^error</param>
