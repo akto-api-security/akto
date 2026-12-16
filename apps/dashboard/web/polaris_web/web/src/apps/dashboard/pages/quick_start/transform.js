@@ -19,6 +19,7 @@ import AktoJax from "./components/AktoJax"
 import McpScan from "./components/McpScan" 
 import AiAgentScan from "./components/AiAgentScan"
 import AIAgentConnectorImport from "./components/AIAgentConnectorImport"
+import NewRelicConnector from "./components/NewRelicConnector"
 import { isGenAISecurityCategory, isMCPSecurityCategory, isAgenticSecurityCategory, isDastCategory, isApiSecurityCategory, isEndpointSecurityCategory } from "../../../main/labelHelper"
 import McpRecon from "./components/McpRecon"
 import McpProxy from "./components/McpProxy"
@@ -748,6 +749,15 @@ const snowflakeObj = {
         docsUrl={DOCS_URL_SNOWFLAKE}
         recurringIntervalSeconds={INTERVAL_SNOWFLAKE}
     />
+}
+
+const newRelicImportObj = {
+    icon: '/public/new-relic-logo.svg',
+    label: "New Relic",
+    text: "Import AI agent traces from your New Relic account.",
+    docsUrl: 'https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/',
+    key: "NEW_RELIC_IMPORT",
+    component: <NewRelicConnector />
 }
 
 const dockerObj = {
@@ -2481,7 +2491,7 @@ const quickStartFunc = {
 
         const aiAgentConnectors = [
             awsBedrockObj, awsAgentCoreObj, alibabaCloudObj, azureFoundryImportObj, gcpVertexAiImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
-            n8nImportObj, langchainImportObj, snowflakeObj,
+            n8nImportObj, langchainImportObj, snowflakeObj, newRelicImportObj,
             vertexAICustomDeployedModelImportObj, salesforceImportObj
         ]
 
@@ -2632,9 +2642,10 @@ const quickStartFunc = {
     },
 
     getConnectorsList: function () {
+        const argusConnectors = isAgenticSecurityCategory() ? [newRelicImportObj] : []
 
         if(func.checkLocal() || func.isLimitedAccount()){
-            return [burpObj, postmanObj, openApiObj, harFileUploadObj, impervaImportObj, n8nImportObj, langchainImportObj, copilotStudioImportObj, copilotStudioMultiEnvImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, databricksImportObj, azureFoundryImportObj, gcpVertexAiImportObj, neovimHookObj, openCodeHookObj, hermesHookObj]
+            return [burpObj, postmanObj, openApiObj, harFileUploadObj, impervaImportObj, n8nImportObj, langchainImportObj, copilotStudioImportObj, copilotStudioMultiEnvImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, databricksImportObj, azureFoundryImportObj, gcpVertexAiImportObj, neovimHookObj, openCodeHookObj, hermesHookObj, ...argusConnectors]
         }
 
         // Combine all categories into connectorsList
@@ -2644,7 +2655,7 @@ const quickStartFunc = {
             harFileUploadObj, kongObj, tcpObj, mirroringObj, hybridSaasObj, authenticationTokenObj, apiInventoryFromSourceCodeObj,
             ebpfObj, ebpfMTLSObj, istioObj, pythonObj, awsApiGatewayObj, awsLambdaObj,
             apigeeObj, iisObj, azureObj, cloudflareObj, f5Obj, goObj, haproxyObj, javaObj, kongmeshObj, layer7Obj, nodejsObj, openshiftObj, threescaleObj, githubObj, gitlabObj, bitbucketObj, aktoJaxObj,
-            cloudflareWarpObj, /* zscalerObj, */ snowflakeObj,
+            cloudflareWarpObj, /* zscalerObj, */ snowflakeObj, ...argusConnectors,
             intuneEndpointObj, ninjaoneEndpointObj, automoxEndpointObj,
             jamfEndpointObj, kandjiEndpointObj, customEndpointObj,
             microsoftDefenderObj, microsoftDefenderRunQueriesObj, sentinelOneObj, crowdStrikeObj

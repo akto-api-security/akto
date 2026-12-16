@@ -192,17 +192,21 @@ public class CyborgApiClient {
      */
     public static void updateJob(ObjectId id, Map<String, Object> updates) {
         try {
-            Map<String, Object> requestBody = new HashMap<>();
-            requestBody.put("jobId", id.toString());
-            requestBody.put("updates", updates);
-
-            logger.debug("Updating job: jobId={}, fields={}", id, updates.keySet()); // values may hold secrets
-            makePostRequest("/updateAccountJob", requestBody);
+            updateJobOrThrow(id, updates);
             logger.debug("Successfully updated job: jobId={}", id);
 
         } catch (Exception e) {
             logger.error("Failed to update job: jobId={}", id, e);
         }
+    }
+
+    public static void updateJobOrThrow(ObjectId id, Map<String, Object> updates) throws IOException {
+        Map<String, Object> requestBody = new HashMap<>();
+        requestBody.put("jobId", id.toString());
+        requestBody.put("updates", updates);
+
+        logger.debug("Updating job: jobId={}, fields={}", id, updates.keySet());
+        makePostRequest("/updateAccountJob", requestBody);
     }
 
     /**

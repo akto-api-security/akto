@@ -5,7 +5,6 @@ import { useEffect, useState } from "react"
 import settingFunctions from "../module"
 import func from "@/util/func"
 import { usePermissions, whenAllowed } from "@/util/permissions"
-import NewRelicTraces from "./NewRelicTraces"
 
 function NewRelic() {
     
@@ -122,7 +121,6 @@ function NewRelic() {
             title="New Relic"
             cardContent={cardContent}
             component={newRelicCard}
-            secondaryComponent={<NewRelicTraces />}
             docsUrl="https://docs.akto.io/integrations/new-relic"
             readOnly={!canCall('api/addNewRelicIntegration')}
         />

@@ -203,6 +203,14 @@ const api = {
         })
     },
 
+    discoverNewRelicTraceAccounts(newRelicUserKey) {
+        return request({
+            url: '/api/discoverNewRelicTraceAccounts',
+            method: 'post',
+            data: { newRelicUserKey },
+        })
+    },
+
     initiateMCPScan(serverUrl, authKey, authValue, dashboardUrl, testRoleHexId, miniTestingName) {
         return request({
             url: '/api/initiateMCPScan',
