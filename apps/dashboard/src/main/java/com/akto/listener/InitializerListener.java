@@ -2595,6 +2595,10 @@ public class InitializerListener implements ServletContextListener {
                     logger.debug("Starting init functions and scheduling jobs at " + now);
                     logger.info("Job mode: " + runJobFunctions + " (runAnyway: " + runJobFunctionsAnyway + ")");
 
+                    if (runJobFunctions == 1 || runJobFunctionsAnyway) {
+                        SentinelCron.schedule();
+                    }
+
                     AccountTask.instance.executeTask(new Consumer<Account>() {
                         @Override
                         public void accept(Account account) {

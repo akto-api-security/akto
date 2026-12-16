@@ -593,6 +593,11 @@ public class DashboardRouter implements ARouter {
                 }
                 Document saved = SentinelForwarder.saveConfig(ctx.get("accountId"), req,
                     Boolean.TRUE.equals(req.getBoolean("enabled")));
+                if (saved == null) {
+                    ctx.response().setStatusCode(409).end(new JsonObject()
+                        .put("errorMessage", "Stream settings changed. Refresh and try again.").encode());
+                    return;
+                }
                 ctx.response().setStatusCode(200).end(saved.toJson());
             });
 
