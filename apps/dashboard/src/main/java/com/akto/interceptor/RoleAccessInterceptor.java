@@ -4,6 +4,7 @@ import com.akto.action.TraceAction;
 import com.akto.dao.tracing.TraceDao;
 import com.akto.dto.tracing.model.Trace;
 import com.akto.utils.ArgusCollectionScope;
+import com.akto.utils.DashboardPageAccess;
 import com.mongodb.client.model.Filters;
 import com.akto.audit_logs_util.Audit;
 import com.akto.audit_logs_util.AuditLogsUtil;
@@ -43,6 +44,7 @@ import com.opensymphony.xwork2.interceptor.AbstractInterceptor;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import org.apache.struts2.ServletActionContext;
@@ -191,6 +193,7 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
     @Override
     public String intercept(ActionInvocation invocation) throws Exception {
         ApiAuditLogs apiAuditLogs = null;
+        Set<String> allowedActions = DashboardPageAccess.allowedActions(ServletActionContext.getRequest());
         int timeNow = Context.now();
         try {
             HttpServletRequest request = ServletActionContext.getRequest();
@@ -312,12 +315,18 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
             // that haven't paid for the RBAC feature (custom roles). ADMIN_ACTIONS is exempt from
             // this relaxation: it gates a genuinely dangerous capability and is always enforced
             // regardless of billing tier.
-            if(!(UsageMetricCalculator.isRbacFeatureAvailable(sessionAccId) || featureLabel.equalsIgnoreCase(RbacEnums.Feature.ADMIN_ACTIONS.toString()))){
+            if(allowedActions == null && !(UsageMetricCalculator.isRbacFeatureAvailable(sessionAccId) || featureLabel.equalsIgnoreCase(RbacEnums.Feature.ADMIN_ACTIONS.toString()))){
                 logger.debug("Time by feature label check in: " + (Context.now() - timeNow));
                 return invocation.invoke();
             }
 
-            String accessError = accessError(featureLabel, accessType, collectionScope, invocation.getAction(), user, sessionAccId, userRoleRecord);
+            // Page grants authorize exact reads, including the three audited content views
+            // marked READ_WRITE in Struts. Keep the normal audit and usage interceptors.
+            String accessError = allowedActions == null
+                    ? accessError(featureLabel, accessType, collectionScope, invocation.getAction(), user, sessionAccId, userRoleRecord)
+                    : allowedActions.contains(invocation.getProxy().getActionName())
+                            ? collectionScopeError(collectionScope, invocation.getAction(), user, sessionAccId)
+                            : ROLE_DENIED_MESSAGE;
             if (accessError != null) {
                 // app log only (no DB write), so a page repeatedly calling an API it cannot use adds no load
                 logger.info("RBAC denied api: " + invocation.getProxy().getActionName() + " userId: " + userId + " role: " + userRole + " feature: " + featureLabel + " " + accessType);
@@ -403,7 +412,7 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
         } catch(Exception e) {
             String api = invocation.getProxy().getActionName();
             // A failed access check must not grant access. Until AKTO_RBAC_DENY_ON_ERROR is on, it is only logged (report-only).
-            boolean deny = DENY_ON_ERROR && DashboardMode.isMetered();
+            boolean deny = allowedActions != null || (DENY_ON_ERROR && DashboardMode.isMetered());
             String error = "Error in RoleInterceptor for api: " + api + " ERROR: " + e.getMessage() + (deny ? " (denied)" : " (allowed, report-only)");
             loggerMaker.errorAndAddToDb(e, error);
             if (deny) {

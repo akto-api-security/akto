@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useRef } from 'r
 import testingApi from "../dashboard/pages/testing/api"
 import homeRequests from '../dashboard/pages/home/api';
 import PersistStore from './PersistStore';
+import { usePermissions } from '@/util/permissions';
 import { isEndpointSecurityCategory } from './labelHelper';
 const PollingContext = createContext();
 const ACTIVE_POLL_MS = 2000;
@@ -10,6 +11,7 @@ const IDLE_POLL_MS = 10000;
 export const usePolling = () => useContext(PollingContext);
 
 export const PollingProvider = ({ children }) => {
+    const { loaded, pages } = usePermissions();
     const [currentTestsObj, setCurrentTestsObj] = useState({
         totalTestsCompleted: 0,
         totalTestsInitiated: 0,
@@ -22,6 +24,7 @@ export const PollingProvider = ({ children }) => {
     const pollingStoppedRef = useRef(false);
 
     useEffect(() => {
+        if (!loaded || pages) return;
         // Poll fast only while tests are running (recurring runs stay queued), and not at all while the tab is hidden
         let effectActive = true;
         const scheduleNextPoll = (delay) => {
@@ -93,7 +96,7 @@ export const PollingProvider = ({ children }) => {
             clearTimeout(intervalIdRef.current);
             clearInterval(intervalAlertRef.current);
         };
-    }, []);
+    }, [loaded, pages]);
 
     const clearPollingInterval = () => {
         pollingStoppedRef.current = true;

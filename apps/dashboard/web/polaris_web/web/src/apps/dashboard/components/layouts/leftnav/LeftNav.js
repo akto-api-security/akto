@@ -103,7 +103,7 @@ export default function LeftNav() {
     }));
 
     const dashboardCategory = PersistStore((state) => state.dashboardCategory) || "API Security";
-    const { canCall } = usePermissions();
+    const { canCall, pages } = usePermissions();
 
     let reportsSubNavigationItems = [
         {
@@ -875,6 +875,15 @@ export default function LeftNav() {
             }] : [])
         ]
 
+        if (pages) {
+            return [items[0], ...pages.map(({ feature, path, label }) => ({
+                label,
+                icon: feature === "TRACES_PAGE" ? InventoryFilledMajor : LockMajor,
+                selected: location.pathname === path,
+                onClick: () => { navigate(path); setActive("normal"); },
+            }))];
+        }
+
         // Add Ask AI navigation item
         const askAiExists = items.find(item => item.key === "ask_ai")
         if (!askAiExists) {
@@ -923,7 +932,7 @@ export default function LeftNav() {
         }
 
         return withoutPagesTheRoleCantOpen(items, canCall)
-    }, [activeAccount, accounts, dashboardCategory, handleAccountChange, isAllowedDashboardUser, showAgenticPosture, leftNavSelected, currPathString, canCall])
+    }, [activeAccount, accounts, dashboardCategory, handleAccountChange, isAllowedDashboardUser, showAgenticPosture, leftNavSelected, currPathString, canCall, pages, location.pathname])
 
     const navigationMarkup = (
         <div className={`${active} ${dashboardCategory === "Agentic Security" ? "agentic-security-nav" : ""}`}>

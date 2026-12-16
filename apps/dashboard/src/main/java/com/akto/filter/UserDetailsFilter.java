@@ -22,6 +22,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.DashboardMode;
 import com.akto.util.McpOAuthUtils;
+import com.akto.utils.DashboardPageAccess;
 import com.akto.utils.JWT;
 import com.akto.utils.ReportRenderToken;
 import com.akto.utils.Token;
@@ -289,7 +290,7 @@ public class UserDetailsFilter implements Filter {
                     setSession(session, username, "false");
                     Context.userId.set(user.getId());
                     try {
-                        filterChain.doFilter(servletRequest, servletResponse);
+                        forwardAuthorized(httpServletRequest, httpServletResponse, filterChain, user);
                     } finally {
                         // MCP clients send no cookies, so end the session instead of keeping it
                         try {
@@ -573,7 +574,19 @@ public class UserDetailsFilter implements Filter {
 
         }
 
-        filterChain.doFilter(servletRequest, servletResponse);
+        forwardAuthorized(httpServletRequest, httpServletResponse, filterChain, user);
+    }
+
+    private void forwardAuthorized(HttpServletRequest request, HttpServletResponse response, FilterChain chain, User user)
+            throws IOException, ServletException {
+        if (user != null && Context.accountId.get() != null
+                && !DashboardPageAccess.allowRequest(request, user.getId(), Context.accountId.get())) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json");
+            response.getWriter().write("{\"actionErrors\":[\"Your role does not have access to this page.\"]}");
+            return;
+        }
+        chain.doFilter(request, response);
     }
 
     public boolean endPointBlockedForApiToken(String endpoint) {

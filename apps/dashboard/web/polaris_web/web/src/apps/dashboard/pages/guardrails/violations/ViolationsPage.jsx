@@ -248,13 +248,13 @@ const DEFAULT_COL_DEF = {
 };
 
 function HumanResponseCellRenderer({ value, data, onHumanApproval }) {
-    const { canCall } = usePermissions();
+    const { canCall, pages } = usePermissions();
     const response = data?.humanResponse ?? value;
     const pending = isHumanApprovalPending(response);
     return (
         <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             <HumanResponseBadge response={response} />
-            {pending && (
+            {!pages && pending && (
                 <HumanApprovalActions
                     pending
                     subtle
@@ -849,7 +849,8 @@ function ViolationsDashboard({ summaryData, usernameMap, summary, onSeverityClic
     // and hidden on the demo account, which has no Agent Gateway writing GUARDRAIL_* metrics.
     // Everyone else gets Open/Other Violations side by side instead of stacked, since there's
     // no third column to fill the space next to them.
-    const isAktoUser = window.USER_NAME?.includes('@akto.io') && !func.isDemoAccount();
+    const { canCall } = usePermissions();
+    const isAktoUser = canCall('api/metrics') && window.USER_NAME?.includes('@akto.io') && !func.isDemoAccount();
 
     const openCard = (
         <SummaryPanel loading={summary.severity.loading || summary.counts.loading} error={summary.severity.error || summary.counts.error}>
@@ -1007,6 +1008,7 @@ function Violations() {
     const location = useLocation();
     const insights = useInsightsEntryPoint();
     const [traceIdFilter] = useState(() => new URLSearchParams(location.search).get("traceId") || "");
+    const { pages } = usePermissions();
 
     const newLayout = LocalStore((state) => state.guardrailViolationsNewLayout);
     const setGuardrailViolationsNewLayout = LocalStore((state) => state.setGuardrailViolationsNewLayout);
@@ -1018,10 +1020,10 @@ function Violations() {
         : "/dashboard/guardrails/activity";
 
     useEffect(() => {
-        if (!newLayout) {
+        if (!pages && !newLayout) {
             navigate(traceIdFilter ? `${legacyPath}?${new URLSearchParams({ traceId: traceIdFilter })}` : legacyPath, { replace: true });
         }
-    }, [navigate, legacyPath, newLayout, traceIdFilter]);
+    }, [navigate, legacyPath, newLayout, traceIdFilter, pages]);
 
     const handleLayoutToggle = useCallback((checked) => {
         setGuardrailViolationsNewLayout(checked);
@@ -1207,11 +1209,12 @@ function Violations() {
 
     // ─── Load username map once ──────────────────────────────────────────────
     useEffect(() => {
+        if (pages) return;
         fetchEndpointShieldUsernameMap().then(map => {
             usernameMapRef.current = map;
             setUsernameMap(map);
         });
-    }, []);
+    }, [pages]);
 
     // ─── Fetch filter values from backend ────────────────────────────────────
     useEffect(() => {
@@ -1417,21 +1420,22 @@ function Violations() {
     }, [setGuardrailApprovedByPolicy]);
 
     useEffect(() => {
-        refreshApprovedByPolicy();
-    }, [refreshApprovedByPolicy]);
+        if (!pages) refreshApprovedByPolicy();
+    }, [refreshApprovedByPolicy, pages]);
 
     // Compliance clauses for the Compliance column. Shared loader (formatUtils.js) - was
     // copy-pasted here from SusDataTable.jsx/ThreatCompliancePage.jsx; centralised so there's
     // one fetch, and skipped entirely if a prior page already populated the SessionStore map.
     useEffect(() => {
         let cancelled = false;
+        if (pages) return;
         loadGuardrailComplianceMap().then((capabilityMap) => {
             if (cancelled) return;
             guardrailComplianceMapRef.current = capabilityMap;
             gridRef.current?.api?.refreshServerSide({ purge: false });
         });
         return () => { cancelled = true; };
-    }, []);
+    }, [pages]);
 
     const submitInlineApprove = useCallback(async () => {
         const policyName = approveRow?.filterId;
@@ -1516,12 +1520,13 @@ function Violations() {
     }), [filterValues, assetHostsByLabel]);
 
     const colDefs = useMemo(
-        () => buildColDefs(extendedFilterValues, isNeedsApprovalTab && func.canManageGuardrailPolicies(), openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab || isMisconfiguredTab || isVulnerableAppsTab, isUnderReviewTab ? caseOwners : null),
-        [extendedFilterValues, isNeedsApprovalTab, openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isUnderReviewTab, caseOwners],
+        () => buildColDefs(extendedFilterValues, !pages && isNeedsApprovalTab && func.canManageGuardrailPolicies(), openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab || isMisconfiguredTab || isVulnerableAppsTab, isUnderReviewTab ? caseOwners : null),
+        [pages, extendedFilterValues, isNeedsApprovalTab, openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isUnderReviewTab, caseOwners],
     );
 
     // ─── Fetch latency data ──────────────────────────────────────────────────
     useEffect(() => {
+        if (pages) return;
         threatDetectionApi.fetchGuardrailLatency(startTimestamp, endTimestamp)
             .then(res => {
                 const metrics = res?.result?.metrics || [];
@@ -1557,7 +1562,7 @@ function Violations() {
                 }
             })
             .catch(() => setLatencyData([]));
-    }, [startTimestamp, endTimestamp]);
+    }, [startTimestamp, endTimestamp, pages]);
 
     // ─── Server-side data fetch for AG Grid (replaces fetch-all-then-filter) ──
     // Uses the existing fetchSuspectSampleData API that SusDataTable also uses.
@@ -1930,7 +1935,7 @@ function Violations() {
                 getRowStyle={() => ({ cursor: "pointer" })}
                 getRowClass={getRowClass}
                 gridRef={gridRef}
-                rowSelection={{
+                rowSelection={pages ? undefined : {
                     mode: "multiRow",
                     // Dedicated checkbox column (colDef-level checkboxSelection is deprecated in
                     // AG Grid v32+ and, combined with rowModelType="serverSide", stopped rendering
@@ -1957,7 +1962,7 @@ function Violations() {
                     setBulkPendingCount(pendingCount);
                 }}
                 bulkActionCount={bulkSelectedCount}
-                bulkActions={bulkActions}
+                bulkActions={pages ? [] : bulkActions}
                 onClearBulk={clearBulkSelection}
                 paginationPageSize={50}
                 paginationPageSizeSelector={[20, 50, 100]}
@@ -2088,7 +2093,7 @@ function Violations() {
                 </VerticalStack>
             </Modal.Section>
         </Modal>,
-        insights.granted ? (
+        !pages && insights.granted ? (
             <InsightsFlyout
                 key="insights"
                 show={insights.open}
@@ -2105,12 +2110,12 @@ function Violations() {
         <PageWithMultipleCards
             title={
                 <TitleWithInfo
-                    titleText="Violations"
+                    titleText={pages ? "Guardrails Activity" : "Violations"}
                     tooltipContent="A real-time log of every guardrail trigger across your agentic environment. Blocked prompts, suspicious tool calls, policy breaches, and more. Use this page to investigate incidents, understand what was sent, and take action."
                 />
             }
             isFirstPage
-            secondaryActions={
+            secondaryActions={pages ? null :
                 <HorizontalStack gap="2" blockAlign="center">
                     <NewLayoutTooltip invert checked={newLayout} onChange={handleLayoutToggle} />
                     <InsightsEntryButton granted={insights.granted} onClick={insights.handleOpen} label="Guardrail Insights" />

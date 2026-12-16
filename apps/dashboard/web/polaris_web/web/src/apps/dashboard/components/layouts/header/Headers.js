@@ -7,6 +7,7 @@ import PersistStore from '../../../../main/PersistStore';
 import './Headers.css'
 import api from '../../../../signup/api';
 import func from '@/util/func';
+import { usePermissions } from '@/util/permissions';
 import SemiCircleProgress from '../../shared/SemiCircleProgress';
 import { usePolling } from '../../../../main/PollingProvider';
 import { debounce } from 'lodash';
@@ -18,7 +19,7 @@ import Wrapped2025 from './Wrapped2025';
 import { isRewindSeason, REWIND_YEAR } from './rewind/rewindSeason';
 import './rewind/rewindLogo.css';
 import RewindLoading from './rewind/RewindLoading';
-import { isEndpointSecurityCategory, shortNameToCategory, CATEGORY_API_SECURITY, CATEGORY_AGENTIC_SECURITY, CATEGORY_ENDPOINT_SECURITY, CATEGORY_DAST } from '../../../../main/labelHelper';
+import { isEndpointSecurityCategory, hasScopeAccess, shortNameToCategory, CATEGORY_API_SECURITY, CATEGORY_AGENTIC_SECURITY, CATEGORY_ENDPOINT_SECURITY, CATEGORY_DAST } from '../../../../main/labelHelper';
 import insightsApi from '@/apps/dashboard/pages/observe/agentic/insights/insightsApi';
 import AskOverlayButton from '@/apps/dashboard/pages/dashboard/ask/AskOverlayButton';
 import { INSIGHT_GROUP, INSIGHT_GROUP_LABEL, INSIGHT_GROUP_ROUTE, INSIGHT_DEEP_LINK_PARAM } from '@/apps/dashboard/pages/observe/agentic/insights/insightsHelpers';
@@ -36,12 +37,6 @@ const DASHBOARD_CATEGORY_ORDER = [CATEGORY_API_SECURITY, CATEGORY_AGENTIC_SECURI
 // Accounts that only get Argus + Atlas in the product switcher (cosmetic gating only, not enforced by the backend).
 const ARGUS_ATLAS_ONLY_ACCOUNT_IDS = [1767812031];
 
-// Mirrors RBAC.getRoleForScope: once a scope mapping exists, a missing scope key is NO_ACCESS too.
-const hasScopeAccess = (mapping, scope) => {
-    const role = mapping?.[scope];
-    return !!role && role !== "NO_ACCESS" && role !== "NO ACCESS";
-};
-
 function ContentWithIcon({ icon, text, isAvatar = false }) {
     return (
         <HorizontalStack gap={2}>
@@ -55,6 +50,7 @@ function ContentWithIcon({ icon, text, isAvatar = false }) {
 }
 
 export default function Header() {
+    const { pages } = usePermissions();
     const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
     const [searchValue, setSearchValue] = useState('');
     const [newAccount, setNewAccount] = useState('')
@@ -431,7 +427,7 @@ export default function Header() {
             actions={[
                 {
                     items: [
-                        (window.IS_SAAS !== "true" && (window?.DASHBOARD_MODE === 'LOCAL_DEPLOY' || window?.DASHBOARD_MODE === "ON_PREM")) ? {} :
+                        pages || (window.IS_SAAS !== "true" && (window?.DASHBOARD_MODE === 'LOCAL_DEPLOY' || window?.DASHBOARD_MODE === "ON_PREM")) ? {} :
                             { id: "create_account", content: <ContentWithIcon icon={CustomerPlusMajor} text={"Create account"} />, onAction: () => setShowCreateAccount(true) },
                         // { id: "manage", content: 'Manage account' },
                         { id: "log-out", content: <ContentWithIcon icon={LogOutMinor} text={"Logout"} />, onAction: handleLogOut }
@@ -537,7 +533,7 @@ export default function Header() {
                 contextControl={
                     <Box paddingInlineStart={3} paddingInlineEnd={3}>
                         <HorizontalStack gap={4} wrap={false}>
-                            {isRewindSeason() ? (
+                            {!pages && isRewindSeason() ? (
                                 <div style={{ cursor: 'pointer' }} onClick={() => setShowRewind(true)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setShowRewind(true))}
                                     className='logo akto-rewind-logo' role='button' tabIndex={0} aria-label={`Play your ${REWIND_YEAR} Rewind`}>
                                     <img src={logoSrc} alt="Akto Logo" style={{ maxWidth: '78px' }} />
@@ -587,11 +583,11 @@ export default function Header() {
                         </HorizontalStack>
                     </Box>
                 }
-                searchField={searchFieldMarkup}
+                searchField={pages ? undefined : searchFieldMarkup}
                 searchResultsVisible={searchValue.length > 0}
                 searchResults={searchResultsMarkup}
                 onSearchResultsDismiss={() => handleSearchChange('')}
-                secondaryMenu={secondaryMenuMarkup}
+                secondaryMenu={pages ? undefined : secondaryMenuMarkup}
             />
             <Modal
                 open={showCreateAccount}

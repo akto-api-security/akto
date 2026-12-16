@@ -34,6 +34,12 @@ export const categoryToShortName = {
 }
 
 
+// Mirrors RBAC.getRoleForScope: once a scope mapping exists, a missing scope key is NO_ACCESS too.
+export const hasScopeAccess = (mapping, scope) => {
+    const role = mapping?.[scope];
+    return !!role && role !== "NO_ACCESS" && role !== "NO ACCESS";
+};
+
 export const getInitialDashboardCategory = () => {
   const categoryFromServer = window.DASHBOARD_CATEGORY;
   if(categoryFromServer){

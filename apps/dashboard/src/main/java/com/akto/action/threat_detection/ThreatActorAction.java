@@ -351,6 +351,13 @@ public class ThreatActorAction extends AbstractThreatDetectionAction {
           (refId != null && !refId.isEmpty())
               ? refId.equals(e.getRefId())
               : (actor != null && actor.equals(e.getActor()) && filterId != null && filterId.equals(e.getFilterId())));
+      // The backend can return several attempts for one activity. Check each requested
+      // event against the same collection scope as the row that opened the flyout.
+      if (ownEvent && eventIds != null && !eventIds.isEmpty()) {
+        Set<String> allowedIds = ownEvents.stream().map(DashboardMaliciousEvent::getId)
+            .filter(Objects::nonNull).collect(Collectors.toSet());
+        ownEvent = allowedIds.containsAll(eventIds);
+      }
       if (!ownEvent) {
         this.maliciousPayloadsResponses = new ArrayList<>();
         return SUCCESS.toUpperCase();
