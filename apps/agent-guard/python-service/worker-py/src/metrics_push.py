@@ -22,7 +22,6 @@ _DEFAULT_INTERVAL_S = 60.0
 _PUSH_TIMEOUT_S = 10.0
 _MAX_RETRIES = 3
 _BACKOFF_BASE_S = 1.0
-_DEFAULT_DATABASE_ABSTRACTOR_URL = "https://ultron.akto.io"
 
 _instance_id = f"{socket.gethostname()}-{os.getpid()}"
 _process = psutil.Process(os.getpid())
@@ -106,6 +105,7 @@ COUNTS: dict[str, CountAccumulator] = {
         "arbiter_escalations",
         "arbiter_errors",
         "alert_errors",
+        "recheck",
     )
 }
 
@@ -266,6 +266,10 @@ def _collect_batch() -> list[dict]:
     for reason, count in COUNTS["arbiter_errors"].drain_all().items():
         batch.append(_metric(f"AGENT_GUARD_ARBITER_ERROR_{reason.upper()}", float(count), "SUM", account_id, now))
 
+    # --- account-model rechecks of blocks: confirmed / overturned / failed ---
+    for outcome, count in COUNTS["recheck"].drain_all().items():
+        batch.append(_metric(f"AGENT_GUARD_RECHECK_{outcome.upper()}", float(count), "SUM", account_id, now))
+
     # --- alert sinks (database-abstractor store) ---
     for key, samples in SAMPLES["alert"].drain_all().items():
         batch.extend(_latency_batch(f"AGENT_GUARD_ALERT_{key.upper()}", samples, account_id, now))
@@ -318,7 +322,7 @@ def _collect_batch() -> list[dict]:
 
 
 async def _push(batch: list[dict]) -> None:
-    base = (settings.DATABASE_ABSTRACTOR_SERVICE_URL or "").strip().rstrip("/") or _DEFAULT_DATABASE_ABSTRACTOR_URL
+    base = settings.database_abstractor_url()
     token = settings.DATABASE_ABSTRACTOR_SERVICE_TOKEN
     if not token:
         return
