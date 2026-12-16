@@ -11,7 +11,6 @@ import static com.mongodb.client.model.Filters.and;
 import static com.mongodb.client.model.Filters.eq;
 import static com.mongodb.client.model.Filters.in;
 
-import com.akto.dao.audit_logs.ApiAuditLogsDao;
 import com.akto.dao.audit_logs.SentinelOutboxDao;
 import com.akto.dao.context.Context;
 import com.akto.log.LoggerMaker;
@@ -49,7 +48,6 @@ public final class SentinelAuditForwarder {
       if (!lease.getAsBoolean()) return;
       String accountId = String.valueOf(config.getInteger("accountId"));
       try {
-        ApiAuditLogsDao.instance.recoverPendingSentinel(accountId, config.getString(AUDIT_GENERATION));
         if (Context.now() < pausedUntil.getOrDefault(accountId, 0)) continue;
         drain(accountId, config, lease);
       } catch (RuntimeException e) {

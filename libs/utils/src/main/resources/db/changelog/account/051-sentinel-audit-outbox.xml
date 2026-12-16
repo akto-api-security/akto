@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <changeSet id="051-account-create-siem-outbox" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <mongodb:collectionExists collectionName="siem_outbox"/>
+            </not>
+        </preConditions>
+        <mongodb:createCollection collectionName="siem_outbox"/>
+        <!-- Preserve queued events and receipts on rollback. -->
+        <rollback/>
+    </changeSet>
+
+    <!-- Index names and options match SentinelOutboxDao. -->
+    <changeSet id="051-account-siem-outbox-pending-index" author="akto">
+        <mongodb:createIndex collectionName="siem_outbox">
+            <mongodb:keys>{ "destination": 1, "status": 1, "createdAt": 1 }</mongodb:keys>
+            <mongodb:options>{ "name": "destination_1_status_1_createdAt_1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="siem_outbox">
+                <mongodb:keys>{ "destination": 1, "status": 1, "createdAt": 1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="051-account-siem-outbox-batch-index" author="akto">
+        <mongodb:createIndex collectionName="siem_outbox">
+            <mongodb:keys>{ "batchId": 1 }</mongodb:keys>
+            <mongodb:options>{ "name": "batchId_1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="siem_outbox">
+                <mongodb:keys>{ "batchId": 1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="051-account-siem-outbox-created-at-ttl-index" author="akto">
+        <mongodb:createIndex collectionName="siem_outbox">
+            <mongodb:keys>{ "createdAt": 1 }</mongodb:keys>
+            <mongodb:options>{ "name": "createdAt_1", "expireAfterSeconds": 604800 }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="siem_outbox">
+                <mongodb:keys>{ "createdAt": 1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>
