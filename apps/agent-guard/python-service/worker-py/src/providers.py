@@ -292,18 +292,26 @@ class AnthropicProvider(LLMProvider):
         # scanned text, not our own config; for the Password scanner it IS the
         # secret the scan exists to catch.
         client = http_client.get_client()
-        body = await _post_json_logged(
-            client,
-            self._messages_url(),
-            self._headers(),
-            {
-                "model": self.model,
-                "max_tokens": _max_tokens(),
-                "messages": [{"role": "user", "content": prompt}],
-            },
-            self._log_tag,
-        )
+        request = {
+            "model": self.model,
+            "max_tokens": _max_tokens(),
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        thinking = _thinking_off(self.model)
+        if thinking:
+            request["thinking"] = thinking
+        body = await _post_json_logged(client, self._messages_url(), self._headers(), request, self._log_tag)
         return _anthropic_text(body)
+
+
+def _thinking_off(model: str) -> dict[str, str] | None:
+    """`thinking` that turns it off on Haiku 5 and Sonnet 5, which think by default; Sonnet 5.5 rejects "disabled"."""
+    name = model.lower()
+    if "sonnet-5-5" in name:
+        return {"type": "between_tools"}
+    if "haiku-5" in name or "sonnet-5" in name:
+        return {"type": "disabled"}
+    return None
 
 
 def _anthropic_text(body: dict) -> str:
