@@ -2472,6 +2472,9 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 
 	// Create validation context with full request metadata (matching batch flow)
 	valCtx := s.validationContextFromParams(params, sessionID, payloadBare, params.ResponsePayload, "ValidateRequest", mcpAllowedHostList, compiledRules)
+	if params.Source != "file" { // file chunks (/api/validate/file) are not prompts
+		s.storePrompt(valCtx, "request", params.RequestPayload, params.RequestPayload)
+	}
 
 	// Narrow to the policies that apply to this server/device/user (or that the request names)
 	// so all subsequent checks only fire for rules that belong to them.
@@ -2746,6 +2749,7 @@ func (s *Service) ValidateResponse(ctx context.Context, params *models.ValidateR
 
 	// Create validation context with full request metadata (matching batch flow)
 	valCtx := s.validationContextFromParams(params, sessionID, params.RequestPayload, responseBody, "ValidateResponse", mcpAllowedHostList, compiledRules)
+	s.storePrompt(valCtx, "response", params.RequestPayload, responseBody)
 
 	// Narrow to the policies that apply to this server/device/user (or that the request names).
 	policies, ok := s.enforcedPolicies(policies, valCtx, params.PolicyName)
@@ -3145,6 +3149,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 
 		// Validate request payload if present, unless the http-proxy caller opted out
 		if data.RequestPayload != "" && data.RequestGuardrails != "false" {
+			s.storePrompt(valCtx, "request", data.RequestPayload, data.RequestPayload)
 			s.logger.Debug("Processing request",
 				zap.Int("index", i),
 				zap.String("method", data.Method),
@@ -3242,6 +3247,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 
 		// Validate response payload if present, unless the http-proxy caller opted out
 		if data.ResponsePayload != "" && data.ResponseGuardrails != "false" {
+			s.storePrompt(valCtx, "response", data.RequestPayload, data.ResponsePayload)
 			respPayload := s.extractPayloadForValidation(data.ResponsePayload, data.Method, data.Path, false)
 			processResult, err := s.processor.ProcessResponse(ctx, respPayload, valCtx, itemPolicies)
 			if err != nil {
