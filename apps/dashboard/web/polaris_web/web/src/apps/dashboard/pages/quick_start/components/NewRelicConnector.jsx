@@ -1,5 +1,6 @@
-import { Button, HorizontalStack, Select, Text, TextField, VerticalStack } from "@shopify/polaris"
+import { Button, HorizontalStack, Text, TextField, VerticalStack } from "@shopify/polaris"
 import { useState } from "react"
+import Dropdown from "@/apps/dashboard/components/layouts/Dropdown"
 import PasswordTextField from "@/apps/dashboard/components/layouts/PasswordTextField"
 import func from "@/util/func"
 import { usePermissions, whenAllowed } from "@/util/permissions"
@@ -13,6 +14,11 @@ export default function NewRelicConnector() {
     const [accountId, setAccountId] = useState("")
     const [region, setRegion] = useState("")
     const [loading, setLoading] = useState(false)
+    const accountOptions = accounts.map(({ id, name }) => {
+        const defaultLabel = `Account ${id}`
+        const label = name && name !== defaultLabel && name !== id ? `${name} (${id})` : defaultLabel
+        return { label, value: id }
+    })
     const starting = accounts.length > 0
     const action = starting ? "api/initiateAIAgentConnectorImport" : "api/discoverNewRelicTraceAccounts"
     const allowed = canCall(action)
@@ -69,15 +75,16 @@ export default function NewRelicConnector() {
                 disabled={loading || !canCall("api/initiateAIAgentConnectorImport")}
                 requiredIndicator
             />
-            {accounts.length > 1 && <Select
+            {accounts.length > 1 && <Dropdown
+                id="new-relic-account"
                 label="New Relic account"
-                placeholder="Select an account"
-                options={accounts.map(account => ({ label: account.name ? `${account.name} (${account.id})` : account.id, value: account.id }))}
-                value={accountId}
-                onChange={setAccountId}
+                placeHolder="Select an account"
+                menuItems={accountOptions}
+                initial={accountId}
+                selected={setAccountId}
                 disabled={loading}
             />}
-            {accounts.length === 1 && <Text as="p">Account {accounts[0].name || accounts[0].id}</Text>}
+            {accounts.length === 1 && <Text as="p">{accountOptions[0].label}</Text>}
             <HorizontalStack>
                 <Button
                     primary
