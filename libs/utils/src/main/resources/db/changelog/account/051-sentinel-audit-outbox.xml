@@ -19,7 +19,7 @@
         <rollback/>
     </changeSet>
 
-    <!-- Index names and options match SentinelOutboxDao and ApiAuditLogsDao. -->
+    <!-- Index names and options match SentinelOutboxDao. -->
     <changeSet id="051-account-siem-outbox-pending-index" author="akto">
         <mongodb:createIndex collectionName="siem_outbox">
             <mongodb:keys>{ "destination": 1, "status": 1, "createdAt": 1 }</mongodb:keys>
@@ -52,18 +52,6 @@
         <rollback>
             <mongodb:dropIndex collectionName="siem_outbox">
                 <mongodb:keys>{ "createdAt": 1 }</mongodb:keys>
-            </mongodb:dropIndex>
-        </rollback>
-    </changeSet>
-
-    <changeSet id="051-account-api-audit-logs-sentinel-recovery-index" author="akto">
-        <mongodb:createIndex collectionName="api_audit_logs">
-            <mongodb:keys>{ "sentinelAuditPendingGeneration": 1, "_id": 1 }</mongodb:keys>
-            <mongodb:options>{ "name": "sentinelAuditPendingGeneration_1__id_1", "partialFilterExpression": { "sentinelAuditPendingGeneration": { "$exists": true } } }</mongodb:options>
-        </mongodb:createIndex>
-        <rollback>
-            <mongodb:dropIndex collectionName="api_audit_logs">
-                <mongodb:keys>{ "sentinelAuditPendingGeneration": 1, "_id": 1 }</mongodb:keys>
             </mongodb:dropIndex>
         </rollback>
     </changeSet>
