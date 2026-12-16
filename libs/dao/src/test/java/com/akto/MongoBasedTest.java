@@ -1,11 +1,13 @@
 package com.akto;
 
+import com.akto.dao.CustomRoleDao;
+import com.akto.dao.RBACDao;
 import com.akto.dao.context.Context;
+import com.akto.dto.rbac.UsersCollectionsList;
+import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.mongodb.ConnectionString;
 
-import org.junit.After;
 import org.junit.AfterClass;
-import org.junit.Before;
 import org.junit.BeforeClass;
 
 import de.flapdoodle.embed.mongo.MongodExecutable;
@@ -25,6 +27,7 @@ public class MongoBasedTest {
 
     @BeforeClass
     public static void beforeClass() throws Exception {
+        resetRequestState();
         MongodStarter starter = MongodStarter.getDefaultInstance();
         String bindIp = "localhost";
         ImmutableMongodConfig mongodConfig = ImmutableMongodConfig.builder()
@@ -39,12 +42,24 @@ public class MongoBasedTest {
 
     @AfterClass
     public static void afterClass() throws Exception {
-        if (mongod != null) {
-            mongod.stop();
-            mongodExe.stop();
+        try {
+            if (mongod != null) {
+                mongod.stop();
+                mongodExe.stop();
+            }
+        } finally {
+            resetRequestState();
         }
     }
 
-    
-
+    private static void resetRequestState() {
+        // Surefire reuses the JVM and all classes use the same account with a fresh database.
+        Context.resetContextThreadLocals();
+        RBACDao.clearAccountCache(ACCOUNT_ID);
+        CustomRoleDao.clearRoleCache(ACCOUNT_ID);
+        UsersCollectionsList.deleteAccountCollectionIdsFromCache(ACCOUNT_ID);
+        for (CONTEXT_SOURCE source : CONTEXT_SOURCE.values()) {
+            UsersCollectionsList.deleteContextCollectionsForUser(ACCOUNT_ID, source);
+        }
+    }
 }
