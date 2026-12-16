@@ -203,6 +203,14 @@ const api = {
         })
     },
 
+    fetchNewRelicTraceImport() {
+        return request({ url: '/api/fetchNewRelicTraceImport', method: 'post', data: {} })
+    },
+
+    removeNewRelicTraceImport() {
+        return request({ url: '/api/removeNewRelicTraceImport', method: 'post', data: {} })
+    },
+
     discoverNewRelicTraceAccounts(newRelicUserKey) {
         return request({
             url: '/api/discoverNewRelicTraceAccounts',

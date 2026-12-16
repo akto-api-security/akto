@@ -1,6 +1,5 @@
 import { Button, HorizontalStack, Text, TextField, VerticalStack } from "@shopify/polaris"
-import { useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useEffect, useState } from "react"
 import Dropdown from "@/apps/dashboard/components/layouts/Dropdown"
 import PasswordTextField from "@/apps/dashboard/components/layouts/PasswordTextField"
 import func from "@/util/func"
@@ -9,13 +8,26 @@ import api from "../api"
 
 export default function NewRelicConnector() {
     const { canCall } = usePermissions()
-    const navigate = useNavigate()
     const [userKey, setUserKey] = useState("")
     const [dataIngestionUrl, setDataIngestionUrl] = useState("")
     const [accounts, setAccounts] = useState([])
     const [accountId, setAccountId] = useState("")
     const [region, setRegion] = useState("")
     const [loading, setLoading] = useState(false)
+    const [configured, setConfigured] = useState(false)
+    const canReadImport = canCall("api/fetchNewRelicTraceImport")
+    const canRemoveImport = canCall("api/removeNewRelicTraceImport")
+
+    useEffect(() => {
+        if (!canReadImport) return
+        let active = true
+        api.fetchNewRelicTraceImport().then(response => {
+            if (active) setConfigured(response.newRelicImportConfigured === true)
+        }).catch(() => {
+            if (active) func.setToast(true, true, "Could not check the New Relic import")
+        })
+        return () => { active = false }
+    }, [canReadImport])
     const accountOptions = accounts.map(({ id, name }) => {
         const defaultLabel = `Account ${id}`
         const label = name && name !== defaultLabel && name !== id ? `${name} (${id})` : defaultLabel
@@ -42,6 +54,7 @@ export default function NewRelicConnector() {
                     newRelicRegion: region,
                 }, dataIngestionUrl.trim())
                 changeKey("")
+                setConfigured(true)
                 func.setToast(true, false, "New Relic trace import scheduled")
             } else {
                 const response = await api.discoverNewRelicTraceAccounts(userKey)
@@ -55,6 +68,23 @@ export default function NewRelicConnector() {
         } finally {
             setLoading(false)
         }
+    }
+
+    const onRemove = () => {
+        func.showConfirmationModal("Remove the scheduled New Relic imports for this Akto account?", "Remove", async () => {
+            setLoading(true)
+            try {
+                await api.removeNewRelicTraceImport()
+                setConfigured(false)
+                changeKey("")
+                setDataIngestionUrl("")
+                func.setToast(true, false, "New Relic imports removed")
+            } catch (error) {
+                func.setToast(true, true, error?.response?.data?.actionErrors?.[0] || "Could not remove the New Relic imports")
+            } finally {
+                setLoading(false)
+            }
+        })
     }
 
     return (
@@ -97,9 +127,9 @@ export default function NewRelicConnector() {
                 >
                     {starting ? "Start importing" : "Find accounts"}
                 </Button>
-                {canCall("api/fetchAccountJobs") && (
-                    <Button plain onClick={() => navigate("/dashboard/settings/job-info")}>Manage imports</Button>
-                )}
+                <Button destructive onClick={onRemove} disabled={!configured || !canRemoveImport || loading}>
+                    Remove
+                </Button>
             </HorizontalStack>
         </VerticalStack>
     )

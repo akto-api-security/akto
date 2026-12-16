@@ -10,10 +10,13 @@ import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 import com.opensymphony.xwork2.Action;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
+import org.bson.conversions.Bson;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -44,6 +47,7 @@ public class AIAgentConnectorImportAction extends UserAction {
     private String newRelicUserKey;
     private String newRelicAccountId;
     private String newRelicRegion;
+    private boolean newRelicImportConfigured;
     @Setter(AccessLevel.NONE)
     private List<Map<String, String>> newRelicAccounts;
     private String jobId;
@@ -415,6 +419,22 @@ public class AIAgentConnectorImportAction extends UserAction {
         }
 
         return config;
+    }
+
+    public String fetchNewRelicTraceImport() {
+        newRelicImportConfigured = AccountJobDao.instance.findOne(
+                newRelicJobsFilter(), Projections.include(AccountJob.ID)) != null;
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String removeNewRelicTraceImport() {
+        AccountJobDao.instance.deleteAll(newRelicJobsFilter());
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    private static Bson newRelicJobsFilter() {
+        return Filters.and(Filters.eq(AccountJob.JOB_TYPE, JOB_TYPE_AI_AGENT_CONNECTOR),
+                Filters.eq(AccountJob.SUB_TYPE, CONNECTOR_TYPE_NEW_RELIC));
     }
 
     public String discoverNewRelicTraceAccounts() {
