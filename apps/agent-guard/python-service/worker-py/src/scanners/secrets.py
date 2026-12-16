@@ -44,8 +44,8 @@ _PLUGINS = [
     {"name": "SendGridDetector"},
     {"name": "PypiTokenDetector"},
     {"name": "TelegramBotTokenDetector"},
-    {"name": "Base64HighEntropyString", "limit": 4.5},
-    {"name": "HexHighEntropyString", "limit": 3.0},
+    {"name": "Base64HighEntropyString", "limit": 5.2},
+    {"name": "HexHighEntropyString", "limit": 3.6},
 ]
 
 
@@ -96,13 +96,17 @@ def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]
 
     flagged = bool(hits)
     sanitized = _redact(text, [v for _t, _ln, v in hits]) if flagged else text
+    types = sorted({t for t, _ln, _v in hits})
+    details = {
+        "scanner_type": scanner_type,
+        "types": types,
+        "secrets": [{"type": t, "line": ln} for t, ln, _v in hits],
+    }
+    if flagged:
+        details["reason"] = "Potential secret detected by " + ", ".join(types) + "."
     return {
         "is_valid": not flagged,
         "risk_score": 1.0 if flagged else 0.0,
         "sanitized_text": sanitized,
-        "details": {
-            "scanner_type": scanner_type,
-            "types": sorted({t for t, _ln, _v in hits}),
-            "secrets": [{"type": t, "line": ln} for t, ln, _v in hits],
-        },
+        "details": details,
     }
