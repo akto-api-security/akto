@@ -1,6 +1,9 @@
 package validator
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPromptAgentKey(t *testing.T) {
 	for _, c := range []struct {
@@ -19,5 +22,21 @@ func TestPromptAgentKey(t *testing.T) {
 		if got := promptAgentKey("1000", c.host, c.endpoint); got != c.want {
 			t.Errorf("promptAgentKey(%q, endpoint=%v) = %q, want %q", c.host, c.endpoint, got, c.want)
 		}
+	}
+}
+
+func TestPromptSystemText(t *testing.T) {
+	if got := jsonText([]byte(`"You are Claude Code."`)); got != "You are Claude Code." {
+		t.Errorf("string system: %q", got)
+	}
+	if got := jsonText([]byte(`[{"type":"text","text":"hi"}]`)); got != `[{"type":"text","text":"hi"}]` {
+		t.Errorf("block system: %q", got)
+	}
+	if jsonText(nil) != "" || jsonText([]byte(`null`)) != "" {
+		t.Error("absent or null system should be empty")
+	}
+	long := strings.Repeat("a", promptMaxBytes-1) + "é" // the cut falls inside "é"
+	if got := capText(long); len(got) != promptMaxBytes-1 {
+		t.Errorf("capText kept %d bytes, want %d (cut before the split character)", len(got), promptMaxBytes-1)
 	}
 }
