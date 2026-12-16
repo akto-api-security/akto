@@ -5,6 +5,7 @@ import com.akto.dto.jobs.AccountJob;
 import com.akto.jobs.exception.RetryableJobException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -12,6 +13,8 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -40,12 +43,14 @@ import static com.akto.jobs.executors.AIAgentConnectorConstants.CONNECTOR_TYPE_N
 
 final class NewRelicSpanImport {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(NewRelicSpanImport.class);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final MediaType JSON_TYPE = MediaType.parse("application/json");
     private static final OkHttpClient HTTP = new OkHttpClient.Builder()
             .followRedirects(false).followSslRedirects(false).callTimeout(20, TimeUnit.SECONDS).build();
     private static final String QUERY = "query($accountId: Int!, $nrql: Nrql!) { actor { account(id: $accountId) { nrql(query: $nrql) { results } } } }";
-    private static final String COLUMNS = "`trace.id`, id, `parent.id`, name, timestamp, `duration.ms`, "
+    private static final String COLUMNS = "`trace.id`, id, `parent.id`, name, timestamp, `duration.ms`, `service.name`, appName, "
+            + "`gen_ai.provider.name`, `gen_ai.system`, "
             + "`gen_ai.operation.name`, `gen_ai.agent.id`, `gen_ai.agent.name`, `gen_ai.tool.name`, "
             + "`gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.input.messages`, `gen_ai.output.messages`, "
             + "`gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`, `gen_ai.usage.input_tokens`, "
@@ -55,6 +60,7 @@ final class NewRelicSpanImport {
     private static final int MAX_SPANS_PER_TRACE = 2000;
     private static final int MAX_REQUESTS = 250;
     private static final int MAX_DISCOVERY_ROWS = 5000;
+    private static final int MAX_ENRICHMENT_ROWS = 6000;
     private static final long OVERLAP_MS = TimeUnit.MINUTES.toMillis(5);
     private static final long LOOKBACK_MS = TimeUnit.HOURS.toMillis(1);
     private static final long WINDOW_MS = TimeUnit.MINUTES.toMillis(15);
@@ -63,9 +69,8 @@ final class NewRelicSpanImport {
     private final int accountId;
     private final String endpoint;
     private final String key;
-    private final String service;
+    private final String configuredService;
     private final String agent;
-    private final String serviceFilter;
     private final HttpUrl ingestion;
     private final String ingestionToken;
     private int requestCount;
@@ -76,10 +81,9 @@ final class NewRelicSpanImport {
         this.accountId = Integer.parseInt(required(config, CONFIG_NEW_RELIC_ACCOUNT_ID));
         this.endpoint = endpoint(required(config, CONFIG_NEW_RELIC_REGION));
         this.key = required(config, CONFIG_NEW_RELIC_USER_KEY);
-        this.service = required(config, CONFIG_NEW_RELIC_SERVICE);
+        this.configuredService = optional(config, CONFIG_NEW_RELIC_SERVICE);
         Object selectedAgent = config.get(CONFIG_NEW_RELIC_AGENT);
         this.agent = selectedAgent == null ? "" : selectedAgent.toString();
-        this.serviceFilter = "(`service.name` = " + quote(service) + " OR (`service.name` IS NULL AND appName = " + quote(service) + "))";
         HttpUrl base = HttpUrl.parse(required(config, CONFIG_DATA_INGESTION_SERVICE_URL));
         if (base == null || !base.username().isEmpty() || !base.password().isEmpty()
                 || base.query() != null || base.fragment() != null) {
@@ -99,38 +103,80 @@ final class NewRelicSpanImport {
         }
         long end = Math.min(availableUntil, cursor + WINDOW_MS);
         long start = cursor - OVERLAP_MS;
-        String discovery = "SELECT `trace.id` FROM Span WHERE " + serviceFilter
-                + " AND (`gen_ai.agent.id` IS NOT NULL OR `gen_ai.agent.name` IS NOT NULL)";
-        if (!agent.isEmpty()) {
-            discovery += " AND (`gen_ai.agent.id` = " + quote(agent) + " OR `gen_ai.agent.name` = " + quote(agent) + ")";
-        }
-        Set<String> traces = new LinkedHashSet<>();
+        String discovery = "SELECT `trace.id`, `service.name`, appName FROM Span WHERE " + discoveryFilter();
+        if (!configuredService.isEmpty()) discovery += " AND " + serviceFilter(configuredService);
+        Map<String, Set<String>> traceIdsByService = new LinkedHashMap<>();
         for (JsonNode row : readWindow(discovery, start, end, MAX_DISCOVERY_ROWS)) {
             String id = text(row, "trace.id");
-            if (!id.isEmpty()) {
-                traces.add(id);
+            String service = serviceName(row);
+            if (!id.isEmpty() && !service.isEmpty()) {
+                traceIdsByService.computeIfAbsent(service, ignored -> new LinkedHashSet<>()).add(id);
             }
         }
-        List<String> traceIds = new ArrayList<>(traces);
-        for (int offset = 0; offset < traceIds.size(); offset += TRACE_BATCH_SIZE) {
-            List<String> batch = traceIds.subList(offset, Math.min(offset + TRACE_BATCH_SIZE, traceIds.size()));
-            String ids = batch.stream().map(NewRelicSpanImport::quote).collect(Collectors.joining(","));
-            String detail = "SELECT " + COLUMNS + " FROM Span WHERE " + serviceFilter + " AND `trace.id` IN (" + ids + ")";
-            List<JsonNode> spans = readWindow(detail, start - LOOKBACK_MS, Math.min(now, end + LOOKBACK_MS),
-                    MAX_SPANS_PER_TRACE * batch.size());
-            Map<String, List<JsonNode>> spansByTrace = spans.stream()
-                    .collect(Collectors.groupingBy(row -> text(row, "trace.id")));
-            for (String traceId : batch) {
-                List<JsonNode> traceSpans = spansByTrace.getOrDefault(traceId, Collections.emptyList());
-                if (traceSpans.size() > MAX_SPANS_PER_TRACE) {
-                    throw new IOException("New Relic trace exceeded the span limit");
-                }
-                publishAgents(traceId, traceSpans);
-            }
+        List<TraceTarget> targets = new ArrayList<>();
+        traceIdsByService.forEach((service, ids) -> ids.forEach(id -> targets.add(new TraceTarget(service, id))));
+        for (int offset = 0; offset < targets.size(); offset += TRACE_BATCH_SIZE) {
+            List<TraceTarget> batch = targets.subList(offset, Math.min(offset + TRACE_BATCH_SIZE, targets.size()));
+            importBatch(batch, start - LOOKBACK_MS, Math.min(now, end + LOOKBACK_MS));
             CyborgApiClient.updateJobHeartbeat(job.getId());
         }
         CyborgApiClient.updateJobOrThrow(job.getId(), Collections.<String, Object>singletonMap(
                 AccountJob.CONFIG + "." + CONFIG_NEW_RELIC_CURSOR_MS, Long.toString(end)));
+    }
+
+    private void importBatch(List<TraceTarget> batch, long start, long end) throws Exception {
+        Map<String, List<String>> grouped = new LinkedHashMap<>();
+        batch.forEach(target -> grouped.computeIfAbsent(target.service, ignored -> new ArrayList<>()).add(quote(target.traceId)));
+        String scopes = grouped.entrySet().stream().map(entry -> "(" + serviceFilter(entry.getKey())
+                + " AND `trace.id` IN (" + String.join(",", entry.getValue()) + "))").collect(Collectors.joining(" OR "));
+        List<JsonNode> spans = readWindow("SELECT " + COLUMNS + " FROM Span WHERE (" + scopes + ")", start, end,
+                MAX_SPANS_PER_TRACE * batch.size());
+        NewRelicSpanEnrichment.inferNativeOperations(spans);
+        Map<String, List<JsonNode>> byTraceAndService = spans.stream()
+                .collect(Collectors.groupingBy(row -> serviceName(row) + "\n" + text(row, "trace.id")));
+        List<AgentRun> runs = new ArrayList<>();
+        for (TraceTarget target : batch) {
+            List<JsonNode> traceSpans = byTraceAndService.getOrDefault(target.service + "\n" + target.traceId, Collections.emptyList());
+            if (traceSpans.size() > MAX_SPANS_PER_TRACE) {
+                throw new IOException("New Relic trace exceeded the span limit");
+            }
+            runs.addAll(collectAgents(target, traceSpans));
+        }
+        List<JsonNode> importedSpans = runs.stream().flatMap(run -> run.spans.stream()).collect(Collectors.toList());
+        Map<String, ObjectNode> byId = NewRelicSpanEnrichment.indexSpans(importedSpans);
+        for (NewRelicSpanEnrichment.Source source : NewRelicSpanEnrichment.Source.values()) {
+            for (String query : NewRelicSpanEnrichment.queries(source, byId)) {
+                try {
+                    NewRelicSpanEnrichment.apply(source, byId, readWindow(query, start, end, MAX_ENRICHMENT_ROWS));
+                } catch (NrqlQueryException e) {
+                    LOGGER.warn("New Relic trace enrichment could not read {} for job {}", source.event, job.getId());
+                    break;
+                }
+            }
+        }
+        for (AgentRun run : runs) {
+            publish(run.target, run.identity, run.label, run.root, run.spans);
+        }
+    }
+
+    private String discoveryFilter() {
+        if (!agent.isEmpty()) {
+            return "(`gen_ai.agent.id` = " + quote(agent) + " OR `gen_ai.agent.name` = " + quote(agent) + ")";
+        }
+        String tagged = "`gen_ai.agent.id` IS NOT NULL OR `gen_ai.agent.name` IS NOT NULL";
+        // https://docs.newrelic.com/docs/ai-monitoring/opentelemetry-ai-monitoring/#verify-that-your-data-is-arriving
+        // https://github.com/newrelic/newrelic-python-agent/blob/main/newrelic/hooks/mlmodel_langchain.py#L832-L855
+        return "(" + tagged + " OR `gen_ai.operation.name` IS NOT NULL OR `gen_ai.provider.name` IS NOT NULL"
+                + " OR `gen_ai.system` IS NOT NULL OR name LIKE 'Llm/%')";
+    }
+
+    private static String serviceFilter(String service) {
+        return "(`service.name` = " + quote(service) + " OR (`service.name` IS NULL AND appName = " + quote(service) + "))";
+    }
+
+    private static String serviceName(JsonNode span) {
+        String service = text(span, "service.name");
+        return service.isEmpty() ? text(span, "appName") : service;
     }
 
     private List<JsonNode> readWindow(String query, long start, long end, int maxRows) throws Exception {
@@ -149,7 +195,7 @@ final class NewRelicSpanImport {
         JsonNode response = post(HttpUrl.parse(endpoint), "API-Key", key, body, true);
         JsonNode results = response.path("data").path("actor").path("account").path("nrql").path("results");
         if (response.hasNonNull("errors") || !results.isArray()) {
-            throw new IOException("New Relic did not return span data for the configured account");
+            throw new NrqlQueryException();
         }
         if (results.size() >= limit && end - start > 1) {
             long middle = start + (end - start) / 2;
@@ -163,7 +209,13 @@ final class NewRelicSpanImport {
         results.forEach(rows::add);
     }
 
-    private void publishAgents(String traceId, List<JsonNode> rows) throws Exception {
+    private static final class NrqlQueryException extends IOException {
+        NrqlQueryException() {
+            super("New Relic did not return NRQL results for the selected account");
+        }
+    }
+
+    private List<AgentRun> collectAgents(TraceTarget target, List<JsonNode> rows) {
         Map<String, JsonNode> spans = new LinkedHashMap<>();
         Map<String, List<JsonNode>> children = new HashMap<>();
         for (JsonNode span : rows) {
@@ -181,6 +233,15 @@ final class NewRelicSpanImport {
                 agents.computeIfAbsent(identity, ignored -> new ArrayList<>()).add(span);
             }
         }
+        List<AgentRun> runs = new ArrayList<>();
+        if (agents.isEmpty() && agent.isEmpty() && !spans.isEmpty()) {
+            JsonNode root = spans.values().stream().min(Comparator
+                    .comparing((JsonNode row) -> spans.containsKey(text(row, "parent.id")))
+                    .thenComparingLong(row -> row.path("timestamp").asLong())
+                    .thenComparing(row -> text(row, "id"))).get();
+            runs.add(new AgentRun(target, "service:" + target.service, target.service, root, new ArrayList<>(spans.values())));
+            return runs;
+        }
         for (Map.Entry<String, List<JsonNode>> entry : agents.entrySet()) {
             Map<String, JsonNode> subtree = new LinkedHashMap<>();
             List<JsonNode> queue = new ArrayList<>(entry.getValue());
@@ -195,14 +256,42 @@ final class NewRelicSpanImport {
                     .comparing((JsonNode row) -> !"invoke_agent".equals(text(row, "gen_ai.operation.name")))
                     .thenComparingLong(row -> row.path("timestamp").asLong())
                     .thenComparing(row -> text(row, "id"))).get();
-            publish(traceId, entry.getKey(), root, new ArrayList<>(subtree.values()));
+            String name = text(root, "gen_ai.agent.name");
+            runs.add(new AgentRun(target, entry.getKey(), name.isEmpty() ? entry.getKey() : name,
+                    root, new ArrayList<>(subtree.values())));
+        }
+        return runs;
+    }
+
+    private static final class TraceTarget {
+        final String service;
+        final String traceId;
+
+        TraceTarget(String service, String traceId) {
+            this.service = service;
+            this.traceId = traceId;
         }
     }
 
-    private void publish(String traceId, String identity, JsonNode root, List<JsonNode> spans) throws Exception {
-        String name = text(root, "gen_ai.agent.name");
-        String label = name.isEmpty() ? identity : name;
-        String assetId = UUID.nameUUIDFromBytes((accountId + "\n" + service + "\n" + identity)
+    private static final class AgentRun {
+        final TraceTarget target;
+        final String identity;
+        final String label;
+        final JsonNode root;
+        final List<JsonNode> spans;
+
+        AgentRun(TraceTarget target, String identity, String label, JsonNode root, List<JsonNode> spans) {
+            this.target = target;
+            this.identity = identity;
+            this.label = label;
+            this.root = root;
+            this.spans = spans;
+        }
+    }
+
+    private void publish(TraceTarget target, String identity, String label, JsonNode root, List<JsonNode> spans) throws Exception {
+        String traceId = target.traceId;
+        String assetId = UUID.nameUUIDFromBytes((accountId + "\n" + target.service + "\n" + identity)
                 .getBytes(StandardCharsets.UTF_8)).toString();
         String host = "agent-" + assetId + ".nr-" + accountId + ".newrelic.com";
         String importedId = "newrelic-" + UUID.nameUUIDFromBytes((assetId + "\n" + traceId)
@@ -245,7 +334,12 @@ final class NewRelicSpanImport {
         record.put("source", "MIRRORING");
         record.put("tag", JSON.writeValueAsString(tags));
         record.put("publishToGuardrails", false);
-        post(ingestion, "Authorization", ingestionToken, Collections.singletonMap("batchData", Collections.singletonList(record)), false);
+        record.put("request_guardrails", "false");
+        record.put("response_guardrails", "false");
+        Map<String, Object> batch = new HashMap<>();
+        batch.put("batchData", Collections.singletonList(record));
+        batch.put("skipThreat", true);
+        post(ingestion, "Authorization", ingestionToken, batch, false);
     }
 
     private JsonNode post(HttpUrl url, String header, String credential, Object body, boolean newRelic) throws Exception {
@@ -266,7 +360,12 @@ final class NewRelicSpanImport {
                 throw new IOException((newRelic ? "New Relic" : "Akto ingestion") + " returned HTTP " + response.code());
             }
             ResponseBody responseBody = response.body();
-            return newRelic && responseBody != null ? JSON.readTree(responseBody.byteStream()) : JSON.createObjectNode();
+            if (responseBody == null) return JSON.createObjectNode();
+            JsonNode result = JSON.readTree(responseBody.byteStream());
+            if (!newRelic && result != null && result.has("results")) {
+                throw new IOException("The Akto account host returned a guardrails validation response instead of a data ingestion receipt");
+            }
+            return result == null ? JSON.createObjectNode() : result;
         }
     }
 
@@ -276,14 +375,19 @@ final class NewRelicSpanImport {
     }
 
     private static String required(Map<String, Object> config, String field) {
-        Object value = config.get(field);
-        if (value == null || value.toString().trim().isEmpty()) {
+        String value = optional(config, field);
+        if (value.isEmpty()) {
             throw new IllegalArgumentException("Missing connector configuration: " + field);
         }
-        return value.toString().trim();
+        return value;
     }
 
-    private static String quote(String value) {
+    private static String optional(Map<String, Object> config, String field) {
+        Object value = config.get(field);
+        return value == null ? "" : value.toString().trim();
+    }
+
+    static String quote(String value) {
         return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'";
     }
 
