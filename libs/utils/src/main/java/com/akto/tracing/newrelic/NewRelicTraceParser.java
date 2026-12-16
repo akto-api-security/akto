@@ -3,6 +3,7 @@ package com.akto.tracing.newrelic;
 import com.akto.dto.tracing.Span;
 import com.akto.dto.tracing.Trace;
 import com.akto.tracing.TraceParseResult;
+import com.akto.utils.elasticsearch.AgentQueryRecord;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -85,25 +86,32 @@ public final class NewRelicTraceParser {
                     || "2".equals(statusCode);
             failed |= error;
             String name = firstText(row, "gen_ai.tool.name", "name");
+            String kind = id.equals(rootId) ? "agent" : spanKind(row);
+            Map<String, Object> tokens = new HashMap<>();
+            if ("llm".equals(kind)) {
+                int input = Math.max(0, row.path("gen_ai.usage.input_tokens").asInt());
+                int output = Math.max(0, row.path("gen_ai.usage.output_tokens").asInt());
+                tokens.put("inputTokens", input);
+                tokens.put("outputTokens", output);
+                inputTokens += input;
+                outputTokens += output;
+            }
             Span span = Span.builder()
                     .id(traceId + ":" + id)
                     .traceId(traceId)
                     .parentSpanId(depth > 0 ? traceId + ":" + parent : null)
                     .depth(depth)
                     .name(name.isEmpty() ? row.path("gen_ai.operation.name").asText("Span") : name)
-                    .spanKind(id.equals(rootId) ? "agent" : spanKind(row))
+                    .spanKind(kind)
                     .startTimeMillis(start)
                     .endTimeMillis(start + Math.max(0L, Math.round(row.path("duration.ms").asDouble())))
                     .status(error ? "error" : "success")
                     .modelName(firstText(row, "gen_ai.response.model", "gen_ai.request.model"))
                     .input(content(row, "gen_ai.input.messages", "gen_ai.tool.call.arguments"))
                     .output(content(row, "gen_ai.output.messages", "gen_ai.tool.call.result"))
+                    .metadata(tokens)
                     .build();
             spans.add(span);
-            if ("llm".equals(span.getSpanKind())) {
-                inputTokens += Math.max(0, row.path("gen_ai.usage.input_tokens").asInt());
-                outputTokens += Math.max(0, row.path("gen_ai.usage.output_tokens").asInt());
-            }
         }
         JsonNode root = records.get(rootId);
         Map<String, Object> metadata = new HashMap<>();
@@ -119,6 +127,41 @@ public final class NewRelicTraceParser {
                 .rootOutput(content(root, "gen_ai.output.messages", "gen_ai.tool.call.result"))
                 .metadata(metadata).spanIds(spans.stream().map(Span::getId).collect(Collectors.toList())).build();
         return TraceParseResult.builder().trace(trace).spans(spans).build();
+    }
+
+    public static AgentQueryRecord toAgentQueryRecord(Span span, Trace trace, int accountId, String serviceId)
+            throws IOException {
+        Map<String, Object> request = new LinkedHashMap<>();
+        Map<String, Object> response = new LinkedHashMap<>();
+        if ("tool".equals(span.getSpanKind())) {
+            request.put("toolName", span.getName());
+            Object arguments = span.getInput().get("tool");
+            if (arguments != null) request.put("toolArgs", arguments);
+            Object result = span.getOutput().get("tool");
+            if (result != null) response.put("message", result);
+        } else {
+            Object input = span.getInput().get("messages");
+            if (input != null) request.put("prompt", input);
+            Object output = span.getOutput().get("messages");
+            if (output != null) response.put("message", output);
+        }
+        if (!span.getModelName().isEmpty()) response.put("model", span.getModelName());
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("agentName", trace.getAiAgentName());
+        metadata.put("name", span.getName());
+        metadata.put("spanKind", span.getSpanKind());
+        metadata.put("parentSpanId", span.getParentSpanId());
+        metadata.put("depth", span.getDepth());
+        metadata.put("endTimeMillis", span.getEndTimeMillis());
+        metadata.put("status", span.getStatus());
+        metadata.put("root", span.getId().equals(trace.getRootSpanId()));
+        AgentQueryRecord record = new AgentQueryRecord(accountId + ":" + span.getId(), accountId, serviceId,
+                null, null, trace.getId(), request.isEmpty() ? "" : JSON.writeValueAsString(request),
+                response.isEmpty() ? "" : JSON.writeValueAsString(response), span.getStartTimeMillis(),
+                (int) span.getMetadata().getOrDefault("inputTokens", 0),
+                (int) span.getMetadata().getOrDefault("outputTokens", 0), trace.getId(), span.getId(), false);
+        record.setImportedSpan(metadata);
+        return record;
     }
 
     private static String spanKind(JsonNode row) {

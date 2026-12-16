@@ -1344,6 +1344,17 @@ public class HttpCallParser {
             dataActor.upsertNewRelicTrace(result.getTrace(), result.getSpans());
             ServiceGraphBuilder.getInstance().updateServiceGraph(apiCollectionId,
                     buildServiceGraphFromSpans(result.getSpans(), null));
+            FeatureAccess access = UsageMetricUtils.getFeatureAccessSaas(Context.getActualAccountId(), "AGENT_TRAFFIC_LOGS");
+            if (access != null && access.getIsGranted()) {
+                String host = getHeaderValue(response.getRequestParams().getHeaders(), "host");
+                if (host != null && !host.isEmpty()) {
+                    for (Span span : result.getSpans()) {
+                        AgentQueryRecord record = NewRelicTraceParser.toAgentQueryRecord(
+                                span, result.getTrace(), Context.getActualAccountId(), host);
+                        PayloadRedaction.storeAgentRecord(record, response, dataActor::storeAgentQueryData);
+                    }
+                }
+            }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Could not import New Relic trace for collection " + apiCollectionId, LogDb.RUNTIME);
         } finally {
@@ -1716,7 +1727,9 @@ public class HttpCallParser {
         List<CollectionTags> tagList = isOutbound
                 ? new ArrayList<>()
                 : CollectionTags.convertTagsFormat(httpResponseParam.getTags());
-        tagList = filterTagsForAccount(tagList);
+        if (!isNewRelicTraffic(tagsMap)) {
+            tagList = filterTagsForAccount(tagList);
+        }
 
         if (useHostCondition(hostName, httpResponseParam.getSource())
                 || (isNewRelicTraffic(tagsMap) && HttpResponseParams.Source.MIRRORING == httpResponseParam.getSource()
@@ -2073,7 +2086,10 @@ public class HttpCallParser {
                     // A prompt blocked by guardrails is ingested as 4xx, and that is exactly the
                     // traffic a trace needs to show. Record the trace before dropping the message, so
                     // API discovery keeps ignoring failed responses exactly as it did before.
-                    captureAgentTrace(httpResponseParam, parseTagsMap(httpResponseParam.getTags()));
+                    Map<String, String> rejectedTags = parseTagsMap(httpResponseParam.getTags());
+                    if (!isNewRelicTraffic(rejectedTags)) {
+                        captureAgentTrace(httpResponseParam, rejectedTags);
+                    }
 
                     if (Utils.printDebugUrlLog(httpResponseParam.getRequestParams().getURL())) {
                         Utils.printUrlDebugLog("Found debug url in filterHttpResponseParams invalid response code "
