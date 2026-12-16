@@ -6,6 +6,8 @@ import logging
 import time
 from typing import Any
 
+import httpx
+
 import http_client
 import metrics_push
 from settings import settings
@@ -21,6 +23,7 @@ _PROVIDER_BY_TYPE = {"ANTHROPIC": "anthropic"}
 _TTL_S = 300.0
 _RETRY_S = 30.0
 _FETCH_TIMEOUT_S = 5.0
+_REJECTED = (401, 403)
 _MAX_ENTRIES = 10_000
 _METRIC = "account_model"
 
@@ -65,8 +68,11 @@ async def _refresh(key: str, token: str, stale: dict[str, str] | None) -> dict[s
         override, ttl = await _fetch(token), _TTL_S
     except Exception as exc:
         metrics_push.COUNTS["arbiter_errors"].increment("account_model_lookup")
-        logger.warning(f"[AccountModel] lookup failed, keeping the last answer for {_RETRY_S:.0f}s: {exc!r}")
-        override, ttl = stale, _RETRY_S
+        # A rejected token loses its model; other failures keep the last answer.
+        rejected = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in _REJECTED
+        action = "dropping" if rejected else "keeping"
+        logger.warning(f"[AccountModel] lookup failed, {action} the last answer for {_RETRY_S:.0f}s: {exc!r}")
+        override, ttl = (None if rejected else stale), _RETRY_S
     if len(_cache) >= _MAX_ENTRIES:
         _cache.clear()
     _cache[key] = (time.monotonic() + ttl, override)

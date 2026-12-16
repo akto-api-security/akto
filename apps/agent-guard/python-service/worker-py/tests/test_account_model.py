@@ -109,6 +109,19 @@ async def test_failed_lookup_keeps_the_last_answer_and_retries_sooner(fake, monk
     assert len(client.calls) == 2
 
 
+@pytest.mark.parametrize("status", [401, 403])
+async def test_rejected_token_drops_the_cached_model(fake, monkeypatch, status):
+    now = [1000.0]
+    monkeypatch.setattr(account_model.time, "monotonic", lambda: now[0])
+    client = fake((200, [HAIKU]), (status, {}))
+    assert await account_model.arbiter_override("tok-a") == OVERRIDE
+    now[0] += account_model._TTL_S
+    assert await account_model.arbiter_override("tok-a") is None
+    now[0] += account_model._RETRY_S - 1
+    assert await account_model.arbiter_override("tok-a") is None
+    assert len(client.calls) == 2
+
+
 async def test_concurrent_misses_share_one_lookup(fake):
     client = fake((200, [HAIKU]), delay=0.01)
     results = await asyncio.gather(*(account_model.arbiter_override("tok-a") for _ in range(5)))
