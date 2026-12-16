@@ -43,6 +43,6 @@ public final class LlmServices {
     public static final String FEATURE_MCP_TOOL_MALICIOUSNESS = "mcp-tool-maliciousness";
     public static final String FEATURE_CONVERSATION_CONTINUITY = "conversation-continuity";
     public static final String FEATURE_PROMPT_HARDENING = "prompt-hardening";
-    // Agent Guard's final arbiter, fetched through cyborg's api/fetchAgentModels
+    // Agent Guard rechecks its blocks on this model, fetched through cyborg's api/fetchAgentModels
     public static final String FEATURE_GUARDRAILS_VALIDATION = "guardrails-validation";
 }

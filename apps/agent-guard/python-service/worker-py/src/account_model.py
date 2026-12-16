@@ -1,4 +1,4 @@
-"""The account's own FINAL_ARBITER model ("Guardrails Validation"), fetched with its token and cached per token."""
+"""The account's own Guardrails Validation model, fetched with its token and cached per token; it rechecks blocks."""
 
 import asyncio
 import hashlib
@@ -10,6 +10,8 @@ import httpx
 
 import http_client
 import metrics_push
+import providers
+from llm_scanner import LLMScanner
 from settings import settings
 
 logger = logging.getLogger(__name__)
@@ -18,6 +20,8 @@ ACCOUNT_TOKEN_HEADER = "x-akto-account-token"
 
 _MODEL_NAME = "guardrails-validation"
 _ARBITER_ROLE = "FINAL_ARBITER"
+# Cap on one recheck; the gateway's AccountRecheckTimeout (15s) covers it plus a lookup.
+RECHECK_TIMEOUT_S = 10.0
 # agent_models type -> modelConfigs provider; add one once build_provider_from_config takes its apiKey.
 _PROVIDER_BY_TYPE = {"ANTHROPIC": "anthropic"}
 _TTL_S = 300.0
@@ -32,7 +36,7 @@ _cache: dict[str, tuple[float, dict[str, str] | None]] = {}
 _inflight: dict[str, asyncio.Task] = {}
 
 
-async def arbiter_override(token: str) -> dict[str, str] | None:
+async def lookup(token: str) -> dict[str, str] | None:
     """The token's account model as {"provider", "model", "apiKey"}, else None; concurrent misses share a lookup."""
     if not token:
         return None
@@ -50,17 +54,72 @@ async def arbiter_override(token: str) -> dict[str, str] | None:
     return await asyncio.shield(task)
 
 
-def with_arbiter_override(model_configs: list[dict[str, Any]], override: dict[str, str] | None) -> list[dict[str, Any]]:
-    """modelConfigs without inbound apiKeys, FINAL_ARBITER on the account's model if any; the backup stays Akto's."""
-    entries = [{k: v for k, v in entry.items() if k != "apiKey"} for entry in model_configs or []]
-    if not override:
-        return entries
-    return [
-        {**{k: v for k, v in entry.items() if k not in ("baseUrl", "deployment")}, **override}
-        if entry.get("modelRole") == _ARBITER_ROLE
-        else entry
-        for entry in entries
-    ]
+def strip_api_keys(model_configs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """modelConfigs without inbound apiKeys: only an account's saved model may carry one."""
+    return [{k: v for k, v in entry.items() if k != "apiKey"} for entry in model_configs or []]
+
+
+async def recheck_block(
+    blocked: dict[str, Any],
+    scanner_name: str,
+    scanner_type: str,
+    text: str,
+    config: dict[str, Any],
+    override: dict[str, str],
+) -> dict[str, Any]:
+    """The final verdict on a cascade block: the account model's, or the block itself if the recheck fails."""
+    details = blocked.get("details") or {}
+    started = time.perf_counter()
+    try:
+        provider = providers.build_provider_from_config(override)
+        if provider is None:
+            raise ValueError("account model unavailable")
+        arbiter = _arbiter_entry(config)
+        scanner = LLMScanner(provider, arbiter.get("responseFormat") or "", _prompt_name(arbiter))
+        with providers.relaxed_limits():  # a thinking model needs more than the 256-token verdict cap
+            verdict = await asyncio.wait_for(
+                scanner.scan(scanner_name, scanner_type, text, config, require_explicit_flag=True), RECHECK_TIMEOUT_S
+            )
+    except Exception as exc:
+        metrics_push.COUNTS["recheck"].increment("failed")
+        logger.warning(f"[AccountModel] {scanner_name} recheck failed, the block stands: {exc!r}")
+        return {**blocked, "details": {**details, "recheck": {"status": "failed"}}}
+    overturned = verdict.get("is_valid") is True
+    verdict_details = verdict.get("details") or {}
+    recheck = {
+        "status": "overturned" if overturned else "confirmed",
+        "llm_provider": verdict_details.get("llm_provider", ""),
+        "risk_score": verdict.get("risk_score", 0.0),
+        "reason": verdict_details.get("reason", ""),
+        "ms": round((time.perf_counter() - started) * 1000, 2),
+    }
+    metrics_push.COUNTS["recheck"].increment(recheck["status"])
+    logger.info(
+        f"[AccountModel] {scanner_name} recheck {recheck['status']} "
+        f"provider={recheck['llm_provider']} ms={recheck['ms']:.0f}"
+    )
+    if not overturned:
+        return {**blocked, "details": {**details, "recheck": recheck}}
+    return {
+        **blocked,
+        "is_valid": True,
+        "risk_score": recheck["risk_score"],
+        "details": {**details, "reason": recheck["reason"], "recheck": recheck},
+    }
+
+
+def _arbiter_entry(config: dict[str, Any]) -> dict[str, Any]:
+    """The cascade's FINAL_ARBITER entry, so the recheck is asked and parsed exactly as the arbiter was."""
+    for entry in config.get("modelConfigs") or []:
+        if entry.get("modelRole") == _ARBITER_ROLE:
+            return entry
+    return {}
+
+
+def _prompt_name(arbiter: dict[str, Any]) -> str:
+    """The arbiter's prompt variant (Gemma-tuned for Gemma), else the recheck model's own."""
+    built = providers.build_provider_from_config(arbiter) if arbiter else None
+    return built.prompt_name if built is not None else ""
 
 
 async def _refresh(key: str, token: str, stale: dict[str, str] | None) -> dict[str, str] | None:

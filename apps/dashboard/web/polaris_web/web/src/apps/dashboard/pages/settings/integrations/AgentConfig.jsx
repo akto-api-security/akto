@@ -190,7 +190,7 @@ const AGENT_CATEGORIES = [
       {
         title: "Guardrails Validation",
         reservedName: "guardrails-validation",
-        // Agent Guard runs the final verdict on Anthropic only.
+        // Agent Guard rechecks its blocks on Anthropic only.
         providers: [MODEL_TYPES.ANTHROPIC],
       },
     ],

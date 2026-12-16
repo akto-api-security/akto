@@ -105,6 +105,7 @@ COUNTS: dict[str, CountAccumulator] = {
         "arbiter_escalations",
         "arbiter_errors",
         "alert_errors",
+        "recheck",
     )
 }
 
@@ -264,6 +265,10 @@ def _collect_batch() -> list[dict]:
         batch.append(_metric("AGENT_GUARD_ARBITER_ESCALATIONS", float(escalations), "SUM", account_id, now))
     for reason, count in COUNTS["arbiter_errors"].drain_all().items():
         batch.append(_metric(f"AGENT_GUARD_ARBITER_ERROR_{reason.upper()}", float(count), "SUM", account_id, now))
+
+    # --- account-model rechecks of blocks: confirmed / overturned / failed ---
+    for outcome, count in COUNTS["recheck"].drain_all().items():
+        batch.append(_metric(f"AGENT_GUARD_RECHECK_{outcome.upper()}", float(count), "SUM", account_id, now))
 
     # --- alert sinks (database-abstractor store) ---
     for key, samples in SAMPLES["alert"].drain_all().items():
