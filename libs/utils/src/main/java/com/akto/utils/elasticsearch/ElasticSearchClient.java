@@ -261,6 +261,7 @@ public class ElasticSearchClient extends SearchClient {
         try {
             JSONObject query = buildQuery(accountId, startMs, endMs, filters, null, atlasTrafficFilter);
             List<Map<String, Object>> docs = fetchRawDocsDescByTime(query, RAW_FETCH_CAP, "fetchMessages", accountId);
+            docs.forEach(ElasticSearchClient::decodeImportedSpan);
             java.util.Collections.reverse(docs); // ascending by timestamp — carry-forward needs chronological order
 
             messages = groupByEffectiveTraceId(docs);
@@ -296,6 +297,13 @@ public class ElasticSearchClient extends SearchClient {
             docs.add(row);
         }
         return docs;
+    }
+
+    static void decodeImportedSpan(Map<String, Object> row) {
+        Object importedSpan = row.get("importedSpan");
+        if (importedSpan instanceof JSONObject) {
+            row.put("importedSpan", jsonObjectToMap((JSONObject) importedSpan));
+        }
     }
 
     /**
@@ -964,6 +972,7 @@ public class ElasticSearchClient extends SearchClient {
             List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
             spans = matched != null ? matched : new ArrayList<>();
             if (spans.size() > TRACE_DETAIL_SIZE) spans = capPreservingGuardrailHits(spans, TRACE_DETAIL_SIZE);
+            spans.forEach(ElasticSearchClient::decodeImportedSpan);
         } catch (Exception e) {
             logger.error("fetchTraceDetail error for accountId=" + accountId + ": " + e.getMessage());
             return new ArrayList<>();
