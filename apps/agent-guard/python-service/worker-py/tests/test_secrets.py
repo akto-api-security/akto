@@ -1,5 +1,8 @@
 """Secrets local scanner — exercises detect-secrets (real library)."""
 
+import base64
+import json
+
 import pytest
 
 from scanners import secrets
@@ -111,3 +114,204 @@ def test_secret_detection_reports_detector(value, detector):
     assert detector in result["details"]["reason"]
     assert value not in result["details"]["reason"]
     assert value not in result["sanitized_text"]
+
+
+_OPAQUE_ID = "gD1kVTs3n8MhQL9ycbJr4ZP5mN02uvUwXEKCeBiHSlO6oI7xfaqGzRFY"
+_UUID = "550e8400-e29b-41d4-a716-446655440000"
+
+
+def _rpc(name, arguments):
+    return {"jsonrpc": "2.0", "method": "tools/call", "id": 1, "params": {"name": name, "arguments": arguments}}
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("update_doc", {"documentId": _OPAQUE_ID, "writeControl": {"requiredRevisionId": _OPAQUE_ID}}),
+        ("get_thread", {"threadId": _OPAQUE_ID}),
+    ],
+)
+def test_entropy_only_identifier_in_known_tool_path_is_ignored(name, arguments):
+    text = json.dumps(_rpc(name, arguments), separators=(",", ":"))
+    result = run(text)
+    assert result["is_valid"]
+    assert result["sanitized_text"] == text
+
+
+def test_entropy_only_json_rpc_request_id_is_ignored():
+    document = _rpc("search", {})
+    document["id"] = _OPAQUE_ID
+    assert run(json.dumps(document))["is_valid"]
+
+
+def test_same_identifier_in_unknown_tool_still_alerts():
+    text = json.dumps(_rpc("other_tool", {"documentId": _OPAQUE_ID}))
+    result = run(text)
+    assert not result["is_valid"]
+    assert "Base64 High Entropy String" in result["details"]["types"]
+
+
+def test_identifier_and_distinct_credential_keep_only_the_credential_alert():
+    payload = _rpc("update_doc", {"documentId": _OPAQUE_ID, "password": "Blue7!"})
+    result = run(json.dumps(payload, separators=(",", ":")))
+    assert result["details"]["types"] == ["Password Field"]
+    masked = json.loads(result["sanitized_text"])
+    assert masked["params"]["arguments"] == {"documentId": _OPAQUE_ID, "password": secrets.REDACT_MASK}
+
+
+@pytest.mark.parametrize("copy_field", ["api_key", "notes"])
+def test_identifier_repeated_outside_the_known_field_keeps_the_entropy_alert(copy_field):
+    payload = _rpc("update_doc", {"documentId": _OPAQUE_ID, copy_field: _OPAQUE_ID})
+    result = run(json.dumps(payload, indent=2))
+    assert not result["is_valid"]
+    assert "Base64 High Entropy String" in result["details"]["types"]
+    assert _OPAQUE_ID not in result["sanitized_text"]
+
+
+def test_escaped_identifier_copy_outside_known_field_keeps_the_entropy_alert():
+    plain = json.dumps(_rpc("update_doc", {"documentId": _OPAQUE_ID}))[:-1]
+    escaped = f"\\u{ord(_OPAQUE_ID[0]):04x}{_OPAQUE_ID[1:]}"
+    text = plain + f', "notes": "{escaped}"}}'
+    result = run(text)
+    assert not result["is_valid"]
+    assert "Base64 High Entropy String" in result["details"]["types"]
+
+
+def test_provider_detection_is_retained_in_identifier_field():
+    key = "AKIAIOSFODNN7EXAMPLE"
+    result = run(json.dumps(_rpc("update_doc", {"documentId": key})))
+    assert "AWS Access Key" in result["details"]["types"]
+    assert key not in result["sanitized_text"]
+
+
+def test_duplicate_json_keys_disable_identifier_exception():
+    text = json.dumps(_rpc("update_doc", {"documentId": _OPAQUE_ID}))[:-1] + ', "id": 2}'
+    result = run(text)
+    assert "Base64 High Entropy String" in result["details"]["types"]
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "detector"),
+    [
+        ("Authorization", "Bearer " + _UUID, "Authorization Credential"),
+        ("Authorization", "Bearer k9t-Mb_v7", "Authorization Credential"),
+        ("Authorization", "Basic " + base64.b64encode(b"jane:Blue7!").decode(), "Authorization Credential"),
+        ("access_token", _UUID, "Token Field"),
+        ("password", 'Q"7!', "Password Field"),
+        ("apiKey", "Z4!2", "API Key Field"),
+    ],
+)
+def test_detects_credentials_in_explicit_json_fields(key, value, detector):
+    payload = {"recordId": "ordinary-id", key: value}
+    result = run(json.dumps(payload, separators=(",", ":")))
+    assert not result["is_valid"]
+    assert detector in result["details"]["types"]
+    assert json.loads(result["sanitized_text"]) == {"recordId": "ordinary-id", key: secrets.REDACT_MASK}
+    assert value not in result["details"]["reason"]
+
+
+def test_contextual_secret_line_number_tracks_leading_whitespace():
+    result = run('\n{\n  "password": "Blue7!"\n}')
+    assert result["details"]["secrets"] == [{"type": "Password Field", "line": 3}]
+
+
+def test_short_password_does_not_mask_unrelated_strings():
+    payload = {"password": "p", "copy": "p", "note": "A public example"}
+    result = run(json.dumps(payload))
+    assert json.loads(result["sanitized_text"]) == {
+        "password": secrets.REDACT_MASK,
+        "copy": secrets.REDACT_MASK,
+        "note": "A public example",
+    }
+
+
+def test_explicit_plaintext_credentials_are_detected():
+    result = run(f"Authorization: Bearer {_UUID}\nexport PASSWORD='Blue7!'")
+    assert set(result["details"]["types"]) == {"Authorization Credential", "Password Field"}
+    assert _UUID not in result["sanitized_text"]
+    assert "Blue7!" not in result["sanitized_text"]
+
+
+def test_short_plaintext_password_does_not_mask_unrelated_words():
+    result = run("PASSWORD=p\nKeep the public text.")
+    assert result["sanitized_text"] == "PASSWORD=******\nKeep the public text."
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"password": "${PASSWORD}", "nextPageToken": _UUID, "recordId": _UUID},
+        {"authorization": "Basic invalid-base64!", "api_key": "<API_KEY>", "password": "[PASSWORD_REDACTED]"},
+        {"message": 'Example instruction: password = "Blue7!"'},
+    ],
+)
+def test_placeholders_and_prose_do_not_create_auth_context_alerts(payload):
+    result = run(json.dumps(payload))
+    assert result["is_valid"]
+
+
+def test_context_detection_across_hint_chunk_boundary(monkeypatch):
+    from scanners import secret_context
+
+    monkeypatch.setattr(secret_context, "_HINT_CHUNK_CHARS", 5)
+    result = run('{"password":"Blue7!"}')
+    assert result["details"]["types"] == ["Password Field"]
+
+
+def _embedded_document_result(result):
+    body = "user tool_result mcp__example_docs__update_doc " + json.dumps(result)
+    return json.dumps({"body": body})
+
+
+def test_embedded_document_result_revision_is_ignored():
+    result = {"replies": [{}], "writeControl": {"requiredRevisionId": _OPAQUE_ID}}
+    text = _embedded_document_result(result)
+    verdict = run(text)
+    assert verdict["is_valid"]
+    assert verdict["sanitized_text"] == text
+
+
+def test_embedded_document_result_keeps_provider_credential_and_masking():
+    credential = "AKIAIOSFODNN7EXAMPLE"
+    result = {"replies": [{}], "writeControl": {"requiredRevisionId": _OPAQUE_ID}, "api_key": credential}
+    verdict = run(_embedded_document_result(result))
+    assert verdict["details"]["types"] == ["API Key Field", "AWS Access Key"]
+    assert credential not in verdict["sanitized_text"]
+
+
+def test_embedded_document_result_keeps_revision_copied_into_unrelated_text():
+    result = {"replies": [{}], "writeControl": {"requiredRevisionId": _OPAQUE_ID}, "notes": _OPAQUE_ID}
+    verdict = run(_embedded_document_result(result))
+    assert "Base64 High Entropy String" in verdict["details"]["types"]
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "expected"),
+    [
+        ("password", "Blue7!", "Password Field"),
+        ("access_token", _UUID, "Token Field"),
+        ("Authorization", "Bearer k9t-Mb_v7", "Authorization Credential"),
+    ],
+)
+def test_embedded_document_result_keeps_contextual_credential(key, value, expected):
+    result = {"replies": [{}], "writeControl": {"requiredRevisionId": _OPAQUE_ID}, key: value}
+    verdict = run(_embedded_document_result(result))
+    assert verdict["details"]["types"] == [expected]
+    body = json.loads(verdict["sanitized_text"])["body"]
+    masked = json.loads(body[body.index("{") :])
+    assert masked[key] == secrets.REDACT_MASK
+    assert masked["writeControl"]["requiredRevisionId"] == _OPAQUE_ID
+
+
+def test_embedded_document_result_with_trailing_text_keeps_entropy_alert():
+    result = {"replies": [{}], "writeControl": {"requiredRevisionId": _OPAQUE_ID}}
+    wrapper = json.loads(_embedded_document_result(result))
+    wrapper["body"] += "\nUnstructured output after the result"
+    verdict = run(json.dumps(wrapper))
+    assert "Base64 High Entropy String" in verdict["details"]["types"]
+
+
+def test_oversized_embedded_document_result_keeps_entropy_alert():
+    result = {"replies": [{}], "writeControl": {"requiredRevisionId": _OPAQUE_ID}, "other": "x" * 8192}
+    verdict = run(_embedded_document_result(result))
+    assert "Base64 High Entropy String" in verdict["details"]["types"]

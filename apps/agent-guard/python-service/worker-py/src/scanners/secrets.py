@@ -15,6 +15,8 @@ import re
 import tempfile
 from typing import Any
 
+from .secret_context import redact_context_text, redact_json, refine_embedded_tool_result, refine_hits
+
 REDACT_MASK = "******"
 
 _PLUGINS = [
@@ -94,13 +96,27 @@ def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]
     finally:
         os.remove(tmp.name)
 
-    flagged = bool(hits)
-    sanitized = _redact(text, [v for _t, _ln, v in hits]) if flagged else text
-    types = sorted({t for t, _ln, _v in hits})
+    hits, context_hits, structured = refine_hits(text, hits)
+    hits, embedded_hits, sanitized = refine_embedded_tool_result(text, hits, REDACT_MASK)
+    findings = hits + list(dict.fromkeys(context_hits + embedded_hits))
+    flagged = bool(findings)
+    if flagged:
+        if structured or embedded_hits:
+            sanitized = redact_json(sanitized, hits, context_hits, REDACT_MASK)
+            # A legacy detector can report a match outside a JSON string.
+            remaining = [value for _, _, value in hits if value in sanitized]
+            if remaining:
+                sanitized = _redact(sanitized, remaining)
+        else:
+            sanitized = _redact(
+                redact_context_text(sanitized, context_hits, REDACT_MASK),
+                [value for _, _, value in hits],
+            )
+    types = sorted({t for t, _ln, _v in findings})
     details = {
         "scanner_type": scanner_type,
         "types": types,
-        "secrets": [{"type": t, "line": ln} for t, ln, _v in hits],
+        "secrets": [{"type": t, "line": ln} for t, ln, _v in findings],
     }
     if flagged:
         details["reason"] = "Potential secret detected by " + ", ".join(types) + "."
