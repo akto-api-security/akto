@@ -19,7 +19,7 @@ public class PathParamParser {
     }
 
     private static String replacePathParameterUtil(String path, Parameter parameter) {
-        if (parameter.getIn().equals("path")) {
+        if (CommonParser.isIn(parameter, "path")) {
             String parameterName = parameter.getName();
             String parameterNameInUrl = "{" + parameterName + "}";
             String replacement = parameterNameInUrl;

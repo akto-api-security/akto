@@ -14,6 +14,7 @@ import com.akto.dto.upload.SwaggerUploadLog;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.open_api.parser.parameter_parser.CookieParser;
+import com.akto.open_api.parser.parameter_parser.CommonParser;
 import com.akto.open_api.parser.parameter_parser.HeaderParser;
 import com.akto.open_api.parser.parameter_parser.PathParamParser;
 import com.akto.open_api.parser.parameter_parser.QueryParamParser;
@@ -113,14 +114,15 @@ public class Parser {
             try {
 
                 List<Server> serversFromPath = pathItem.getServers();
-                List<Parameter> parametersFromPath = pathItem.getParameters();
+                Map<String, Parameter> sharedParameters = components != null ? components.getParameters() : null;
+                List<Parameter> parametersFromPath = CommonParser.resolveRefs(pathItem.getParameters(), sharedParameters);
 
                 for (PathItem.HttpMethod method : pathItem.readOperationsMap().keySet()) {
                     count++;
                     List<FileUploadError> apiLevelErrors = new ArrayList<>();
                     Operation operation = pathItem.readOperationsMap().get(method);
 
-                    List<Parameter> parametersFromOperation = operation.getParameters();
+                    List<Parameter> parametersFromOperation = CommonParser.resolveRefs(operation.getParameters(), sharedParameters);
                     List<Server> serversFromOperation = pathItem.readOperationsMap().get(method).getServers();
 
                     /*
@@ -157,7 +159,7 @@ public class Parser {
                         if (requestBody != null) {
                             Content content = requestBody.getContent();
                             if (content != null) {
-                                Pair<String, String> example = ContentParser.getExampleFromContent(content);
+                                Pair<String, String> example = ContentParser.getExampleFromContent(content, components != null ? components.getSchemas() : null);
                                 if (!(example.getFirst().isEmpty())) {
                                     requestHeaders.put("Content-Type", example.getFirst());
                                 }
@@ -304,7 +306,7 @@ public class Parser {
                                         }
 
                                         if (content != null) {
-                                            Pair<String, String> example = ContentParser.getExampleFromContent(content);
+                                            Pair<String, String> example = ContentParser.getExampleFromContent(content, components != null ? components.getSchemas() : null);
                                             if (!(example.getFirst().isEmpty())) {
                                                 responseHeaders.put("Content-Type", example.getFirst());
                                             }
