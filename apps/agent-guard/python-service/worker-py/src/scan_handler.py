@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+import account_model
 import alerts
 import cascade_backpressure
 import metrics_push
@@ -62,7 +63,7 @@ def scanners_metadata() -> dict:
     }
 
 
-async def _generate_reason(payload: dict) -> dict:
+async def _generate_reason(payload: dict, account_token: str = "") -> dict:
     """Explain an already-decided block: one call to the FINAL_ARBITER entry, asking
     only for the reason — not a fresh verdict. Every scanner shares this one prompt.
     ENRICHMENT_MODEL_CONFIG_JSON, when set, wins over the policy's modelConfigs so the
@@ -74,7 +75,8 @@ async def _generate_reason(payload: dict) -> dict:
         model_configs = (payload.get("config") or {}).get("modelConfigs")
     if not model_configs:
         model_configs = get_default_config(settings.DEFAULT_MODEL_CONFIG_JSON)["modelConfigs"]
-    provider = build_arbiter(model_configs)
+    override = await account_model.arbiter_override(account_token)
+    provider = build_arbiter(account_model.with_arbiter_override(model_configs, override))
     if provider is None:
         return shape_response(scanner_name, True, 0.0, text, {"reason": ""})
     reason = ""
@@ -86,11 +88,11 @@ async def _generate_reason(payload: dict) -> dict:
     return shape_response(scanner_name, True, 0.0, text, {"reason": reason})
 
 
-async def scan_enrichment(payload: dict, env=None) -> dict:
+async def scan_enrichment(payload: dict, env=None, account_token: str = "") -> dict:
     """Dispatch a post-verdict enrichment call. Extension point for future async needs."""
     kind = payload.get("enrichment")
     if kind == "reason":
-        return await _generate_reason(payload)
+        return await _generate_reason(payload, account_token)
     return {"error": f"unknown enrichment: {kind}"}
 
 
@@ -98,10 +100,11 @@ async def scan_payload(
     payload: dict,
     env=None,
     schedule_fn: ScheduleFn | None = None,
+    account_token: str = "",
 ) -> dict:
-    """Run one scan and return the ScanResponse-shaped dict."""
+    """Run one scan and return the ScanResponse-shaped dict; account_token selects the account's own arbiter."""
     if payload.get("enrichment"):
-        return await scan_enrichment(payload, env)
+        return await scan_enrichment(payload, env, account_token)
     started = time.perf_counter()
     schedule = schedule_fn or _noop_schedule
     scanner_name = canonical_scanner(payload.get("scanner_name", ""))
@@ -160,6 +163,9 @@ async def scan_payload(
                 {**cascade_backpressure.cascade_skip_details(), "scanner_type": scanner_type},
             )
         scan_diag.log_backpressure_proceeding(scanner_name)
+        if scanner_name not in SINGLE_MODEL_SCANNERS:
+            override = await account_model.arbiter_override(account_token)
+            config = {**config, "modelConfigs": account_model.with_arbiter_override(config["modelConfigs"], override)}
         try:
             result = await scan_with_model_map(
                 scanner_name,

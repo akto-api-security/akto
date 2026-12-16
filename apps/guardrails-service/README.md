@@ -139,6 +139,7 @@ POST /api/validate/response
 | `DATABASE_ABSTRACTOR_SERVICE_URL` | ✅ | Database abstractor URL |
 | `THREAT_BACKEND_URL` | ✅ | Threat backend URL |
 | `SCANNER_API_URL` | ❌ | agent-guard base URL for text scans and image OCR (default: Akto SaaS) |
+| `AGENT_GUARD_USE_ACCOUNT_MODEL` | ❌ | `true`: agent-guard runs the final arbiter on the account's own model from Agents › Guardrails Validation (default: off) |
 | `SERVER_PORT` | ❌ | Port (default: 8080) |
 | `LOG_LEVEL` | ❌ | Log level (default: info) |
 

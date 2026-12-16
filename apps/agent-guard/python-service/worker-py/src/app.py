@@ -5,12 +5,13 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+import account_model
 import cascade_backpressure
 import metrics_push
 import providers
@@ -25,6 +26,9 @@ from settings import is_on, settings
 logger = logging.getLogger(__name__)
 
 _scan_inflight = 0
+
+# guardrails-service's database-abstractor token, for the account's own arbiter model (account_model)
+AccountToken = Annotated[str, Header(alias=account_model.ACCOUNT_TOKEN_HEADER)]
 
 
 def _startup_self_check_enabled() -> bool:
@@ -150,10 +154,10 @@ def scanners():
 
 
 @app.post("/scan")
-async def scan(body: ScanRequest):
+async def scan(body: ScanRequest, account_token: AccountToken = ""):
     _log_scan_account(body)
     started = time.perf_counter()
-    result = await scan_payload(body.model_dump(), schedule_fn=_schedule_background)
+    result = await scan_payload(body.model_dump(), schedule_fn=_schedule_background, account_token=account_token)
     total_ms = (time.perf_counter() - started) * 1000.0
     details = result.get("details") or {}
     path = _response_path(details)
@@ -169,36 +173,39 @@ async def scan(body: ScanRequest):
 
 
 @app.post("/scan/batch")
-async def scan_batch(body: list[ScanRequest]):
+async def scan_batch(body: list[ScanRequest], account_token: AccountToken = ""):
     for item in body:
         _log_scan_account(item)
-    return [await scan_payload(item.model_dump(), schedule_fn=_schedule_background) for item in body]
+    return [
+        await scan_payload(item.model_dump(), schedule_fn=_schedule_background, account_token=account_token)
+        for item in body
+    ]
 
 
 @app.post("/guardrails/llm")
-async def guardrails_llm(body: GuardrailsLLMRequest):
+async def guardrails_llm(body: GuardrailsLLMRequest, account_token: AccountToken = ""):
     """Single-provider prompt-in/text-out passthrough for the gateway's PII/custom-guardrail
     block+redact decisions — bypasses ModelMapScanner's cascade entirely, one provider call.
     Primary = the FINAL_ARBITER entry of the model config (DEFAULT_MODEL_CONFIG_JSON, else the built-in default).
     Backup = its FINAL_ARBITER_BACKUP entry, tried when the primary fails; no such entry = no backup.
     """
-    return await _run_guardrails_llm(body, "/guardrails/llm", relaxed=False)
+    return await _run_guardrails_llm(body, "/guardrails/llm", account_token, relaxed=False)
 
 
 @app.post("/guardrails/llm/async")
-async def guardrails_llm_async(body: GuardrailsLLMRequest):
+async def guardrails_llm_async(body: GuardrailsLLMRequest, account_token: AccountToken = ""):
     """Same as /guardrails/llm for the enrichment calls that run after the block has been returned
     (reason, evidence, remediation): a larger reply ceiling, since nobody is waiting on them. Runs on
     ENRICHMENT_MODEL_CONFIG_JSON when set, so this load stays off the core guardrails model; unset,
     it uses the core model exactly as /guardrails/llm does."""
-    return await _run_guardrails_llm(body, "/guardrails/llm/async", relaxed=True, enrichment=True)
+    return await _run_guardrails_llm(body, "/guardrails/llm/async", account_token, relaxed=True, enrichment=True)
 
 
 @app.post("/guardrails/llm/session")
-async def guardrails_llm_session(body: GuardrailsLLMRequest):
+async def guardrails_llm_session(body: GuardrailsLLMRequest, account_token: AccountToken = ""):
     """The session risk summary. Also runs after the turn, so it gets the larger reply ceiling, but
     the summary feeds the next turn's verdict, so it always stays on the core model."""
-    return await _run_guardrails_llm(body, "/guardrails/llm/session", relaxed=True)
+    return await _run_guardrails_llm(body, "/guardrails/llm/session", account_token, relaxed=True)
 
 
 @app.post("/ocr")
@@ -223,14 +230,19 @@ async def reachback_test(body: dict[str, Any]):
         return JSONResponse(status_code=502, content=exc.as_dict())
 
 
-async def _run_guardrails_llm(body: GuardrailsLLMRequest, route: str, relaxed: bool, enrichment: bool = False):
+async def _run_guardrails_llm(
+    body: GuardrailsLLMRequest, route: str, account_token: str, relaxed: bool, enrichment: bool = False
+):
     start = time.perf_counter()
     account = body.account_id or "-"
     logger.debug(f"[GuardrailsLLM] request received: model={body.model!r} prompt_len={len(body.prompt)}")
     config = get_enrichment_config() if enrichment else None
     source = "enrichment" if config else "default"
     config = config or get_default_config(settings.DEFAULT_MODEL_CONFIG_JSON)
-    provider = build_arbiter(config["modelConfigs"], body.model)
+    override = await account_model.arbiter_override(account_token)
+    source = "account" if override else source
+    model = "" if override else body.model  # the account's own model is never swapped out
+    provider = build_arbiter(account_model.with_arbiter_override(config["modelConfigs"], override), model)
     if provider is None:
         logger.warning(f"[GuardrailsLLM] not configured (no usable FINAL_ARBITER entry in the {source} model config)")
         raise HTTPException(

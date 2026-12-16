@@ -62,6 +62,10 @@ func main() {
 		os.Setenv("AKTO_API_TOKEN", cfg.DatabaseAbstractorToken)
 	}
 	mcp.SetScannerAccountID(auth.AccountIDFromServiceToken())
+	if os.Getenv("AGENT_GUARD_USE_ACCOUNT_MODEL") == "true" {
+		mcp.SetScannerAccountToken(auth.GetDatabaseAbstractorServiceToken())
+		logger.Info("AGENT_GUARD_USE_ACCOUNT_MODEL=true: agent-guard runs the final arbiter on this account's Guardrails Validation model")
+	}
 
 	if cfg.ThreatKafka.Enabled {
 		producer, err := kafka.NewThreatProducer(cfg, logger)

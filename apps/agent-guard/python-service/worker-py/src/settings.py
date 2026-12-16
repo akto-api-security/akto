@@ -7,6 +7,8 @@ to on_fetch (`settings.init`). Portable deployments read the same fields from
 
 import os
 
+DEFAULT_DATABASE_ABSTRACTOR_URL = "https://ultron.akto.io"
+
 
 def is_on(value: str | None) -> bool:
     """An on/off switch's value read as on: "1", "true", "yes" or "on", in any case, surrounding spaces ignored."""
@@ -264,6 +266,10 @@ class Settings:
         once init() has seen one, else the process environment."""
         value = getattr(self._env, name, None) if self._env is not None else os.environ.get(name)
         return "" if value is None else str(value)
+
+    def database_abstractor_url(self) -> str:
+        """DATABASE_ABSTRACTOR_SERVICE_URL without its trailing slash, else Akto's hosted one."""
+        return (self.DATABASE_ABSTRACTOR_SERVICE_URL or "").strip().rstrip("/") or DEFAULT_DATABASE_ABSTRACTOR_URL
 
 
 settings = Settings()

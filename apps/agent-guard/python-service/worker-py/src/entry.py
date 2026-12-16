@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from pyodide.ffi import create_proxy
 from workers import Response, waitUntil
 
+from account_model import ACCOUNT_TOKEN_HEADER
 from ocr import handle_ocr
 from scan_diag import quiet_http_client_logs
 from scan_handler import scan_payload, scanners_metadata
@@ -45,6 +46,10 @@ def _schedule(coro) -> None:
         logger.warning(f"[alerts] waitUntil unavailable: {exc}")
 
 
+def _account_token(request) -> str:
+    return request.headers.get(ACCOUNT_TOKEN_HEADER) or ""
+
+
 async def on_fetch(request, env, ctx):
     settings.init(env)
     path = urlparse(request.url).path
@@ -57,11 +62,12 @@ async def on_fetch(request, env, ctx):
 
     if path == "/scan" and request.method == "POST":
         payload = json.loads(await request.text())
-        return _json(await scan_payload(payload, env=env, schedule_fn=_schedule))
+        return _json(await scan_payload(payload, env=env, schedule_fn=_schedule, account_token=_account_token(request)))
 
     if path == "/scan/batch" and request.method == "POST":
         payloads = json.loads(await request.text())
-        results = [await scan_payload(p, env=env, schedule_fn=_schedule) for p in payloads]
+        token = _account_token(request)
+        results = [await scan_payload(p, env=env, schedule_fn=_schedule, account_token=token) for p in payloads]
         return _json(results)
 
     if path == "/ocr" and request.method == "POST":

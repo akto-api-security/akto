@@ -61,8 +61,8 @@ _IDENTITY = {"Accept-Encoding": "identity"}
 # verdict, so a block never flips to allow between identical requests.
 _TEMPERATURE = 0.0
 
-# Process-wide cache of built providers, keyed by (provider, model, base_url, deployment).
-_PROVIDER_CACHE: dict[tuple[str, str, str, str], "LLMProvider"] = {}
+# Built providers, keyed by (provider, model, base_url, deployment), plus the api key for an account's own model.
+_PROVIDER_CACHE: dict[tuple[str, ...], "LLMProvider"] = {}
 
 
 def _redact_secret(secret: str, keep: int = 4) -> str:
@@ -85,7 +85,7 @@ def _redact_secret(secret: str, keep: int = 4) -> str:
 
 
 def _cached_provider(
-    cache_key: tuple[str, str, str, str], builder: Callable[[], Optional["LLMProvider"]]
+    cache_key: tuple[str, ...], builder: Callable[[], Optional["LLMProvider"]]
 ) -> Optional["LLMProvider"]:
     cached = _PROVIDER_CACHE.get(cache_key)
     if cached is not None:
@@ -1498,6 +1498,12 @@ def build_provider_from_config(entry: dict[str, Any]) -> LLMProvider | None:
         # model/baseUrl (e.g. a VPC interface endpoint) are routing, not secrets;
         # credentials and region stay env-only.
         return _dispatch(name, model, (entry.get("baseUrl") or "").strip())
+    api_key = (entry.get("apiKey") or "").strip()
+    if name == "anthropic" and api_key:
+        # the account's own key, set by account_model; Akto's env key is never used for it
+        return _cached_provider(
+            (name, model, "", "", api_key), lambda: AnthropicProvider(api_key, model or DEFAULT_ANTHROPIC_MODEL)
+        )
     return _dispatch(name, model, "")
 
 

@@ -8,7 +8,7 @@ import app as app_module
 
 
 def test_scan_logs_account_id(monkeypatch, caplog):
-    async def fake_scan_payload(body, schedule_fn):
+    async def fake_scan_payload(body, schedule_fn, account_token=""):
         return {"is_valid": True, "details": {}}
 
     monkeypatch.setattr(app_module, "scan_payload", fake_scan_payload)

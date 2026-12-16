@@ -31,4 +31,18 @@ public final class LlmServices {
     public static final String CATEGORY_INSIGHTS_ANALYSIS = "insights-analysis";
     public static final String CATEGORY_GUARDRAILS = "guardrails";
     public static final String CATEGORY_RED_TEAMING = "red-teaming";
+
+    // Features with their own model on the Agents page (agent_models name), used ahead of their category's
+    public static final String FEATURE_ASK_AKTO_SUGGESTIONS = "ask-akto-suggestions";
+    public static final String FEATURE_INSIGHTS_NARRATIVES = "insights-narratives";
+    public static final String FEATURE_ACTIVITY_SUMMARIES = "activity-summaries";
+    public static final String FEATURE_TEST_EDITOR = "test-editor";
+    public static final String FEATURE_VULNERABILITY_ANALYSIS = "vulnerability-analysis";
+    public static final String FEATURE_GUARDRAIL_SUGGESTIONS = "guardrail-suggestions";
+    public static final String FEATURE_AGENT_GUARD_LABELLING = "agent-guard-labelling";
+    public static final String FEATURE_MCP_TOOL_MALICIOUSNESS = "mcp-tool-maliciousness";
+    public static final String FEATURE_CONVERSATION_CONTINUITY = "conversation-continuity";
+    public static final String FEATURE_PROMPT_HARDENING = "prompt-hardening";
+    // Agent Guard's final arbiter, fetched through cyborg's api/fetchAgentModels
+    public static final String FEATURE_GUARDRAILS_VALIDATION = "guardrails-validation";
 }

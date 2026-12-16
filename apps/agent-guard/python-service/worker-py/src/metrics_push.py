@@ -22,7 +22,6 @@ _DEFAULT_INTERVAL_S = 60.0
 _PUSH_TIMEOUT_S = 10.0
 _MAX_RETRIES = 3
 _BACKOFF_BASE_S = 1.0
-_DEFAULT_DATABASE_ABSTRACTOR_URL = "https://ultron.akto.io"
 
 _instance_id = f"{socket.gethostname()}-{os.getpid()}"
 _process = psutil.Process(os.getpid())
@@ -318,7 +317,7 @@ def _collect_batch() -> list[dict]:
 
 
 async def _push(batch: list[dict]) -> None:
-    base = (settings.DATABASE_ABSTRACTOR_SERVICE_URL or "").strip().rstrip("/") or _DEFAULT_DATABASE_ABSTRACTOR_URL
+    base = settings.database_abstractor_url()
     token = settings.DATABASE_ABSTRACTOR_SERVICE_TOKEN
     if not token:
         return
