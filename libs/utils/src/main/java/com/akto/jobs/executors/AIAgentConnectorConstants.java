@@ -49,6 +49,7 @@ public final class AIAgentConnectorConstants {
     public static final String CONFIG_NEW_RELIC_SERVICE = "NEW_RELIC_SERVICE";
     public static final String CONFIG_NEW_RELIC_AGENT = "NEW_RELIC_AGENT";
     public static final String CONFIG_NEW_RELIC_CURSOR_MS = "NEW_RELIC_CURSOR_MS";
+    public static final String CONFIG_NEW_RELIC_BACKFILL_CURSOR_MS = "NEW_RELIC_BACKFILL_CURSOR_MS";
     public static final int DEFAULT_NEW_RELIC_INTERVAL_SECONDS = 300;
     public static final String CONNECTOR_TYPE_AZURE_FOUNDRY = "AZURE_FOUNDRY";
     public static final String CONNECTOR_TYPE_GCP_VERTEX_AI = "GCP_VERTEX_AI";

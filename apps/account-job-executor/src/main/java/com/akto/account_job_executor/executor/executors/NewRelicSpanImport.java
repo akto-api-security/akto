@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -35,6 +36,7 @@ import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_DATA_INGE
 import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_JWT_TOKEN;
 import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_NEW_RELIC_ACCOUNT_ID;
 import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_NEW_RELIC_AGENT;
+import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_NEW_RELIC_BACKFILL_CURSOR_MS;
 import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_NEW_RELIC_CURSOR_MS;
 import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_NEW_RELIC_REGION;
 import static com.akto.jobs.executors.AIAgentConnectorConstants.CONFIG_NEW_RELIC_SERVICE;
@@ -62,9 +64,15 @@ final class NewRelicSpanImport {
     private static final int MAX_REQUESTS = 250;
     private static final int MAX_DISCOVERY_ROWS = 5000;
     private static final int MAX_ENRICHMENT_ROWS = 6000;
+    private static final int BACKFILL_PAGE_LIMIT = 200;
+    private static final int MAX_BACKFILL_WINDOWS = 8;
     private static final long OVERLAP_MS = TimeUnit.MINUTES.toMillis(5);
     private static final long LOOKBACK_MS = TimeUnit.HOURS.toMillis(1);
     private static final long WINDOW_MS = TimeUnit.MINUTES.toMillis(15);
+    private static final long BACKFILL_LOOKBACK_MS = TimeUnit.DAYS.toMillis(30);
+    private static final long BACKFILL_WINDOW_MS = TimeUnit.HOURS.toMillis(12);
+    private static final long BACKFILL_BUDGET_NS = TimeUnit.SECONDS.toNanos(45);
+    private static final long HEARTBEAT_INTERVAL_NS = TimeUnit.SECONDS.toNanos(30);
 
     private final AccountJob job;
     private final int accountId;
@@ -75,6 +83,7 @@ final class NewRelicSpanImport {
     private final HttpUrl ingestion;
     private final String ingestionToken;
     private int requestCount;
+    private long lastHeartbeat = System.nanoTime();
 
     NewRelicSpanImport(AccountJob job) {
         this.job = job;
@@ -95,6 +104,13 @@ final class NewRelicSpanImport {
     void run() throws Exception {
         long now = System.currentTimeMillis();
         long availableUntil = now - TimeUnit.MINUTES.toMillis(1);
+        String discovery = "SELECT `trace.id`, `service.name`, appName FROM Span WHERE " + discoveryFilter();
+        if (!configuredService.isEmpty()) discovery += " AND " + serviceFilter(configuredService);
+        pollRecent(discovery, availableUntil, now);
+        backfill(discovery, availableUntil, now);
+    }
+
+    private void pollRecent(String discovery, long availableUntil, long now) throws Exception {
         Object savedCursor = job.getConfig().get(CONFIG_NEW_RELIC_CURSOR_MS);
         long cursor = savedCursor == null ? availableUntil - OVERLAP_MS : Long.parseLong(savedCursor.toString());
         if (cursor >= availableUntil) {
@@ -102,10 +118,53 @@ final class NewRelicSpanImport {
         }
         long end = Math.min(availableUntil, cursor + WINDOW_MS);
         long start = cursor - OVERLAP_MS;
-        String discovery = "SELECT `trace.id`, `service.name`, appName FROM Span WHERE " + discoveryFilter();
-        if (!configuredService.isEmpty()) discovery += " AND " + serviceFilter(configuredService);
+        importDiscoveredSpans(readWindow(discovery, start, end, MAX_DISCOVERY_ROWS),
+                start - LOOKBACK_MS, Math.min(now, end + LOOKBACK_MS));
+        saveCursor(CONFIG_NEW_RELIC_CURSOR_MS, end);
+    }
+
+    private void backfill(String discovery, long availableUntil, long now) throws Exception {
+        long createdAt = TimeUnit.SECONDS.toMillis(job.getCreatedAt());
+        if (createdAt <= 0) {
+            return;
+        }
+        long oldest = createdAt - BACKFILL_LOOKBACK_MS;
+        Object savedCursor = job.getConfig().get(CONFIG_NEW_RELIC_BACKFILL_CURSOR_MS);
+        long end = savedCursor == null ? Math.min(createdAt, availableUntil) : Long.parseLong(savedCursor.toString());
+        long previousEnd = end;
+        long deadline = System.nanoTime() + BACKFILL_BUDGET_NS;
+
+        for (int i = 0; i < MAX_BACKFILL_WINDOWS && end > oldest
+                && System.nanoTime() < deadline && requestCount < MAX_REQUESTS / 2; i++) {
+            end = importBackfillWindow(discovery, Math.max(oldest, end - BACKFILL_WINDOW_MS), end, oldest, now);
+            saveCursor(CONFIG_NEW_RELIC_BACKFILL_CURSOR_MS, end);
+        }
+        if (end < previousEnd) {
+            LOGGER.info("New Relic backfill for job {} checked {} to {}, complete={}", job.getId(),
+                    Instant.ofEpochMilli(end), Instant.ofEpochMilli(previousEnd), end <= oldest);
+        }
+    }
+
+    private long importBackfillWindow(String discovery, long start, long end, long oldest, long now) throws Exception {
+        JsonNode page = readPage(discovery, start, end, BACKFILL_PAGE_LIMIT);
+        while (page.size() >= BACKFILL_PAGE_LIMIT && end - start > 1) {
+            start += (end - start) / 2;
+            page = readPage(discovery, start, end, BACKFILL_PAGE_LIMIT);
+        }
+        Iterable<JsonNode> spans = page.size() < BACKFILL_PAGE_LIMIT
+                ? page : readWindow(discovery, start, end, MAX_DISCOVERY_ROWS);
+        importDiscoveredSpans(spans, Math.max(oldest, start - LOOKBACK_MS), Math.min(now, end + LOOKBACK_MS));
+        return start;
+    }
+
+    private void saveCursor(String field, long cursor) throws IOException {
+        CyborgApiClient.updateJobOrThrow(job.getId(), Collections.<String, Object>singletonMap(
+                AccountJob.CONFIG + "." + field, Long.toString(cursor)));
+    }
+
+    private void importDiscoveredSpans(Iterable<JsonNode> spans, long start, long end) throws Exception {
         Map<String, Set<String>> traceIdsByService = new LinkedHashMap<>();
-        for (JsonNode row : readWindow(discovery, start, end, MAX_DISCOVERY_ROWS)) {
+        for (JsonNode row : spans) {
             String id = text(row, "trace.id");
             String service = serviceName(row);
             if (!id.isEmpty() && !service.isEmpty()) {
@@ -116,11 +175,8 @@ final class NewRelicSpanImport {
         traceIdsByService.forEach((service, ids) -> ids.forEach(id -> targets.add(new TraceTarget(service, id))));
         for (int offset = 0; offset < targets.size(); offset += TRACE_BATCH_SIZE) {
             List<TraceTarget> batch = targets.subList(offset, Math.min(offset + TRACE_BATCH_SIZE, targets.size()));
-            importBatch(batch, start - LOOKBACK_MS, Math.min(now, end + LOOKBACK_MS));
-            CyborgApiClient.updateJobHeartbeat(job.getId());
+            importBatch(batch, start, end);
         }
-        CyborgApiClient.updateJobOrThrow(job.getId(), Collections.<String, Object>singletonMap(
-                AccountJob.CONFIG + "." + CONFIG_NEW_RELIC_CURSOR_MS, Long.toString(end)));
     }
 
     private void importBatch(List<TraceTarget> batch, long start, long end) throws Exception {
@@ -186,16 +242,7 @@ final class NewRelicSpanImport {
 
     private void readWindow(String query, long start, long end, int maxRows, List<JsonNode> rows) throws Exception {
         int limit = Math.min(PAGE_LIMIT, maxRows);
-        JsonNode variables = JSON.createObjectNode().put("accountId", accountId)
-                .put("nrql", query + " SINCE " + start + " UNTIL " + end + " LIMIT " + limit);
-        Map<String, Object> body = new HashMap<>();
-        body.put("query", QUERY);
-        body.put("variables", variables);
-        JsonNode response = post(HttpUrl.parse(endpoint), "API-Key", key, body, true);
-        JsonNode results = response.path("data").path("actor").path("account").path("nrql").path("results");
-        if (response.hasNonNull("errors") || !results.isArray()) {
-            throw new NrqlQueryException();
-        }
+        JsonNode results = readPage(query, start, end, limit);
         if (results.size() >= limit && end - start > 1) {
             long middle = start + (end - start) / 2;
             readWindow(query, start, middle, maxRows, rows);
@@ -206,6 +253,20 @@ final class NewRelicSpanImport {
             throw new IOException("New Relic span import exceeded its row limit. Narrow the service or agent selection");
         }
         results.forEach(rows::add);
+    }
+
+    private JsonNode readPage(String query, long start, long end, int limit) throws Exception {
+        JsonNode variables = JSON.createObjectNode().put("accountId", accountId)
+                .put("nrql", query + " SINCE " + start + " UNTIL " + end + " LIMIT " + limit);
+        Map<String, Object> body = new HashMap<>();
+        body.put("query", QUERY);
+        body.put("variables", variables);
+        JsonNode response = post(HttpUrl.parse(endpoint), "API-Key", key, body, true);
+        JsonNode results = response.path("data").path("actor").path("account").path("nrql").path("results");
+        if (response.hasNonNull("errors") || !results.isArray()) {
+            throw new NrqlQueryException();
+        }
+        return results;
     }
 
     private static final class NrqlQueryException extends IOException {
@@ -342,6 +403,11 @@ final class NewRelicSpanImport {
     }
 
     private JsonNode post(HttpUrl url, String header, String credential, Object body, boolean newRelic) throws Exception {
+        long now = System.nanoTime();
+        if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_NS) {
+            CyborgApiClient.updateJobHeartbeat(job.getId());
+            lastHeartbeat = now;
+        }
         if (newRelic && ++requestCount > MAX_REQUESTS) {
             throw new IOException("New Relic span import exceeded its request limit. Narrow the service or agent selection");
         }
