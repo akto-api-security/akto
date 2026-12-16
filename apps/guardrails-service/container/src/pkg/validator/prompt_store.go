@@ -24,7 +24,7 @@ import (
 // turn it on only where that data may be kept. Read it with: redis-cli LRANGE 'prompts:<account>:<agent>' 0 -1
 const (
 	promptKeyPrefix    = "prompts:"
-	promptMaxEntries   = 100       // per agent, newest first
+	promptMaxEntries   = 1000      // per agent, newest first, unless PROMPT_STORE_MAX_ENTRIES says otherwise
 	promptMaxBytes     = 32 * 1024 // of each text, from its start
 	promptRedisTimeout = 50 * time.Millisecond
 	promptQueueSize    = 256      // pending writes; more are dropped
@@ -47,6 +47,7 @@ type promptEntry struct {
 type promptWrite struct {
 	key   string
 	ttl   time.Duration
+	keep  int64  // newest entries kept
 	raw   string // request payload to read the tool name (and, for a request, the system prompt) from; "" for none
 	entry promptEntry
 }
@@ -111,11 +112,16 @@ func (s *Service) storePrompt(valCtx *mcp.ValidationContext, dir, requestPayload
 		promptRawBytes.Add(-n)
 		raw = ""
 	}
+	keep := int64(s.config.PromptStoreMaxEntries)
+	if keep <= 0 { // LTRIM 0 -1 would keep every entry
+		keep = promptMaxEntries
+	}
 	promptWriterOnce.Do(func() { go s.writePrompts(client) })
 	w := promptWrite{
-		key: promptAgentKey(valCtx.AktoAccountID, valCtx.McpServerName, valCtx.ContextSource == types.ContextSourceEndpoint),
-		ttl: time.Duration(s.config.PromptStoreTTLSec) * time.Second,
-		raw: raw,
+		key:  promptAgentKey(valCtx.AktoAccountID, valCtx.McpServerName, valCtx.ContextSource == types.ContextSourceEndpoint),
+		ttl:  time.Duration(s.config.PromptStoreTTLSec) * time.Second,
+		keep: keep,
+		raw:  raw,
 		entry: promptEntry{Time: time.Now().Unix(), Session: valCtx.SessionID, Dir: dir,
 			Event: hookEvent(valCtx.RequestHeaders), Path: valCtx.Endpoint, Text: capText(text)},
 	}
@@ -149,7 +155,7 @@ func (s *Service) writePrompts(client *redis.Client) {
 		ctx, cancel := context.WithTimeout(context.Background(), promptRedisTimeout)
 		pipe := client.TxPipeline()
 		pipe.LPush(ctx, w.key, bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
-		pipe.LTrim(ctx, w.key, 0, promptMaxEntries-1)
+		pipe.LTrim(ctx, w.key, 0, w.keep-1)
 		pipe.Expire(ctx, w.key, w.ttl)
 		_, err := pipe.Exec(ctx)
 		cancel()

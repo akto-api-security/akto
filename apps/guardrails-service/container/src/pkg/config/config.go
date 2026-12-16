@@ -76,6 +76,8 @@ type Config struct {
 	// PromptStoreTTLSec turns on the per-agent prompt store (validator/prompt_store.go) when > 0 and
 	// REDIS_URL is set: an agent's stored texts expire this long after its last one. Off by default.
 	PromptStoreTTLSec int
+	// PromptStoreMaxEntries is how many of an agent's newest texts the prompt store keeps (older ones are dropped).
+	PromptStoreMaxEntries int
 
 	GuardrailRemediationGenerate bool
 	GuardrailAverageSeverity     bool
@@ -242,6 +244,7 @@ func LoadConfig() *Config {
 		RedactMaxItems:                   getEnvAsInt("GUARDRAILS_REDACT_MAX_ITEMS", 100),
 		RedactMaxPayloadBytes:            getEnvAsInt("GUARDRAILS_REDACT_MAX_PAYLOAD_BYTES", 256*1024),
 		PromptStoreTTLSec:                getEnvAsInt("PROMPT_STORE_TTL_SEC", 0),
+		PromptStoreMaxEntries:            getEnvAsInt("PROMPT_STORE_MAX_ENTRIES", 1000),
 		ThreatKafka:                      loadThreatKafkaConfig(),
 		GuardrailRemediationGenerate:     getEnvAsBool("GUARDRAILS_GENERATE_REMEDIATION", false),
 		GuardrailAverageSeverity:         getEnvAsBool("GUARDRAILS_AVERAGE_SEVERITY", false),
