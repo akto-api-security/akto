@@ -4,8 +4,12 @@ import java.util.UUID;
 
 import com.akto.dao.context.Context;
 import com.akto.dao.DibsDao;
+import com.akto.dao.MCollection;
 import com.akto.dto.Dibs;
+import com.akto.util.DbNames;
 import com.mongodb.MongoCommandException;
+import com.mongodb.ReadPreference;
+import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.ReturnDocument;
@@ -35,6 +39,16 @@ public class Cluster {
     public static final String winnerId = UUID.randomUUID().toString();
 
     public static boolean callDibs(String prize, int expiryPeriod, int freqInSeconds) {
+        return callDibs(DibsDao.instance.getMCollection(), prize, expiryPeriod, freqInSeconds);
+    }
+
+    public static boolean callGlobalDibs(String prize, int expiryPeriod, int freqInSeconds) {
+        MongoCollection<Dibs> locks = MCollection.getMCollection(DbNames.COMMON, DibsDao.instance.getCollName(), Dibs.class)
+            .withReadPreference(ReadPreference.primary());
+        return callDibs(locks, prize, expiryPeriod, freqInSeconds);
+    }
+
+    private static boolean callDibs(MongoCollection<Dibs> locks, String prize, int expiryPeriod, int freqInSeconds) {
         int now = Context.now();
         int expiryTs = expiryPeriod + now;
         Bson setOnInsert = Updates.setOnInsert("_id", prize);
@@ -66,13 +80,13 @@ public class Cluster {
         );
 
         try {    
-            dibs = DibsDao.instance.getMCollection().findOneAndUpdate(acquireLockFilter, updates, options);
+            dibs = locks.findOneAndUpdate(acquireLockFilter, updates, options);
             logger.info("Dibs acquired: " + dibs.toString());
         } catch (MongoCommandException e) {
             // Update failed - likely because another instance has the lock
             // Read the current state to check if we already have it
             try {
-                dibs = DibsDao.instance.findOne(Filters.eq("_id", prize));
+                dibs = locks.find(Filters.eq("_id", prize)).first();
                 if (dibs != null) {
                     logger.info("Dibs check existing: " + dibs.toString());
                 } else {

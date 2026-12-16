@@ -2571,6 +2571,8 @@ public class InitializerListener implements ServletContextListener {
                 com.akto.otel.TraceProcessingService.Holder.setInstance(new com.akto.otel.TraceProcessingServiceImpl());
                 logger.infoAndAddToDb("TraceProcessingService initialized");
 
+                SentinelCron.schedule();
+
                 AccountTask.instance.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account account) {
