@@ -11,6 +11,7 @@ import java.util.Map;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 
+import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.Test;
 import org.w3c.dom.Document;
@@ -55,6 +56,11 @@ public class TestUserPermissions extends MongoBasedTest {
         if (checks == null) checks = roleChecksFromStruts();
         ArgusScopeTestBase.setDashboardMode("SAAS");
         new TestAccessChanges().setup();
+    }
+
+    @AfterClass
+    public static void resetDashboardModeCache() throws ReflectiveOperationException {
+        ArgusScopeTestBase.resetDashboardModeCache();
     }
 
     static List<String> denied(int userId) {
