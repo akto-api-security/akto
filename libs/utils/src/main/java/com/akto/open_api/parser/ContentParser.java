@@ -9,11 +9,11 @@ import com.akto.util.Pair;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.google.gson.Gson;
-import com.google.gson.reflect.TypeToken;
 
 import io.swagger.oas.inflector.examples.ExampleBuilder;
 import io.swagger.oas.inflector.examples.XmlExampleSerializer;
 import io.swagger.oas.inflector.examples.models.Example;
+import io.swagger.oas.inflector.examples.models.NullExample;
 import io.swagger.oas.inflector.processors.JsonNodeExampleSerializer;
 import io.swagger.util.Json;
 import io.swagger.v3.core.util.Yaml;
@@ -25,6 +25,14 @@ public class ContentParser {
     private final static Gson gson = new Gson();
 
     public static Pair<String, String> getExampleFromContent(Content content) {
+        return getExampleFromContent(content, null);
+    }
+
+    /**
+     * @param schemas the spec's components/schemas, to follow a $ref the parser left in place; may be null
+     */
+    @SuppressWarnings("rawtypes")
+    public static Pair<String, String> getExampleFromContent(Content content, Map<String, Schema> schemas) {
         String ret = "";
         String contentType = "";
         Set<String> contentTypes = content.keySet();
@@ -51,9 +59,20 @@ public class ContentParser {
                     schema = convertToTypedSchema(schema, new HashSet<>());
                 }
 
-                Example example = ExampleBuilder.fromSchema(schema, null);
+                Example example = null;
+                try {
+                    example = ExampleBuilder.fromSchema(schema, schemas);
+                } catch (Exception e) {
+                    loggerMaker.infoAndAddToDb("Error while building example " + e.toString());
+                }
+                // A property whose example is null gives a NullExample: there is nothing to serialize.
+                if (example instanceof NullExample) {
+                    example = null;
+                }
 
-                if (example != null) {
+                if (contentType.contains("x-www-form-urlencoded")) {
+                    ret = formExample(mediaType.getSchema(), schemas);
+                } else if (example != null) {
 
                     SimpleModule simpleModule = new SimpleModule().addSerializer(new JsonNodeExampleSerializer());
                     Json.mapper().registerModule(simpleModule);
@@ -68,19 +87,7 @@ public class ContentParser {
                             loggerMaker.infoAndAddToDb("Error while parsing yaml " + e.toString());
                         }
                     } else if (contentType.contains("x-www-form-urlencoded")){
-                        try {
-                            Map<String, Object> json = gson.fromJson(Json.pretty(example), new TypeToken<Map<String, Object>>() {}.getType());
-                            StringBuilder sb = new StringBuilder();
-                            for (String key : json.keySet()) {
-                                if (sb.length() > 0) {
-                                    sb.append("&");
-                                }
-                                sb.append(key).append("=").append(json.get(key));
-                            }
-                            ret = URLEncoder.encode(sb.toString(), "UTF-8");
-                        } catch (Exception e) {
-                            loggerMaker.infoAndAddToDb("Error while parsing x-www-form-urlencoded " + e.toString());
-                        }
+                        // built below from the schema itself
                     } else {
                         ret = Json.pretty(example);
                     }
@@ -92,8 +99,9 @@ public class ContentParser {
                 }
 
                 // Fallback: if ExampleBuilder returned nothing, generate directly
-                if (ret.isEmpty() && mediaType.getSchema() instanceof JsonSchema) {
-                    Object generated = generateExample(mediaType.getSchema(), new HashSet<>());
+                if (ret.isEmpty() && !contentType.contains("xml") && !contentType.contains("yaml")
+                        && !contentType.contains("x-www-form-urlencoded")) {
+                    Object generated = generateExample(mediaType.getSchema(), new HashSet<>(), schemas);
                     if (generated != null) {
                         ret = gson.toJson(generated);
                     }
@@ -217,16 +225,18 @@ public class ContentParser {
      * Fallback example generator for when ExampleBuilder still can't handle the schema.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static Object generateExample(Schema<?> schema, Set<String> visited) {
+    private static Object generateExample(Schema<?> schema, Set<String> visited, Map<String, Schema> schemas) {
         if (schema == null) return null;
 
         String ref = schema.get$ref();
         if (ref != null) {
             if (visited.contains(ref)) return null;
             visited.add(ref);
+            Schema<?> target = schemas != null ? schemas.get(ref.substring(ref.lastIndexOf('/') + 1)) : null;
+            if (target != null) return generateExample(target, visited, schemas);
         }
 
-        if (schema.getExample() != null) return schema.getExample();
+        if (schema.getExample() != null) return plain(schema.getExample());
 
         List enumValues = schema.getEnum();
         if (enumValues != null && !enumValues.isEmpty()) return enumValues.get(0);
@@ -236,7 +246,7 @@ public class ContentParser {
             for (Schema<?> option : anyOf) {
                 String optType = resolveType(option);
                 if ("null".equals(optType)) continue;
-                Object result = generateExample(option, new HashSet<>(visited));
+                Object result = generateExample(option, new HashSet<>(visited), schemas);
                 if (result != null) return result;
             }
         }
@@ -246,7 +256,7 @@ public class ContentParser {
             for (Schema<?> option : oneOf) {
                 String optType = resolveType(option);
                 if ("null".equals(optType)) continue;
-                Object result = generateExample(option, new HashSet<>(visited));
+                Object result = generateExample(option, new HashSet<>(visited), schemas);
                 if (result != null) return result;
             }
         }
@@ -255,7 +265,7 @@ public class ContentParser {
         if (allOf != null && !allOf.isEmpty()) {
             Map<String, Object> merged = new LinkedHashMap<>();
             for (Schema<?> part : allOf) {
-                Object partExample = generateExample(part, new HashSet<>(visited));
+                Object partExample = generateExample(part, new HashSet<>(visited), schemas);
                 if (partExample instanceof Map) {
                     merged.putAll((Map<String, Object>) partExample);
                 }
@@ -270,7 +280,7 @@ public class ContentParser {
             Map<String, Object> obj = new LinkedHashMap<>();
             if (properties != null) {
                 for (Map.Entry<String, Schema> entry : properties.entrySet()) {
-                    Object val = generateExample(entry.getValue(), new HashSet<>(visited));
+                    Object val = generateExample(entry.getValue(), new HashSet<>(visited), schemas);
                     obj.put(entry.getKey(), val != null ? val : "");
                 }
             }
@@ -280,7 +290,7 @@ public class ContentParser {
         if ("array".equals(type)) {
             Schema<?> items = schema.getItems();
             if (items != null) {
-                Object itemExample = generateExample(items, new HashSet<>(visited));
+                Object itemExample = generateExample(items, new HashSet<>(visited), schemas);
                 List<Object> arr = new ArrayList<>();
                 if (itemExample != null) arr.add(itemExample);
                 return arr;
@@ -304,6 +314,19 @@ public class ContentParser {
         return null;
     }
 
+    /** A plain value (map, list, string, number, boolean) for the schema, or null. */
+    public static Object exampleValue(Schema<?> schema) {
+        return generateExample(schema, new HashSet<>(), null);
+    }
+
+    /** An example the parser kept as a JSON node (3.1 specs), as plain maps, lists and values. */
+    private static Object plain(Object example) {
+        if (example instanceof com.fasterxml.jackson.databind.JsonNode) {
+            return Json.mapper().convertValue(example, Object.class);
+        }
+        return example;
+    }
+
     private static String resolveType(Schema<?> schema) {
         String type = schema.getType();
         if (type != null) return type;
@@ -316,6 +339,70 @@ public class ContentParser {
             return "null";
         }
         return null;
+    }
+
+    /**
+     * An application/x-www-form-urlencoded body for the schema: the required fields (all fields when none is
+     * required, plus any field with its own example or default), nested objects and arrays flattened the way
+     * form APIs read them (a[b]=1&c[0]=2), each name and value encoded on its own.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static String formExample(Schema<?> schema, Map<String, Schema> schemas) {
+        Schema<?> resolved = resolveRef(schema, schemas);
+        if (resolved == null) return "";
+        Object generated = generateExample(resolved, new HashSet<>(), schemas);
+        if (!(generated instanceof Map)) return "";
+        Map<String, Object> values = (Map<String, Object>) generated;
+        Map<String, Schema> properties = resolved.getProperties();
+        List<String> required = resolved.getRequired();
+        Map<String, Object> chosen = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : values.entrySet()) {
+            String name = entry.getKey();
+            Schema<?> property = properties != null ? resolveRef(properties.get(name), schemas) : null;
+            boolean own = property != null && (property.getExample() != null || property.getDefault() != null);
+            if (required == null || required.isEmpty() || required.contains(name) || own) {
+                chosen.put(name, entry.getValue());
+            }
+        }
+        List<String> pairs = new ArrayList<>();
+        flattenForm("", chosen, pairs);
+        return String.join("&", pairs);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static Schema<?> resolveRef(Schema<?> schema, Map<String, Schema> schemas) {
+        Set<String> seen = new HashSet<>();
+        while (schema != null && schema.get$ref() != null && schemas != null && seen.add(schema.get$ref())) {
+            String ref = schema.get$ref();
+            Schema<?> target = schemas.get(ref.substring(ref.lastIndexOf('/') + 1));
+            if (target == null) break;
+            schema = target;
+        }
+        return schema;
+    }
+
+    private static void flattenForm(String prefix, Object value, List<String> pairs) {
+        if (value instanceof Map) {
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+                String key = encodeForm(String.valueOf(entry.getKey()));
+                flattenForm(prefix.isEmpty() ? key : prefix + "[" + key + "]", entry.getValue(), pairs);
+            }
+        } else if (value instanceof List) {
+            List<?> list = (List<?>) value;
+            for (int i = 0; i < list.size(); i++) {
+                flattenForm(prefix + "[" + i + "]", list.get(i), pairs);
+            }
+        } else if (!prefix.isEmpty()) {
+            pairs.add(prefix + "=" + encodeForm(value == null ? "" : String.valueOf(value)));
+        }
+    }
+
+    private static String encodeForm(String text) {
+        try {
+            return URLEncoder.encode(text, "UTF-8");
+        } catch (Exception e) {
+            return text;
+        }
     }
 
 }
