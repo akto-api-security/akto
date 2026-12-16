@@ -113,13 +113,11 @@ function getAssetServiceName(raw) {
     if (inferenceHookClient) return inferenceHookClient;
     const hex = raw.match(/^[0-9a-f]{32}\.(.+)$/i);
     if (hex) return hex[1].split('.')[0];
+    // Argus uses the full service hostname. Treating it as device.source.service
+    // would group unrelated hosts like api.langchain.com and api.anthropic.com under "Com".
+    if (isAgenticSecurityCategory()) return raw;
     const parts = raw.split('.');
-    if (parts.length >= 3) {
-        const svc = extractServiceName(raw);
-        return (svc && svc !== raw) ? svc : parts[parts.length - 1];
-    }
-    if (parts.length === 2) return parts[1];
-    return raw;
+    return parts.length === 2 ? parts[1] : extractServiceName(raw);
 }
 
 export function formatAssetDisplayName(raw) {
@@ -802,11 +800,7 @@ function ViolationsDashboard({ summaryData, usernameMap, summary, onSeverityClic
         renderValue: () => <Text variant="bodyMd">{item.count.toLocaleString("en-US")}</Text>,
     }));
 
-    // Argus: label each host exactly the way the table's Agentic Asset column does
-    // (formatAssetDisplayName), then merge hosts that collapse to the same label - e.g. two
-    // different *.amazonaws.com hosts both render as "Com". Keeps the card and the column in sync
-    // without needing a server-side asset aggregation; the underlying hosts stay on the row so a
-    // click can filter by all of them.
+    // Group by the table's asset label and keep the original hosts for click-through filtering.
     const assetGroups = new Map();
     (topHosts || []).forEach((item) => {
         const label = formatAssetDisplayName(item.host) || item.name || "-";
