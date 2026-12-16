@@ -1,4 +1,5 @@
 import {Avatar, Badge} from "@shopify/polaris"
+import { lazy, Suspense } from "react"
 import PostmanSource from "./components/PostmanSource"
 import BurpSource from "./components/BurpSource"
 import HybridSaasSource from "./components/HybridSaasSource"
@@ -19,7 +20,6 @@ import AktoJax from "./components/AktoJax"
 import McpScan from "./components/McpScan" 
 import AiAgentScan from "./components/AiAgentScan"
 import AIAgentConnectorImport from "./components/AIAgentConnectorImport"
-import NewRelicConnector from "./components/NewRelicConnector"
 import { isGenAISecurityCategory, isMCPSecurityCategory, isAgenticSecurityCategory, isDastCategory, isApiSecurityCategory, isEndpointSecurityCategory } from "../../../main/labelHelper"
 import McpRecon from "./components/McpRecon"
 import McpProxy from "./components/McpProxy"
@@ -751,13 +751,15 @@ const snowflakeObj = {
     />
 }
 
+const NewRelicConnector = lazy(() => import("./components/NewRelicConnector"))
+
 const newRelicImportObj = {
     icon: '/public/new-relic-logo.svg',
     label: "New Relic",
     text: "Import AI agent traces from your New Relic account.",
     docsUrl: 'https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/',
     key: "NEW_RELIC_IMPORT",
-    component: <NewRelicConnector />
+    component: <Suspense fallback={null}><NewRelicConnector /></Suspense>
 }
 
 const dockerObj = {
