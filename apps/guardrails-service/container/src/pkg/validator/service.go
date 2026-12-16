@@ -3149,7 +3149,9 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 
 		// Validate request payload if present, unless the http-proxy caller opted out
 		if data.RequestPayload != "" && data.RequestGuardrails != "false" {
-			s.storePrompt(valCtx, "request", data.RequestPayload, data.RequestPayload)
+			if data.RequestGuardrails == "" { // "true": the gateway's inline /validate/request call stored it
+				s.storePrompt(valCtx, "request", data.RequestPayload, data.RequestPayload)
+			}
 			s.logger.Debug("Processing request",
 				zap.Int("index", i),
 				zap.String("method", data.Method),
@@ -3247,7 +3249,9 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 
 		// Validate response payload if present, unless the http-proxy caller opted out
 		if data.ResponsePayload != "" && data.ResponseGuardrails != "false" {
-			s.storePrompt(valCtx, "response", data.RequestPayload, data.ResponsePayload)
+			if data.ResponseGuardrails == "" { // "true": the gateway's inline /validate/response call stored it
+				s.storePrompt(valCtx, "response", data.RequestPayload, data.ResponsePayload)
+			}
 			respPayload := s.extractPayloadForValidation(data.ResponsePayload, data.Method, data.Path, false)
 			processResult, err := s.processor.ProcessResponse(ctx, respPayload, valCtx, itemPolicies)
 			if err != nil {
