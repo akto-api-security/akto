@@ -10,8 +10,9 @@ import java.util.concurrent.TimeUnit;
 public final class SentinelCron {
     private static final LoggerMaker logger = new LoggerMaker(SentinelCron.class, LoggerMaker.LogDb.DASHBOARD);
     private static final String DIBS = "sentinel-forwarding";
-    private static final int INTERVAL_SECONDS = 60;
-    private static final int LEASE_SECONDS = 120;
+    private static final int INTERVAL_SECONDS = 10 * 60;
+    // Keep the lease across the scheduled delay, with time for the final batch to finish.
+    private static final int LEASE_SECONDS = INTERVAL_SECONDS + 120;
 
     private SentinelCron() {}
 
