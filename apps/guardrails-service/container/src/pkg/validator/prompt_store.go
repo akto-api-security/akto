@@ -24,8 +24,8 @@ import (
 // turn it on only where that data may be kept. Read it with: redis-cli LRANGE 'prompts:<account>:<agent>' 0 -1
 const (
 	promptKeyPrefix    = "prompts:"
-	promptMaxEntries   = 1000      // per agent, newest first, unless PROMPT_STORE_MAX_ENTRIES says otherwise
-	promptMaxBytes     = 32 * 1024 // of each text, from its start
+	promptMaxEntries   = 1000       // per agent, newest first, unless PROMPT_STORE_MAX_ENTRIES says otherwise
+	promptMaxBytes     = 128 * 1024 // of each text, from its start
 	promptRedisTimeout = 50 * time.Millisecond
 	promptQueueSize    = 256      // pending writes; more are dropped
 	promptRawBudget    = 64 << 20 // bytes of full request payloads waiting in the queue to be parsed
@@ -40,7 +40,7 @@ type promptEntry struct {
 	Path    string `json:"path,omitempty"`
 	Text    string `json:"text"`
 	// System is an LLM request body's top-level "system" (Anthropic) or "instructions" (OpenAI Responses) field,
-	// first 32 KB: past 32 KB the text alone can lose it (Anthropic bodies put "messages" first).
+	// first 128 KB: past 128 KB the text alone can lose it (Anthropic bodies put "messages" first).
 	System string `json:"system,omitempty"`
 }
 
