@@ -3256,6 +3256,18 @@
             </result>
         </action>
 
+        <action name="api/upsertNewRelicTrace" class="com.akto.action.DbAction" method="upsertNewRelicTrace">
+            <interceptor-ref name="json"/>
+            <interceptor-ref name="defaultStack" />
+            <result name="SUCCESS" type="json">
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+            <result name="ERROR" type="json">
+                <param name="statusCode">422</param>
+                <param name="includeProperties">^actionErrors.*</param>
+            </result>
+        </action>
+
         <action name="api/storeSpans" class="com.akto.action.DbAction" method="storeSpans">
             <interceptor-ref name="json"/>
             <interceptor-ref name="defaultStack" />

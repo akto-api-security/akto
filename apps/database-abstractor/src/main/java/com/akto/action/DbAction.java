@@ -4888,6 +4888,16 @@ public class DbAction extends ActionSupport {
         return Action.SUCCESS.toUpperCase();
     }
 
+    public String upsertNewRelicTrace() {
+        try {
+            DbLayer.upsertNewRelicTrace(trace, spans);
+            return Action.SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Could not upsert New Relic trace: " + e.getClass().getSimpleName());
+            return Action.ERROR.toUpperCase();
+        }
+    }
+
     public String storeSpans() {
         try {
             DbLayer.storeSpans(spans);
