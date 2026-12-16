@@ -58,6 +58,7 @@ public class ElasticSearchClient {
      * Maps timeStampMs → timestamp at write time. Fire-and-forget; errors are logged only.
      */
     public void bulkIndexAgentQueryRecords(List<AgentQueryRecord> records) {
+        if (records == null || records.isEmpty()) return;
         logger.info("Bulk indexing agent query records: " + records.size());
         if (!isConfigured()) {
             logger.error("ElasticSearchClient not configured, skipping bulk index. ES_HOST set: "
@@ -65,11 +66,8 @@ public class ElasticSearchClient {
                 + (ES_INDEX != null && !ES_INDEX.isEmpty()));
             return;
         }
-        if (records == null || records.isEmpty()) return;
-
         StringBuilder ndjson = new StringBuilder();
         for (AgentQueryRecord r : records) {
-            ndjson.append("{\"index\":{}}\n");
             try {
                 JSONObject doc = new JSONObject()
                     .put("accountId",         r.getAccountId())
@@ -84,8 +82,7 @@ public class ElasticSearchClient {
                     .put("outputTokens",      r.getOutputTokens())
                     .put("isAtlasTraffic",    r.isAtlasTraffic())
                     .put("traceId",           r.getTraceId())
-                    .put("spanId",            r.getSpanId())
-                    .put("topicProcessed",    false);
+                    .put("spanId",            r.getSpanId());
 
                 // Guardrail result: whether a policy was hit, which policy and rule, what was done
                 // about it, and why. Saved on the trace so an investigation does not have to look up
@@ -99,11 +96,26 @@ public class ElasticSearchClient {
                        .put("guardrailReason",   emptyIfNull(r.getGuardrailReason()))
                        .put("guardrailSeverity", emptyIfNull(r.getGuardrailSeverity()));
                 }
-                ndjson.append(doc).append("\n");
+                if (r.getImportedSpan() == null) {
+                    ndjson.append("{\"index\":{}}\n").append(doc.put("topicProcessed", false)).append('\n');
+                } else if (validImportedSpan(r)) {
+                    JSONObject importedSpan = new JSONObject(r.getImportedSpan());
+                    if (!importedSpan.has("parentSpanId")) importedSpan.put("parentSpanId", JSONObject.NULL);
+                    doc.put("importedSpan", importedSpan);
+                    JSONObject action = new JSONObject().put("update", new JSONObject()
+                            .put("_id", r.getDocId()).put("retry_on_conflict", 3));
+                    JSONObject update = new JSONObject().put("doc", doc)
+                            .put("upsert", new JSONObject(doc.toString()).put("topicProcessed", false));
+                    ndjson.append(action).append('\n').append(update).append('\n');
+                } else {
+                    logger.error("Invalid imported New Relic span");
+                }
             } catch (JSONException e) {
                 logger.error("Failed to serialize AgentQueryRecord: " + e.getMessage());
             }
         }
+
+        if (ndjson.length() == 0) return;
 
         String url = trimTrailingSlash(ES_HOST) + "/" + ES_INDEX + "/_bulk";
         logger.info("ES bulk index request: url=" + url + ", docs=" + records.size());
@@ -135,6 +147,15 @@ public class ElasticSearchClient {
         } catch (Exception e) {
             logger.error("ES bulk index error for " + url + ": " + e, e);
         }
+    }
+
+    private static boolean validImportedSpan(AgentQueryRecord record) {
+        String traceId = record.getTraceId();
+        String spanId = record.getSpanId();
+        return traceId != null && traceId.matches("newrelic-[a-f0-9-]{36}") && spanId != null
+                && spanId.startsWith(traceId + ":") && spanId.length() <= 180
+                && traceId.equals(record.getSessionIdentifier()) && !record.isAtlasTraffic()
+                && (record.getAccountId() + ":" + spanId).equals(record.getDocId());
     }
 
     public List<AgentQueryRecord> scrollQueryData(int accountId, String spanId) {
@@ -204,6 +225,7 @@ public class ElasticSearchClient {
             source.optString("spanId", ""),
             source.optBoolean("isAtlasTraffic", false),
             source.optBoolean("topicProcessed", false),
+            null,
             source.has("guardrailViolated") ? source.optBoolean("guardrailViolated") : null,
             source.optString("guardrailAction", ""),
             source.optString("guardrailPolicy", ""),

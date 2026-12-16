@@ -1,5 +1,7 @@
 package com.akto.utils.elasticsearch;
 
+import java.util.Map;
+
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -26,6 +28,7 @@ public class AgentQueryRecord {
     private String spanId;
     private boolean isAtlasTraffic;
     private boolean topicProcessed;
+    private Map<String, Object> importedSpan;
 
     // Guardrail result added to the traffic by the ingestion gateway and sent here by mini-runtime.
     // These names match what Gson sends from there, so Struts can bind them directly. Null means

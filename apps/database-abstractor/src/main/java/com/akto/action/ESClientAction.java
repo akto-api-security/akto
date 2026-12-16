@@ -21,6 +21,10 @@ public class ESClientAction {
 
     public String storeAgentQueryRecords() {
         int accId = Context.accountId.get();
+        if (agentQueryRecords == null || agentQueryRecords.stream().anyMatch(record -> record == null
+                || (record.getImportedSpan() != null && record.getAccountId() != accId))) {
+            return Action.ERROR.toUpperCase();
+        }
         if (kafkaUtils.isWriteEnabled()) {
             kafkaUtils.insertDataSecondary(agentQueryRecords, "storeAgentQueryRecords", accId);
         } else {
