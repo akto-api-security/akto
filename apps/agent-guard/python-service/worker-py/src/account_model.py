@@ -24,7 +24,7 @@ _ARBITER_ROLE = "FINAL_ARBITER"
 RECHECK_TIMEOUT_S = 10.0
 # agent_models type -> modelConfigs provider; add one once build_provider_from_config takes its apiKey.
 _PROVIDER_BY_TYPE = {"ANTHROPIC": "anthropic"}
-_TTL_S = 300.0
+_TTL_S = 60.0
 _RETRY_S = 30.0
 _FETCH_TIMEOUT_S = 5.0
 _REJECTED = (401, 403)
