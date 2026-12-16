@@ -677,3 +677,34 @@ export const OPENAI_FIELDS = [
         required: true
     }
 ];
+
+export const CONNECTOR_TYPE_NEW_RELIC = 'NEW_RELIC';
+export const CONNECTOR_NAME_NEW_RELIC = 'New Relic';
+export const DOCS_URL_NEW_RELIC = 'https://docs.newrelic.com/docs/apis/intro-apis/new-relic-api-keys/#user-key';
+export const DESCRIPTION_NEW_RELIC = 'Import AI agent spans from a selected New Relic service into Argus.';
+export const INTERVAL_NEW_RELIC = 300;
+export const NEW_RELIC_FIELDS = [
+    {
+        name: 'newRelicUserKey', configKey: 'newRelicUserKey', label: 'NerdGraph User key',
+        type: FIELD_TYPE_PASSWORD, helpText: 'Use a dedicated User key with access to the selected account.'
+    },
+    {
+        name: 'newRelicAccountId', configKey: 'newRelicAccountId', label: 'Account ID', type: FIELD_TYPE_TEXT
+    },
+    {
+        name: 'newRelicRegion', configKey: 'newRelicRegion', label: 'Region', type: FIELD_TYPE_SELECT,
+        defaultValue: 'us', options: [{ label: 'US', value: 'us' }, { label: 'EU', value: 'eu' }, { label: 'Japan', value: 'jp' }]
+    },
+    {
+        name: 'newRelicService', configKey: 'newRelicService', label: 'Service name', type: FIELD_TYPE_TEXT,
+        helpText: 'Exact service name reported on the New Relic spans.'
+    },
+    {
+        name: 'newRelicAgent', configKey: 'newRelicAgent', label: 'Agent name or ID', type: FIELD_TYPE_TEXT,
+        required: false, helpText: 'Leave blank to import observed agents in the selected service.'
+    },
+    {
+        name: FIELD_DATA_INGESTION_URL, label: 'URL for Data Ingestion Service', type: FIELD_TYPE_URL,
+        placeholder: 'https://ingestion.example.com'
+    }
+];

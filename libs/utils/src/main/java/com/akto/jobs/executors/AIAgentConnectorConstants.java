@@ -42,6 +42,14 @@ public final class AIAgentConnectorConstants {
     public static final String CONNECTOR_TYPE_COPILOT_STUDIO = "COPILOT_STUDIO";
     public static final String CONNECTOR_TYPE_DATABRICKS = "DATABRICKS";
     public static final String CONNECTOR_TYPE_SNOWFLAKE = "SNOWFLAKE";
+    public static final String CONNECTOR_TYPE_NEW_RELIC = "NEW_RELIC";
+    public static final String CONFIG_NEW_RELIC_USER_KEY = "NEW_RELIC_USER_KEY";
+    public static final String CONFIG_NEW_RELIC_ACCOUNT_ID = "NEW_RELIC_ACCOUNT_ID";
+    public static final String CONFIG_NEW_RELIC_REGION = "NEW_RELIC_REGION";
+    public static final String CONFIG_NEW_RELIC_SERVICE = "NEW_RELIC_SERVICE";
+    public static final String CONFIG_NEW_RELIC_AGENT = "NEW_RELIC_AGENT";
+    public static final String CONFIG_NEW_RELIC_CURSOR_MS = "NEW_RELIC_CURSOR_MS";
+    public static final int DEFAULT_NEW_RELIC_INTERVAL_SECONDS = 300;
     public static final String CONNECTOR_TYPE_AZURE_FOUNDRY = "AZURE_FOUNDRY";
     public static final String CONNECTOR_TYPE_GCP_VERTEX_AI = "GCP_VERTEX_AI";
     public static final String CONNECTOR_TYPE_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = "VERTEX_AI_CUSTOM_DEPLOYED_MODEL";

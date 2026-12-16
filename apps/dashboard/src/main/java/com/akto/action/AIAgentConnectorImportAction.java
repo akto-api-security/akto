@@ -11,6 +11,7 @@ import com.akto.log.LoggerMaker.LogDb;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensymphony.xwork2.Action;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -19,6 +20,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static com.akto.jobs.executors.AIAgentConnectorConstants.*;
 import static com.akto.jobs.executors.AIAgentConnectorUtils.*;
@@ -37,6 +39,12 @@ public class AIAgentConnectorImportAction extends UserAction {
     // Action parameters
     private String connectorType;
     private String dataIngestionUrl;
+    @Getter(AccessLevel.NONE)
+    private String newRelicUserKey;
+    private String newRelicAccountId;
+    private String newRelicRegion;
+    private String newRelicService;
+    private String newRelicAgent;
     private String jobId;
     private Integer recurringIntervalSeconds;
 
@@ -135,6 +143,10 @@ public class AIAgentConnectorImportAction extends UserAction {
                 ? recurringIntervalSeconds
                 : defaultIntervalSeconds(connectorType);
 
+            if (CONNECTOR_TYPE_NEW_RELIC.equals(connectorType)) {
+                interval = Math.max(DEFAULT_NEW_RELIC_INTERVAL_SECONDS, interval);
+            }
+
             String jobType = getJobTypeForConnector(connectorType);
 
             // Create entry in per-account jobs collection
@@ -223,6 +235,13 @@ public class AIAgentConnectorImportAction extends UserAction {
                 config.put(CONFIG_DATAVERSE_CLIENT_SECRET, dataverseClientSecret);
                 if (dataverseBotIds != null && !dataverseBotIds.trim().isEmpty()) {
                     config.put(CONFIG_DATAVERSE_BOT_IDS, dataverseBotIds.trim());
+                }
+                break;
+
+            case CONNECTOR_TYPE_NEW_RELIC:
+                if (!applyNewRelicConfig(config)) {
+                    addActionError("Enter a New Relic User key, a valid account ID and region, and a service name.");
+                    return null;
                 }
                 break;
 
@@ -392,12 +411,42 @@ public class AIAgentConnectorImportAction extends UserAction {
         return config;
     }
 
+    private boolean applyNewRelicConfig(Map<String, String> config) {
+        String accountId = trimToEmpty(newRelicAccountId);
+        String region = trimToEmpty(newRelicRegion);
+        String key = trimToEmpty(newRelicUserKey);
+        String service = trimToEmpty(newRelicService);
+        String agent = trimToEmpty(newRelicAgent);
+        try {
+            if (Integer.parseInt(accountId) <= 0) {
+                return false;
+            }
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if (!List.of("us", "eu", "jp").contains(region) || !key.matches("NRAK-[A-Za-z0-9]+")
+                || service.isEmpty() || service.length() > 200 || agent.length() > 200
+                || service.chars().anyMatch(Character::isISOControl) || agent.chars().anyMatch(Character::isISOControl)) {
+            return false;
+        }
+        config.put(CONFIG_NEW_RELIC_USER_KEY, key);
+        config.put(CONFIG_NEW_RELIC_ACCOUNT_ID, accountId);
+        config.put(CONFIG_NEW_RELIC_REGION, region);
+        config.put(CONFIG_NEW_RELIC_SERVICE, service);
+        config.put(CONFIG_NEW_RELIC_AGENT, agent);
+        config.put(CONFIG_NEW_RELIC_CURSOR_MS, Long.toString(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(6)));
+        return true;
+    }
+
     private static String trimToEmpty(String v) {
         return v == null ? "" : v.trim();
     }
 
     // Foundry and Google Cloud Vertex AI poll cloud control planes, so they default to 10 minutes; the rest to 5 seconds
     static int defaultIntervalSeconds(String connectorType) {
+        if (CONNECTOR_TYPE_NEW_RELIC.equals(connectorType)) {
+            return DEFAULT_NEW_RELIC_INTERVAL_SECONDS;
+        }
         if (CONNECTOR_TYPE_AZURE_FOUNDRY.equals(connectorType)) {
             return DEFAULT_AZURE_FOUNDRY_INTERVAL_SECONDS;
         }
