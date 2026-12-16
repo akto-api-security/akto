@@ -276,6 +276,7 @@ const isNotAttachedHostName = (hostName) => !!hostName && hostName.includes(NOT_
 
 export {
     formatDisplayName,
+    findClientInfo,
     getDomainForFavicon,
     getMcpServerDisplayName,
     getFriendlyLlmName,

@@ -44,7 +44,7 @@ import NewLayoutTooltip from "@/apps/dashboard/pages/observe/agentic/NewLayoutTo
 import { isEndpointSecurityCategory, isAgenticSecurityCategory } from "@/apps/main/labelHelper";
 
 import { fetchEndpointShieldUsernameMap, getUsernameForCollection } from "@/apps/dashboard/pages/observe/api_collections/endpointShieldHelper";
-import { formatDisplayName } from "@/apps/dashboard/pages/observe/agentic/mcpClientHelper";
+import { formatDisplayName, findClientInfo, CLIENT_TYPES } from "@/apps/dashboard/pages/observe/agentic/mcpClientHelper";
 import { extractServiceName } from "@/apps/dashboard/pages/observe/agentic/constants";
 
 import TitleWithInfo from "@/apps/dashboard/components/shared/TitleWithInfo";
@@ -105,6 +105,19 @@ function getClaudeInferenceHookClient(host) {
     const match = host?.match(/^inference-hook-[^.]+\.(?:ai-agent\.)?(claude-app|cowork|claude[-_]cowork)(?=\.|$)/i);
     if (!match) return null;
     return match[1].toLowerCase() === "claude-app" ? "claude-app" : "claude_cowork";
+}
+
+const MCP_TOOL_RPC_PATH = /^\/(?:mcp\/)?tools\/(?:call|list)(?=[/?#]|$)/i;
+
+// MCP tool calls come from <device>.<client>.<server>; when <client> is a known AI agent, that agent is the asset, not the tool.
+function getMcpToolRpcAgent(host, url) {
+    if (!host || !MCP_TOOL_RPC_PATH.test(url || "")) return null;
+    const inferenceHookClient = getClaudeInferenceHookClient(host);
+    if (inferenceHookClient) return inferenceHookClient;
+    const parts = host.split(".");
+    if (parts.length < 3 || extractServiceName(host) === host) return null;
+    const client = parts[1];
+    return findClientInfo(client)?.agentType === CLIENT_TYPES.AI_AGENT ? client : null;
 }
 
 function getAssetServiceName(raw) {
@@ -617,10 +630,9 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
     const userDisplay = (resolvedUser && resolvedUser !== "-") ? resolvedUser : (rawHost ? rawHost.split('.')[0] : "-");
 
     const rawAsset = collectionsMap?.[event.apiCollectionId] || meta.agenticAsset || meta.agentName || event.host || null;
-    const inferenceHookClient = getClaudeInferenceHookClient(event.host);
-    const agenticAssetTag = inferenceHookClient || getAssetServiceName(rawAsset);
-    const isClaudeToolRpc = inferenceHookClient && /^\/(?:mcp\/)?tools\/(?:call|list)(?=[/?#]|$)/i.test(event.url || "");
-    const skillOrToolName = isClaudeToolRpc ? null : deriveSkillOrToolName(event.url);
+    const toolRpcAgent = getMcpToolRpcAgent(event.host, event.url);
+    const agenticAssetTag = toolRpcAgent || getClaudeInferenceHookClient(event.host) || getAssetServiceName(rawAsset);
+    const skillOrToolName = toolRpcAgent ? null : deriveSkillOrToolName(event.url);
 
     const isPromptOrTool = typeLabel === "Prompt" || typeLabel === "Tool";
     // extractPromptBody unpacks a chat-shaped body ({messages: [...]}) to the actual last user
@@ -677,6 +689,8 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
         agenticAsset: skillOrToolName || (agenticAssetTag ? formatDisplayName(agenticAssetTag) : null),
         agenticAssetRaw: rawAsset,
         agenticAssetTag: skillOrToolName ? (typeLabel === "Skill" ? "skill" : typeLabel === "Tool" ? "tool" : agenticAssetTag) : agenticAssetTag,
+        // The column names the agent for MCP tool calls; approvals target the host, so name its server.
+        agenticAssetServer: toolRpcAgent ? formatAssetDisplayName(rawAsset) : null,
         action,
         policyName,
         _status: event.status || "ACTIVE",
