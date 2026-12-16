@@ -1593,6 +1593,13 @@ const settingRequests = {
             data: {}
         })
     },
+    discoverNewRelicTraceAccounts(newRelicUserKey) {
+        return request({
+            url: '/api/discoverNewRelicTraceAccounts',
+            method: 'post',
+            data: { newRelicUserKey },
+        })
+    },
     addNewRelicIntegration(apiKey) {
         return request({
             url: '/api/addNewRelicIntegration',

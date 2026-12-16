@@ -71,12 +71,6 @@ import {
     DOCS_URL_SNOWFLAKE,
     INTERVAL_SNOWFLAKE,
     SNOWFLAKE_FIELDS,
-    CONNECTOR_TYPE_NEW_RELIC,
-    CONNECTOR_NAME_NEW_RELIC,
-    DOCS_URL_NEW_RELIC,
-    DESCRIPTION_NEW_RELIC,
-    INTERVAL_NEW_RELIC,
-    NEW_RELIC_FIELDS,
     CONNECTOR_TYPE_VERTEX_AI_CUSTOM_DEPLOYED_MODEL,
     CONNECTOR_NAME_VERTEX_AI_CUSTOM_DEPLOYED_MODEL,
     DESCRIPTION_VERTEX_AI_CUSTOM_DEPLOYED_MODEL,
@@ -755,22 +749,6 @@ const snowflakeObj = {
         recurringIntervalSeconds={INTERVAL_SNOWFLAKE}
     />
 }
-
-const newRelicImportObj = {
-    icon: '/public/new-relic-logo.svg',
-    label: CONNECTOR_NAME_NEW_RELIC,
-    text: DESCRIPTION_NEW_RELIC,
-    docsUrl: DOCS_URL_NEW_RELIC,
-    key: 'NEW_RELIC_IMPORT',
-    component: <AIAgentConnectorImport
-        connectorType={CONNECTOR_TYPE_NEW_RELIC}
-        connectorName={CONNECTOR_NAME_NEW_RELIC}
-        description={DESCRIPTION_NEW_RELIC}
-        fields={NEW_RELIC_FIELDS}
-        docsUrl={DOCS_URL_NEW_RELIC}
-        recurringIntervalSeconds={INTERVAL_NEW_RELIC}
-    />
-};
 
 const dockerObj = {
     icon: '/public/docker.svg',
@@ -2503,7 +2481,7 @@ const quickStartFunc = {
 
         const aiAgentConnectors = [
             awsBedrockObj, awsAgentCoreObj, alibabaCloudObj, azureFoundryImportObj, gcpVertexAiImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
-            n8nImportObj, langchainImportObj, snowflakeObj, newRelicImportObj,
+            n8nImportObj, langchainImportObj, snowflakeObj,
             vertexAICustomDeployedModelImportObj, salesforceImportObj
         ]
 

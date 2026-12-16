@@ -8,6 +8,7 @@ import com.akto.dto.jobs.JobStatus;
 import com.akto.dto.jobs.ScheduleType;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.utils.guardrails.GuardrailsServiceClient;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensymphony.xwork2.Action;
@@ -15,6 +16,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -43,8 +45,8 @@ public class AIAgentConnectorImportAction extends UserAction {
     private String newRelicUserKey;
     private String newRelicAccountId;
     private String newRelicRegion;
-    private String newRelicService;
-    private String newRelicAgent;
+    @Setter(AccessLevel.NONE)
+    private List<Map<String, String>> newRelicAccounts;
     private String jobId;
     private Integer recurringIntervalSeconds;
 
@@ -188,13 +190,20 @@ public class AIAgentConnectorImportAction extends UserAction {
      * Builds configuration map based on connector type.
      */
     private Map<String, String> buildConfig() {
-        if (dataIngestionUrl == null || dataIngestionUrl.isEmpty()) {
+        boolean newRelic = CONNECTOR_TYPE_NEW_RELIC.equals(connectorType);
+        if (!newRelic && (dataIngestionUrl == null || dataIngestionUrl.isEmpty())) {
             loggerMaker.error("Missing required Data Ingestion Service URL", LogDb.DASHBOARD);
             return null;
         }
         
         Map<String, String> config = new HashMap<>();
-        config.put(CONFIG_DATA_INGESTION_SERVICE_URL, dataIngestionUrl);
+        if (newRelic) {
+            String ingestionOverride = trimToEmpty(System.getenv("NEW_RELIC_DATA_INGESTION_URL"));
+            config.put(CONFIG_DATA_INGESTION_SERVICE_URL, ingestionOverride.isEmpty()
+                    ? GuardrailsServiceClient.baseUrl(Context.accountId.get()) : ingestionOverride);
+        } else {
+            config.put(CONFIG_DATA_INGESTION_SERVICE_URL, dataIngestionUrl);
+        }
 
         // create token here
         List<String> scopes = new ArrayList<>(List.of("GUARDRAIL"));
@@ -240,7 +249,6 @@ public class AIAgentConnectorImportAction extends UserAction {
 
             case CONNECTOR_TYPE_NEW_RELIC:
                 if (!applyNewRelicConfig(config)) {
-                    addActionError("Enter a New Relic User key, a valid account ID and region, and a service name.");
                     return null;
                 }
                 break;
@@ -411,31 +419,38 @@ public class AIAgentConnectorImportAction extends UserAction {
         return config;
     }
 
-    private boolean applyNewRelicConfig(Map<String, String> config) {
-        String accountId = trimToEmpty(newRelicAccountId);
-        String region = trimToEmpty(newRelicRegion);
-        String key = trimToEmpty(newRelicUserKey);
-        String service = trimToEmpty(newRelicService);
-        String agent = trimToEmpty(newRelicAgent);
+    public String discoverNewRelicTraceAccounts() {
         try {
-            if (Integer.parseInt(accountId) <= 0) {
+            NewRelicTraceAccounts discovered = NewRelicTraceAccounts.discover(trimToEmpty(newRelicUserKey), "");
+            newRelicAccounts = discovered.accounts;
+            newRelicRegion = discovered.region;
+            return Action.SUCCESS.toUpperCase();
+        } catch (IllegalArgumentException | IOException e) {
+            addActionError("Could not find any accessible New Relic accounts. Check the User API key and its access.");
+            return Action.ERROR.toUpperCase();
+        }
+    }
+
+    private boolean applyNewRelicConfig(Map<String, String> config) {
+        String key = trimToEmpty(newRelicUserKey);
+        String selectedId = trimToEmpty(newRelicAccountId);
+        try {
+            NewRelicTraceAccounts discovered = NewRelicTraceAccounts.discover(key, trimToEmpty(newRelicRegion));
+            String accountId = discovered.accounts.size() == 1 && selectedId.isEmpty()
+                    ? discovered.accounts.get(0).get("id") : selectedId;
+            if (discovered.accounts.stream().noneMatch(account -> accountId.equals(account.get("id")))) {
+                addActionError("Select a New Relic account this User key can access.");
                 return false;
             }
-        } catch (NumberFormatException e) {
+            config.put(CONFIG_NEW_RELIC_USER_KEY, key);
+            config.put(CONFIG_NEW_RELIC_ACCOUNT_ID, accountId);
+            config.put(CONFIG_NEW_RELIC_REGION, discovered.region);
+            config.put(CONFIG_NEW_RELIC_CURSOR_MS, Long.toString(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(6)));
+            return true;
+        } catch (IllegalArgumentException | IOException e) {
+            addActionError("Could not verify access to the selected New Relic account.");
             return false;
         }
-        if (!List.of("us", "eu", "jp").contains(region) || !key.matches("NRAK-[A-Za-z0-9]+")
-                || service.isEmpty() || service.length() > 200 || agent.length() > 200
-                || service.chars().anyMatch(Character::isISOControl) || agent.chars().anyMatch(Character::isISOControl)) {
-            return false;
-        }
-        config.put(CONFIG_NEW_RELIC_USER_KEY, key);
-        config.put(CONFIG_NEW_RELIC_ACCOUNT_ID, accountId);
-        config.put(CONFIG_NEW_RELIC_REGION, region);
-        config.put(CONFIG_NEW_RELIC_SERVICE, service);
-        config.put(CONFIG_NEW_RELIC_AGENT, agent);
-        config.put(CONFIG_NEW_RELIC_CURSOR_MS, Long.toString(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(6)));
-        return true;
     }
 
     private static String trimToEmpty(String v) {

@@ -1,10 +1,11 @@
-import { Divider, LegacyCard, Text, TextField, VerticalStack } from "@shopify/polaris"
+import { Divider, LegacyCard, Text, VerticalStack } from "@shopify/polaris"
 import IntegrationsLayout from "./IntegrationsLayout"
 import PasswordTextField from "@/apps/dashboard/components/layouts/PasswordTextField"
 import { useEffect, useState } from "react"
 import settingFunctions from "../module"
 import func from "@/util/func"
 import { usePermissions, whenAllowed } from "@/util/permissions"
+import NewRelicTraces from "./NewRelicTraces"
 
 function NewRelic() {
     
@@ -95,7 +96,7 @@ function NewRelic() {
             }]}
         >
             <LegacyCard.Section>
-                <Text variant="headingMd">Integrate New Relic</Text>
+                <Text variant="headingMd">Metrics and heartbeats</Text>
             </LegacyCard.Section>
 
 
@@ -121,6 +122,7 @@ function NewRelic() {
             title="New Relic"
             cardContent={cardContent}
             component={newRelicCard}
+            secondaryComponent={<NewRelicTraces />}
             docsUrl="https://docs.akto.io/integrations/new-relic"
             readOnly={!canCall('api/addNewRelicIntegration')}
         />
