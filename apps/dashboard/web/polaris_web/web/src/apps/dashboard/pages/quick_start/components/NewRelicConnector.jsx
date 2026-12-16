@@ -1,5 +1,6 @@
 import { Button, HorizontalStack, Text, TextField, VerticalStack } from "@shopify/polaris"
 import { useState } from "react"
+import { useNavigate } from "react-router-dom"
 import Dropdown from "@/apps/dashboard/components/layouts/Dropdown"
 import PasswordTextField from "@/apps/dashboard/components/layouts/PasswordTextField"
 import func from "@/util/func"
@@ -8,6 +9,7 @@ import api from "../api"
 
 export default function NewRelicConnector() {
     const { canCall } = usePermissions()
+    const navigate = useNavigate()
     const [userKey, setUserKey] = useState("")
     const [dataIngestionUrl, setDataIngestionUrl] = useState("")
     const [accounts, setAccounts] = useState([])
@@ -69,7 +71,7 @@ export default function NewRelicConnector() {
                 label="Data Ingestion Service URL"
                 value={dataIngestionUrl}
                 onChange={setDataIngestionUrl}
-                helpText="Enter the ingestion URL reachable from your Akto account-job executor."
+                helpText="Enter your data ingestion URL."
                 type="url"
                 autoComplete="off"
                 disabled={loading || !canCall("api/initiateAIAgentConnectorImport")}
@@ -85,7 +87,7 @@ export default function NewRelicConnector() {
                 disabled={loading}
             />}
             {accounts.length === 1 && <Text as="p">{accountOptions[0].label}</Text>}
-            <HorizontalStack>
+            <HorizontalStack gap="2">
                 <Button
                     primary
                     onClick={onSave}
@@ -95,6 +97,9 @@ export default function NewRelicConnector() {
                 >
                     {starting ? "Start importing" : "Find accounts"}
                 </Button>
+                {canCall("api/fetchAccountJobs") && (
+                    <Button plain onClick={() => navigate("/dashboard/settings/job-info")}>Manage imports</Button>
+                )}
             </HorizontalStack>
         </VerticalStack>
     )
