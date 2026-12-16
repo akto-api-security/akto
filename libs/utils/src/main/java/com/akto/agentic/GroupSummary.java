@@ -28,6 +28,7 @@ public class GroupSummary {
     public final String rowType; // "agent" | "service" | "llm" | "skill"
     public String name;
     public String clientType;
+    public String connectorSource;
     // Agent rows only — the specific tag key that identified this asset (e.g. "mcp-client"),
     // and the raw tag value variants that collapsed into this canonical group (e.g. "cursor",
     // "Cursor", "cursor-ide" all -> group "cursor"). Cheap/bounded (distinct tag-variant count,
@@ -194,6 +195,7 @@ public class GroupSummary {
         g.put("name", name);
         g.put("rowType", rowType);
         g.put("clientType", clientType);
+        if (connectorSource != null) g.put("connectorSource", connectorSource);
         g.put("endpointsCount", endpointIds.size());
         g.put("skillCount", skillNames.size());
         g.put("pluginCount", pluginNames.size());
