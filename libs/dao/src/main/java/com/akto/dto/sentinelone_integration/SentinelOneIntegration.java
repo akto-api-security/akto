@@ -16,11 +16,6 @@ public class SentinelOneIntegration {
     public static final String CONSOLE_URL = "consoleUrl";
     private String consoleUrl;
 
-    public static final String DISCOVERY_MODE = "discoveryMode";
-    public static final String DISCOVERY_MODE_SCRIPTS = "scripts";
-    public static final String DISCOVERY_MODE_SCANNER = "scanner";
-    private String discoveryMode;
-
     public static final String DATA_INGESTION_URL = "dataIngestionUrl";
     private String dataIngestionUrl;
 

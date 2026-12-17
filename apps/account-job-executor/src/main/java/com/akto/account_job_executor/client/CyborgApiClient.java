@@ -95,6 +95,12 @@ public class CyborgApiClient {
         makePostRequest("/" + path, body);
     }
 
+    /** Reads an on/off flag of the account's settings. A flag the server does not know is off. */
+    public static boolean isAccountSettingEnabled(String field) throws IOException {
+        String body = makePostRequest("/fetchAccountSettings", new HashMap<>());
+        return mapper.readTree(body).path("accountSettings").path(field).asBoolean(false);
+    }
+
     /**
      * Fetch and claim one AccountJob atomically from Cyborg service.
      * This is called by the job executor to poll for scheduled jobs.

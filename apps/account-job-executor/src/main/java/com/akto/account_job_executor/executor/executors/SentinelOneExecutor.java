@@ -3,6 +3,7 @@ package com.akto.account_job_executor.executor.executors;
 import com.akto.account_job_executor.client.CyborgApiClient;
 import com.akto.account_job_executor.executor.AccountJobExecutor;
 import com.akto.dao.context.Context;
+import com.akto.dto.AccountSettings;
 import com.akto.dto.jobs.AccountJob;
 import com.akto.dto.sentinelone_integration.SentinelOneIntegration;
 import org.bson.types.ObjectId;
@@ -170,7 +171,7 @@ public class SentinelOneExecutor extends AccountJobExecutor {
         }
 
         // ── Pass 3: MCP Discovery via RemoteOps ───────────────────────────────
-        boolean scanner = SentinelOneIntegration.DISCOVERY_MODE_SCANNER.equals(integration.getDiscoveryMode());
+        boolean scanner = isScannerEnabled();
         try {
             if (scanner) {
                 new SentinelOneScanDiscovery(new SentinelOneRemoteOps(consoleUrl, apiToken),
@@ -185,6 +186,16 @@ public class SentinelOneExecutor extends AccountJobExecutor {
         }
 
         loggerMaker.info("SentinelOneExecutor: execute() method completed successfully", LogDb.DASHBOARD);
+    }
+
+    private static boolean isScannerEnabled() {
+        try {
+            return CyborgApiClient.isAccountSettingEnabled(AccountSettings.SENTINEL_ONE_SCANNER_ENABLED);
+        } catch (Exception e) {
+            loggerMaker.error("SentinelOneExecutor: could not read account settings, using the discovery scripts: "
+                + e.getMessage(), LogDb.DASHBOARD);
+            return false;
+        }
     }
 
     // ── Agent helpers ─────────────────────────────────────────────────────────

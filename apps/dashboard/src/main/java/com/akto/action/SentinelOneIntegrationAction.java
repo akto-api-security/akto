@@ -54,7 +54,6 @@ public class SentinelOneIntegrationAction extends UserAction {
     private String dataIngestionUrl;
     private String guardrailsUrl;
     private Integer recurringIntervalSeconds;
-    private String discoveryMode;
 
     // Remote scripts fields
     private String scriptName;
@@ -86,12 +85,6 @@ public class SentinelOneIntegrationAction extends UserAction {
     }
 
     public String addSentinelOneIntegration() {
-        if (discoveryMode != null && !SentinelOneIntegration.DISCOVERY_MODE_SCRIPTS.equals(discoveryMode)
-                && !SentinelOneIntegration.DISCOVERY_MODE_SCANNER.equals(discoveryMode)) {
-            addActionError("SentinelOne discovery mode must be scripts or scanner.");
-            return Action.ERROR.toUpperCase();
-        }
-
         if (consoleUrl == null || consoleUrl.isEmpty()) {
             addActionError("Please enter a valid SentinelOne console URL.");
             return Action.ERROR.toUpperCase();
@@ -130,9 +123,6 @@ public class SentinelOneIntegrationAction extends UserAction {
             resolvedApiToken = existing.getApiToken();
         }
 
-        if (discoveryMode != null) {
-            updates = Updates.combine(updates, Updates.set(SentinelOneIntegration.DISCOVERY_MODE, discoveryMode));
-        }
         SentinelOneIntegrationDao.instance.updateOne(new BasicDBObject(), updates);
 
         AccountJob existingJob = AccountJobDao.instance.findOne(
@@ -147,14 +137,6 @@ public class SentinelOneIntegrationAction extends UserAction {
             jobConfig.put(SentinelOneIntegration.API_TOKEN, resolvedApiToken);
             jobConfig.put(SentinelOneIntegration.CONSOLE_URL, normalizedConsoleUrl);
             jobConfig.put(SentinelOneIntegration.DATA_INGESTION_URL, dataIngestionUrl);
-            String mode = discoveryMode;
-            if (mode == null) {
-                SentinelOneIntegration saved = SentinelOneIntegrationDao.instance.findOne(new BasicDBObject());
-                mode = saved == null ? null : saved.getDiscoveryMode();
-            }
-            if (mode != null) {
-                jobConfig.put(SentinelOneIntegration.DISCOVERY_MODE, mode);
-            }
 
             AccountJob accountJob = new AccountJob(
                 Context.accountId.get(),
@@ -184,10 +166,6 @@ public class SentinelOneIntegrationAction extends UserAction {
                 Updates.set(AccountJob.JOB_STATUS, JobStatus.SCHEDULED.name()),
                 Updates.set(AccountJob.SCHEDULED_AT, now)
             );
-            if (discoveryMode != null) {
-                jobUpdates = Updates.combine(jobUpdates,
-                    Updates.set("config." + SentinelOneIntegration.DISCOVERY_MODE, discoveryMode));
-            }
             AccountJobDao.instance.updateOneNoUpsert(
                 Filters.eq(AccountJob.ID, existingJob.getId()),
                 jobUpdates
@@ -214,7 +192,6 @@ public class SentinelOneIntegrationAction extends UserAction {
                 Filters.eq(AccountJob.ID, existingJob.getId()),
                 Updates.combine(
                     Updates.set(AccountJob.JOB_STATUS, JobStatus.STOPPED.name()),
-                    Updates.unset("config." + SentinelOneIntegration.DISCOVERY_MODE),
                     Updates.set(AccountJob.LAST_UPDATED_AT, Context.now())
                 )
             );

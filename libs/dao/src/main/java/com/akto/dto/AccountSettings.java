@@ -227,6 +227,13 @@ public class AccountSettings {
         IP
     }
 
+    // Runs SentinelOne discovery on Windows with the Endpoint Shield scanner instead of
+    // the discovery scripts. Set it in MongoDB; the job reads it on every run.
+    public static final String SENTINEL_ONE_SCANNER_ENABLED = "sentinelOneScannerEnabled";
+    @Getter
+    @Setter
+    private boolean sentinelOneScannerEnabled;
+
     @Getter
     @Setter
     private boolean switchProxyMode;
