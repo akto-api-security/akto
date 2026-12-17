@@ -86,36 +86,26 @@ func (config *blockedMessageByHeader) messageFor(headers map[string]string) stri
 	if !found || value == "" {
 		return ""
 	}
-	if strings.EqualFold(name, "Accept-Language") && strings.Contains(value, ";") {
+	hasParameters := strings.Contains(value, ";")
+	if hasParameters && strings.EqualFold(name, "Accept-Language") {
 		return config.weightedLanguageMessage(value)
 	}
-	if message := config.exactMessage(value); message != "" {
+	if message := config.lookupMessage(value, false); message != "" {
 		return message
 	}
-	if hasQualityParameter(value) {
+	if hasParameters {
 		if message := config.weightedLanguageMessage(value); message != "" {
 			return message
 		}
 	}
 	for part := range strings.SplitSeq(value, ",") {
 		if part = strings.TrimSpace(part); part != "" && part != value {
-			if message := config.exactMessage(part); message != "" {
+			if message := config.lookupMessage(part, false); message != "" {
 				return message
 			}
 		}
 	}
 	return ""
-}
-
-func hasQualityParameter(value string) bool {
-	for item := range strings.SplitSeq(value, ",") {
-		_, parameter, _ := strings.Cut(item, ";")
-		name, _, hasValue := strings.Cut(parameter, "=")
-		if hasValue && strings.EqualFold(strings.TrimSpace(name), "q") {
-			return true
-		}
-	}
-	return false
 }
 
 func (config *blockedMessageByHeader) weightedLanguageMessage(value string) string {
@@ -146,19 +136,17 @@ func (config *blockedMessageByHeader) weightedLanguageMessage(value string) stri
 		if weight <= bestWeight {
 			continue
 		}
-		for _, override := range config.Overrides {
-			if strings.EqualFold(strings.TrimSpace(override.HeaderValue), label) && strings.TrimSpace(override.Message) != "" {
-				message, bestWeight = override.Message, weight
-				break
-			}
+		if candidate := config.lookupMessage(label, true); candidate != "" {
+			message, bestWeight = candidate, weight
 		}
 	}
 	return message
 }
 
-func (config *blockedMessageByHeader) exactMessage(value string) string {
+func (config *blockedMessageByHeader) lookupMessage(value string, foldCase bool) string {
 	for _, override := range config.Overrides {
-		if strings.TrimSpace(override.HeaderValue) == value && strings.TrimSpace(override.Message) != "" {
+		savedValue := strings.TrimSpace(override.HeaderValue)
+		if (savedValue == value || foldCase && strings.EqualFold(savedValue, value)) && strings.TrimSpace(override.Message) != "" {
 			return override.Message
 		}
 	}
