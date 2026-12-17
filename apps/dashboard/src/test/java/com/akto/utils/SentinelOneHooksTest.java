@@ -222,9 +222,10 @@ public class SentinelOneHooksTest extends MongoBasedTest {
         statuses.put("b", "failed");
         SentinelOneHooks.refresh(remote, run);
         assertEquals("output not there yet", Device.WAITING, device(saved().getHooksRun(), "b").getStatus());
-        outputs.put("b", "{\"schemaVersion\":1,\"action\":\"install\",\"hooks\":[\"u/codex\"],\"failed\":[\"u/cursor\"]}");
+        outputs.put("b", "{\"schemaVersion\":1,\"action\":\"install\",\"hooks\":[\"u/codex\"],\"failed\":[\"u/cursor\"],\"errors\":[\"u/cursor: no disk space\"]}");
         SentinelOneHooks.refresh(remote, run);
         assertEquals(Device.FAILED, device(saved().getHooksRun(), "b").getStatus());
+        assertEquals("u/cursor: no disk space", device(saved().getHooksRun(), "b").getMessage());
         assertEquals(Collections.singletonList("u/cursor"), device(saved().getHooksRun(), "b").getFailed());
         assertFalse(SentinelOneHooks.isRunning(saved().getHooksRun()));
     }
