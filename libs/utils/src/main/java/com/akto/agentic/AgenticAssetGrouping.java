@@ -28,6 +28,8 @@ import com.mongodb.client.model.Projections;
  */
 public final class AgenticAssetGrouping {
 
+    private static final String NEW_RELIC = "NEW_RELIC";
+
     private AgenticAssetGrouping() {}
 
     // ==================== Server-side pagination for Agentic Assets ====================
@@ -95,6 +97,7 @@ public final class AgenticAssetGrouping {
 
     // The agent group a collection belongs to, as classifyAllGroups keys it; null when it has no agent tag.
     public static String agentGroupKey(ApiCollection c) {
+        if (c != null && NEW_RELIC.equals(AgenticObserveUtil.getTagValue(c.getEnvType(), "source"))) return c.getHostName();
         CollectionTags assetTag = AgenticObserveUtil.findAssetTag(c);
         if (assetTag == null || StringUtils.isBlank(assetTag.getValue())
                 || Constants.AKTO_BROWSER_LLM_AGENT_TAG.equals(assetTag.getKeyName())) return null;
@@ -191,6 +194,18 @@ public final class AgenticAssetGrouping {
             double collRisk = riskVal != null ? riskVal : 0.0;
             List<String> sensitive = sensitiveMap != null ? sensitiveMap.get(idStr) : null;
             String deviceId = AgenticObserveUtil.extractEndpointId(hostName);
+
+            if (NEW_RELIC.equals(AgenticObserveUtil.getTagValue(envType, "source"))) {
+                GroupSummary agent = groups.computeIfAbsent("agent|" + hostName, k -> {
+                    GroupSummary summary = new GroupSummary(hostName, "agent");
+                    summary.name = StringUtils.defaultIfBlank(AgenticObserveUtil.getTagValue(envType, "bot-name"), hostName);
+                    summary.clientType = AgenticObserveUtil.CLIENT_TYPE_AI_AGENT;
+                    summary.connectorSource = NEW_RELIC;
+                    return summary;
+                });
+                agent.accumulateCheap(c, hostName, envType, collRisk, collTraffic, null, sensitive);
+                continue;
+            }
 
             // Skill fan-out — a collection with multiple skills is a member of multiple skill
             // groups, independent of its agent/service/llm classification below. Counted even for a

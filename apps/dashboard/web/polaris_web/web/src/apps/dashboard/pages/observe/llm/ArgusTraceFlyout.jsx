@@ -6,6 +6,7 @@ import FlyoutBreadcrumb from "../agentic/FlyoutBreadcrumb";
 import AiChatSection from "../agentic/AiChatSection";
 import { buildAgenticObserveChatMetadata } from "../agentic/agenticObserveApi";
 import ChatMessage from "../../testing/TestRunResultPage/components/ChatMessage";
+import TraceSpanGraph from "../api_collections/TraceSpanGraph";
 import { formatCompact, parsePromptText, parseResponseText, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
 import api from "./api";
 import { GuardrailBanner, hasGuardrailVerdict, verdictStatus, verdictTone } from "./GuardrailVerdict";
@@ -25,6 +26,16 @@ function formatTs(ts) {
         month: "numeric", day: "numeric", year: "2-digit",
         hour: "numeric", minute: "2-digit", hour12: true,
     });
+}
+
+function spanResponseText(span) {
+    if (span.importedSpan && span.responsePayload) {
+        try {
+            const payload = JSON.parse(span.responsePayload);
+            if (payload?.model && Object.keys(payload).length === 1) return "";
+        } catch (_) {}
+    }
+    return parseResponseText(span.responsePayload) || span._responseText || "";
 }
 
 export default function ArgusTraceFlyout({ trace, onClose }) {
@@ -58,13 +69,22 @@ export default function ArgusTraceFlyout({ trace, onClose }) {
                 const msgs = [];
                 spans.forEach(span => {
                     const prompt   = parsePromptText(span.queryPayload)      || span._promptText   || "";
-                    const response = parseResponseText(span.responsePayload) || span._responseText || "";
+                    const response = spanResponseText(span);
+                    const tool = span.importedSpan?.spanKind === "tool";
                     const lastUserMsg = [...msgs].reverse().find(m => m.role === "user");
-                    if (prompt && prompt !== lastUserMsg?.message) {
-                        msgs.push({ role: "user",      message: prompt,   customLabel: "User prompt",       creationTimestamp: span.timestamp, span });
+                    if (prompt && (tool || prompt !== lastUserMsg?.message)) {
+                        msgs.push({ role: "user", message: prompt, customLabel: tool ? "Tool call" : "User prompt", creationTimestamp: span.timestamp, span });
                     }
-                    if (response) msgs.push({ role: "assistant", message: response, customLabel: "AI agent response", creationTimestamp: span.timestamp });
+                    if (response) {
+                        msgs.push({
+                            role: "assistant", message: response, customLabel: tool ? "Tool result" : "AI agent response",
+                            creationTimestamp: span.importedSpan?.endTimeMillis ?? span.timestamp,
+                        });
+                    }
                 });
+                if (spans.some(span => span.importedSpan)) {
+                    msgs.sort((a, b) => a.creationTimestamp - b.creationTimestamp);
+                }
                 if (msgs.length) setConversations(msgs);
                 setSpanRows(spans);
                 setFirstSpan(spans[0]);
@@ -73,6 +93,17 @@ export default function ArgusTraceFlyout({ trace, onClose }) {
 
         return () => { cancelled = true; };
     }, [trace]);
+
+    const importedSpans = useMemo(() => spanRows.filter(span => span.importedSpan).map(span => {
+        const input = parsePromptText(span.queryPayload);
+        const output = spanResponseText(span);
+        return {
+            ...span.importedSpan,
+            id: span.spanId,
+            input: input ? { input } : {},
+            output: output ? { output } : {},
+        };
+    }), [spanRows]);
 
     // Guardrail results saved on this trace's spans. Uses the row itself when the trace has no
     // separate span rows, so a trace with one span still shows its result.
@@ -128,7 +159,7 @@ export default function ArgusTraceFlyout({ trace, onClose }) {
 
     const metaItems = [
         { label: "Time",        value: formatTs(trace.latestTimestamp || firstSpan?.timestamp) },
-        { label: "Application", value: trace.serviceId || firstSpan?.serviceId || "-" },
+        { label: "Application", value: trace.importedSpan?.agentName || firstSpan?.importedSpan?.agentName || trace.serviceId || firstSpan?.serviceId || "-" },
         { label: "Session ID",  value: trace.sessionIdentifier || firstSpan?.sessionIdentifier || "-" },
     ];
 
@@ -197,8 +228,7 @@ export default function ArgusTraceFlyout({ trace, onClose }) {
                             </HorizontalStack>
                         )}
 
-                        {/* Flow graph */}
-                        {/* <TraceFlowGraph trace={trace} /> */}
+                        {importedSpans.length > 0 && <TraceSpanGraph key={trace.traceId} spans={importedSpans} height="380px" />}
 
                         {/* Conversation: one box per exchange, with a small banner on top when
                             that exchange hit a guardrail. */}

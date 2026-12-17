@@ -135,11 +135,13 @@ public class ElasticSearchClient extends SearchClient {
                 sessionHitSource.put(AgentQueryRecord.F_QUERY_PAYLOAD).put(AgentQueryRecord.F_RESPONSE_PAYLOAD);
             }
             sessionHitSource.put(AgentQueryRecord.F_SERVICE_ID).put(AgentQueryRecord.F_USER_NAME)
-                .put(AgentQueryRecord.F_DEVICE_ID).put(AgentQueryRecord.F_SESSION_IDENTIFIER);
+                .put(AgentQueryRecord.F_DEVICE_ID).put(AgentQueryRecord.F_SESSION_IDENTIFIER)
+                .put(AgentQueryRecord.F_TRACE_ID).put("importedSpan");
 
             JSONObject subAggs = new JSONObject()
                 .put(KEY_LATEST_TS,   new JSONObject().put("max", new JSONObject().put("field", AgentQueryRecord.F_TIMESTAMP)))
                 .put(KEY_FIRST_TS,    new JSONObject().put("min", new JSONObject().put("field", AgentQueryRecord.F_TIMESTAMP)))
+                .put("importedEnd", new JSONObject().put("max", new JSONObject().put("field", "importedSpan.endTimeMillis")))
                 .put(AGG_IN_TOKENS,   new JSONObject().put("sum", new JSONObject().put("field", AgentQueryRecord.F_INPUT_TOKENS)))
                 .put(AGG_OUT_TOKENS,  new JSONObject().put("sum", new JSONObject().put("field", AgentQueryRecord.F_OUTPUT_TOKENS)))
                 .put(KEY_MSG_COUNT,   new JSONObject().put("cardinality", new JSONObject().put("field", AgentQueryRecord.F_TRACE_ID_KW)))
@@ -259,6 +261,7 @@ public class ElasticSearchClient extends SearchClient {
         try {
             JSONObject query = buildQuery(accountId, startMs, endMs, filters, null, atlasTrafficFilter);
             List<Map<String, Object>> docs = fetchRawDocsDescByTime(query, RAW_FETCH_CAP, "fetchMessages", accountId);
+            docs.forEach(ElasticSearchClient::decodeImportedSpan);
             java.util.Collections.reverse(docs); // ascending by timestamp — carry-forward needs chronological order
 
             messages = groupByEffectiveTraceId(docs);
@@ -294,6 +297,13 @@ public class ElasticSearchClient extends SearchClient {
             docs.add(row);
         }
         return docs;
+    }
+
+    static void decodeImportedSpan(Map<String, Object> row) {
+        Object importedSpan = row.get("importedSpan");
+        if (importedSpan instanceof JSONObject) {
+            row.put("importedSpan", jsonObjectToMap((JSONObject) importedSpan));
+        }
     }
 
     /**
@@ -390,14 +400,22 @@ public class ElasticSearchClient extends SearchClient {
     private Map<String, Object> buildTraceRowFromGroup(List<Map<String, Object>> groupDocs, String effectiveTraceId) {
         Map<String, Object> first = groupDocs.get(0);
         Map<String, Object> last  = groupDocs.get(groupDocs.size() - 1);
+        Map<String, Object> importedRoot = null;
         long firstTs  = asLong(first.get(AgentQueryRecord.F_TIMESTAMP));
         long latestTs = asLong(last.get(AgentQueryRecord.F_TIMESTAMP));
+        long traceEnd = latestTs;
 
         long sumIn = 0, sumOut = 0;
         boolean hasGuardrail = false;
         java.util.LinkedHashSet<String> guardrailPolicies = new java.util.LinkedHashSet<>();
         LinkedHashMap<String, java.util.LinkedHashSet<String>> topicHierarchy = new LinkedHashMap<>();
         for (Map<String, Object> d : groupDocs) {
+            Object importedSpan = d.get("importedSpan");
+            if (importedSpan instanceof Map) {
+                Map<?, ?> spanDetails = (Map<?, ?>) importedSpan;
+                traceEnd = Math.max(traceEnd, asLong(spanDetails.get("endTimeMillis")));
+                if (Boolean.TRUE.equals(spanDetails.get("root"))) importedRoot = d;
+            }
             sumIn  += asLong(d.get(AgentQueryRecord.F_INPUT_TOKENS));
             sumOut += asLong(d.get(AgentQueryRecord.F_OUTPUT_TOKENS));
             if (Boolean.TRUE.equals(d.get(AgentQueryRecord.F_GUARDRAIL_VIOLATED))) hasGuardrail = true;
@@ -416,14 +434,18 @@ public class ElasticSearchClient extends SearchClient {
         row.put(KEY_SPAN_COUNT,   (long) groupDocs.size());
         row.put(KEY_LATEST_TS,    latestTs);
         row.put(KEY_FIRST_TS,     firstTs);
-        row.put(KEY_DURATION_MS,  latestTs > firstTs ? latestTs - firstTs : 0);
+        row.put(KEY_DURATION_MS,  Math.max(0, traceEnd - firstTs));
         row.put(AgentQueryRecord.F_INPUT_TOKENS,  sumIn);
         row.put(AgentQueryRecord.F_OUTPUT_TOKENS, sumOut);
         row.put(KEY_TOTAL_TOKENS, sumIn + sumOut);
         row.put(KEY_HAS_ACTIVE_GUARDRAIL, hasGuardrail);
         row.put(KEY_GUARDRAIL_POLICIES, new ArrayList<>(guardrailPolicies));
-        row.put(AgentQueryRecord.F_QUERY_PAYLOAD,      first.get(AgentQueryRecord.F_QUERY_PAYLOAD));
-        row.put(AgentQueryRecord.F_RESPONSE_PAYLOAD,   firstResponseWithModel(groupDocs, first));
+        Map<String, Object> promptSource = importedRoot == null ? first : importedRoot;
+        row.put(AgentQueryRecord.F_QUERY_PAYLOAD,      promptSource.get(AgentQueryRecord.F_QUERY_PAYLOAD));
+        row.put(AgentQueryRecord.F_RESPONSE_PAYLOAD,   firstResponseWithModel(groupDocs, promptSource));
+        if (importedRoot != null) {
+            row.put("importedSpan", importedRoot.get("importedSpan"));
+        }
         row.put(AgentQueryRecord.F_SERVICE_ID,        first.get(AgentQueryRecord.F_SERVICE_ID));
         row.put(AgentQueryRecord.F_USER_NAME,          first.get(AgentQueryRecord.F_USER_NAME));
         row.put(AgentQueryRecord.F_DEVICE_ID,          first.get(AgentQueryRecord.F_DEVICE_ID));
@@ -950,6 +972,7 @@ public class ElasticSearchClient extends SearchClient {
             List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
             spans = matched != null ? matched : new ArrayList<>();
             if (spans.size() > TRACE_DETAIL_SIZE) spans = capPreservingGuardrailHits(spans, TRACE_DETAIL_SIZE);
+            spans.forEach(ElasticSearchClient::decodeImportedSpan);
         } catch (Exception e) {
             logger.error("fetchTraceDetail error for accountId=" + accountId + ": " + e.getMessage());
             return new ArrayList<>();
@@ -1626,7 +1649,7 @@ public class ElasticSearchClient extends SearchClient {
             row.put(KEY_SPAN_COUNT,                 bucket.optLong("doc_count", 0));
             row.put(KEY_LATEST_TS,                  latest);
             row.put(KEY_FIRST_TS,                   first);
-            row.put(KEY_DURATION_MS,                latest > first ? latest - first : 0);
+            row.put(KEY_DURATION_MS,                Math.max(0, Math.max(latest, subAggLong(bucket, "importedEnd")) - first));
             row.put(AgentQueryRecord.F_INPUT_TOKENS,  inTokens);
             row.put(AgentQueryRecord.F_OUTPUT_TOKENS, outTokens);
             row.put(KEY_TOTAL_TOKENS,                inTokens + outTokens);
@@ -1648,6 +1671,8 @@ public class ElasticSearchClient extends SearchClient {
                 row.put(AgentQueryRecord.F_DEVICE_ID,           src.optString(AgentQueryRecord.F_DEVICE_ID,           ""));
                 row.put(AgentQueryRecord.F_SESSION_IDENTIFIER,  src.optString(AgentQueryRecord.F_SESSION_IDENTIFIER,  ""));
                 row.put(AgentQueryRecord.F_TRACE_ID,            src.optString(AgentQueryRecord.F_TRACE_ID,            ""));
+                JSONObject importedSpan = src.optJSONObject("importedSpan");
+                if (importedSpan != null) row.put("importedSpan", jsonObjectToMap(importedSpan));
             }
 
             // Extract topic hierarchy: domain → [subDomain1, subDomain2, ...].

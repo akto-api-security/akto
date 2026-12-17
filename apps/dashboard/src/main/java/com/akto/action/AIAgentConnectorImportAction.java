@@ -10,15 +10,21 @@ import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 import com.opensymphony.xwork2.Action;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
+import org.bson.conversions.Bson;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static com.akto.jobs.executors.AIAgentConnectorConstants.*;
 import static com.akto.jobs.executors.AIAgentConnectorUtils.*;
@@ -37,6 +43,13 @@ public class AIAgentConnectorImportAction extends UserAction {
     // Action parameters
     private String connectorType;
     private String dataIngestionUrl;
+    @Getter(AccessLevel.NONE)
+    private String newRelicUserKey;
+    private String newRelicAccountId;
+    private String newRelicRegion;
+    private boolean newRelicImportConfigured;
+    @Setter(AccessLevel.NONE)
+    private List<Map<String, String>> newRelicAccounts;
     private String jobId;
     private Integer recurringIntervalSeconds;
 
@@ -135,6 +148,10 @@ public class AIAgentConnectorImportAction extends UserAction {
                 ? recurringIntervalSeconds
                 : defaultIntervalSeconds(connectorType);
 
+            if (CONNECTOR_TYPE_NEW_RELIC.equals(connectorType)) {
+                interval = Math.max(DEFAULT_NEW_RELIC_INTERVAL_SECONDS, interval);
+            }
+
             String jobType = getJobTypeForConnector(connectorType);
 
             // Create entry in per-account jobs collection
@@ -176,13 +193,19 @@ public class AIAgentConnectorImportAction extends UserAction {
      * Builds configuration map based on connector type.
      */
     private Map<String, String> buildConfig() {
-        if (dataIngestionUrl == null || dataIngestionUrl.isEmpty()) {
+        boolean newRelic = CONNECTOR_TYPE_NEW_RELIC.equals(connectorType);
+        String ingestionUrl = newRelic ? trimToEmpty(dataIngestionUrl) : dataIngestionUrl;
+        if (newRelic && getDataIngestionEndpoint(ingestionUrl) == null) {
+            addActionError("Enter a valid HTTP or HTTPS Data Ingestion Service URL without credentials, a query, or a fragment.");
+            return null;
+        }
+        if (ingestionUrl == null || ingestionUrl.isEmpty()) {
             loggerMaker.error("Missing required Data Ingestion Service URL", LogDb.DASHBOARD);
             return null;
         }
         
         Map<String, String> config = new HashMap<>();
-        config.put(CONFIG_DATA_INGESTION_SERVICE_URL, dataIngestionUrl);
+        config.put(CONFIG_DATA_INGESTION_SERVICE_URL, ingestionUrl);
 
         // create token here
         List<String> scopes = new ArrayList<>(List.of("GUARDRAIL"));
@@ -223,6 +246,12 @@ public class AIAgentConnectorImportAction extends UserAction {
                 config.put(CONFIG_DATAVERSE_CLIENT_SECRET, dataverseClientSecret);
                 if (dataverseBotIds != null && !dataverseBotIds.trim().isEmpty()) {
                     config.put(CONFIG_DATAVERSE_BOT_IDS, dataverseBotIds.trim());
+                }
+                break;
+
+            case CONNECTOR_TYPE_NEW_RELIC:
+                if (!applyNewRelicConfig(config)) {
+                    return null;
                 }
                 break;
 
@@ -392,12 +421,65 @@ public class AIAgentConnectorImportAction extends UserAction {
         return config;
     }
 
+    public String fetchNewRelicTraceImport() {
+        newRelicImportConfigured = AccountJobDao.instance.findOne(
+                newRelicJobsFilter(), Projections.include(AccountJob.ID)) != null;
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String removeNewRelicTraceImport() {
+        AccountJobDao.instance.deleteAll(newRelicJobsFilter());
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    private static Bson newRelicJobsFilter() {
+        return Filters.and(Filters.eq(AccountJob.JOB_TYPE, JOB_TYPE_AI_AGENT_CONNECTOR),
+                Filters.eq(AccountJob.SUB_TYPE, CONNECTOR_TYPE_NEW_RELIC));
+    }
+
+    public String discoverNewRelicTraceAccounts() {
+        try {
+            NewRelicTraceAccounts discovered = NewRelicTraceAccounts.discover(trimToEmpty(newRelicUserKey), "");
+            newRelicAccounts = discovered.accounts;
+            newRelicRegion = discovered.region;
+            return Action.SUCCESS.toUpperCase();
+        } catch (IllegalArgumentException | IOException e) {
+            addActionError("Could not find any accessible New Relic accounts. Check the User API key and its access.");
+            return Action.ERROR.toUpperCase();
+        }
+    }
+
+    private boolean applyNewRelicConfig(Map<String, String> config) {
+        String key = trimToEmpty(newRelicUserKey);
+        String selectedId = trimToEmpty(newRelicAccountId);
+        try {
+            NewRelicTraceAccounts discovered = NewRelicTraceAccounts.discover(key, trimToEmpty(newRelicRegion));
+            String accountId = discovered.accounts.size() == 1 && selectedId.isEmpty()
+                    ? discovered.accounts.get(0).get("id") : selectedId;
+            if (discovered.accounts.stream().noneMatch(account -> accountId.equals(account.get("id")))) {
+                addActionError("Select a New Relic account this User key can access.");
+                return false;
+            }
+            config.put(CONFIG_NEW_RELIC_USER_KEY, key);
+            config.put(CONFIG_NEW_RELIC_ACCOUNT_ID, accountId);
+            config.put(CONFIG_NEW_RELIC_REGION, discovered.region);
+            config.put(CONFIG_NEW_RELIC_CURSOR_MS, Long.toString(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(6)));
+            return true;
+        } catch (IllegalArgumentException | IOException e) {
+            addActionError("Could not verify access to the selected New Relic account.");
+            return false;
+        }
+    }
+
     private static String trimToEmpty(String v) {
         return v == null ? "" : v.trim();
     }
 
     // Foundry and Google Cloud Vertex AI poll cloud control planes, so they default to 10 minutes; the rest to 5 seconds
     static int defaultIntervalSeconds(String connectorType) {
+        if (CONNECTOR_TYPE_NEW_RELIC.equals(connectorType)) {
+            return DEFAULT_NEW_RELIC_INTERVAL_SECONDS;
+        }
         if (CONNECTOR_TYPE_AZURE_FOUNDRY.equals(connectorType)) {
             return DEFAULT_AZURE_FOUNDRY_INTERVAL_SECONDS;
         }

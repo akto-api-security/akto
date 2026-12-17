@@ -183,7 +183,7 @@ public final class AgenticObserveUtil {
         return false;
     }
 
-    private static String getTagValue(List<CollectionTags> envType, String keyName) {
+    public static String getTagValue(List<CollectionTags> envType, String keyName) {
         if (envType == null) return null;
         for (CollectionTags tag : envType) {
             if (tag != null && keyName.equals(tag.getKeyName()) && StringUtils.isNotBlank(tag.getValue())) {
