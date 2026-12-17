@@ -1,5 +1,6 @@
 package com.akto.threat.backend.service;
 
+import com.akto.utils.threat_detection.AgentDetailTiming;
 import com.akto.util.AgenticEventType;
 import com.akto.dao.AgenticSessionContextDao;
 import com.akto.dto.HttpResponseParams;
@@ -571,6 +572,7 @@ public class MaliciousEventService {
     try {
       return fetchMaliciousRequests(accountId, request, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, refId, traceId);
     } catch (MongoExecutionTimeoutException e) {
+      AgentDetailTiming.field("timeout", true);
       logger.error("list_malicious_requests exceeded " + ThreatUtils.REGEX_MAX_TIME_MS + "ms, returning an empty result: " + e.getMessage(), e);
       return ListMaliciousRequestsResponse.newBuilder().build();
     }
@@ -654,9 +656,11 @@ public class MaliciousEventService {
 
     long total;
     MongoCursor<MaliciousEventDto> cursor;
+    AgentDetailTiming.mark("prepareQuery");
     ActivityRows activityRows = groupActivities && !byTraceId
         ? listActivityRows(accountId, query, sort, sortBySeverity, sortByRiskScore, riskScoreDir, excludedFields, skip, limit, regexMaxTimeMs)
         : null;
+    AgentDetailTiming.field("grouped", activityRows != null);
     List<Document> matchStages = new ArrayList<>();
     matchStages.add(new Document("$match", query));
     matchStages.add(new Document("$unset", excludedFields));
@@ -730,6 +734,7 @@ public class MaliciousEventService {
       cursor = maliciousEventDao.getCollection(accountId).aggregate(pipeline).maxTime(regexMaxTimeMs, TimeUnit.MILLISECONDS).cursor();
     } else {
       total = countWithEvaluationModes(accountId, countScope, evaluationModeConditions, regexMaxTimeMs);
+      AgentDetailTiming.mark("count");
       cursor = maliciousEventDao.getCollection(accountId)
           .find(query)
           .hint(ThreatUtils.detectedAtOrderedHint(accountId, query))
@@ -742,11 +747,14 @@ public class MaliciousEventService {
     }
 
     try {
+      AgentDetailTiming.mark("openCursor");
       List<MaliciousEventDto> pageEvents = new ArrayList<>();
       while (cursor.hasNext()) {
         pageEvents.add(cursor.next());
       }
 
+      AgentDetailTiming.mark("readCursor");
+      AgentDetailTiming.field("rows", pageEvents.size());
       // Session-id resolution is its own extra DB round trip (findExistingSessionIdentifiers) —
       // skipped entirely under minimal_fields, same reasoning as the metadata/owasp/etc. fields
       // below: a caller that only needs filterId/category/host has no use for it either.
@@ -826,6 +834,7 @@ public class MaliciousEventService {
         }
         maliciousEvents.add(builder.build());
       }
+      AgentDetailTiming.mark("buildRows");
       return ListMaliciousRequestsResponse.newBuilder()
           .setTotal(total)
           .addAllMaliciousEvents(maliciousEvents)
@@ -1000,6 +1009,7 @@ public class MaliciousEventService {
       // "No groupKey" can't use an index; all events minus keyed events can.
       long keyedEvents = events.countDocuments(keyed, new CountOptions().hint(keyedIndex).maxTime(maxTimeMs, TimeUnit.MILLISECONDS));
       long total = keyedRows + maliciousEventDao.countDocuments(accountId, query, maxTimeMs) - keyedEvents;
+      AgentDetailTiming.mark("groupCounts");
 
       List<Document> sortStages = new ArrayList<>();
       if (sortBySeverity) {

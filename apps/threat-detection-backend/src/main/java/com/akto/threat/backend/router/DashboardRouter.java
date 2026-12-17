@@ -1,5 +1,6 @@
 package com.akto.threat.backend.router;
 
+import com.akto.utils.threat_detection.AgentDetailTiming;
 import com.akto.threat.backend.utils.ThreatUtils;
 
 import com.akto.ProtoMessageUtils;
@@ -9,6 +10,7 @@ import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.Fe
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ThreatConfiguration;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListGuardrailViolationPayloadsRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListMaliciousRequestsRequest;
+import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListMaliciousRequestsResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListThreatActorsRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListThreatApiRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ModifyThreatActorStatusRequest;
@@ -244,9 +246,18 @@ public class DashboardRouter implements ARouter {
                     return;
                 }
 
-                ProtoMessageUtils.toString(
-                    dsService.listMaliciousRequests(ctx.get("accountId"), req, contextSource, skillEvalMode, configEvalMode, humanResponseFilter, ctx.request().getHeader("x-event-ref-id"), ctx.request().getHeader("x-event-trace-id"))
-                ).ifPresent(s -> ctx.response().setStatusCode(200).end(s));
+                String trace = ctx.request().getHeader(AgentDetailTiming.HEADER);
+                try (AgentDetailTiming timing = AgentDetailTiming.backend(trace, logger::info)) {
+                    ListMaliciousRequestsResponse result = dsService.listMaliciousRequests(
+                        ctx.get("accountId"), req, contextSource, skillEvalMode, configEvalMode, humanResponseFilter,
+                        ctx.request().getHeader("x-event-ref-id"), ctx.request().getHeader("x-event-trace-id"));
+                    AgentDetailTiming.mark("finishQuery");
+                    AgentDetailTiming.field("limit", req.getLimit());
+                    ProtoMessageUtils.toString(result).ifPresent(s -> {
+                        AgentDetailTiming.mark("encode");
+                        ctx.response().setStatusCode(200).end(s);
+                    });
+                }
             }, false);
 
         router

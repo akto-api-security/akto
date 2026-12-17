@@ -1,5 +1,6 @@
 package com.akto.action.threat_detection;
 
+import com.akto.utils.threat_detection.AgentDetailTiming;
 import com.akto.ProtoMessageUtils;
 import com.akto.action.UserAction;
 import com.akto.dao.context.Context;
@@ -204,8 +205,11 @@ public class AbstractThreatDetectionAction extends UserAction {
     CachedMaliciousEventResponse mine = new CachedMaliciousEventResponse(new CompletableFuture<>(), now);
     CachedMaliciousEventResponse entry = maliciousEventsCache.compute(cacheKey,
         (k, existing) -> existing != null && now - existing.loadedAtMs < MALICIOUS_EVENTS_CACHE_TTL_MS ? existing : mine);
+    AgentDetailTiming.mark("scopeAndCache");
+    AgentDetailTiming.field("responseCacheHit", entry != mine);
     if (entry != mine) {
       MaliciousEventResponse shared = entry.response.join();
+      AgentDetailTiming.mark("sharedWait");
       return shared != null ? shared : new MaliciousEventResponse(new ArrayList<>(), 0);
     }
     maliciousEventsCache.entrySet().removeIf(e -> now - e.getValue().loadedAtMs >= MALICIOUS_EVENTS_CACHE_TTL_MS);
@@ -298,6 +302,7 @@ public class AbstractThreatDetectionAction extends UserAction {
           Context.accountId.get(), startTimestamp, endTimestamp, limit, additionalFilters,
           contextSourceValue, skillEvalMode, minimalFields);
 
+      AgentDetailTiming.field("responseValid", m != null);
       if (m != null) {
         total = m.getTotal();
         result.addAll(m.getMaliciousEventsList().stream()
@@ -338,7 +343,10 @@ public class AbstractThreatDetectionAction extends UserAction {
             .collect(Collectors.toList())
         );
       }
+      AgentDetailTiming.mark("mapEvents");
     } catch (Exception e) {
+      AgentDetailTiming.field("eventError", e.getClass().getSimpleName());
+      AgentDetailTiming.mark("eventFailure");
       // null tells the caller the fetch failed, so the failure is not cached as "no events"
       return null;
     }

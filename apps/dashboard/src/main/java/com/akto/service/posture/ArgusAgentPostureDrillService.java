@@ -1,5 +1,6 @@
 package com.akto.service.posture;
 
+import com.akto.utils.threat_detection.AgentDetailTiming;
 import com.akto.action.threat_detection.DashboardMaliciousEvent;
 import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.ApiInfoDao;
@@ -343,18 +344,19 @@ public class ArgusAgentPostureDrillService {
     // for every in-scope agent regardless of score or environment.
     public AgentDetailResult fetchAgentDetail(InsightDataBundle bundle, int collectionId, String finding) {
         ApiCollection agent = ApiCollectionsDao.instance.findOne(Filters.eq(Constants.ID, collectionId));
+        AgentDetailTiming.mark("agentLookup");
         if (agent == null || agent.isDeactivated() || !ArgusPostureUtils.isAgenticInScope(agent)) return null;
 
         AgentDetailResult result = new AgentDetailResult();
-        result.setHeader(buildAgentHeader(agent, bundle));
-        result.setTools(buildAgentTools(agent));
-        result.setData(buildAgentSensitiveData(agent, bundle));
-        result.setProtection(buildAgentProtection(agent, bundle));
-        result.setRedTeam(buildAgentRedTeam(agent));
-        result.setScoreBreakdown(buildScoreBreakdown(agent.getPostureSubScores()));
-        result.setRemediation(buildRemediation(agent));
-        result.setGuardrailActivity(buildGuardrailActivity(agent, bundle));
-        result.setOpenedFromFinding(resolveAgentFinding(collectionId, finding));
+        result.setHeader(AgentDetailTiming.section("header", () -> buildAgentHeader(agent, bundle)));
+        result.setTools(AgentDetailTiming.section("tools", () -> buildAgentTools(agent)));
+        result.setData(AgentDetailTiming.section("sensitiveData", () -> buildAgentSensitiveData(agent, bundle)));
+        result.setProtection(AgentDetailTiming.section("protection", () -> buildAgentProtection(agent, bundle)));
+        result.setRedTeam(AgentDetailTiming.section("redTeam", () -> buildAgentRedTeam(agent)));
+        result.setScoreBreakdown(AgentDetailTiming.section("scoreBreakdown", () -> buildScoreBreakdown(agent.getPostureSubScores())));
+        result.setRemediation(AgentDetailTiming.section("remediation", () -> buildRemediation(agent)));
+        result.setGuardrailActivity(AgentDetailTiming.section("guardrailActivity", () -> buildGuardrailActivity(agent, bundle)));
+        result.setOpenedFromFinding(AgentDetailTiming.section("openedFromFinding", () -> resolveAgentFinding(collectionId, finding)));
 
         // Same CTA set, same rule, agentProfile's own header uses — reused, not rebuilt.
         boolean noPolicy = "Not covered".equals(result.getHeader().getGuardrailCoverage());
@@ -510,16 +512,21 @@ public class ArgusAgentPostureDrillService {
         redTeam.setScanned(scanned);
 
         long openIssues = openFindingsCount(agent.getId());
+        AgentDetailTiming.mark("openCount");
         redTeam.setOpenFindings(openIssues);
         redTeam.getCtas().add(runRedTeamScanCta());
         if (!scanned) return redTeam;
 
         List<TestingRunIssues> issues = openFindingsFor(agent.getId(), RED_TEAM_FINDINGS_CAP);
+        AgentDetailTiming.mark("findings");
 
         redTeam.setLastScannedAt(agentLastScannedAt(agent.getId(), issues));
+        AgentDetailTiming.mark("lastScanned");
         redTeam.setSeverityCounts(agentSeverityCounts(agent.getId()));
+        AgentDetailTiming.mark("severity");
 
         Map<String, Info> infoByType = findingInfoFor(issues);
+        AgentDetailTiming.mark("templates");
         List<AgentDetailResult.RedTeamFinding> findings = new ArrayList<>();
         for (TestingRunIssues issue : issues) {
             String testSubCategory = issue.getId() == null ? null : issue.getId().getTestSubCategory();

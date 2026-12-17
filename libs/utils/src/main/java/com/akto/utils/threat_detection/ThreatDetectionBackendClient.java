@@ -200,11 +200,20 @@ public final class ThreatDetectionBackendClient {
             requestBuilder.addHeader("x-skill-eval-mode", skillEvalMode);
         }
 
+        String trace = AgentDetailTiming.nextCall();
+        if (trace != null) requestBuilder.header(AgentDetailTiming.HEADER, trace);
+        AgentDetailTiming.mark("prepareRequest");
         try (Response resp = listMaliciousRequestsClient.newCall(requestBuilder.build()).execute()) {
+            AgentDetailTiming.mark("waitHeaders");
+            AgentDetailTiming.field("httpStatus", resp.code());
             String responseBody = resp.body() != null ? resp.body().string() : "";
-            return ProtoMessageUtils.<ListMaliciousRequestsResponse>toProtoMessage(
+            AgentDetailTiming.mark("readBody");
+            AgentDetailTiming.field("bodyChars", responseBody.length());
+            ListMaliciousRequestsResponse result = ProtoMessageUtils.<ListMaliciousRequestsResponse>toProtoMessage(
                 ListMaliciousRequestsResponse.class, responseBody
             ).orElse(null);
+            AgentDetailTiming.mark("decode");
+            return result;
         }
     }
 

@@ -1,5 +1,6 @@
 package com.akto.filter;
 
+import com.akto.utils.threat_detection.AgentDetailTiming;
 import com.akto.dao.context.Context;
 import com.akto.listener.InfraMetricsListener;
 import com.akto.log.LoggerMaker;
@@ -33,7 +34,15 @@ public class InfraMetricsFilter implements Filter {
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain filterChain) throws IOException, ServletException {
         long start = System.currentTimeMillis();
-        filterChain.doFilter(request, response);
+        boolean agentDetail = request instanceof HttpServletRequest
+                && ((HttpServletRequest) request).getRequestURI().endsWith("/api/fetchArgusAgentDetail");
+        try (AgentDetailTiming timing = agentDetail ? AgentDetailTiming.dashboard(loggerMaker::info) : null) {
+            filterChain.doFilter(request, response);
+            if (timing != null) {
+                AgentDetailTiming.mark("afterAction");
+                AgentDetailTiming.field("status", ((HttpServletResponse) response).getStatus());
+            }
+        }
         long end = System.currentTimeMillis();
         long duration = end - start;
 

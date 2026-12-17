@@ -1,5 +1,6 @@
 package com.akto.service.insights;
 
+import com.akto.utils.threat_detection.AgentDetailTiming;
 import com.akto.action.threat_detection.DashboardMaliciousEvent;
 import com.akto.action.threat_detection.HostSeverityCount;
 import com.akto.action.threat_detection.SkillSeverityCount;
@@ -220,10 +221,16 @@ public class InsightDataBundle {
                                                                  Predicate<DashboardMaliciousEvent> eventFilter,
                                                                  Function<DashboardMaliciousEvent, String> keyOf) {
         List<DashboardMaliciousEvent> hostCounts = cachedEventsSince(startTs);
+        AgentDetailTiming.mark("eventsReady");
+        AgentDetailTiming.field("eventsAvailable", hostCounts != null);
         if (hostCounts == null) return null;
+        AgentDetailTiming.field("eventRows", hostCounts.size());
         List<DashboardMaliciousEvent> events = eventFilter == null ? hostCounts
                 : hostCounts.stream().filter(eventFilter).collect(Collectors.toList());
+        AgentDetailTiming.mark("filterEvents");
+        AgentDetailTiming.field("filteredRows", events.size());
         Map<Integer, Map<String, Integer>> byCollection = hostResolver().countByCollection(events, keyOf);
+        AgentDetailTiming.mark("attributeEvents");
         byCollection.keySet().retainAll(new HashSet<>(collectionIds));
         return byCollection;
     }
@@ -238,6 +245,7 @@ public class InsightDataBundle {
         String key = since + "|" + endTs;
         CompletableFuture<List<DashboardMaliciousEvent>> created = new CompletableFuture<>();
         CompletableFuture<List<DashboardMaliciousEvent>> inFlight = hostCountsSince.putIfAbsent(key, created);
+        AgentDetailTiming.field("bundleEventsHit", inFlight != null);
         if (inFlight != null) return inFlight.join();
         try {
             List<DashboardMaliciousEvent> events = threatAccess.violationEventsMinimal(since, endTs > 0 ? endTs : Context.now(), 100_000, null);
@@ -327,8 +335,11 @@ public class InsightDataBundle {
 
         Map<String, DashboardMaliciousEvent> byId = new LinkedHashMap<>();
         for (String field : Arrays.asList("hosts", "actors")) {
+            AgentDetailTiming.field("lookup", field);
             List<DashboardMaliciousEvent> page = threatAccess.violationEvents(startTs, endTs, limit,
                     Collections.singletonMap(field, hosts), null);
+            AgentDetailTiming.mark("pageReady");
+            AgentDetailTiming.field("pageRows", page == null ? -1 : page.size());
             if (page == null) continue;
             for (DashboardMaliciousEvent event : page) {
                 if (event != null && event.getId() != null) byId.put(event.getId(), event);

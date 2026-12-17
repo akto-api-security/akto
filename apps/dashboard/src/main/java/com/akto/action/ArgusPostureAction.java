@@ -1,5 +1,6 @@
 package com.akto.action;
 
+import com.akto.utils.threat_detection.AgentDetailTiming;
 import com.akto.action.threat_detection.DashboardMaliciousEvent;
 import com.akto.dao.context.Context;
 import com.akto.dao.test_editor.YamlTemplateDao;
@@ -253,19 +254,27 @@ public class ArgusPostureAction extends UserAction {
     }
 
     public String fetchArgusAgentDetail() {
+        AgentDetailTiming.field("accountId", Context.accountId.get());
+        AgentDetailTiming.field("collectionId", collectionId);
+        AgentDetailTiming.mark("beforeAction");
         try {
             InsightContext ctx = buildCtx();
-            InsightDataBundle bundle = insightService.getOrLoadBundle(ctx);
-            agentDetail = agentPostureDrillService.fetchAgentDetail(bundle, collectionId, finding);
+            InsightDataBundle bundle = AgentDetailTiming.section("bundle", () -> insightService.getOrLoadBundle(ctx));
+            agentDetail = AgentDetailTiming.section("detail",
+                    () -> agentPostureDrillService.fetchAgentDetail(bundle, collectionId, finding));
+            AgentDetailTiming.field("found", agentDetail != null);
             if (agentDetail == null) {
                 addActionError("Agent not found");
                 return ERROR.toUpperCase();
             }
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
+            AgentDetailTiming.field("error", e.getClass().getSimpleName());
             loggerMaker.errorAndAddToDb("Error building Argus agent detail: " + e.getMessage());
             addActionError("Failed to build Argus agent detail");
             return ERROR.toUpperCase();
+        } finally {
+            AgentDetailTiming.mark("finishAction");
         }
     }
 

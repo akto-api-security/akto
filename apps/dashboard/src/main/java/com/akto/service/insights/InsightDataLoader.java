@@ -1,5 +1,6 @@
 package com.akto.service.insights;
 
+import com.akto.utils.threat_detection.AgentDetailTiming;
 import com.akto.action.threat_detection.HostSeverityCount;
 import com.akto.action.threat_detection.SkillSeverityCount;
 import com.akto.action.threat_detection.ThreatCategoryCount;
@@ -157,7 +158,7 @@ public class InsightDataLoader {
 
         InsightLazySources lazy = new InsightLazySources(ctx);
         logger.info("InsightDataLoader: load() total " + (System.currentTimeMillis() - loadStart)
-                + "ms for accountId=" + accountId);
+                + "ms for accountId=" + accountId + AgentDetailTiming.traceSuffix());
 
         return new InsightDataBundle(ctx, collections, collectionsByServiceName, fields.deviceIdToUsername, fields.userTags,
                 fields.auditRows, policies, allowlistNamesLower, fields.sensitiveByCollection, fields.userAnalysis, fields.nhiIdentities,
@@ -265,10 +266,13 @@ public class InsightDataLoader {
      *  the three threat-backend futures already do. */
     private <T> Future<T> submitTimed(int accountId, Integer userId, CONTEXT_SOURCE contextSource, String label,
                                        Callable<T> body, java.util.function.ToIntFunction<T> rowCount) {
+        String trace = AgentDetailTiming.traceSuffix();
+        long submittedAt = System.nanoTime();
         return EXECUTOR.submit(Context.withContext(accountId, userId, contextSource, () -> {
+            long queuedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - submittedAt);
             long t0 = System.currentTimeMillis();
             T result = body.call();
-            logStep(label, t0, rowCount.applyAsInt(result));
+            logStep(label, t0, rowCount.applyAsInt(result), trace.isEmpty() ? "" : trace + " queuedMs=" + queuedMs);
             return result;
         }));
     }
@@ -287,8 +291,12 @@ public class InsightDataLoader {
     }
 
     private void logStep(String label, long startMs, int rowCount) {
+        logStep(label, startMs, rowCount, AgentDetailTiming.traceSuffix());
+    }
+
+    private void logStep(String label, long startMs, int rowCount, String suffix) {
         logger.info("InsightDataLoader: " + label + " took " + (System.currentTimeMillis() - startMs)
-                + "ms, " + rowCount + " rows");
+                + "ms, " + rowCount + " rows" + suffix);
     }
 
     private Map<String, List<ApiCollection>> indexByServiceName(List<ApiCollection> collections) {

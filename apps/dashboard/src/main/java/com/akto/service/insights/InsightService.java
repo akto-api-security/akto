@@ -1,5 +1,6 @@
 package com.akto.service.insights;
 
+import com.akto.utils.threat_detection.AgentDetailTiming;
 import com.akto.dao.RBACDao;
 import com.akto.action.threat_detection.DashboardMaliciousEvent;
 import com.akto.dao.context.Context;
@@ -57,9 +58,13 @@ public class InsightService {
     public InsightDataBundle getOrLoadBundle(InsightContext ctx) {
         String key = ctx.bundleCacheKey();
         CachedBundle cached = BUNDLE_CACHE.compute(key, (k, existing) -> {
-            if (existing != null && System.currentTimeMillis() - existing.loadedAtMs < BUNDLE_CACHE_TTL_MS) return existing;
+            AgentDetailTiming.mark("bundleCacheWait");
+            boolean hit = existing != null && System.currentTimeMillis() - existing.loadedAtMs < BUNDLE_CACHE_TTL_MS;
+            AgentDetailTiming.field("bundleCacheHit", hit);
+            if (hit) return existing;
             return new CachedBundle(loader.load(ctx), System.currentTimeMillis());
         });
+        AgentDetailTiming.field("threatAvailable", cached.bundle.threatBackendAvailable);
         return cached.bundle;
     }
 
