@@ -26,6 +26,8 @@ import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
 import com.opensymphony.xwork2.Action;
 
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 
 import java.util.*;
@@ -37,6 +39,19 @@ import static com.akto.listener.RuntimeListener.httpCallParser;
 import static org.junit.Assert.*;
 
 public class TestInventoryAction extends MongoBasedTest {
+
+    // The sign-up tests leave a thread behind that loads demo collections into ACCOUNT_ID, so use another account.
+    private static final int OWN_ACCOUNT_ID = 12401;
+
+    @Before
+    public void useOwnAccount() {
+        Context.accountId.set(OWN_ACCOUNT_ID);
+    }
+
+    @After
+    public void restoreAccount() {
+        Context.accountId.set(ACCOUNT_ID);
+    }
 
     private SingleTypeInfo buildHostSti(String url, String method, String param, int apiCollection) {
         SingleTypeInfo.ParamId paramId = new SingleTypeInfo.ParamId(
