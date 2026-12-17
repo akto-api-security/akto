@@ -388,15 +388,22 @@ public final class SkillValidationEngine {
     }
 
     public static Result validate(Request request) throws ValidationException {
+        return validate(request, false);
+    }
+
+    /** Dashboard revalidation always asks the LLM and refreshes the matching shared entry when eligible. */
+    static Result revalidate(Request request) throws ValidationException {
+        return validate(request, true);
+    }
+
+    private static Result validate(Request request, boolean forceRevalidate) throws ValidationException {
         Prepared prepared = prepare(request);
-        // The same prompt gets the same reply, so a skill any account already sent is not sent again.
         // An account with its own model keeps its skills out of the shared cache both ways.
-        // A reply is served only while the model that gave it is still the one Akto calls first.
         String model = cacheModel(request);
         boolean useCache = model != null;
         String key = useCache ? cacheKey(prepared.prompt) : null;
-        Map<String, Object> parsed = useCache ? cachedAssessment(key, model, request) : null;
-        String cacheStatus = !useCache ? "off" : parsed != null ? "hit" : "miss";
+        Map<String, Object> parsed = useCache && !forceRevalidate ? cachedAssessment(key, model, request) : null;
+        String cacheStatus = !useCache ? "off" : forceRevalidate ? "refresh" : parsed != null ? "hit" : "miss";
         for (int attempt = 1; parsed == null; attempt++) {
             String rawContent;
             String servedBy;

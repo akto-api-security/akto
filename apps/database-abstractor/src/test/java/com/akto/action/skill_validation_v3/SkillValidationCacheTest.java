@@ -1,5 +1,6 @@
 package com.akto.action.skill_validation_v3;
 
+import com.akto.action.LLMService;
 import com.akto.action.skill_validation_v3.SkillValidationEngine.Request;
 import com.akto.action.skill_validation_v3.SkillValidationEngine.Result;
 import com.akto.dao.SkillValidationCacheDao;
@@ -10,6 +11,8 @@ import com.akto.dto.SkillValidationCache;
 import com.akto.dto.agents.Model;
 import com.akto.dto.agents.ModelType;
 import com.akto.llm.LlmServiceChains;
+import com.akto.llm.ModelTier;
+import com.akto.llm.ServiceKey;
 import com.akto.util.DbNames;
 import com.akto.utils.MongoBasedTest;
 import com.mongodb.client.model.Filters;
@@ -17,6 +20,7 @@ import org.bson.Document;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.MockedStatic;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -30,11 +34,12 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mockStatic;
 
 /**
- * The shared skill validation cache against a real (embedded) Mongo. No LLM is configured in tests, so
- * a validation that reaches the LLM fails with "LLM call failed": a validation that succeeds was served
- * from the cache.
+ * The shared skill validation cache against embedded Mongo. Tests that need a model reply stub it locally.
  */
 public class SkillValidationCacheTest extends MongoBasedTest {
 
@@ -174,6 +179,62 @@ public class SkillValidationCacheTest extends MongoBasedTest {
         assertSameResult(SkillValidationEngine.evaluate(SkillValidationEngine.prepare(request), llmReply()), result);
     }
 
+    private static Request dashboardRequest() {
+        return new Request("pdf", "PDF helpers", CONTENT, ALICE_PATH, null, SkillValidationV3Action.NO_FILES,
+                null, "[test]");
+    }
+
+    private static SkillValidationV3Action dashboardAction(Request request) {
+        SkillValidationV3Action action = new SkillValidationV3Action();
+        action.setSkillName(request.skillName);
+        action.setSkillDescription(request.skillDescription);
+        action.setSkillContent(request.skillContent);
+        action.setFilePath(request.filePath);
+        return action;
+    }
+
+    private static void stubModelResponse(MockedStatic<LLMService> llm, String content) throws Exception {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("choices", Collections.singletonList(Collections.singletonMap("message",
+                Collections.singletonMap("content", content))));
+        response.put(LLMService.SERVED_BY, SkillValidationEngine.currentModel());
+        ServiceKey service = ServiceKey.ENDPOINT_SHIELD_SKILL_VALIDATION;
+        llm.when(() -> LLMService.hasAccountModel(service)).thenCallRealMethod();
+        llm.when(() -> LLMService.callLLM(anyMap(), eq(service), eq(ModelTier.GPT_4O_MINI))).thenReturn(response);
+    }
+
+    @Test
+    public void dashboardRevalidation_replacesExistingAssessmentAndReturnsFreshResult() throws Exception {
+        Request request = dashboardRequest();
+        save(request, llmReply());
+        SkillValidationV3Action action = dashboardAction(request);
+        try (MockedStatic<LLMService> llm = mockStatic(LLMService.class)) {
+            stubModelResponse(llm, "{\"tags\":[],\"malicious\":{\"isMalicious\":false},\"riskScore\":0.4}");
+            assertEquals("SUCCESS", action.validateSkillV3());
+            assertEquals(0.4, action.getValidationResult().get("riskScore"));
+        }
+
+        assertEquals(1, SkillValidationCacheDao.instance.getMCollection().countDocuments());
+        Result cached = SkillValidationEngine.validate(request);
+        assertFalse(cached.flagged);
+        assertEquals(0.4, cached.riskScore, 0.0001);
+    }
+
+    @Test
+    public void dashboardRevalidation_incompleteReplyReturnsErrorAndPreservesPreviousAssessment() throws Exception {
+        Request request = dashboardRequest();
+        save(request, llmReply());
+        SkillValidationV3Action action = dashboardAction(request);
+        try (MockedStatic<LLMService> llm = mockStatic(LLMService.class)) {
+            stubModelResponse(llm, "{\"tags\":[]}");
+            assertEquals("ERROR", action.validateSkillV3());
+            assertNull(action.getValidationResult());
+        }
+
+        assertSameResult(SkillValidationEngine.evaluate(SkillValidationEngine.prepare(request), llmReply()),
+                SkillValidationEngine.validate(request));
+    }
+
     @Test
     public void validate_sameSkillFromAnotherUserInAnotherAccount_hitsTheSameEntry() throws Exception {
         save(request(CONTENT, ALICE_PATH), llmReply());
@@ -229,7 +290,7 @@ public class SkillValidationCacheTest extends MongoBasedTest {
     }
 
     @Test
-    public void validate_accountWithItsOwnModel_skipsTheCache() {
+    public void validate_accountWithItsOwnModel_skipsTheCache() throws Exception {
         Request request = request(CONTENT, ALICE_PATH);
         save(request, llmReply());
         // the account's own model for skill validation's category (agent_models "guardrails")
@@ -238,7 +299,13 @@ public class SkillValidationCacheTest extends MongoBasedTest {
         params.put(Model.PARAM_API_KEY, "key");
         AgentModelDao.instance.insertOne(new Model("guardrails", ModelType.OPENAI, params));
 
-        assertGoesToTheLlm(request, "an account with its own model must not be served from the shared cache");
+        // Even an Akto fallback reply must stay out of the shared cache for this account.
+        try (MockedStatic<LLMService> llm = mockStatic(LLMService.class)) {
+            stubModelResponse(llm, "{\"tags\":[],\"malicious\":{\"isMalicious\":false}}");
+            assertFalse(SkillValidationEngine.validate(request).flagged);
+            assertFalse(SkillValidationEngine.revalidate(request).flagged);
+        }
+        assertEquals(4.6, DbLayer.fetchSkillValidationCache(keyOf(request)).getResponse().get("riskScore"));
     }
 
     @Test
