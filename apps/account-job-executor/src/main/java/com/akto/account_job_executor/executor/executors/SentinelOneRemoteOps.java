@@ -123,10 +123,12 @@ class SentinelOneRemoteOps {
         }
     }
 
-    String execute(String scriptId, List<String> agentIds, String description) throws IOException {
+    /** inputParams is put after the script's name on its command line; "" for none. */
+    String execute(String scriptId, List<String> agentIds, String description, String inputParams) throws IOException {
         ObjectNode body = MAPPER.createObjectNode();
-        body.putObject("data").put("scriptId", scriptId).put("outputDestination", "SentinelCloud")
+        ObjectNode data = body.putObject("data").put("scriptId", scriptId).put("outputDestination", "SentinelCloud")
             .put("taskDescription", description);
+        if (!inputParams.isEmpty()) data.put("inputParams", inputParams);
         body.putObject("filter").set("ids", MAPPER.valueToTree(agentIds));
         String parent = post("remote-scripts/execute", body).path("parentTaskId").asText("");
         if (parent.trim().isEmpty()) throw new IOException("SentinelOne execute returned no parentTaskId");

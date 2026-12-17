@@ -21,7 +21,10 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -47,6 +50,12 @@ public class SentinelOneScanDiscoveryTest {
     private String uploaded;
     private boolean failFirst;
     private boolean failAll;
+    private final List<JsonNode> bodies = new ArrayList<>();
+    private final List<String> validated = new ArrayList<>();
+    private Set<String> checked = new HashSet<>();
+    private String skillTexts;
+    private final List<String> inputs = new ArrayList<>();
+    private long skillBudgetMs = 5000;
     private int heartbeats;
     private volatile int executes;
     private volatile int fetches;
@@ -73,10 +82,29 @@ public class SentinelOneScanDiscoveryTest {
 
     private Summary runScan() {
         server.start();
-        return new SentinelOneScanDiscovery(new SentinelOneRemoteOps(url, "secret"), url + "/feed/latest.json", (path, body) -> {
-            calls.add(path + body.get("n"));
-            if (failAll || failFirst && calls.size() == 1) throw new IOException("replay failed");
-        }, () -> heartbeats++, 1, offline ? 5 : 1000, 1).run();
+        return new SentinelOneScanDiscovery(new SentinelOneRemoteOps(url, "secret"), url + "/feed/latest.json",
+            new SentinelOneScanDiscovery.Akto() {
+                public void post(String path, Map<String, Object> body) throws IOException {
+                    calls.add(path + body.get("n"));
+                    bodies.add(MAPPER.valueToTree(body));
+                    if (failAll || failFirst && calls.size() == 1) throw new IOException("replay failed");
+                }
+
+                public List<String> findUncheckedSkills(List<String> keys) throws IOException {
+                    if (checked == null) throw new IOException("HTTP 404");
+                    List<String> unchecked = new ArrayList<>(keys);
+                    unchecked.removeAll(checked);
+                    return unchecked;
+                }
+
+                public void validateSkill(Map<String, Object> skill) throws IOException {
+                    synchronized (validated) {
+                        validated.add(skill.get("collectionName") + "/" + skill.get("skillName"));
+                        if ("broken".equals(skill.get("skillName"))) throw new IOException("LLM down");
+                        checked.add((String) skill.get("skillKey"));
+                    }
+                }
+            }, () -> heartbeats++, 1, offline ? 5 : 1000, 1, skillBudgetMs).run();
     }
 
     @Test
@@ -245,6 +273,85 @@ public class SentinelOneScanDiscoveryTest {
         assertEquals(0, polls);
     }
 
+    private static String skill(String device, String name, char hash, String text) {
+        char[] full = new char[64];
+        Arrays.fill(full, hash);
+        return "{\"hash\":\"" + new String(full) + "\",\"request\":{\"skillName\":\"" + name + "\",\"skillContent\":\"" + text
+            + "\",\"collectionName\":\"" + device + "\",\"filePath\":\"/" + name + "\"}}";
+    }
+
+    private static String scan(String... skills) {
+        return "{\"schemaVersion\":1,\"requests\":[],\"skills\":[" + String.join(",", skills) + "]}";
+    }
+
+    @Test
+    public void fetchesAndChecksOnlyTheTextsOfUncheckedSkills() {
+        first = scan(skill("dev-a", "new", 'a', ""), skill("dev-a", "broken", 'b', ""));
+        second = scan(skill("dev-b", "other", 'c', ""));
+        // Every device gets the same list of hashes, so this answer also has skills of the other one.
+        skillTexts = scan(skill("dev-a", "new", 'a', "text"), skill("dev-a", "broken", 'b', "text"),
+            skill("dev-b", "other", 'c', "text"), skill("dev-a", "unasked", 'd', "text"));
+        Summary s = runScan();
+        assertEquals(new HashSet<>(Arrays.asList("dev-a/new", "dev-a/broken", "dev-b/other")), new HashSet<>(validated));
+        assertEquals(3, validated.size());
+        assertEquals(2, s.skillsChecked);
+        assertEquals(1, s.skillsFailed);
+        assertEquals(1, inputs.size());
+        assertTrue(inputs.get(0), inputs.get(0).matches("-Skills ([abc])\\1{15}(,([abc])\\3{15}){2}"));
+    }
+
+    @Test
+    public void nextJobAsksOnlyForWhatIsLeft() {
+        first = second = scan(skill("dev", "new", 'a', ""));
+        skillTexts = scan(skill("dev", "new", 'a', "text"));
+        runScan();
+        assertEquals(1, checked.size());
+        int before = executes;
+        inputs.clear();
+        validated.clear();
+        server.stop(0);
+        try {
+            start();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        runScan();
+        assertEquals(before + 1, executes);
+        assertTrue(validated.isEmpty());
+    }
+
+    @Test
+    public void withoutTheUncheckedSkillsApiTheRestStillWorks() {
+        checked = null;
+        first = OUTPUT.replace("\"abc\"", "\"" + DigestUtils.sha256Hex("x") + "\"");
+        assertEquals(4, runScan().replayed);
+        assertEquals(1, executes);
+    }
+
+    @Test
+    public void stopsWhenDevicesSendNoTexts() {
+        first = second = scan(skill("dev", "new", 'a', ""));
+        Summary s = runScan(); // the second run returns the first output again
+        assertEquals(2, executes);
+        assertEquals(0, s.skillsChecked);
+        assertTrue(validated.isEmpty());
+    }
+
+    @Test
+    public void outOfTimeLeavesSkillsForTheNextJob() {
+        skillBudgetMs = 0;
+        first = second = scan(skill("dev", "new", 'a', ""));
+        assertEquals(0, runScan().skillsChecked);
+        assertEquals(1, executes);
+    }
+
+    @Test
+    public void marksTheDeviceRecordAsSentinelOne() {
+        first = OUTPUT.replace("{\"n\":2}", "{\"n\":2,\"moduleInfo\":{\"additionalData\":{\"reportedBy\":\"scan\"}}}");
+        runScan();
+        assertEquals("sentinelone", bodies.get(1).at("/moduleInfo/additionalData/reportedBy").asText());
+    }
+
     @Test
     public void retriesPollAndFetch() {
         pollErrors = 1;
@@ -259,7 +366,7 @@ public class SentinelOneScanDiscoveryTest {
         String auth = exchange.getRequestHeaders().getFirst("Authorization");
         if (path.startsWith("/files/")) {
             if (auth != null) leaked = true;
-            send(exchange, 200, zip(path.endsWith("ta") ? first : second));
+            send(exchange, 200, zip(!inputs.isEmpty() && skillTexts != null ? skillTexts : path.endsWith("ta") ? first : second));
             return;
         }
         if (path.startsWith("/feed/")) {
@@ -312,6 +419,8 @@ public class SentinelOneScanDiscoveryTest {
             case "remote-scripts/execute":
                 executes++;
                 executeBody = MAPPER.readTree(exchange.getRequestBody());
+                String input = executeBody.path("data").path("inputParams").asText("");
+                if (!input.isEmpty()) inputs.add(input);
                 if (executes <= executeErrors) {
                     send(exchange, 503, new byte[0]);
                     return;

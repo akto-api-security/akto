@@ -194,8 +194,20 @@ public class SentinelOneExecutor extends AccountJobExecutor {
     /** False when the scanner gave nothing at all: the old scripts then cover Windows as well. */
     private static boolean scanWindows(String consoleUrl, String apiToken, ObjectId jobId) {
         try {
-            new SentinelOneScanDiscovery(new SentinelOneRemoteOps(consoleUrl, apiToken), CyborgApiClient::post,
-                () -> CyborgApiClient.updateJobHeartbeat(jobId)).run();
+            new SentinelOneScanDiscovery(new SentinelOneRemoteOps(consoleUrl, apiToken),
+                new SentinelOneScanDiscovery.Akto() {
+                    public void post(String path, Map<String, Object> body) throws IOException {
+                        CyborgApiClient.post(path, body);
+                    }
+
+                    public List<String> findUncheckedSkills(List<String> keys) throws IOException {
+                        return CyborgApiClient.findUncheckedSkills(keys);
+                    }
+
+                    public void validateSkill(Map<String, Object> skill) throws IOException {
+                        CyborgApiClient.validateSkill(skill);
+                    }
+                }, () -> CyborgApiClient.updateJobHeartbeat(jobId)).run();
             return true;
         } catch (Exception e) {
             loggerMaker.error("SentinelOneExecutor: Windows scan failed, using the discovery scripts: "
