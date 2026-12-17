@@ -183,8 +183,8 @@ def _reject_constant(value: str) -> None:
 def refine_hits(text: str, hits: list[SecretHit]) -> tuple[list[SecretHit], list[SecretHit], bool]:
     """Keep scanner hits unless all occurrences are known identifier fields."""
     context_hint = _has_context_hint(text)
-    rpc_hint = '"jsonrpc"' in text and any(kind in _ENTROPY_TYPES for kind, _, _ in hits)
-    if not context_hint and not rpc_hint:
+    # Plugin hits need JSON-safe masking even when no credential field is present.
+    if not context_hint and not hits:
         return hits, [], False
     if not text.lstrip().startswith(("{", "[")):
         return hits, _text_credentials(text) if context_hint else [], False
@@ -208,6 +208,7 @@ def refine_hits(text: str, hits: list[SecretHit]) -> tuple[list[SecretHit], list
     except (ValueError, RecursionError):
         # Never grant identifier exceptions on malformed input.
         return hits, context_hits, bool(context_hits)
+    rpc_hint = '"jsonrpc"' in text and any(kind in _ENTROPY_TYPES for kind, _, _ in hits)
     identifiers = _identifier_counts(document) if rpc_hint and not duplicate_keys else Counter()
     if not identifiers:
         return hits, context_hits, True
@@ -306,6 +307,9 @@ def redact_json(text: str, hits: list[SecretHit], context: list[SecretHit], mark
     """Mask credential fields and individual detector tokens inside JSON strings."""
     contextual_values = {value for _, _, value in context}
     legacy_values = {value for _, _, value in hits}
+    # Entropy plugins can include one or more quote escapes in the reported
+    # spelling. Match the decoded token too, without changing alert decisions.
+    legacy_values.update(value.strip("\\") for kind, _, value in hits if kind in _ENTROPY_TYPES)
     # Short context-only secrets must match the whole value. Otherwise a one-character
     # password would remove unrelated text and field names throughout the payload.
     legacy_pattern = _token_pattern(legacy_values)

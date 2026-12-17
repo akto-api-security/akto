@@ -420,3 +420,39 @@ def test_provider_also_found_in_field_preserves_log_lines():
     key = "AKIAIOSFODNN7EXAMPLE"
     text = json.dumps({"api_key": key, "output": f"start\nKEY={key}\nend"})
     assert json.loads(run(text)["sanitized_text"]) == {"api_key": "******", "output": "start\n******\nend"}
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        '{"cfg":"KEY=%s","n":1}',
+        '{\n  "cfg": "KEY=%s",\n  "n": 1\n}',
+        '["KEY=%s",{"n":1}]',
+        '{"log":"start\\nKEY=%s\\nend","n":1}',
+        '{"cfg":"KEY=%s","n":1,"note":"token"}',
+    ],
+)
+@pytest.mark.parametrize("credential", ["AKIAIOSFODNN7EXAMPLE", "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"])
+def test_provider_masking_preserves_json_regardless_of_context(template, credential):
+    text = template % credential
+    result = run(text)
+    assert not result["is_valid"]
+    expected = text.replace("KEY=" + credential, secrets.REDACT_MASK)
+    assert result["sanitized_text"] == expected
+    assert json.loads(result["sanitized_text"]) == json.loads(expected)
+
+
+def test_provider_without_context_in_malformed_json_is_still_masked():
+    text = '{"cfg":"KEY=AKIAIOSFODNN7EXAMPLE"'
+    result = run(text)
+    assert not result["is_valid"]
+    assert "AKIAIOSFODNN7EXAMPLE" not in result["sanitized_text"]
+
+
+@pytest.mark.parametrize("slashes", [0, 1, 3])
+def test_entropy_hit_next_to_escaped_quotes_masks_only_the_token(slashes):
+    quote = "\\" * slashes + '"'
+    text = json.dumps({"body": f"before\n{quote}{_OPAQUE_ID}{quote}\nafter"})
+    result = run(text)
+    assert "Base64 High Entropy String" in result["details"]["types"]
+    assert json.loads(result["sanitized_text"]) == {"body": "before\n******\nafter"}
