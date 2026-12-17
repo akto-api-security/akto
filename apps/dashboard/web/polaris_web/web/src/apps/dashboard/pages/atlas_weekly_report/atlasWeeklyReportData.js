@@ -6,9 +6,7 @@ import discoveryApi from '../observe/atlas/discovery/discoveryApi'
 import threatApi from '../threat_detection/api'
 import { getRiskLevel } from '../observe/agentic/agenticPageBuilders'
 import { getRecentActivityLabel, parseHostForDisplay } from '../threat_detection/utils/threatDashboardUtils'
-import { DAY, WEEK, SEVERITIES, settle, resolveWeekStart } from '../weekly_report/shared'
-
-export { DAY, WEEK, SEVERITIES, resolveWeekStart }
+import { DAY, WEEK, settle } from '../weekly_report/shared'
 
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
@@ -144,7 +142,6 @@ export async function fetchAtlasWeeklyReport(weekStart) {
     const weekEnd = weekStart + WEEK - 1
     const prevStart = weekStart - WEEK
     const prevEnd = weekStart - 1
-    const now = Math.floor(Date.now() / 1000)
     const asOf = weekEnd + 1
 
     const { data, errors } = await settle({
@@ -157,7 +154,6 @@ export async function fetchAtlasWeeklyReport(weekStart) {
             const resp = await discoveryApi.fetchAtlasTools({ deviceScope: 'all', skip, limit, sortKey: 'firstSeen', sortOrder: -1 })
             return { page: resp?.tools || [], total: resp?.total || 0 }
         }),
-        shieldStats: () => settingsApi.fetchEndpointShieldStats({ deviceScope: 'all' }),
         guardrailThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}),
         guardrailLastWeek: () => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}),
         openSeverity: () => threatApi.fetchCountBySeverity(0, asOf, 'ACTIVE'),
@@ -198,10 +194,8 @@ export async function fetchAtlasWeeklyReport(weekStart) {
                 type: TYPE_LABEL[t.category] || t.category,
                 category: t.category,
                 endpoints: t.devices ?? null,
-                riskScore: t.riskScore ?? null,
                 risk: toolRiskLabel(t.riskScore),
                 status: STATUS_LABEL[t.status] || t.status,
-                statusKey: t.status,
             }))
         : null
 
@@ -215,7 +209,6 @@ export async function fetchAtlasWeeklyReport(weekStart) {
     return {
         weekStart,
         weekEnd,
-        generatedAt: now,
         score: {
             value: kpiValue(summary, 'riskScore'),
             delta: kpiDelta(summary, 'riskScore'),
@@ -223,11 +216,6 @@ export async function fetchAtlasWeeklyReport(weekStart) {
         endpoints: {
             thisWeek: endpointsThisWeek,
             lastWeek: endpointsLastWeek,
-            managed: devicesUnavailable
-                ? null
-                : (data.shieldStats?.deviceStats?.managedDevices
-                    ?? data.shieldStats?.managedDevices
-                    ?? devices.length),
             stale7d: devices ? countStale(devices, asOf) : null,
         },
         discovery: {
@@ -240,7 +228,6 @@ export async function fetchAtlasWeeklyReport(weekStart) {
             topUnapproved: topUnapproved ? {
                 name: topUnapproved.name,
                 devices: topUnapproved.devices ?? 0,
-                employees: topUnapproved.employees ?? topUnapproved.users?.length ?? 0,
             } : null,
             trend: tools ? toolsDiscoveredTrend(tools, weekStart) : null,
         },

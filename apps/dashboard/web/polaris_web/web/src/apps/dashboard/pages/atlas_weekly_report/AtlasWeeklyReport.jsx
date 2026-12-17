@@ -6,9 +6,8 @@ import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
 import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
-import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK } from '../weekly_report/shared'
-import { fetchAtlasWeeklyReport, resolveWeekStart, riskLabel } from './atlasWeeklyReportData'
-import { weeklyReportAccess } from '../weekly_report/shared'
+import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
+import { fetchAtlasWeeklyReport, riskLabel } from './atlasWeeklyReportData'
 import '../weekly_report/styles.css'
 
 const categoryOverride = shortNameToCategory[getReportCategoryShortName()]
@@ -314,7 +313,7 @@ const AtlasWeeklyReport = () => {
     const debug = searchParams.get('debug') === '1'
     const [report, setReport] = useState(null)
     const [error, setError] = useState(null)
-    const { allowed } = weeklyReportAccess()
+    const { allowed } = weeklyReportAccess(PRODUCT_FEATURE.ATLAS)
 
     useEffect(() => {
         if (!allowed) return undefined

@@ -5,13 +5,28 @@ export const DAY = 24 * 60 * 60
 export const WEEK = 7 * DAY
 export const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
+/** Stigg product features; same keys as WeeklyReportCategory on the backend. */
+export const PRODUCT_FEATURE = {
+    ARGUS: 'SECURITY_TYPE_AGENTIC',
+    ATLAS: 'ENDPOINT_SECURITY',
+}
+
+const WEEKLY_REPORT_FEATURE = 'ARGUS_WEEKLY_REPORT'
+
 /**
- * Admins of accounts with ARGUS_WEEKLY_REPORT. Local dashboards skip Stigg when localBypass is true
- * (the default), so both Argus and Atlas reports can be tested without the feature map.
+ * Real local development: LOCAL_DEPLOY and not SaaS. SaaS also uses DASHBOARD_MODE=LOCAL_DEPLOY
+ * with IS_SAAS=true, so checkLocal() alone would bypass Stigg for every SaaS account.
  */
-export function weeklyReportAccess({ localBypass = true } = {}) {
+const isLocalDev = () => window.DASHBOARD_MODE === 'LOCAL_DEPLOY' && window.IS_SAAS !== 'true'
+
+/**
+ * Admins of accounts with the product feature and ARGUS_WEEKLY_REPORT.
+ * Local dashboards skip Stigg. productFeature is PRODUCT_FEATURE.ARGUS or .ATLAS.
+ */
+export function weeklyReportAccess(productFeature) {
     const isAdmin = window.USER_ROLE === 'ADMIN'
-    const featureGranted = (localBypass && func.checkLocal()) || func.checkForFeatureSaas('ARGUS_WEEKLY_REPORT')
+    const featureGranted = isLocalDev()
+        || (func.checkForFeatureSaas(productFeature) && func.checkForFeatureSaas(WEEKLY_REPORT_FEATURE))
     return { isAdmin, featureGranted, allowed: isAdmin && featureGranted }
 }
 

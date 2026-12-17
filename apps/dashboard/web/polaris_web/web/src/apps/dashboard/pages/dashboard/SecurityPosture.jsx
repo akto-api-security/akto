@@ -24,7 +24,7 @@ import settingRequests from '../settings/api'
 import func from '@/util/func'
 import values from '@/util/values'
 import SpinnerCentered from '../../components/progress/SpinnerCentered'
-import { weeklyReportAccess } from '../weekly_report/shared'
+import { weeklyReportAccess, PRODUCT_FEATURE } from '../weekly_report/shared'
 import {
     DUMMY_SHADOW_AI_TREND, DUMMY_DATA_LEAVING, DUMMY_ENFORCEMENT_FUNNEL,
     DUMMY_ATTACK_ATTEMPTS, DUMMY_FRAMEWORK_READINESS, DUMMY_ADOPTION_GAP, DUMMY_VENDOR_RISK_BUBBLE,
@@ -937,7 +937,7 @@ function SecurityPosture() {
                                 })}
                             />
                         }
-                        secondaryActions={weeklyReportAccess().allowed ? (
+                        secondaryActions={weeklyReportAccess(PRODUCT_FEATURE.ATLAS).allowed ? (
                             <Button icon={NoteMajor} onClick={() => navigate('/dashboard/security-posture/weekly-report')}>
                                 Weekly report
                             </Button>

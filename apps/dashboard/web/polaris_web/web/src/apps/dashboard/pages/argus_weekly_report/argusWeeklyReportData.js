@@ -4,9 +4,7 @@ import dashboardApi from '../dashboard/api'
 import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
-import { DAY, WEEK, SEVERITIES, settle, resolveWeekStart } from '../weekly_report/shared'
-
-export { DAY, WEEK, SEVERITIES, resolveWeekStart }
+import { DAY, WEEK, SEVERITIES, settle } from '../weekly_report/shared'
 
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5

@@ -10,8 +10,8 @@ import request from '@/util/request'
 import PersistStore from '@/apps/main/PersistStore'
 import { CATEGORY_ENDPOINT_SECURITY, isEndpointSecurityCategory } from '@/apps/main/labelHelper'
 import { AtlasWeeklyReportPages } from './AtlasWeeklyReport'
-import { fetchAtlasWeeklyReport, resolveWeekStart } from './atlasWeeklyReportData'
-import { WEEK, weeklyReportAccess } from '../weekly_report/shared'
+import { fetchAtlasWeeklyReport } from './atlasWeeklyReportData'
+import { WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
 import '../weekly_report/styles.css'
 
 const POLL_MS = 3000
@@ -52,7 +52,7 @@ async function downloadPdf(fileWeek) {
 }
 
 function AtlasWeeklyReportView() {
-    const { isAdmin, featureGranted, allowed } = weeklyReportAccess()
+    const { isAdmin, featureGranted, allowed } = weeklyReportAccess(PRODUCT_FEATURE.ATLAS)
     const weekStart = resolveWeekStart(null)
     const [report, setReport] = useState(null)
     const [error, setError] = useState(null)

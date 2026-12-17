@@ -335,7 +335,21 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
                 .thenReturn(FeatureAccess.noAccess);
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
             mode.when(DashboardMode::isLocalDeployment).thenReturn(true);
+            mode.when(DashboardMode::isSaasDeployment).thenReturn(false);
             assertReached(request(ATLAS_REPORT_API, token));
+        }
+    }
+
+    @Test
+    public void saasDoesNotBypassWhenWeeklyReportFlagIsOff() throws Exception {
+        String token = atlasReportToken();
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
+                .thenReturn(FeatureAccess.noAccess);
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(true);
+            mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
+            assertBlocked(request(ATLAS_PAGE, token));
+            assertBlocked(request(ATLAS_REPORT_API, token));
         }
     }
 

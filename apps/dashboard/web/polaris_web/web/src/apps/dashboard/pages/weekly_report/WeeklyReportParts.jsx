@@ -91,19 +91,14 @@ export function TrendChart({ buckets, weekStart, valueKey = 'blocked', ariaLabel
     )
 }
 
-export function SeverityBoxes({ open, newThisWeek, fixedThisWeek, compact }) {
+export function SeverityBoxes({ open, newThisWeek, compact }) {
     return (
         <div className={compact ? 'awr-sev-grid-4' : 'awr-sev-grid-2'}>
             {SEVERITIES.map((sev) => (
                 <div key={sev} className={`awr-sev awr-sev-${sev.toLowerCase()}${compact ? ' awr-sev-compact' : ''}`}>
                     <span className="awr-col awr-gap-2">
                         <span className="awr-sev-label">{SEVERITY_LABEL[sev]}</span>
-                        {!compact && (
-                            <span className="awr-small awr-ink">
-                                {fmt(newThisWeek?.[sev])} new
-                                {fixedThisWeek ? ` / ${fmt(fixedThisWeek?.[sev])} fixed` : ' this week'}
-                            </span>
-                        )}
+                        {!compact && <span className="awr-small awr-ink">{fmt(newThisWeek?.[sev])} new this week</span>}
                     </span>
                     <span className="awr-sev-count">{fmt(open?.[sev])}</span>
                 </div>

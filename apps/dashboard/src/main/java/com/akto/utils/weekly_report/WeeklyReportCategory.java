@@ -25,6 +25,9 @@ public enum WeeklyReportCategory {
     /** One Stigg feature switches on every product's weekly report. */
     public static final String WEEKLY_REPORT_FEATURE = "ARGUS_WEEKLY_REPORT";
 
+    /** Opt-in for the scheduled cron on local deployments; without it, local installs never send. */
+    public static final String LOCAL_CRON_ENV = "WEEKLY_REPORT_LOCAL_CRON";
+
     private final CONTEXT_SOURCE contextSource;
     private final String productName;      // in the subject and body: "Akto Argus"
     private final String shortName;        // the dashboard link text: "Argus dashboard"
@@ -63,13 +66,36 @@ public enum WeeklyReportCategory {
         return null;
     }
 
-    /** Both billing features must be granted: the product itself and the shared weekly report flag. */
-    public boolean isEnabledFor(int accountId) {
-        if (DashboardMode.isLocalDeployment()) {
-            return true;
-        }
+    /**
+     * Real local development: LOCAL_DEPLOY and not SaaS. SaaS also uses DASHBOARD_MODE=local_deploy
+     * with IS_SAAS=true, so isLocalDeployment() alone would bypass Stigg for every SaaS account.
+     */
+    static boolean isLocalDev() {
+        return DashboardMode.isLocalDeployment() && !DashboardMode.isSaasDeployment();
+    }
+
+    static boolean localCronEnabled(String envValue) {
+        return "true".equalsIgnoreCase(envValue);
+    }
+
+    private boolean isGranted(int accountId) {
         return UsageMetricUtils.getFeatureAccessSaas(accountId, productFeature).getIsGranted()
                 && UsageMetricUtils.getFeatureAccessSaas(accountId, WEEKLY_REPORT_FEATURE).getIsGranted();
+    }
+
+    /** View, manual PDF download, and report-token filter. Local dev skips Stigg. */
+    public boolean isEnabledFor(int accountId) {
+        return isLocalDev() || isGranted(accountId);
+    }
+
+    /** Cron create/send. Local dev needs WEEKLY_REPORT_LOCAL_CRON=true; SaaS always uses Stigg. */
+    public boolean isScheduledFor(int accountId) {
+        return isScheduledFor(accountId, System.getenv(LOCAL_CRON_ENV));
+    }
+
+    /** Same as {@link #isScheduledFor(int)}; envValue is what WEEKLY_REPORT_LOCAL_CRON is set to. */
+    boolean isScheduledFor(int accountId, String envValue) {
+        return isLocalDev() ? localCronEnabled(envValue) : isGranted(accountId);
     }
 
     public CONTEXT_SOURCE getContextSource() { return contextSource; }

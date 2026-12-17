@@ -8,9 +8,8 @@ import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/lab
 import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
 import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
-import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK } from '../weekly_report/shared'
-import { fetchArgusWeeklyReport, resolveWeekStart } from './argusWeeklyReportData'
-import { weeklyReportAccess } from '../weekly_report/shared'
+import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
+import { fetchArgusWeeklyReport } from './argusWeeklyReportData'
 import '../weekly_report/styles.css'
 
 // Set the category before the first request so every call runs as Argus (x-context-source: AGENTIC).
@@ -356,7 +355,7 @@ const ArgusWeeklyReport = () => {
     const forceNoTests = searchParams.get('variant') === 'notests'
     const [report, setReport] = useState(null)
     const [error, setError] = useState(null)
-    const { allowed } = weeklyReportAccess()
+    const { allowed } = weeklyReportAccess(PRODUCT_FEATURE.ARGUS)
     PersistStore((state) => state.collectionsMap)
 
     useEffect(() => {
