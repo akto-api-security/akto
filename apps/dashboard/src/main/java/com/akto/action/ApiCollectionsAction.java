@@ -259,9 +259,9 @@ public class ApiCollectionsAction extends UserAction {
         return fallbackCount;
     }
 
-    public List<ApiCollection> fillApiCollectionsUrlCount(List<ApiCollection> apiCollections, Bson filter) {
+    private List<ApiCollection> fillApiCollectionsUrlCount(List<ApiCollection> apiCollections, Bson filter, ApiCollectionsDao countsDao) {
         long fillStart = System.currentTimeMillis();
-        Map<Integer, Integer> countMap = ApiCollectionsDao.dashboardReads.buildEndpointsCountToApiCollectionMapOptimized(filter, apiCollections);
+        Map<Integer, Integer> countMap = countsDao.buildEndpointsCountToApiCollectionMapOptimized(filter, apiCollections);
         loggerMaker.infoAndAddToDb("[fillApiCollectionsUrlCount] buildEndpointsCount took " + (System.currentTimeMillis() - fillStart) + "ms");
         long loopStart = System.currentTimeMillis();
 
@@ -300,7 +300,7 @@ public class ApiCollectionsAction extends UserAction {
         for (ApiCollection c : this.apiCollections) {
             ApiCollectionsDao.instance.ensureEnvTypeFromHostname(c);
         }
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.empty());
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.empty(), ApiCollectionsDao.dashboardReads);
         return Action.SUCCESS.toUpperCase();
     }
 
@@ -447,7 +447,7 @@ public class ApiCollectionsAction extends UserAction {
         loggerMaker.infoAndAddToDb("[fetchAllCollectionsBasic] findAll took " + (System.currentTimeMillis() - stepStart) + "ms, size=" + this.apiCollections.size()+ ", loggedInUser=" + loggedInUser);
         stepStart = System.currentTimeMillis();
 
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.nin(SingleTypeInfo._API_COLLECTION_ID, deactivatedCollections));
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.nin(SingleTypeInfo._API_COLLECTION_ID, deactivatedCollections), ApiCollectionsDao.dashboardReads);
         loggerMaker.infoAndAddToDb("[fetchAllCollectionsBasic] fillApiCollectionsUrlCount took " + (System.currentTimeMillis() - stepStart) + "ms");
         stepStart = System.currentTimeMillis();
 
@@ -520,7 +520,7 @@ public class ApiCollectionsAction extends UserAction {
         this.apiCollections = ApiCollectionsDao.instance.findAll(Filters.in(ApiCollection.HOST_NAME, deviceHostNames), ApiCollectionsDao.LIST_PROJECTION);
         AgenticObserveUtil.retainSkillsWithApiInfo(this.apiCollections);
 
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.nin(SingleTypeInfo._API_COLLECTION_ID, deactivatedCollections));
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.nin(SingleTypeInfo._API_COLLECTION_ID, deactivatedCollections), ApiCollectionsDao.dashboardReads);
 
         for (ApiCollection c : this.apiCollections) {
             List<CollectionTags> tags = c.getTagsList();
@@ -1349,7 +1349,7 @@ public class ApiCollectionsAction extends UserAction {
 
     private String deactivateCollectionsImpl() {
         this.apiCollections = filterCollections(this.apiCollections, false);
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections,Filters.empty());
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.empty(), ApiCollectionsDao.instance);
         int deltaUsage = (-1) * this.apiCollections.stream().mapToInt(apiCollection -> apiCollection.getUrlsCount()).sum();
         List<Integer> apiCollectionIds = reduceApiCollectionToId(this.apiCollections);
         ApiCollectionsDao.instance.updateMany(Filters.in(Constants.ID, apiCollectionIds),
@@ -1368,7 +1368,7 @@ public class ApiCollectionsAction extends UserAction {
         if (this.apiCollections.isEmpty()) {
             return Action.SUCCESS.toUpperCase();
         }
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections,Filters.empty());
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.empty(), ApiCollectionsDao.instance);
 
         int accountId = Context.accountId.get();
         FeatureAccess featureAccess = UsageMetricUtils.getFeatureAccess(accountId, MetricTypes.ACTIVE_ENDPOINTS);

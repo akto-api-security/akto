@@ -22,6 +22,8 @@ public class DashboardReadPreferenceTest {
             Context.accountId.set(1000000);
             assertRouting(ApiCollectionsDao.instance, ApiCollectionsDao.dashboardReads);
             assertRouting(ApiCollectionStatsDao.instance, ApiCollectionStatsDao.dashboardReads);
+            assertRouting(CodeAnalysisApiInfoDao.instance, CodeAnalysisApiInfoDao.dashboardReads);
+            assertRouting(CodeAnalysisCollectionDao.instance, CodeAnalysisCollectionDao.dashboardReads);
             assertRouting(ApiInfoDao.instance, ApiInfoDao.dashboardReads);
             assertRouting(SingleTypeInfoDao.instance, SingleTypeInfoDao.dashboardReads);
             assertRouting(TestingRunIssuesDao.instance, TestingRunIssuesDao.dashboardReads);

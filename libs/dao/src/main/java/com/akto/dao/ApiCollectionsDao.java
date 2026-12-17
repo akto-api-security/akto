@@ -326,23 +326,23 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
             }
         }
 
-        Map<String, Integer> codeAnalysisUrlsCountMap = CodeAnalysisApiInfoDao.instance.getUrlsCount();
-        if (codeAnalysisUrlsCountMap.isEmpty()) return countMap;
-
-        Map<String, Integer> idToCollectionNameMap = CodeAnalysisCollectionDao.instance.findIdToCollectionNameMap();
-        for (String codeAnalysisId: codeAnalysisUrlsCountMap.keySet()) {
-            int count = codeAnalysisUrlsCountMap.getOrDefault(codeAnalysisId, 0);
-            Integer apiCollectionId = idToCollectionNameMap.get(codeAnalysisId);
-            if (apiCollectionId == null) continue;
-
-            int currentCount = countMap.getOrDefault(apiCollectionId, 0);
-            currentCount += count;
-
-            countMap.put(apiCollectionId, currentCount);
-        }
-
-
+        addCodeAnalysisCounts(countMap);
         return countMap;
+    }
+
+    private void addCodeAnalysisCounts(Map<Integer, Integer> countMap) {
+        CodeAnalysisApiInfoDao infoDao = this == dashboardReads
+                ? CodeAnalysisApiInfoDao.dashboardReads : CodeAnalysisApiInfoDao.instance;
+        Map<String, Integer> counts = infoDao.getUrlsCount();
+        if (counts.isEmpty()) return;
+
+        CodeAnalysisCollectionDao collectionDao = this == dashboardReads
+                ? CodeAnalysisCollectionDao.dashboardReads : CodeAnalysisCollectionDao.instance;
+        Map<String, Integer> collectionIds = collectionDao.findIdToCollectionNameMap();
+        counts.forEach((id, count) -> {
+            Integer collectionId = collectionIds.get(id);
+            if (collectionId != null) countMap.merge(collectionId, count, Integer::sum);
+        });
     }
 
     public Map<Integer, Integer> buildEndpointsCountToApiCollectionMapNew(Set<Integer> deactivatedIds) {
@@ -617,20 +617,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
         stepStart = System.currentTimeMillis();
 
         // Step 3: Add code analysis counts (if any)
-        Map<String, Integer> codeAnalysisUrlsCountMap = CodeAnalysisApiInfoDao.instance.getUrlsCount();
-        if (!codeAnalysisUrlsCountMap.isEmpty()) {
-            Map<String, Integer> idToCollectionNameMap = CodeAnalysisCollectionDao.instance.findIdToCollectionNameMap();
-            for (String codeAnalysisId: codeAnalysisUrlsCountMap.keySet()) {
-                int count = codeAnalysisUrlsCountMap.getOrDefault(codeAnalysisId, 0);
-                Integer apiCollectionId = idToCollectionNameMap.get(codeAnalysisId);
-                if (apiCollectionId == null) continue;
-                
-                int currentCount = countMap.getOrDefault(apiCollectionId, 0);
-                currentCount += count;
-                
-                countMap.put(apiCollectionId, currentCount);
-            }
-        }
+        addCodeAnalysisCounts(countMap);
         logger.warn(LOG_PREFIX + "Code analysis counts took " + (System.currentTimeMillis() - stepStart) + "ms");
         logger.warn(LOG_PREFIX + "TOTAL took " + (System.currentTimeMillis() - totalStart) + "ms, final countMap size=" + countMap.size());
 
