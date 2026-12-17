@@ -49,7 +49,6 @@ public final class ReportRenderToken {
     private static final Set<String> ENDPOINT_APIS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "/api/fetchPostureSummary",
             "/api/fetchEndpointShieldStats",
-            "/api/fetchAtlasDiscoveryOverview",
             "/api/fetchAtlasTools",
             "/api/fetchAtlasDevices",
             "/api/fetchGuardrailActionCounts",

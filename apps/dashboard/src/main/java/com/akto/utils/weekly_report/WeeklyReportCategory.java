@@ -18,7 +18,7 @@ public enum WeeklyReportCategory {
             "how your AI agents fared this week", 1, 8),
 
     ENDPOINT(CONTEXT_SOURCE.ENDPOINT, "Akto Atlas", "Atlas",
-            "/dashboard/atlas/report/weekly", "/dashboard/endpoint-dashboard",
+            "/dashboard/atlas/report/weekly", "/dashboard/security-posture",
             UsageMetricUtils.FEATURE_ENDPOINT_SECURITY,
             "how AI is being used across your workforce this week", 1, 9);
 

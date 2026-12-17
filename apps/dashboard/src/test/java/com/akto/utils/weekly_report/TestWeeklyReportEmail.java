@@ -49,12 +49,12 @@ public class TestWeeklyReportEmail {
         user.setLogin("someone@example.com");
         user.setName("Ankush");
         WeeklyReportEmail.Report report = new WeeklyReportEmail.Report(WeeklyReportCategory.ENDPOINT, "Acme",
-                LocalDate.of(2026, 11, 23), "https://app.akto.io/dashboard/endpoint-dashboard");
+                LocalDate.of(2026, 11, 23), "https://app.akto.io/dashboard/security-posture");
         Mail mail = WeeklyReportEmail.build(report, user, "UERG");
         assertEquals("Your Akto Atlas weekly security report: Nov 23 – Nov 29, 2026", mail.getPersonalization().get(0).getSubject());
         String html = content(mail, "text/html");
         assertTrue(html.contains(WeeklyReportCategory.ENDPOINT.getSummary()));
-        assertTrue(html.contains("https://app.akto.io/dashboard/endpoint-dashboard"));
+        assertTrue(html.contains("https://app.akto.io/dashboard/security-posture"));
         assertFalse(html.contains("${"));
         assertEquals("Akto-Atlas-Weekly-Report-2026-11-23.pdf", mail.getAttachments().get(0).getFilename());
     }

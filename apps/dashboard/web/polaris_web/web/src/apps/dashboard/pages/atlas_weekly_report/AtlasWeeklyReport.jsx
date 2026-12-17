@@ -245,7 +245,7 @@ function PageTwo({ r, customer, period }) {
                     <span className="awr-14 awr-strong">Questions about this report?</span>
                     <span className="awr-13 awr-muted">Contact {CONTACT_EMAIL} for email support.</span>
                 </div>
-                <a className="awr-btn" href={`${window.location.origin}/dashboard/endpoint-dashboard`}>Open live dashboard</a>
+                <a className="awr-btn" href={`${window.location.origin}/dashboard/security-posture`}>Open live dashboard</a>
             </section>
             <Footer customer={customer} />
         </div>
