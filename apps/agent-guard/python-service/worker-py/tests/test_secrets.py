@@ -383,7 +383,40 @@ def test_malformed_escape_does_not_hide_another_field():
     assert run(text)["sanitized_text"] == text.replace("Blue7!", secrets.REDACT_MASK)
 
 
-@pytest.mark.parametrize("suffix", [" trailing", " " * 8192])
-def test_embedded_scan_requires_bounded_complete_json(suffix):
-    text = json.dumps({"text": '{"password":"Blue7!"}' + suffix})
+def test_embedded_scan_requires_complete_json():
+    text = json.dumps({"text": '{"password":"Blue7!"} trailing'})
     assert run(text)["is_valid"]
+
+
+@pytest.mark.parametrize("credential", ["AKIAIOSFODNN7EXAMPLE", "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"])
+def test_provider_in_large_tool_output_only_masks_its_token(credential):
+    before = "# token usage\n" + "example source line\n" * 315
+    after = "\n" + "another source line\n" * 315
+    payload = {"content": [{"type": "text", "text": before + "KEY=" + credential + after}]}
+    result = run(json.dumps(payload, separators=(",", ":")))
+    assert not result["is_valid"]
+    payload["content"][0]["text"] = before + secrets.REDACT_MASK + after
+    assert json.loads(result["sanitized_text"]) == payload
+
+
+def test_large_mcp_result_masks_password_and_provider_without_losing_siblings():
+    inner = {"note": "ordinary text " * 800, "password": "Blue7!secret", "key": "AKIAIOSFODNN7EXAMPLE"}
+    text = json.dumps({"content": [{"type": "text", "text": json.dumps(inner, separators=(",", ":"))}]})
+    result = run(text)
+    assert result["details"]["types"] == ["AWS Access Key", "Password Field"]
+    masked = json.loads(result["sanitized_text"])["content"][0]["text"]
+    assert json.loads(masked) == dict(inner, password=secrets.REDACT_MASK, key=secrets.REDACT_MASK)
+
+
+def test_embedded_password_beyond_revision_limit():
+    inner = json.dumps({"note": "ordinary text " * 800, "password": "Blue7!secret"})
+    text = json.dumps({"content": [{"type": "text", "text": inner}]})
+    result = run(text)
+    assert result["details"]["types"] == ["Password Field"]
+    assert result["sanitized_text"] == text.replace("Blue7!secret", secrets.REDACT_MASK)
+
+
+def test_provider_also_found_in_field_preserves_log_lines():
+    key = "AKIAIOSFODNN7EXAMPLE"
+    text = json.dumps({"api_key": key, "output": f"start\nKEY={key}\nend"})
+    assert json.loads(run(text)["sanitized_text"]) == {"api_key": "******", "output": "start\n******\nend"}

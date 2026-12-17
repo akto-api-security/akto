@@ -11,11 +11,10 @@ files. The built-in detectors below cover the common, high-impact secret types.
 """
 
 import os
-import re
 import tempfile
 from typing import Any
 
-from .secret_context import filter_document_revision, redact_context_text, redact_json, refine_hits
+from .secret_context import filter_document_revision, redact_context_text, redact_json, redact_tokens, refine_hits
 
 REDACT_MASK = "******"
 
@@ -49,22 +48,6 @@ _PLUGINS = [
     {"name": "Base64HighEntropyString", "limit": 5.2},
     {"name": "HexHighEntropyString", "limit": 3.6},
 ]
-
-
-def _redact(text: str, values: list[str]) -> str:
-    """Mask each detected secret.
-
-    detect-secrets returns only the captured group for regex detectors with a
-    group (e.g. GitHubTokenDetector yields "ghp", not the full token), so we
-    mask the entire non-whitespace token containing each hit — never leave part
-    of a secret visible. Longest values first so short hits don't pre-empt them.
-    """
-    out = text
-    for v in sorted(set(values), key=len, reverse=True):
-        if not v:
-            continue
-        out = re.sub(r"\S*" + re.escape(v) + r"\S*", REDACT_MASK, out)
-    return out
 
 
 def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]:
@@ -109,11 +92,12 @@ def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]
             # A legacy detector can report a match outside a JSON string.
             remaining = [value for _, _, value in hits if value in sanitized]
             if remaining:
-                sanitized = _redact(sanitized, remaining)
+                sanitized = redact_tokens(sanitized, remaining, REDACT_MASK)
         else:
-            sanitized = _redact(
+            sanitized = redact_tokens(
                 redact_context_text(sanitized, context_hits, REDACT_MASK),
                 [value for _, _, value in hits],
+                REDACT_MASK,
             )
     types = sorted({kind for kind, _, _ in hits + context_hits})
     details = {

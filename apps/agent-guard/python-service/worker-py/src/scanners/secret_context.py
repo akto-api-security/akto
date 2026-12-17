@@ -90,9 +90,7 @@ def _string(token: str) -> str:
 
 
 def _embedded_json(value: str) -> str | None:
-    """Only inspect one bounded layer of JSON, never arbitrary prose."""
-    if len(value) > _MAX_TOOL_RESULT_CHARS:
-        return None
+    """Inspect one layer within the outer JSON budget. Only ID exceptions use the smaller cap."""
     prefix = _DOC_RESULT.match(value)
     inner = value[prefix.end() :] if prefix else value
     if not inner.lstrip().startswith(("{", "[")):
@@ -117,7 +115,8 @@ def _json_credentials(text: str, *, embedded: bool = False) -> list[SecretHit]:
                     hits.append((kind, line, value))
         else:
             line += text.count("\n", 0, token.start())
-        if not embedded and not _KEY_SUFFIX.match(text, token.end()):
+        # An embedded credential field needs escaped quotes in the outer string.
+        if not embedded and "\\" in token[0] and not _KEY_SUFFIX.match(text, token.end()):
             inner = _embedded_json(_string(token[0]))
             if inner and _has_context_hint(inner):
                 hits.extend((kind, line, value) for kind, _, value in _json_credentials(inner, embedded=True))
@@ -201,6 +200,9 @@ def refine_hits(text: str, hits: list[SecretHit]) -> tuple[list[SecretHit], list
         return obj
 
     context_hits = _json_credentials(text) if context_hint else []
+    if not hits:
+        # No plugin matches to filter or redact. Field masking uses the same token stream.
+        return hits, context_hits, bool(context_hits)
     try:
         document = json.loads(text, object_pairs_hook=collect_object, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
@@ -288,37 +290,62 @@ def filter_document_revision(text: str, hits: list[SecretHit]) -> list[SecretHit
     return [hit for hit in hits if hit[0] not in _ENTROPY_TYPES or hit[2] not in spellings]
 
 
+def _token_pattern(values: set[str]) -> re.Pattern[str] | None:
+    """A plugin may report just a prefix (e.g. ghp). Mask the entire non-space token."""
+    matches = "|".join(re.escape(v) for v in sorted(values, key=len, reverse=True) if v)
+    # Start only at token boundaries to avoid quadratic retries on long strings.
+    return re.compile(rf"(?<!\S)\S*(?:{matches})\S*") if matches else None
+
+
+def redact_tokens(text: str, values: list[str], marker: str) -> str:
+    pattern = _token_pattern(set(values))
+    return pattern.sub(marker, text) if pattern else text
+
+
 def redact_json(text: str, hits: list[SecretHit], context: list[SecretHit], marker: str) -> str:
-    """Mask complete JSON string values while keeping the payload valid."""
+    """Mask credential fields and individual detector tokens inside JSON strings."""
     contextual_values = {value for _, _, value in context}
     legacy_values = {value for _, _, value in hits}
     # Short context-only secrets must match the whole value. Otherwise a one-character
     # password would remove unrelated text and field names throughout the payload.
-    contextual_fragments = {value for value in contextual_values if len(value) >= 8}
+    legacy_pattern = _token_pattern(legacy_values)
+    # A provider key copied into a log line still needs only token-level masking.
+    contextual_fragments = {
+        value
+        for value in contextual_values
+        if len(value) >= 8 and not (legacy_pattern and legacy_pattern.fullmatch(value))
+    }
     context_pattern = re.compile("|".join(map(re.escape, contextual_fragments))) if contextual_fragments else None
-    legacy_pattern = re.compile("|".join(map(re.escape, legacy_values))) if legacy_values else None
     replacement = json.dumps(marker)
 
     def replace(token: re.Match[str], *, embedded: bool = False) -> str:
-        value = _string(token[0])
-        if legacy_pattern and (legacy_pattern.search(value) or legacy_pattern.search(token[0][1:-1])):
+        raw = token[0]
+        value = _string(raw)
+        field = bool(contextual_values) and not _KEY_SUFFIX.match(token.string, token.end())
+        if field and (value in contextual_values or _authorization_value(value) in contextual_values):
             return replacement
-        if not contextual_values or _KEY_SUFFIX.match(token.string, token.end()):
-            return token[0]
-        if value in contextual_values:
-            return replacement
-        if not embedded and (inner := _embedded_json(value)):
+
+        if not embedded and "\\" in raw and (inner := _embedded_json(value)):
+            # Preserve compact embedded JSON by masking each of its strings first.
             masked = _JSON_STRING.sub(lambda part: replace(part, embedded=True), inner)
             if masked != inner:
-                updated = value[: -len(inner)] + masked
-                # A decoded escape can be an unpaired surrogate, even in valid JSON.
-                encoded = json.dumps(updated, ensure_ascii=token[0].isascii())
-                return encoded.encode("utf-8", "backslashreplace").decode("utf-8")
-        if _authorization_value(value) in contextual_values or (
-            context_pattern is not None and context_pattern.search(value)
-        ):
+                return encode(value[: -len(inner)] + masked, raw)
+
+        if field and context_pattern and context_pattern.search(value):
             return replacement
-        return token[0]
+        if legacy_pattern:
+            masked = legacy_pattern.sub(marker, value)
+            if masked != value:
+                return encode(masked, raw)
+            # Some entropy hits include an escape adjacent to a quote.
+            if "\\" in raw and legacy_pattern.search(raw[1:-1]):
+                return replacement
+        return raw
+
+    def encode(value: str, raw: str) -> str:
+        # A decoded escape can be an unpaired surrogate, even in valid JSON.
+        encoded = json.dumps(value, ensure_ascii=raw.isascii())
+        return encoded.encode("utf-8", "backslashreplace").decode("utf-8")
 
     return _JSON_STRING.sub(replace, text)
 
