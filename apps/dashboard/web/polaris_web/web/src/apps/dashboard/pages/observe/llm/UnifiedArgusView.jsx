@@ -35,7 +35,7 @@ export default function UnifiedArgusView({ currDateRange, onOpenSession, onOpenT
 
     const handleRowClick = useCallback(p => {
         if (!p?.data) return;
-        if (p.data._rowKind === ROW_KIND_SESSION) onOpenSession?.(p.data);
+        if (p.data._rowKind === ROW_KIND_SESSION && !p.data.importedSpan) onOpenSession?.(p.data);
         else onOpenTrace?.(p.data);
     }, [onOpenSession, onOpenTrace]);
 

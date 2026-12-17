@@ -109,7 +109,7 @@ public class ApiCollectionsAction extends UserAction {
             stepStart = System.currentTimeMillis();
 
             // Build url counts
-            Map<Integer, Integer> countMap = ApiCollectionsDao.instance.buildEndpointsCountToApiCollectionMapOptimized(
+            Map<Integer, Integer> countMap = ApiCollectionsDao.dashboardReads.buildEndpointsCountToApiCollectionMapOptimized(
                     Filters.empty(), collections);
             loggerMaker.warnAndAddToDb("[fetchAllCollectionsBasic-cache] buildEndpointsCount took " + (System.currentTimeMillis() - stepStart) + "ms, countMap size=" + countMap.size());
             stepStart = System.currentTimeMillis();
@@ -259,9 +259,9 @@ public class ApiCollectionsAction extends UserAction {
         return fallbackCount;
     }
 
-    public List<ApiCollection> fillApiCollectionsUrlCount(List<ApiCollection> apiCollections, Bson filter) {
+    private List<ApiCollection> fillApiCollectionsUrlCount(List<ApiCollection> apiCollections, Bson filter, ApiCollectionsDao countsDao) {
         long fillStart = System.currentTimeMillis();
-        Map<Integer, Integer> countMap = ApiCollectionsDao.instance.buildEndpointsCountToApiCollectionMapOptimized(filter, apiCollections);
+        Map<Integer, Integer> countMap = countsDao.buildEndpointsCountToApiCollectionMapOptimized(filter, apiCollections);
         loggerMaker.infoAndAddToDb("[fillApiCollectionsUrlCount] buildEndpointsCount took " + (System.currentTimeMillis() - fillStart) + "ms");
         long loopStart = System.currentTimeMillis();
 
@@ -300,7 +300,7 @@ public class ApiCollectionsAction extends UserAction {
         for (ApiCollection c : this.apiCollections) {
             ApiCollectionsDao.instance.ensureEnvTypeFromHostname(c);
         }
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.empty());
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.empty(), ApiCollectionsDao.dashboardReads);
         return Action.SUCCESS.toUpperCase();
     }
 
@@ -442,12 +442,12 @@ public class ApiCollectionsAction extends UserAction {
         loggerMaker.infoAndAddToDb("[fetchAllCollectionsBasic] deleteContextCollections took " + (System.currentTimeMillis() - stepStart) + "ms");
         stepStart = System.currentTimeMillis();
 
-        this.apiCollections = ApiCollectionsDao.instance.findAll(Filters.empty(), ApiCollectionsDao.LIST_PROJECTION);
-        AgenticObserveUtil.retainSkillsWithApiInfo(this.apiCollections);
+        this.apiCollections = ApiCollectionsDao.dashboardReads.findAll(Filters.empty(), ApiCollectionsDao.LIST_PROJECTION);
+        AgenticObserveUtil.retainSkillsWithApiInfo(this.apiCollections, ApiInfoDao.dashboardReads);
         loggerMaker.infoAndAddToDb("[fetchAllCollectionsBasic] findAll took " + (System.currentTimeMillis() - stepStart) + "ms, size=" + this.apiCollections.size()+ ", loggedInUser=" + loggedInUser);
         stepStart = System.currentTimeMillis();
 
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.nin(SingleTypeInfo._API_COLLECTION_ID, deactivatedCollections));
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.nin(SingleTypeInfo._API_COLLECTION_ID, deactivatedCollections), ApiCollectionsDao.dashboardReads);
         loggerMaker.infoAndAddToDb("[fetchAllCollectionsBasic] fillApiCollectionsUrlCount took " + (System.currentTimeMillis() - stepStart) + "ms");
         stepStart = System.currentTimeMillis();
 
@@ -520,7 +520,7 @@ public class ApiCollectionsAction extends UserAction {
         this.apiCollections = ApiCollectionsDao.instance.findAll(Filters.in(ApiCollection.HOST_NAME, deviceHostNames), ApiCollectionsDao.LIST_PROJECTION);
         AgenticObserveUtil.retainSkillsWithApiInfo(this.apiCollections);
 
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.nin(SingleTypeInfo._API_COLLECTION_ID, deactivatedCollections));
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.nin(SingleTypeInfo._API_COLLECTION_ID, deactivatedCollections), ApiCollectionsDao.dashboardReads);
 
         for (ApiCollection c : this.apiCollections) {
             List<CollectionTags> tags = c.getTagsList();
@@ -1195,9 +1195,9 @@ public class ApiCollectionsAction extends UserAction {
     public String fetchLastSeenInfoInCollections(){
         long start = System.currentTimeMillis();
         if (Context.accountId.get() == 1736798101) {
-            this.lastTrafficSeenMap = ApiInfoDao.instance.getLastTrafficSeenNew();
+            this.lastTrafficSeenMap = ApiInfoDao.dashboardReads.getLastTrafficSeenNew();
         } else {
-            this.lastTrafficSeenMap = ApiInfoDao.instance.getLastTrafficSeen();
+            this.lastTrafficSeenMap = ApiInfoDao.dashboardReads.getLastTrafficSeen();
         }
         loggerMaker.infoAndAddToDb("[fetchLastSeen] time=" + (System.currentTimeMillis() - start) + "ms, size=" + this.lastTrafficSeenMap.size());
         return Action.SUCCESS.toUpperCase();
@@ -1240,7 +1240,7 @@ public class ApiCollectionsAction extends UserAction {
                     Accumulators.max(ApiInfo.RISK_SCORE, "$riskScore")
             ));
 
-            MongoCursor<BasicDBObject> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+            MongoCursor<BasicDBObject> cursor = ApiInfoDao.dashboardReads.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
             while(cursor.hasNext()){
                 try {
                     BasicDBObject basicDBObject = cursor.next();
@@ -1259,7 +1259,7 @@ public class ApiCollectionsAction extends UserAction {
             loggerMaker.infoAndAddToDb("[fetchRiskScoreInfo] oldPipeline(unwind+sort+group)=" + (t2 - t1) + "ms, size=" + riskScoreMap.size());
         }
         long t3 = System.currentTimeMillis();
-        this.criticalEndpointsCount = (int) ApiInfoDao.instance.count(Filters.gte(ApiInfo.RISK_SCORE, 4));
+        this.criticalEndpointsCount = (int) ApiInfoDao.dashboardReads.count(Filters.gte(ApiInfo.RISK_SCORE, 4));
         long t4 = System.currentTimeMillis();
         loggerMaker.infoAndAddToDb("[fetchRiskScoreInfo] criticalCount=" + (t4 - t3) + "ms, count=" + this.criticalEndpointsCount);
         loggerMaker.infoAndAddToDb("[fetchRiskScoreInfo] total=" + (t4 - t0) + "ms");
@@ -1277,7 +1277,7 @@ public class ApiCollectionsAction extends UserAction {
                 Accumulators.max(ApiInfo.RISK_SCORE, "$riskScore")
         ));
 
-        MongoCursor<BasicDBObject> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> cursor = ApiInfoDao.dashboardReads.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         while(cursor.hasNext()){
             try {
                 BasicDBObject basicDBObject = cursor.next();
@@ -1349,7 +1349,7 @@ public class ApiCollectionsAction extends UserAction {
 
     private String deactivateCollectionsImpl() {
         this.apiCollections = filterCollections(this.apiCollections, false);
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections,Filters.empty());
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.empty(), ApiCollectionsDao.instance);
         int deltaUsage = (-1) * this.apiCollections.stream().mapToInt(apiCollection -> apiCollection.getUrlsCount()).sum();
         List<Integer> apiCollectionIds = reduceApiCollectionToId(this.apiCollections);
         ApiCollectionsDao.instance.updateMany(Filters.in(Constants.ID, apiCollectionIds),
@@ -1368,7 +1368,7 @@ public class ApiCollectionsAction extends UserAction {
         if (this.apiCollections.isEmpty()) {
             return Action.SUCCESS.toUpperCase();
         }
-        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections,Filters.empty());
+        this.apiCollections = fillApiCollectionsUrlCount(this.apiCollections, Filters.empty(), ApiCollectionsDao.instance);
 
         int accountId = Context.accountId.get();
         FeatureAccess featureAccess = UsageMetricUtils.getFeatureAccess(accountId, MetricTypes.ACTIVE_ENDPOINTS);
@@ -1472,7 +1472,7 @@ public class ApiCollectionsAction extends UserAction {
 
     public String fetchBlockedSkillCollections() {
         try {
-            Set<Integer> blockedIds = ApiInfoDao.instance.findDistinctFields(
+            Set<Integer> blockedIds = ApiInfoDao.dashboardReads.findDistinctFields(
                 ApiInfo.ID_API_COLLECTION_ID,
                 Integer.class,
                 Filters.eq(ApiInfo.IS_SKILL_BLOCKED, true)

@@ -1,9 +1,7 @@
 package com.akto.dao;
 
-import com.akto.dto.ApiCollection;
 import com.akto.dto.CodeAnalysisCollection;
-import com.akto.dto.usage.UsageMetric;
-import com.mongodb.BasicDBObject;
+import com.mongodb.ReadPreference;
 import com.mongodb.client.model.Filters;
 
 import java.util.HashMap;
@@ -14,13 +12,21 @@ public class CodeAnalysisCollectionDao extends AccountsContextDao<CodeAnalysisCo
     
     public static final CodeAnalysisCollectionDao instance = new CodeAnalysisCollectionDao();
 
+    public static final CodeAnalysisCollectionDao dashboardReads = new CodeAnalysisCollectionDao(ReadPreference.secondaryPreferred());
+
+    public CodeAnalysisCollectionDao() {}
+
+    private CodeAnalysisCollectionDao(ReadPreference preference) {
+        super(preference);
+    }
+
     public void createIndicesIfAbsent() {
         MCollection.createIndexIfAbsent(getDBName(), getCollName(), new String[] { CodeAnalysisCollection.NAME }, true);
     }
 
     public Map<String, Integer> findIdToCollectionNameMap() {
         Map<String, Integer> idToCollectionNameMap = new HashMap<>();
-        List<CodeAnalysisCollection> codeAnalysisCollections = instance.findAll(Filters.exists(CodeAnalysisCollection.API_COLLECTION_ID));
+        List<CodeAnalysisCollection> codeAnalysisCollections = findAll(Filters.exists(CodeAnalysisCollection.API_COLLECTION_ID));
         for (CodeAnalysisCollection codeAnalysisCollection: codeAnalysisCollections) {
             idToCollectionNameMap.put(codeAnalysisCollection.getId().toHexString(), codeAnalysisCollection.getApiCollectionId());
         }

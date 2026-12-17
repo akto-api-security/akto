@@ -137,6 +137,7 @@ import com.mongodb.MongoClientSettings;
 import com.mongodb.ReadPreference;
 import com.mongodb.WriteConcern;
 import com.mongodb.client.MongoClients;
+import com.mongodb.event.ConnectionPoolListener;
 
 import org.bson.codecs.configuration.CodecRegistries;
 import org.bson.codecs.configuration.CodecRegistry;
@@ -514,6 +515,11 @@ public class DaoInit {
     }
 
     public static void init(ConnectionString connectionString, ReadPreference readPreference, WriteConcern writeConcern) {
+        init(connectionString, readPreference, writeConcern, null);
+    }
+
+    public static void init(ConnectionString connectionString, ReadPreference readPreference, WriteConcern writeConcern,
+                            ConnectionPoolListener poolListener) {
         DbMode.refreshDbType(connectionString.getConnectionString());
         logger.info("DB type: {}", DbMode.dbType);
         DbMode.refreshSetupType(connectionString);
@@ -521,14 +527,16 @@ public class DaoInit {
 
         CodecRegistry codecRegistry = createCodecRegistry();
 
-        MongoClientSettings clientSettings = MongoClientSettings.builder()
+        MongoClientSettings.Builder settings = MongoClientSettings.builder()
                 .readPreference(readPreference)
                 .writeConcern(writeConcern)
                 .applyConnectionString(connectionString)
-                .codecRegistry(codecRegistry)
-                .build();
+                .codecRegistry(codecRegistry);
+        if (poolListener != null) {
+            settings.applyToConnectionPoolSettings(pool -> pool.addConnectionPoolListener(poolListener));
+        }
 
-        clients[0] = com.akto.util.DbNames.wrap(MongoClients.create(clientSettings));
+        clients[0] = com.akto.util.DbNames.wrap(MongoClients.create(settings.build()));
     }
     public static void init(ConnectionString connectionString) {
         init(connectionString, ReadPreference.secondary(), WriteConcern.ACKNOWLEDGED);

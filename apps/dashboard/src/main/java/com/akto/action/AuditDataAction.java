@@ -210,7 +210,7 @@ public class AuditDataAction extends UserAction {
                 addActionError("API Collection ID cannot be -1");
                 return ERROR.toUpperCase();
             }
-            ApiCollection apiCollection = ApiCollectionsDao.instance.findOne(
+            ApiCollection apiCollection = ApiCollectionsDao.dashboardReads.findOne(
                     Filters.eq(Constants.ID, apiCollectionId),
                     Projections.include(ApiCollection.HOST_NAME)
             );
@@ -227,7 +227,7 @@ public class AuditDataAction extends UserAction {
                 Filters.eq(McpAuditInfo.MCP_HOST, mcpName),
                 Filters.ne(McpAuditInfo.TYPE, McpAuditInfo.TYPE_AGENT_SKILL)
             );
-            mcpAuditInfoList = McpAuditInfoDao.instance.findAll(filter, 0, 1_000, null);
+            mcpAuditInfoList = McpAuditInfoDao.dashboardReads.findAll(filter, 0, 1_000, null);
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error fetching McpAuditInfo by collection: " + e.getMessage(), LogDb.DASHBOARD);
@@ -247,7 +247,7 @@ public class AuditDataAction extends UserAction {
         List<Integer> ids = apiCollectionIds.size() > MCP_AUDIT_BATCH_CAP
                 ? apiCollectionIds.subList(0, MCP_AUDIT_BATCH_CAP) : apiCollectionIds;
         try {
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+            List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.in(Constants.ID, ids),
                     Projections.include(Constants.ID, ApiCollection.HOST_NAME)
             );
@@ -266,7 +266,7 @@ public class AuditDataAction extends UserAction {
                         Filters.in(McpAuditInfo.MCP_HOST, mcpNames),
                         Filters.ne(McpAuditInfo.TYPE, McpAuditInfo.TYPE_AGENT_SKILL)
                 );
-                List<McpAuditInfo> rows = McpAuditInfoDao.instance.findAll(filter, 0, 1_000 * mcpNames.size(), null);
+                List<McpAuditInfo> rows = McpAuditInfoDao.dashboardReads.findAll(filter, 0, 1_000 * mcpNames.size(), null);
                 for (McpAuditInfo row : rows) {
                     rowsByMcpName.computeIfAbsent(row.getMcpHost(), k -> new ArrayList<>()).add(row);
                 }

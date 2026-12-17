@@ -10,6 +10,7 @@ import com.akto.dto.type.SingleTypeInfo;
 import com.akto.util.Constants;
 import com.akto.util.Pair;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
+import com.mongodb.ReadPreference;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.MongoDatabase;
@@ -38,6 +39,11 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     private static final Logger logger = LoggerFactory.getLogger(ApiCollectionsDao.class);
 
     public static final ApiCollectionsDao instance = new ApiCollectionsDao();
+    public static final ApiCollectionsDao dashboardReads = new ApiCollectionsDao(ReadPreference.secondaryPreferred());
+
+    private ApiCollectionsDao(ReadPreference preference) {
+        super(preference);
+    }
     private static Bson projectionForApis = Projections.include(Constants.TIMESTAMP, ApiInfoKey.API_COLLECTION_ID, ApiInfoKey.URL, ApiInfoKey.METHOD);
 
     // Placeholder identity for system reads; matches no RBAC row.
@@ -106,7 +112,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     }
 
     public ApiCollection getMeta(int apiCollectionId) {
-        List<ApiCollection> ret = ApiCollectionsDao.instance.findAll(Filters.eq("_id", apiCollectionId), Projections.exclude("urls"));
+        List<ApiCollection> ret = this.findAll(Filters.eq("_id", apiCollectionId), Projections.exclude("urls"));
 
         return (ret != null && ret.size() > 0) ? ret.get(0) : null;
     }
@@ -252,12 +258,12 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     public ApiCollection findByName(String name) {
         // the display name is derived from these three fields only, so match on a projection of them
         // and load the one matching document in full; the documents carry every url of the collection
-        List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(new BasicDBObject(),
+        List<ApiCollection> apiCollections = this.findAll(new BasicDBObject(),
                 Projections.include(ApiCollection.ID, ApiCollection.NAME, ApiCollection.HOST_NAME, ApiCollection.SERVICE_TAG));
         for (ApiCollection apiCollection: apiCollections) {
             if (apiCollection.getDisplayName() == null) continue;
             if (apiCollection.getDisplayName().equalsIgnoreCase(name)) {
-                return ApiCollectionsDao.instance.findOne(Filters.eq(ApiCollection.ID, apiCollection.getId()));
+                return this.findOne(Filters.eq(ApiCollection.ID, apiCollection.getId()));
             }
         }
         return null;
@@ -271,11 +277,11 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     // traffic collection with internal api... do not have hosts and will also be included
     public List<ApiCollection> fetchNonTrafficApiCollections() {
         // eq null also matches a missing hostName; callers only read the id
-        return instance.findAll(Filters.eq(ApiCollection.HOST_NAME, null), Projections.include(ApiCollection.ID));
+        return findAll(Filters.eq(ApiCollection.HOST_NAME, null), Projections.include(ApiCollection.ID));
     }
 
     public List<Integer> fetchNonTrafficApiCollectionsIds() {
-        List<ApiCollection> nonTrafficApiCollections = ApiCollectionsDao.instance.fetchNonTrafficApiCollections();
+        List<ApiCollection> nonTrafficApiCollections = fetchNonTrafficApiCollections();
         List<Integer> apiCollectionIds = new ArrayList<>();
         for (ApiCollection apiCollection: nonTrafficApiCollections) {
             apiCollectionIds.add(apiCollection.getId());
@@ -320,23 +326,23 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
             }
         }
 
-        Map<String, Integer> codeAnalysisUrlsCountMap = CodeAnalysisApiInfoDao.instance.getUrlsCount();
-        if (codeAnalysisUrlsCountMap.isEmpty()) return countMap;
-
-        Map<String, Integer> idToCollectionNameMap = CodeAnalysisCollectionDao.instance.findIdToCollectionNameMap();
-        for (String codeAnalysisId: codeAnalysisUrlsCountMap.keySet()) {
-            int count = codeAnalysisUrlsCountMap.getOrDefault(codeAnalysisId, 0);
-            Integer apiCollectionId = idToCollectionNameMap.get(codeAnalysisId);
-            if (apiCollectionId == null) continue;
-
-            int currentCount = countMap.getOrDefault(apiCollectionId, 0);
-            currentCount += count;
-
-            countMap.put(apiCollectionId, currentCount);
-        }
-
-
+        addCodeAnalysisCounts(countMap);
         return countMap;
+    }
+
+    private void addCodeAnalysisCounts(Map<Integer, Integer> countMap) {
+        CodeAnalysisApiInfoDao infoDao = this == dashboardReads
+                ? CodeAnalysisApiInfoDao.dashboardReads : CodeAnalysisApiInfoDao.instance;
+        Map<String, Integer> counts = infoDao.getUrlsCount();
+        if (counts.isEmpty()) return;
+
+        CodeAnalysisCollectionDao collectionDao = this == dashboardReads
+                ? CodeAnalysisCollectionDao.dashboardReads : CodeAnalysisCollectionDao.instance;
+        Map<String, Integer> collectionIds = collectionDao.findIdToCollectionNameMap();
+        counts.forEach((id, count) -> {
+            Integer collectionId = collectionIds.get(id);
+            if (collectionId != null) countMap.merge(collectionId, count, Integer::sum);
+        });
     }
 
     public Map<Integer, Integer> buildEndpointsCountToApiCollectionMapNew(Set<Integer> deactivatedIds) {
@@ -447,7 +453,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
                         Accumulators.sum("count", 1)
                     ));
                     
-                    MongoCursor<BasicDBObject> cursor = SingleTypeInfoDao.instance.getMCollection()
+                    MongoCursor<BasicDBObject> cursor = forRead(SingleTypeInfoDao.instance.getMCollection())
                         .aggregate(pipeline, BasicDBObject.class).cursor();
                     
                     try {
@@ -508,7 +514,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
                                         collectionId == AllAPIsGroup.ALL_APIS_GROUP_ID
                                             ? AllAPIsGroup.visibleOwnerFilter(SingleTypeInfo._API_COLLECTION_ID) : Filters.empty()
                                     );
-                                    long count = SingleTypeInfoDao.instance.getMCollection().countDocuments(matchFilter);
+                                    long count = forRead(SingleTypeInfoDao.instance.getMCollection()).countDocuments(matchFilter);
                                     return new Pair<>(collectionId, (int)count);
                                 } finally {
                                     // Clean up ThreadLocal
@@ -556,7 +562,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
                             Accumulators.sum("count", 1)
                         ));
                         
-                        MongoCursor<BasicDBObject> cursor = SingleTypeInfoDao.instance.getMCollection()
+                        MongoCursor<BasicDBObject> cursor = forRead(SingleTypeInfoDao.instance.getMCollection())
                             .aggregate(pipeline, BasicDBObject.class)
                             .allowDiskUse(true)
                             .batchSize(1000)
@@ -611,20 +617,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
         stepStart = System.currentTimeMillis();
 
         // Step 3: Add code analysis counts (if any)
-        Map<String, Integer> codeAnalysisUrlsCountMap = CodeAnalysisApiInfoDao.instance.getUrlsCount();
-        if (!codeAnalysisUrlsCountMap.isEmpty()) {
-            Map<String, Integer> idToCollectionNameMap = CodeAnalysisCollectionDao.instance.findIdToCollectionNameMap();
-            for (String codeAnalysisId: codeAnalysisUrlsCountMap.keySet()) {
-                int count = codeAnalysisUrlsCountMap.getOrDefault(codeAnalysisId, 0);
-                Integer apiCollectionId = idToCollectionNameMap.get(codeAnalysisId);
-                if (apiCollectionId == null) continue;
-                
-                int currentCount = countMap.getOrDefault(apiCollectionId, 0);
-                currentCount += count;
-                
-                countMap.put(apiCollectionId, currentCount);
-            }
-        }
+        addCodeAnalysisCounts(countMap);
         logger.warn(LOG_PREFIX + "Code analysis counts took " + (System.currentTimeMillis() - stepStart) + "ms");
         logger.warn(LOG_PREFIX + "TOTAL took " + (System.currentTimeMillis() - totalStart) + "ms, final countMap size=" + countMap.size());
 
@@ -632,6 +625,10 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     }
 
     public static List<BasicDBObject> fetchEndpointsInCollection(Bson filter, int skip, int limit, int deltaPeriodValue) {
+        return fetchEndpointsInCollection(SingleTypeInfoDao.instance, filter, skip, limit, deltaPeriodValue);
+    }
+
+    public static List<BasicDBObject> fetchEndpointsInCollection(SingleTypeInfoDao stiDao, Bson filter, int skip, int limit, int deltaPeriodValue) {
         List<Bson> pipeline = new ArrayList<>();
         BasicDBObject groupedId =
                 new BasicDBObject(ApiInfoKey.API_COLLECTION_ID, "$apiCollectionId")
@@ -663,7 +660,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
         }
 
         pipeline.add(Aggregates.sort(Sorts.descending("startTs")));
-        MongoCursor<BasicDBObject> endpointsCursor = SingleTypeInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> endpointsCursor = stiDao.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         List<BasicDBObject> endpoints = new ArrayList<>();
         while(endpointsCursor.hasNext()) {
             endpoints.add(endpointsCursor.next());
@@ -679,6 +676,10 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     public static final int STIS_LIMIT = 10_000;
 
     public static List<SingleTypeInfo> fetchHostSTIsForGroups(int apiCollectionId,int skip, ObjectId lastScannedId, Bson projection){
+        return fetchHostSTIsForGroups(SingleTypeInfoDao.instance, apiCollectionId, skip, lastScannedId, projection);
+    }
+
+    private static List<SingleTypeInfo> fetchHostSTIsForGroups(SingleTypeInfoDao stiDao, int apiCollectionId, int skip, ObjectId lastScannedId, Bson projection) {
         Bson filterQ = SingleTypeInfoDao.filterForHostHeader(apiCollectionId, false);
         if(lastScannedId != null){
             filterQ = Filters.and(filterQ, Filters.in(SingleTypeInfo._COLLECTION_IDS, apiCollectionId), Filters.gte(Constants.ID, lastScannedId));
@@ -686,7 +687,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
         if (apiCollectionId == AllAPIsGroup.ALL_APIS_GROUP_ID) {
             filterQ = Filters.and(filterQ, AllAPIsGroup.visibleOwnerFilter(SingleTypeInfo._API_COLLECTION_ID));
         }
-        return SingleTypeInfoDao.instance.findAll(filterQ, skip, STIS_LIMIT, Sorts.ascending(Constants.ID), projection);
+        return stiDao.findAll(filterQ, skip, STIS_LIMIT, Sorts.ascending(Constants.ID), projection);
     }
 
     public static List<SingleTypeInfo> fetchHostSTIWithinTsRange(int apiCollectionId, int skip, ObjectId lastScannedId, Bson projection, int startTs, int endTs) {
@@ -701,23 +702,31 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     }
 
     public static List<SingleTypeInfo> fetchHostSTI(int apiCollectionId, int skip, ObjectId lastScannedId, Bson projection) {
+        return fetchHostSTI(SingleTypeInfoDao.instance, apiCollectionId, skip, lastScannedId, projection);
+    }
+
+    private static List<SingleTypeInfo> fetchHostSTI(SingleTypeInfoDao stiDao, int apiCollectionId, int skip, ObjectId lastScannedId, Bson projection) {
         Bson filterQ = SingleTypeInfoDao.filterForHostHeader(apiCollectionId, true);
         if(lastScannedId != null){
             filterQ = Filters.and(filterQ, Filters.gte(Constants.ID, lastScannedId));
         }
-        return SingleTypeInfoDao.instance.findAll(filterQ, skip, STIS_LIMIT, Sorts.ascending(Constants.ID), projection);
+        return stiDao.findAll(filterQ, skip, STIS_LIMIT, Sorts.ascending(Constants.ID), projection);
     }
 
     public static List<BasicDBObject> fetchEndpointsInCollectionUsingHost(int apiCollectionId, int skip, boolean isApiGroup) {
+        return fetchEndpointsInCollectionUsingHost(SingleTypeInfoDao.instance, apiCollectionId, skip, isApiGroup);
+    }
+
+    public static List<BasicDBObject> fetchEndpointsInCollectionUsingHost(SingleTypeInfoDao stiDao, int apiCollectionId, int skip, boolean isApiGroup) {
         List<SingleTypeInfo> allUrlsInCollection = new ArrayList<>();
         ObjectId lastScannedId = null;
         
         while(true){
             List<SingleTypeInfo> stis = new ArrayList<>();
             if(isApiGroup) {
-                stis = fetchHostSTIsForGroups(apiCollectionId, 0, lastScannedId, projectionForApis);
+                stis = fetchHostSTIsForGroups(stiDao, apiCollectionId, 0, lastScannedId, projectionForApis);
             } else {
-                stis = fetchHostSTI(apiCollectionId, 0, lastScannedId, projectionForApis);
+                stis = fetchHostSTI(stiDao, apiCollectionId, 0, lastScannedId, projectionForApis);
             }
             lastScannedId = stis.size() != 0 ? stis.get(stis.size() - 1).getId() : null;
             allUrlsInCollection.addAll(stis);

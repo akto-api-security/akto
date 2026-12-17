@@ -72,6 +72,10 @@ public class AIAgentConnectorExecutor extends AccountJobExecutor {
                 executeCopilotStudioConnector(job, config);
                 break;
 
+            case CONNECTOR_TYPE_NEW_RELIC:
+                new NewRelicSpanImport(job).run();
+                break;
+
             case "SNOWFLAKE":
                 executeSnowflakeConnector(job, config);
                 break;

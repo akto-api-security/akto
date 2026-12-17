@@ -11,6 +11,7 @@ import com.akto.dto.testing.TestingEndpoints;
 import com.akto.dto.ApiStats;
 import com.akto.util.Constants;
 import com.akto.util.Pair;
+import com.mongodb.ReadPreference;
 import com.mongodb.BasicDBObject;
 import com.akto.dto.type.SingleTypeInfo;
 import com.akto.dto.type.URLMethods.Method;
@@ -44,6 +45,13 @@ import java.util.stream.Collectors;
 public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
 
     public static final ApiInfoDao instance = new ApiInfoDao();
+    public static final ApiInfoDao dashboardReads = new ApiInfoDao(ReadPreference.secondaryPreferred());
+
+    public ApiInfoDao() {}
+
+    private ApiInfoDao(ReadPreference preference) {
+        super(preference);
+    }
     public static final String ID_COLLECTION_RISK_SCORE_INDEX = "_id.apiCollectionId_1_riskScore_-1";
     public static final String COLLECTION_IDS_RISK_SCORE_INDEX = "collectionIds_1_riskScore_-1";
     public static final String COLLECTION_IDS_LAST_SEEN_INDEX = "collectionIds_1_lastSeen_-1";
@@ -238,7 +246,7 @@ public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
         pipeline.add(Aggregates.sort(Sorts.orderBy(Sorts.descending(ApiInfo.ID_API_COLLECTION_ID), Sorts.descending(ApiInfo.LAST_SEEN))));
         pipeline.add(Aggregates.group(groupedId, Accumulators.first(ApiInfo.LAST_SEEN, "$lastSeen")));
         
-        MongoCursor<ApiInfo> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, ApiInfo.class).cursor();
+        MongoCursor<ApiInfo> cursor = this.getMCollection().aggregate(pipeline, ApiInfo.class).cursor();
         while(cursor.hasNext()){
             try {
                ApiInfo apiInfo = cursor.next();
@@ -264,7 +272,7 @@ public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
         pipeline.add(Aggregates.group(groupedId, Accumulators.max(ApiInfo.LAST_SEEN, "$lastSeen")));
 
         Set<Integer> allowedIds = collectionIds != null ? new HashSet<>(collectionIds) : null;
-        MongoCursor<ApiInfo> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, ApiInfo.class).cursor();
+        MongoCursor<ApiInfo> cursor = this.getMCollection().aggregate(pipeline, ApiInfo.class).cursor();
         while(cursor.hasNext()){
             try {
                ApiInfo apiInfo = cursor.next();
@@ -292,7 +300,7 @@ public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
         BasicDBObject groupedId = new BasicDBObject("apiCollectionId", "$" + ApiInfo.ID_API_COLLECTION_ID);
         pipeline.add(Aggregates.group(groupedId, Accumulators.max(ApiInfo.LAST_SEEN, "$" + ApiInfo.LAST_SEEN)));
 
-        MongoCursor<BasicDBObject> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> cursor = this.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         while (cursor.hasNext()) {
             try {
                 BasicDBObject doc = cursor.next();
@@ -340,7 +348,7 @@ public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
         BasicDBObject groupedId = new BasicDBObject("apiCollectionId", "$" + ApiInfo.ID_API_COLLECTION_ID);
         pipeline.add(Aggregates.group(groupedId, Accumulators.max(ApiInfo.RISK_SCORE, "$" + ApiInfo.RISK_SCORE)));
 
-        MongoCursor<BasicDBObject> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> cursor = this.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         while (cursor.hasNext()) {
             try {
                 BasicDBObject doc = cursor.next();

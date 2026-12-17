@@ -2,6 +2,7 @@ package com.akto.dao;
 
 import com.akto.dao.context.Context;
 import com.akto.util.DbMode;
+import com.mongodb.ReadPreference;
 import com.mongodb.BasicDBObject;
 import com.mongodb.CreateIndexCommitQuorum;
 import com.mongodb.bulk.BulkWriteResult;
@@ -66,11 +67,26 @@ public abstract class MCollection<T> {
         return null;
     }
 
+    private final ReadPreference readPreference;
+
+    protected MCollection() {
+        this(null);
+    }
+
+    protected MCollection(ReadPreference readPreference) {
+        this.readPreference = readPreference;
+    }
+
+    /** Apply the same preference to a related data query without changing its DAO or the shared client. */
+    protected <V> MongoCollection<V> forRead(MongoCollection<V> collection) {
+        return readPreference == null ? collection : collection.withReadPreference(readPreference);
+    }
+
     public MongoCollection<T> getMCollection() {
         if (LogsMongo.isRouted(this)) {
             return LogsMongo.getMCollection(this);
         }
-        return getMCollection(getDBName(), getCollName(), getClassT());
+        return forRead(getMCollection(getDBName(), getCollName(), getClassT()));
     }
 
     public static <T> MongoCollection<T> getMCollection(String dbName, String collectionName, Class<T> classT) {

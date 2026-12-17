@@ -1,6 +1,7 @@
 package com.akto.dao.monitoring;
 
 
+import com.mongodb.ReadPreference;
 import com.akto.dao.AccountsContextDao;
 import com.akto.dao.MCollection;
 import com.akto.dto.monitoring.ModuleInfo;
@@ -24,6 +25,11 @@ public class ModuleInfoDao extends AccountsContextDao<ModuleInfo> {
     }
 
     public static final ModuleInfoDao instance = new ModuleInfoDao();
+    public static final ModuleInfoDao dashboardReads = new ModuleInfoDao(ReadPreference.secondaryPreferred());
+
+    private ModuleInfoDao(ReadPreference preference) {
+        super(preference);
+    }
     private ModuleInfoDao(){}
 
     @Override
