@@ -170,6 +170,8 @@ public class GuardrailPolicies {
     // Anomaly detection configuration (tool-call rate limiting, error storm detection).
     private AnomalyDetection anomalyDetection;
 
+    private Boolean rogueAgentDetectionEnabled;
+
     /** Policy-wide rule behaviour: {@code "block"}, {@code "warn"}, {@code "alert"}, or {@code "approval"}. */
     private String behaviour;
 

@@ -139,6 +139,7 @@ export const getPolicyDetailLine = (policy) => {
     parts.push(`${policy.piiTypes.length} PII type${policy.piiTypes.length === 1 ? '' : 's'}`);
   }
   if (policy.anomalyDetection?.enabled) parts.push('Anomaly detection');
+  if (policy.rogueAgentDetectionEnabled) parts.push('Rogue-agent detection (shadow)');
   if (policy.tokenLimitDetection?.enabled) parts.push('Token limit');
   if (policy.llmRule?.enabled || policy.llmRule?.userPrompt) parts.push('Custom LLM rule');
   return parts.slice(0, 3).join(' · ');

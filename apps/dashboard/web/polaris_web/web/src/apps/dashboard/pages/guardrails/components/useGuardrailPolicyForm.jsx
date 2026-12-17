@@ -50,11 +50,6 @@ import {
     ExceptionsStep,
     ExceptionsConfig
 } from './steps';
-import {
-    PREDEFINED_CUSTOM_PROMPTS,
-    composeLlmPrompt,
-    splitPresetFromPrompt
-} from './predefinedCustomPrompts';
 
 // Store service keys so new devices are covered automatically via service-key matching in enforcement.
 const expandGroupsToV2 = (selectedKeys) =>
@@ -226,10 +221,8 @@ export default function useGuardrailPolicyForm({
     // Step 6: Custom Guardrails
     const [enableLlmPrompt, setEnableLlmPrompt] = useState(false);
     const [llmPrompt, setLlmPrompt] = useState("");
-    const [presetPrompts, setPresetPrompts] = useState({});
-    const selectedTemplateIds = Object.keys(presetPrompts);
-    // The preset's prompt is applied on save/test without being shown in the detection instruction box.
-    const effectiveLlmPrompt = composeLlmPrompt(enableLlmPrompt ? llmPrompt : "", presetPrompts);
+    const [enableRogueAgents, setEnableRogueAgents] = useState(false);
+    const effectiveLlmPrompt = enableLlmPrompt ? llmPrompt : "";
     const [llmConfidenceScore, setLlmConfidenceScore] = useState(0.5);
     const [llmCompliance, setLlmCompliance] = useState({});
     const [enableLlmRedaction, setEnableLlmRedaction] = useState(false);
@@ -350,7 +343,7 @@ export default function useGuardrailPolicyForm({
         enableBanCode,
         banCodeConfidenceScore,
         // Predefined custom prompts
-        selectedTemplateIds,
+        enableRogueAgents,
         // Step 6
         enableLlmPrompt,
         llmPrompt,
@@ -681,7 +674,7 @@ export default function useGuardrailPolicyForm({
         setBanCodeConfidenceScore(0.7);
         setEnableLlmPrompt(false);
         setLlmPrompt("");
-        setPresetPrompts({});
+        setEnableRogueAgents(false);
         setLlmConfidenceScore(0.5);
         setLlmCompliance({});
         setEnableLlmRedaction(false);
@@ -800,10 +793,8 @@ export default function useGuardrailPolicyForm({
 
         // LLM prompt
         const savedLlmPrompt = policy.llmRule?.userPrompt || "";
-        const { presetPrompts: savedPresetPrompts, customPrompt: savedCustomPrompt } = splitPresetFromPrompt(savedLlmPrompt);
-        setPresetPrompts(policy.llmRule?.enabled ? savedPresetPrompts : {});
-        setEnableLlmPrompt(policy.llmRule?.enabled && !!savedCustomPrompt);
-        setLlmPrompt(savedCustomPrompt);
+        setEnableLlmPrompt(policy.llmRule?.enabled && !!savedLlmPrompt);
+        setLlmPrompt(savedLlmPrompt);
         setLlmConfidenceScore(policy.llmRule?.confidenceScore ?? 0.5);
         setLlmCompliance(policy.llmRule?.compliance || {});
 
@@ -839,6 +830,7 @@ export default function useGuardrailPolicyForm({
         setTokenLimitThreshold(policy.tokenLimitDetection?.threshold || 4096);
 
         // Anomaly detection
+        setEnableRogueAgents(policy.rogueAgentDetectionEnabled === true);
         const ad = policy.anomalyDetection;
         setEnableAnomalyDetection(ad?.enabled || false);
         setAnomalyToolCallLimit(ad?.toolCallLimit || ad?.toolCallBucketCap || null);
@@ -1020,6 +1012,7 @@ export default function useGuardrailPolicyForm({
                 enabled: enableTokenLimit,
                 threshold: tokenLimitThreshold
             },
+            rogueAgentDetectionEnabled: enableRogueAgents,
             anomalyDetection: {
                 enabled: enableAnomalyDetection,
                 toolCallLimit: anomalyToolCallLimit,
@@ -1087,7 +1080,7 @@ export default function useGuardrailPolicyForm({
         basePromptConfidenceScore, enableGibberishDetection, gibberishConfidenceScore, enableAnonymize,
         anonymizeConfidenceScore, enableBanCode, banCodeConfidenceScore, enableSecrets,
         secretsConfidenceScore, enableSentiment, sentimentConfidenceScore, enableTokenLimit,
-        tokenLimitThreshold, enableAnomalyDetection, anomalyToolCallLimit, anomalyErrorLimit,
+        tokenLimitThreshold, enableAnomalyDetection, anomalyToolCallLimit, anomalyErrorLimit, enableRogueAgents,
         enableExternalModel, url, confidenceScore, applyToAllServers, negatedAgentServers,
         negatedMcpServers, negatedLlmServers, blockedHostsAllowOnly, blockPersonalAccounts,
         blockPublicShare, applyOnResponse, applyOnRequest, applyToAllUsers, targetTags,
@@ -1194,19 +1187,6 @@ export default function useGuardrailPolicyForm({
     const handleStepClick = (stepNumber) => {
         setCurrentStep(stepNumber);
     };
-
-    const togglePredefinedTemplate = (id) => {
-        const template = PREDEFINED_CUSTOM_PROMPTS.find((t) => t.id === id);
-        if (!template) return;
-        if (id in presetPrompts) {
-            const { [id]: _removed, ...rest } = presetPrompts;
-            setPresetPrompts(rest);
-        } else {
-            setPresetPrompts({ ...presetPrompts, [id]: template.prompt });
-        }
-    };
-
-    const changePresetPrompt = (id, text) => setPresetPrompts((prev) => ({ ...prev, [id]: text }));
 
     const renderStepContent = (stepNumber) => {
         switch (stepNumber) {
@@ -1316,12 +1296,7 @@ export default function useGuardrailPolicyForm({
                 );
             case 14:
                 return (
-                    <RogueAgentsStep
-                        selectedTemplateIds={selectedTemplateIds}
-                        onToggleTemplate={togglePredefinedTemplate}
-                        presetPrompts={presetPrompts}
-                        onChangePresetPrompt={changePresetPrompt}
-                    />
+                    <RogueAgentsStep enabled={enableRogueAgents} onChange={setEnableRogueAgents} />
                 );
             case 7:
                 return (
@@ -1518,6 +1493,7 @@ export default function useGuardrailPolicyForm({
             secretsDetection: buildDetectionConfig(enableSecrets, secretsConfidenceScore),
             sentimentDetection: buildDetectionConfig(enableSentiment, sentimentConfidenceScore),
             tokenLimitDetection: { enabled: enableTokenLimit, threshold: tokenLimitThreshold },
+            rogueAgentDetectionEnabled: enableRogueAgents,
             anomalyDetection: {
                 enabled: enableAnomalyDetection,
                 toolCallLimit: anomalyToolCallLimit,
@@ -1803,8 +1779,7 @@ export default function useGuardrailPolicyForm({
         // step 6
         enableLlmPrompt, setEnableLlmPrompt,
         llmPrompt, setLlmPrompt,
-        presetPrompts, setPresetPrompts,
-        selectedTemplateIds,
+        enableRogueAgents,
         llmConfidenceScore, setLlmConfidenceScore,
         llmCompliance, setLlmCompliance,
         enableLlmRedaction, setEnableLlmRedaction,
@@ -1812,8 +1787,7 @@ export default function useGuardrailPolicyForm({
         enableExternalModel, setEnableExternalModel,
         url, setUrl,
         confidenceScore, setConfidenceScore,
-        togglePredefinedTemplate,
-        changePresetPrompt,
+        setEnableRogueAgents,
 
         // step 7
         enableTokenLimit, setEnableTokenLimit,

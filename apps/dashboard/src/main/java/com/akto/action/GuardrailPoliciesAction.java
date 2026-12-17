@@ -579,6 +579,9 @@ public class GuardrailPoliciesAction extends UserAction {
         if (p.getAnomalyDetection() != null) {
             updates.add(Updates.set("anomalyDetection", p.getAnomalyDetection()));
         }
+        if (p.getRogueAgentDetectionEnabled() != null) {
+            updates.add(Updates.set("rogueAgentDetectionEnabled", p.getRogueAgentDetectionEnabled()));
+        }
         if (p.getSelectedMcpServers() != null) {
             updates.add(Updates.set("selectedMcpServers", p.getSelectedMcpServers()));
         }
