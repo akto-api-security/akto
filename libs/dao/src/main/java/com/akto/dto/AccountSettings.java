@@ -209,12 +209,13 @@ public class AccountSettings {
     @Setter
     private Map<String, ProxyPatternInfo> allowedHostsForPac;
 
-    // Runs SentinelOne discovery on Windows with the Endpoint Shield scanner instead of
-    // the discovery scripts. Set it in MongoDB; the job reads it on every run.
+    // false: SentinelOne discovery on Windows uses the old discovery scripts instead of the Endpoint
+    // Shield scanner. Missing means on, so this must stay a Boolean: a boolean would read as false.
+    // Set it in MongoDB; the job reads it on every run.
     public static final String SENTINEL_ONE_SCANNER_ENABLED = "sentinelOneScannerEnabled";
     @Getter
     @Setter
-    private boolean sentinelOneScannerEnabled;
+    private Boolean sentinelOneScannerEnabled;
 
     @Getter
     @Setter
