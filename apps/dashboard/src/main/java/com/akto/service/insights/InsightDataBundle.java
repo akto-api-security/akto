@@ -240,7 +240,10 @@ public class InsightDataBundle {
         CompletableFuture<List<DashboardMaliciousEvent>> inFlight = hostCountsSince.putIfAbsent(key, created);
         if (inFlight != null) return inFlight.join();
         try {
+            long startMs = System.currentTimeMillis();
             List<DashboardMaliciousEvent> events = threatAccess.violationEventsMinimal(since, endTs > 0 ? endTs : Context.now(), 100_000, null);
+            InsightDataLoader.logStep("violationEventsMinimal accountId=" + ctx.getAccountId(), startMs,
+                    events == null ? -1 : events.size());
             created.complete(events);
             return events;
         } catch (RuntimeException e) {
@@ -327,8 +330,11 @@ public class InsightDataBundle {
 
         Map<String, DashboardMaliciousEvent> byId = new LinkedHashMap<>();
         for (String field : Arrays.asList("hosts", "actors")) {
+            long startMs = System.currentTimeMillis();
             List<DashboardMaliciousEvent> page = threatAccess.violationEvents(startTs, endTs, limit,
                     Collections.singletonMap(field, hosts), null);
+            InsightDataLoader.logStep("violationEvents " + field + " accountId=" + ctx.getAccountId(), startMs,
+                    page == null ? -1 : page.size());
             if (page == null) continue;
             for (DashboardMaliciousEvent event : page) {
                 if (event != null && event.getId() != null) byId.put(event.getId(), event);

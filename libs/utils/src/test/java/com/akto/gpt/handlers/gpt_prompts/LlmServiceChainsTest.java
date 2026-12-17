@@ -456,6 +456,39 @@ class LlmServiceChainsTest {
     }
 
     @Test
+    void featureModelGoesAheadOfTheCategoryModel() throws Exception {
+        Map<String, Model> saved = new HashMap<>();
+        saved.put(LlmServices.CATEGORY_INSIGHTS_ANALYSIS, openai(LlmServices.CATEGORY_INSIGHTS_ANALYSIS, "gpt-5-mini", "k"));
+        saved.put(LlmServices.FEATURE_INSIGHTS_NARRATIVES, anthropic(LlmServices.FEATURE_INSIGHTS_NARRATIVES, "claude-haiku-5-5", "k"));
+        LlmServiceChains.accountModelLoader = saved::get;
+        Context.accountId.set(1000);
+        assertEquals(LlmServices.FEATURE_INSIGHTS_NARRATIVES, LlmServiceChains.call(SVC, NANO, Model::getName));
+        // another feature of the same category stays on the category's model
+        assertEquals(LlmServices.CATEGORY_INSIGHTS_ANALYSIS,
+                LlmServiceChains.call(LlmServices.TEST_EDITOR, NANO, Model::getName));
+    }
+
+    @Test
+    void everyFeatureServiceHasACategory() {
+        for (String service : LlmServiceChains.FEATURE.keySet()) {
+            assertNotNull(LlmServiceChains.CATEGORY.get(service), service);
+        }
+    }
+
+    @Test
+    void everyFeatureNameIsMappedAndNeverACategoryName() throws Exception {
+        for (java.lang.reflect.Field f : LlmServices.class.getFields()) {
+            String value = (String) f.get(null);
+            if (f.getName().startsWith("CATEGORY_")) {
+                assertFalse(LlmServiceChains.FEATURE.containsValue(value), f.getName());
+            } else if (f.getName().startsWith("FEATURE_") && !LlmServices.FEATURE_GUARDRAILS_VALIDATION.equals(value)) {
+                // guardrails-validation is read by agent-guard, not by a service here
+                assertTrue(LlmServiceChains.FEATURE.containsValue(value), f.getName());
+            }
+        }
+    }
+
+    @Test
     void openAiInTheChainIsUsedInsteadOfAnthropic() throws Exception {
         configure(SVC, anthropic("haiku", "claude-haiku-5-5", "k"), openai("codex", "gpt-5-codex", "k"));
         assertEquals(Arrays.asList("codex", "GPT_5_NANO"), labels(LlmServiceChains.chainFor(SVC, NANO)));
@@ -509,7 +542,7 @@ class LlmServiceChainsTest {
     @Test
     void everyServiceKeyHasACategory() {
         for (java.lang.reflect.Field f : LlmServices.class.getFields()) {
-            if (f.getName().startsWith("CATEGORY_")) continue;
+            if (f.getName().startsWith("CATEGORY_") || f.getName().startsWith("FEATURE_")) continue;
             try {
                 assertNotNull(LlmServiceChains.CATEGORY.get((String) f.get(null)), f.getName());
             } catch (IllegalAccessException e) {

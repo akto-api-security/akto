@@ -19,6 +19,7 @@ import com.akto.dto.testing.TestingRun;
 import com.akto.dto.testing.TestingRunResultSummary;
 import com.akto.util.Constants;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
+import com.mongodb.ReadPreference;
 import com.mongodb.BasicDBList;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.MongoCursor;
@@ -39,6 +40,11 @@ import com.mongodb.client.model.WriteModel;
 public class TestingRunResultSummariesDao extends AccountsContextDao<TestingRunResultSummary> {
 
     public static final TestingRunResultSummariesDao instance = new TestingRunResultSummariesDao();
+    public static final TestingRunResultSummariesDao dashboardReads = new TestingRunResultSummariesDao(ReadPreference.secondaryPreferred());
+
+    private TestingRunResultSummariesDao(ReadPreference preference) {
+        super(preference);
+    }
 
     private TestingRunResultSummariesDao() {}
 
@@ -222,7 +228,7 @@ public class TestingRunResultSummariesDao extends AccountsContextDao<TestingRunR
 
     public List<TestingRunResultSummary> getCurrentRunningTestsSummaries(){
         int filterTime = Context.now() - CURRENT_RUNNING_TESTS_FILTER_TIME_SECONDS;
-        List<TestingRunResultSummary> trrs = TestingRunResultSummariesDao.instance.findAll(
+        List<TestingRunResultSummary> trrs = findAll(
             Filters.and(
                 Filters.eq(TestingRunResultSummary.STATE, TestingRun.State.RUNNING),
                 Filters.gte(TestingRunResultSummary.START_TIMESTAMP, filterTime)

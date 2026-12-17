@@ -1,4 +1,4 @@
-import { Text, HorizontalStack, Icon, Tooltip } from "@shopify/polaris"
+import { Badge, Text, HorizontalStack, Icon, Tooltip } from "@shopify/polaris"
 import { StatusActiveMajor, DiamondAlertMinor, RefreshMinor, ClockMinor } from "@shopify/polaris-icons"
 import { useEffect, useReducer, useState, useCallback, useRef } from "react"
 import values from "@/util/values";
@@ -29,7 +29,7 @@ const headings = [
     { ...createHeading("Status", "statusComp"), type: undefined, sortActive: false },
     createHeading("Hostname", "hostname"),
     createHeading("Device ID", "deviceId"),
-    createHeading("Agent Version", "agentVersion"),
+    { ...createHeading("Agent Version", "agentVersionComp", "agentVersion"), type: undefined },
     createHeading("OS/Browser", "osComp", "os"),
     createHeading("Username", "username"),
     createHeading("Last Heartbeat", "lastHeartbeatComp", "lastHeartbeat"),
@@ -139,7 +139,7 @@ const getOsOrBrowserComp = (agentData) => {
 
 // currentStatus is computed server-side (ModuleInfoAction.endpointShieldCurrentStatusExpr):
 // installing / install_failed from installStatus, otherwise from lastHeartbeatReceived —
-// active (<2h), inactive (<24h), error (stale >24h), failed (never heartbeat). Rendering
+// active (<4h), inactive (<2d), error (stale >2d), failed (never heartbeat). Rendering
 // straight off it, rather than re-deriving installing/failed from installStatus here, is
 // what keeps the icon, the Status filter and STATUS_LABELS describing the same device.
 // install_failed covers installOutcome === 'failed' as well, which is what the panel's
@@ -152,18 +152,35 @@ const CURRENT_STATUS_COMP_MAP = {
     // row and sit under the icon itself. It is shown in the device panel's banner instead.
     install_failed: { icon: DiamondAlertMinor, color: "critical", tooltip: "Last deployment failed" },
     active: { icon: StatusActiveMajor, color: "success", tooltip: "Running" },
-    inactive: { icon: ClockMinor, color: "warning", tooltip: "No heartbeat in over 2 hours" },
-    error: { icon: DiamondAlertMinor, color: "critical", tooltip: "No heartbeat in over 24 hours" },
+    inactive: { icon: ClockMinor, color: "warning", tooltip: "No heartbeat in over 4 hours" },
+    error: { icon: DiamondAlertMinor, color: "critical", tooltip: "No heartbeat in over 2 days" },
     failed: { icon: DiamondAlertMinor, color: "critical", tooltip: "Never connected" },
 };
 
-const getStatusComp = (currentStatus) => {
+// Devices without the Akto agent: the customer's own endpoint tool runs Akto's scan there.
+// "scan" is what the scan itself reports when the tool is not known.
+const SCANNED_BY_LABELS = { sentinelone: "via SentinelOne", scan: "via scan" };
+
+const getStatusComp = ({ currentStatus, scannedBy }) => {
     const statusComp = CURRENT_STATUS_COMP_MAP[currentStatus];
     if (!statusComp) return null;
+    const tooltip = scannedBy && currentStatus === 'active' ? "Scanned in the last 4 hours" : statusComp.tooltip;
     return (
-        <Tooltip content={statusComp.tooltip} preferredPosition="above" dismissOnMouseOut>
+        <Tooltip content={tooltip} preferredPosition="above" dismissOnMouseOut>
             <Icon source={statusComp.icon} color={statusComp.color} />
         </Tooltip>
+    );
+};
+
+const getAgentVersionComp = ({ agentVersion, scannedBy }) => {
+    if (!scannedBy) return <Text variant="bodySm">{agentVersion}</Text>;
+    return (
+        <HorizontalStack gap="1" wrap={false} blockAlign="center">
+            <Text variant="bodySm">{agentVersion}</Text>
+            <Tooltip content="Akto's agent is not installed on this device. It is scanned periodically." dismissOnMouseOut>
+                <Badge>{scannedBy}</Badge>
+            </Tooltip>
+        </HorizontalStack>
     );
 };
 
@@ -173,7 +190,8 @@ const convertDataIntoTableFormat = (agentData) => ({
     lastHeartbeatComp: func.prettifyEpoch(agentData?.lastHeartbeat),
     lastDeployedComp: func.prettifyEpoch(agentData?.lastDeployed),
     osComp: getOsOrBrowserComp(agentData),
-    statusComp: getStatusComp(agentData?.currentStatus),
+    statusComp: getStatusComp(agentData),
+    agentVersionComp: getAgentVersionComp(agentData),
 });
 
 const knownOrDefault = (value) => (value && String(value).toLowerCase() !== 'unknown') ? value : DEFAULT_VALUE;
@@ -184,6 +202,7 @@ const mapModuleToAgent = (module) => ({
     hostname: module.name,
     deviceId: module.additionalData?.deviceId || module?.id || DEFAULT_VALUE,
     agentVersion: module.currentVersion || DEFAULT_VALUE,
+    scannedBy: SCANNED_BY_LABELS[module.additionalData?.reportedBy] || null,
     username: module.additionalData?.username || module?.additionalData?.email || DEFAULT_VALUE,
     lastHeartbeat: module.lastHeartbeatReceived || 0,
     // Latest deployment attempt (computed server-side: installStartedTs, else startedTs).
@@ -343,6 +362,8 @@ function EndpointShieldMetadata() {
         const selectedAgentsMeta = selectedAgents.map((id) => agentsCacheRef.current[id]).filter(Boolean);
         const allInstallers = selectedAgentsMeta.length === agentCount &&
             selectedAgentsMeta.every((a) => !isExtensionAgent(a.deviceId, a.agentVersion));
+        // Settings need an agent on the device to pick them up.
+        const anyScanned = selectedAgentsMeta.some((a) => a.scannedBy);
 
         const bulkToggleSystemProxy = (enable) => () => {
             const verb = enable ? "enable" : "disable";
@@ -359,18 +380,20 @@ function EndpointShieldMetadata() {
             });
         };
 
-        actions.push({
-            content: `Enable system proxy for ${agentCount} ${agentWord}`,
-            onAction: bulkToggleSystemProxy(true),
-            requires: 'api/bulkUpdateModuleEnvAndReboot',
-        });
-        actions.push({
-            content: `Disable system proxy for ${agentCount} ${agentWord}`,
-            onAction: bulkToggleSystemProxy(false),
-            requires: 'api/bulkUpdateModuleEnvAndReboot',
-        });
+        if (!anyScanned) {
+            actions.push({
+                content: `Enable system proxy for ${agentCount} ${agentWord}`,
+                onAction: bulkToggleSystemProxy(true),
+                requires: 'api/bulkUpdateModuleEnvAndReboot',
+            });
+            actions.push({
+                content: `Disable system proxy for ${agentCount} ${agentWord}`,
+                onAction: bulkToggleSystemProxy(false),
+                requires: 'api/bulkUpdateModuleEnvAndReboot',
+            });
+        }
 
-        if (allInstallers) {
+        if (allInstallers && !anyScanned) {
             const bulkToggleAutoUpdate = (enable) => () => {
                 const verb = enable ? "enable" : "disable";
                 const msg = `Are you sure you want to ${verb} auto update for ${agentCount} ${agentWord}? They will pick up the change on their next reboot.`;

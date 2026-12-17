@@ -855,6 +855,10 @@ function AgentDetails({
 
     if (!selectedAgent) return null;
 
+    // A scanned device has no agent to send logs or to pick up settings.
+    const detailTabs = [McpServersTab, DeviceTab, AppsTab,
+        ...(selectedAgent?.scannedBy ? [] : [AgentLogsTab, DiagnosticsTabDef, ConfigureTab])];
+
     const disabledTabs = [
         ...(canCallAgentLogsEndpoints ? [] : [AgentLogsTab.id]),
         ...(canCallEndpointShieldDiagnosticsEndpoints ? [] : [DiagnosticsTabDef.id]),
@@ -922,7 +926,7 @@ function AgentDetails({
                 installFailureBanner,
                 <LayoutWithTabs
                     key="tabs"
-                    tabs={[McpServersTab, DeviceTab, AppsTab, AgentLogsTab, DiagnosticsTabDef, ConfigureTab]}
+                    tabs={detailTabs}
                     disabledTabs={disabledTabs}
                     currTab={handleTabChange}
                     selectedTabId={selectedTab.id}

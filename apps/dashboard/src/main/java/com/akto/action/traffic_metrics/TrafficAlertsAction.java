@@ -1,5 +1,7 @@
 package com.akto.action.traffic_metrics;
 
+import static com.akto.service.TimedService.requestStep;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -31,7 +33,7 @@ public class TrafficAlertsAction extends ActionSupport {
             Filters.in(TrafficAlerts.ALERT_SEVERITY, allowedSeverityList)
         );
 
-        List<TrafficAlerts> trafficAlertsList = TrafficAlertsDao.instance.findAll(filterQ);
+        List<TrafficAlerts> trafficAlertsList = requestStep("trafficAlerts", () -> TrafficAlertsDao.instance.findAll(filterQ));
         this.trafficAlerts = trafficAlertsList;
         
         return Action.SUCCESS.toUpperCase();

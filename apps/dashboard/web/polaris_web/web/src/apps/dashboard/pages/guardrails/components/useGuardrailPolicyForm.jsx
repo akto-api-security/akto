@@ -138,6 +138,7 @@ export default function useGuardrailPolicyForm({
     initialDraftId = null,
     initialStep = 1,
     autosave = true,
+    enableBlockedMessageByHeader = false,
 }) {
     const { canCall } = usePermissions();
     // Step management
@@ -167,6 +168,7 @@ export default function useGuardrailPolicyForm({
     const [name, setName] = useState("");
     const [description, setDescription] = useState("");
     const [blockedMessage, setBlockedMessage] = useState("");
+    const [blockedMessageByHeader, setBlockedMessageByHeader] = useState();
     const [severity, setSeverity] = useState(SEVERITY.MEDIUM.value);
     const [applyToResponses, setApplyToResponses] = useState(false);
 
@@ -422,7 +424,7 @@ export default function useGuardrailPolicyForm({
                 number: PolicyDetailsConfig.number,
                 title: PolicyDetailsConfig.title,
                 summary: PolicyDetailsConfig.getSummary(storedStateData),
-                ...PolicyDetailsConfig.validate(storedStateData)
+                ...PolicyDetailsConfig.validate({ ...storedStateData, blockedMessageByHeader })
             },
             {
                 number: ContentPolicyConfig.number,
@@ -636,6 +638,7 @@ export default function useGuardrailPolicyForm({
         setName("");
         setDescription("");
         setBlockedMessage("");
+        setBlockedMessageByHeader(undefined);
         setSeverity(SEVERITY.MEDIUM.value);
         setApplyToResponses(false);
         setPlaygroundMessages([]);
@@ -723,6 +726,11 @@ export default function useGuardrailPolicyForm({
         setName(policy.name || "");
         setDescription(policy.description || "");
         setBlockedMessage(policy.blockedMessage || "");
+        const savedHeaderMessages = policy.blockedMessageByHeader;
+        setBlockedMessageByHeader(enableBlockedMessageByHeader && savedHeaderMessages ? {
+            headerName: savedHeaderMessages.headerName || "",
+            overrides: (savedHeaderMessages.overrides || []).map((row, id) => ({ ...row, id }))
+        } : undefined);
         setSeverity(policy.severity ? policy.severity.toUpperCase() : SEVERITY.MEDIUM.value);
         setApplyToResponses(policy.applyToResponses || false);
 
@@ -960,6 +968,12 @@ export default function useGuardrailPolicyForm({
             name,
             description,
             blockedMessage,
+            ...(enableBlockedMessageByHeader && blockedMessageByHeader ? {
+                blockedMessageByHeader: {
+                    headerName: blockedMessageByHeader.headerName,
+                    overrides: blockedMessageByHeader.overrides.map(({ headerValue, message }) => ({ headerValue, message }))
+                }
+            } : {}),
             severity,
             applyToResponses,
             behaviour: b,
@@ -1079,7 +1093,8 @@ export default function useGuardrailPolicyForm({
         };
     }, [
         selectedMcpServers, selectedAgentServers, selectedBrowserLlms, blockedHosts, ignorePhrases,
-        policyBehaviour, deniedTopics, name, description, blockedMessage, severity, applyToResponses,
+        policyBehaviour, deniedTopics, name, description, blockedMessage, blockedMessageByHeader,
+        enableBlockedMessageByHeader, severity, applyToResponses,
         enableHarmfulCategories, harmfulCategoriesSettings, enablePromptAttacks, promptAttackLevel,
         enableCodeFilter, codeFilterLevel, enableDeniedTopics, selectedDefaultBlockKeys, wordFilters,
         enablePiiTypes, piiTypes, enableRegexPatterns, regexPatterns, effectiveLlmPrompt,
@@ -1120,6 +1135,7 @@ export default function useGuardrailPolicyForm({
     // Stable string of form state so we can detect real edits after hydrate.
     const draftFingerprint = JSON.stringify({
         ...getStoredStateData(),
+        blockedMessageByHeader,
         selectedDefaultBlockKeys: [...(selectedDefaultBlockKeys || [])].sort(),
     });
 
@@ -1219,6 +1235,8 @@ export default function useGuardrailPolicyForm({
                         setDescription={setDescription}
                         blockedMessage={blockedMessage}
                         setBlockedMessage={setBlockedMessage}
+                        blockedMessageByHeader={blockedMessageByHeader}
+                        onBlockedMessageByHeaderChange={enableBlockedMessageByHeader ? setBlockedMessageByHeader : undefined}
                         severity={severity}
                         setSeverity={setSeverity}
                         applyToResponses={applyToResponses}
@@ -1803,6 +1821,7 @@ export default function useGuardrailPolicyForm({
         name, setName,
         description, setDescription,
         blockedMessage, setBlockedMessage,
+        blockedMessageByHeader, setBlockedMessageByHeader,
         severity, setSeverity,
         applyToResponses, setApplyToResponses,
 

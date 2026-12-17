@@ -44,7 +44,7 @@ import NewLayoutTooltip from "@/apps/dashboard/pages/observe/agentic/NewLayoutTo
 import { isEndpointSecurityCategory, isAgenticSecurityCategory } from "@/apps/main/labelHelper";
 
 import { fetchEndpointShieldUsernameMap, getUsernameForCollection } from "@/apps/dashboard/pages/observe/api_collections/endpointShieldHelper";
-import { formatDisplayName } from "@/apps/dashboard/pages/observe/agentic/mcpClientHelper";
+import { formatDisplayName, isKnownAiAgentTag } from "@/apps/dashboard/pages/observe/agentic/mcpClientHelper";
 import { extractServiceName } from "@/apps/dashboard/pages/observe/agentic/constants";
 
 import TitleWithInfo from "@/apps/dashboard/components/shared/TitleWithInfo";
@@ -107,19 +107,30 @@ function getClaudeInferenceHookClient(host) {
     return match[1].toLowerCase() === "claude-app" ? "claude-app" : "claude_cowork";
 }
 
+const MCP_TOOL_RPC_PATH = /^\/(?:mcp\/)?tools\/(?:call|list)(?=[/?#]|$)/i;
+
+// MCP tool calls from an AI agent come from <device>.<client>.<server>: the agent is the asset, the server is what gets approved.
+// Argus hosts are real service hostnames, never in this format.
+function getMcpToolRpcAgent(host, url, inferenceHookClient) {
+    if (!host || !MCP_TOOL_RPC_PATH.test(url || "")) return null;
+    // Inference-hook servers are internal ids (Cowork's workspace sandbox, connector UUIDs), so only the agent is readable.
+    if (inferenceHookClient) return { agent: inferenceHookClient, server: null };
+    const parts = host.split(".");
+    if (isAgenticSecurityCategory() || parts.length < 3 || extractServiceName(host) === host) return null;
+    return isKnownAiAgentTag(parts[1]) ? { agent: parts[1], server: parts.slice(2).join(".") } : null;
+}
+
 function getAssetServiceName(raw) {
     if (!raw) return null;
     const inferenceHookClient = getClaudeInferenceHookClient(raw);
     if (inferenceHookClient) return inferenceHookClient;
     const hex = raw.match(/^[0-9a-f]{32}\.(.+)$/i);
     if (hex) return hex[1].split('.')[0];
+    // Argus uses the full service hostname. Treating it as device.source.service
+    // would group unrelated hosts like api.langchain.com and api.anthropic.com under "Com".
+    if (isAgenticSecurityCategory()) return raw;
     const parts = raw.split('.');
-    if (parts.length >= 3) {
-        const svc = extractServiceName(raw);
-        return (svc && svc !== raw) ? svc : parts[parts.length - 1];
-    }
-    if (parts.length === 2) return parts[1];
-    return raw;
+    return parts.length === 2 ? parts[1] : extractServiceName(raw);
 }
 
 export function formatAssetDisplayName(raw) {
@@ -620,9 +631,10 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
 
     const rawAsset = collectionsMap?.[event.apiCollectionId] || meta.agenticAsset || meta.agentName || event.host || null;
     const inferenceHookClient = getClaudeInferenceHookClient(event.host);
-    const agenticAssetTag = inferenceHookClient || getAssetServiceName(rawAsset);
-    const isClaudeToolRpc = inferenceHookClient && /^\/(?:mcp\/)?tools\/(?:call|list)(?=[/?#]|$)/i.test(event.url || "");
-    const skillOrToolName = isClaudeToolRpc ? null : deriveSkillOrToolName(event.url);
+    const toolRpc = getMcpToolRpcAgent(event.host, event.url, inferenceHookClient);
+    const toolRpcAgent = toolRpc?.agent;
+    const agenticAssetTag = toolRpcAgent || inferenceHookClient || getAssetServiceName(rawAsset);
+    const skillOrToolName = toolRpcAgent ? null : deriveSkillOrToolName(event.url);
 
     const isPromptOrTool = typeLabel === "Prompt" || typeLabel === "Tool";
     // extractPromptBody unpacks a chat-shaped body ({messages: [...]}) to the actual last user
@@ -679,6 +691,8 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
         agenticAsset: skillOrToolName || (agenticAssetTag ? formatDisplayName(agenticAssetTag) : null),
         agenticAssetRaw: rawAsset,
         agenticAssetTag: skillOrToolName ? (typeLabel === "Skill" ? "skill" : typeLabel === "Tool" ? "tool" : agenticAssetTag) : agenticAssetTag,
+        // The column names the agent for MCP tool calls; approvals target the host, so name its server.
+        agenticAssetServer: toolRpc?.server ? formatDisplayName(toolRpc.server) : null,
         action,
         policyName,
         _status: event.status || "ACTIVE",
@@ -802,11 +816,7 @@ function ViolationsDashboard({ summaryData, usernameMap, summary, onSeverityClic
         renderValue: () => <Text variant="bodyMd">{item.count.toLocaleString("en-US")}</Text>,
     }));
 
-    // Argus: label each host exactly the way the table's Agentic Asset column does
-    // (formatAssetDisplayName), then merge hosts that collapse to the same label - e.g. two
-    // different *.amazonaws.com hosts both render as "Com". Keeps the card and the column in sync
-    // without needing a server-side asset aggregation; the underlying hosts stay on the row so a
-    // click can filter by all of them.
+    // Group by the table's asset label and keep the original hosts for click-through filtering.
     const assetGroups = new Map();
     (topHosts || []).forEach((item) => {
         const label = formatAssetDisplayName(item.host) || item.name || "-";

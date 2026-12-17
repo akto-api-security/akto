@@ -5,6 +5,7 @@ import com.akto.listener.InfraMetricsListener;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.metrics.MetricLabelBuilder;
+import com.akto.service.TimedService;
 
 import io.micrometer.core.instrument.Tag;
 import io.micrometer.core.instrument.Timer;
@@ -22,6 +23,16 @@ public class InfraMetricsFilter implements Filter {
 
     private static final LoggerMaker loggerMaker = new LoggerMaker(InfraMetricsFilter.class, LogDb.DASHBOARD);
 
+    static String slowRequestLog(HttpServletRequest request, HttpServletResponse response, long durationMs, boolean completed) {
+        if (durationMs < 1000) return null;
+        String route = MetricLabelBuilder.templatize(request.getRequestURI());
+        // Never include query parameters, path credentials or arbitrary user input.
+        if (route == null || !route.matches("/api/[a-zA-Z][a-zA-Z0-9_-]{0,100}/?")) route = "/api/other";
+        return "SlowDashboardApi route=" + route + " accountId=" + Context.accountId.get()
+                + " status=" + (completed || response.isCommitted() ? response.getStatus() : "unhandled")
+                + " durationMs=" + durationMs + TimedService.requestSteps(request);
+    }
+
     @Override
     public void init(FilterConfig filterConfig) { }
 
@@ -32,10 +43,21 @@ public class InfraMetricsFilter implements Filter {
 
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain filterChain) throws IOException, ServletException {
-        long start = System.currentTimeMillis();
-        filterChain.doFilter(request, response);
-        long end = System.currentTimeMillis();
-        long duration = end - start;
+        long start = System.nanoTime();
+        boolean completed = false;
+        long duration;
+        try {
+            filterChain.doFilter(request, response);
+            completed = true;
+        } finally {
+            duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            try {
+                String message = slowRequestLog((HttpServletRequest) request, (HttpServletResponse) response, duration, completed);
+                if (message != null) loggerMaker.warn(message);
+            } catch (RuntimeException ignored) {
+                // Diagnostics must not mask failures from the request chain.
+            }
+        }
 
         try {
             HttpServletResponse httpServletResponse = (HttpServletResponse) response;

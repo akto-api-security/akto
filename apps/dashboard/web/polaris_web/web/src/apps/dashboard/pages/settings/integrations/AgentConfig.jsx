@@ -34,6 +34,8 @@ const OPENAI_MODELS = [
 ]
 
 const ANTHROPIC_MODELS = [
+  { label: "Claude Haiku 5.5", value: "claude-haiku-5-5" },
+  { label: "Claude Sonnet 5.5", value: "claude-sonnet-5-5" },
   { label: "Claude Sonnet 4.6", value: "claude-sonnet-4-6" },
   { label: "Claude Haiku 4.5", value: "claude-haiku-4-5" },
   { label: "Claude Opus 4.8", value: "claude-opus-4-8" },
@@ -128,6 +130,8 @@ const MODEL_TYPE_LABELS = {
 }
 
 const ALL_PROVIDERS = Object.values(MODEL_TYPES)
+// Providers Akto's LLM features can call, so the only ones offered for a feature's own model.
+const FEATURE_PROVIDERS = [MODEL_TYPES.OPENAI, MODEL_TYPES.ANTHROPIC, MODEL_TYPES.AZURE_OPENAI]
 
 /*
  * Default model categories. Each one uses Akto's default model until the user sets their own,
@@ -140,7 +144,10 @@ const AGENT_CATEGORIES = [
     description: "Answers and suggestions in Ask Akto.",
     reservedName: "ask-akto",
     providers: ALL_PROVIDERS,
-    features: ["Ask Akto", "Suggested questions"],
+    features: [
+      { title: "Ask Akto" },
+      { title: "Suggested questions", reservedName: "ask-akto-suggestions" },
+    ],
   },
   {
     key: "insights-analysis",
@@ -148,7 +155,12 @@ const AGENT_CATEGORIES = [
     description: "AI that summarises activity, explains findings and checks test results.",
     reservedName: "insights-analysis",
     providers: ALL_PROVIDERS,
-    features: ["Insights and posture narratives", "Profile and activity summaries", "Test editor AI", "Analyze vulnerability"],
+    features: [
+      { title: "Insights and posture narratives", reservedName: "insights-narratives" },
+      { title: "Profile and activity summaries", reservedName: "activity-summaries" },
+      { title: "Test editor AI", reservedName: "test-editor" },
+      { title: "Analyze vulnerability", reservedName: "vulnerability-analysis" },
+    ],
   },
   {
     key: "red-teaming",
@@ -159,7 +171,10 @@ const AGENT_CATEGORIES = [
     // Red teaming has a default model for these providers, and a fast model for its quick steps.
     modelOptionalFor: [MODEL_TYPES.ANTHROPIC, MODEL_TYPES.BEDROCK, MODEL_TYPES.VERTEX_AI],
     fastModel: true,
-    features: ["Red teaming", "Prompt hardening"],
+    features: [
+      { title: "Red teaming" },
+      { title: "Prompt hardening", reservedName: "prompt-hardening" },
+    ],
   },
   {
     key: "guardrails",
@@ -167,7 +182,18 @@ const AGENT_CATEGORIES = [
     description: "Checks prompts, responses and tools against your policies.",
     reservedName: "guardrails",
     providers: ALL_PROVIDERS,
-    features: ["Guardrail suggestions and compliance", "Agent Guard labelling", "MCP tool maliciousness", "Conversation continuity"],
+    features: [
+      { title: "Guardrail suggestions and compliance", reservedName: "guardrail-suggestions" },
+      { title: "Agent Guard labelling", reservedName: "agent-guard-labelling" },
+      { title: "MCP tool maliciousness", reservedName: "mcp-tool-maliciousness" },
+      { title: "Conversation continuity", reservedName: "conversation-continuity" },
+      {
+        title: "Guardrails Validation",
+        reservedName: "guardrails-validation",
+        // Agent Guard rechecks its blocks on Anthropic only.
+        providers: [MODEL_TYPES.ANTHROPIC],
+      },
+    ],
   },
   {
     key: "smart-testing",
@@ -175,7 +201,7 @@ const AGENT_CATEGORIES = [
     description: "AI pentesting that plans and runs tests against your APIs.",
     reservedName: "smart-testing",
     providers: ALL_PROVIDERS,
-    features: ["API Pentesting"],
+    features: [{ title: "API Pentesting" }],
   },
 ]
 
@@ -353,12 +379,25 @@ function getModelSections(type, data, setData, category) {
 
 }
 
+// Features with a reservedName (LlmServices FEATURE_*) can have their own model, used ahead of the category's.
+function featureTargetsOf(category) {
+  return category.features
+    .filter((f) => f.reservedName)
+    .map((f) => ({ providers: FEATURE_PROVIDERS, ...f, key: f.reservedName }))
+}
+
+// The category itself, then its features: the targets a model can be saved for.
+function targetsOf(category) {
+  return [category, ...featureTargetsOf(category)]
+}
+
 function AgentConfig() {
 
   const { canCall } = usePermissions()
   let cardContent = "Configure agents to unlock the magical power of LLMs and make your security team more efficient. Akto's agents can be used to look for false positives, analyze traffic and much more."
 
   const [modalCategory, setModalCategory] = useState(null)
+  const [modalTarget, setModalTarget] = useState(null)
   const [data, setData] = useState({})
   const [modelType, setModelType] = useState(MODEL_TYPES.OPENAI)
   const [modelList, setModelList] = useState([])
@@ -384,32 +423,45 @@ function AgentConfig() {
     return model?.type?._name || model?.type
   }
 
-  function openModal(category) {
-    const custom = findCategoryModel(category)
-    const currentType = typeOf(custom)
-    // Start from the current provider when it is allowed here, else the category's first one.
-    setModelType(category.providers.includes(currentType) ? currentType : category.providers[0])
-    setData({})
+  function summaryOf(target) {
+    const custom = findCategoryModel(target)
+    const typeName = typeOf(custom)
+    const providerLabel = custom ? (MODEL_TYPE_LABELS[typeName] || typeName) : null
+    const modelText = custom ? (custom.params?.model || `Default ${providerLabel} model`) : "Akto managed"
+    return { custom, providerLabel, modelText }
+  }
+
+  function openModal(category, target = category) {
     setModalCategory(category)
+    selectTarget(target)
+  }
+
+  function selectTarget(target) {
+    const currentType = typeOf(findCategoryModel(target))
+    // Start from the current provider when it is allowed here, else the target's first one.
+    setModelType(target.providers.includes(currentType) ? currentType : target.providers[0])
+    setData({})
+    setModalTarget(target)
   }
 
   function closeModal() {
     setData({})
+    setModalTarget(null)
     setModalCategory(null)
   }
 
-  const modelMissing = modalCategory && !isModelOptional(modalCategory, modelType) && !(data.model || "").trim()
+  const modelMissing = modalTarget && !isModelOptional(modalTarget, modelType) && !(data.model || "").trim()
 
   async function saveModel() {
-    const category = modalCategory
+    const target = modalTarget
     setSaving(true)
     try {
-      // Names are unique, so an existing custom model for this category is replaced.
-      if (findCategoryModel(category)) {
-        await api.deleteAgentModel({ name: category.reservedName })
+      // Names are unique, so an existing custom model for this target is replaced.
+      if (findCategoryModel(target)) {
+        await api.deleteAgentModel({ name: target.reservedName })
       }
-      await api.saveAgentModel({ type: modelType, ...data, name: category.reservedName })
-      func.setToast(true, false, `Model set for ${category.title}`)
+      await api.saveAgentModel({ type: modelType, ...data, name: target.reservedName })
+      func.setToast(true, false, `Model set for ${target.title}`)
       closeModal()
     } finally {
       setSaving(false)
@@ -417,17 +469,56 @@ function AgentConfig() {
     }
   }
 
-  async function useAktoDefault(category) {
-    await api.deleteAgentModel({ name: category.reservedName })
-    func.setToast(true, false, `${category.title} now uses Akto's default model`)
+  async function useAktoDefault(target) {
+    await api.deleteAgentModel({ name: target.reservedName })
+    func.setToast(true, false, `${target.title} now uses Akto's default model`)
     await fetchModels()
   }
 
+  function resetButton(target, providerLabel) {
+    return (
+      <Button
+        plain
+        monochrome
+        removeUnderline
+        onClick={() => func.showConfirmationModal(
+          `${target.title} will stop using your ${providerLabel} model and go back to Akto's default model.`,
+          "Reset",
+          () => useAktoDefault(target)
+        )}
+        disabled={!canCall('api/deleteAgentModel')}
+      >
+        Reset to default
+      </Button>
+    )
+  }
+
+  function renderFeatureModel(category, feature) {
+    const { custom, providerLabel, modelText } = summaryOf(feature)
+    if (!custom) return null
+    return (
+      <VerticalStack gap="1" key={feature.key}>
+        <Text color="subdued" variant="bodySm" fontWeight="medium">{feature.title}</Text>
+        <Text variant="headingSm" as="p" breakWord>{modelText}</Text>
+        <Text color="subdued" variant="bodySm">{providerLabel}</Text>
+        <HorizontalStack gap="3">
+          <Button
+            plain
+            removeUnderline
+            onClick={() => openModal(category, feature)}
+            disabled={!canCall('api/saveAgentModel') || !canCall('api/deleteAgentModel')}
+          >
+            Change model
+          </Button>
+          {resetButton(feature, providerLabel)}
+        </HorizontalStack>
+      </VerticalStack>
+    )
+  }
+
   function renderCategory(category) {
-    const custom = findCategoryModel(category)
-    const typeName = typeOf(custom)
-    const providerLabel = custom ? (MODEL_TYPE_LABELS[typeName] || typeName) : null
-    const modelText = custom ? (custom.params?.model || `Default ${providerLabel} model`) : "Akto managed"
+    const { custom, providerLabel, modelText } = summaryOf(category)
+    const anyCustom = targetsOf(category).some((t) => findCategoryModel(t))
     return (
       <LegacyCard key={category.key}>
         <HorizontalGrid columns={{ xs: "1fr", md: "1fr 300px" }}>
@@ -435,11 +526,11 @@ function AgentConfig() {
             <VerticalStack gap="3">
               <HorizontalStack gap="2" blockAlign="center">
                 <Text variant="headingMd" as="h3">{category.title}</Text>
-                {custom ? <Badge status="success">Custom</Badge> : <Badge>Akto default</Badge>}
+                {anyCustom ? <Badge status="success">Custom</Badge> : <Badge>Akto default</Badge>}
               </HorizontalStack>
               <Text color="subdued">{category.description}</Text>
               <HorizontalStack gap="2">
-                {category.features.map((f) => <Tag key={f}>{f}</Tag>)}
+                {category.features.map((f) => <Tag key={f.title}>{f.title}</Tag>)}
               </HorizontalStack>
             </VerticalStack>
           </Box>
@@ -450,6 +541,7 @@ function AgentConfig() {
                 <Text variant="headingSm" as="p" breakWord>{modelText}</Text>
                 <Text color="subdued" variant="bodySm">{custom ? providerLabel : "No setup needed"}</Text>
               </VerticalStack>
+              {featureTargetsOf(category).map((feature) => renderFeatureModel(category, feature))}
               <VerticalStack gap="2" inlineAlign="start">
                 <Button
                   primary
@@ -458,21 +550,7 @@ function AgentConfig() {
                 >
                   {custom ? "Change model" : "Use own model"}
                 </Button>
-                {custom ? (
-                  <Button
-                    plain
-                    monochrome
-                    removeUnderline
-                    onClick={() => func.showConfirmationModal(
-                      `${category.title} will stop using your ${providerLabel} model and go back to Akto's default model.`,
-                      "Reset",
-                      () => useAktoDefault(category)
-                    )}
-                    disabled={!canCall('api/deleteAgentModel')}
-                  >
-                    Reset to default
-                  </Button>
-                ) : null}
+                {custom ? resetButton(category, providerLabel) : null}
               </VerticalStack>
             </VerticalStack>
           </Box>
@@ -504,20 +582,37 @@ function AgentConfig() {
           secondaryActions={[{ content: 'Cancel', onAction: closeModal }]}
         >
           <Modal.Section>
-            <Dropdown
-              id={`model-type-${modalCategory.key}`}
-              key={`model-type-${modalCategory.key}`}
-              label="Provider"
-              menuItems={modalCategory.providers.map((t) => ({ label: MODEL_TYPE_LABELS[t], value: t }))}
-              initial={modelType}
-              selected={(value) => {
-                setModelType(value)
-                setData({})
-              }} />
+            <VerticalStack gap="4">
+              {featureTargetsOf(modalCategory).length > 0 ? (
+                <Dropdown
+                  id={`model-target-${modalCategory.key}`}
+                  key={`model-target-${modalCategory.key}`}
+                  label="Use for"
+                  menuItems={targetsOf(modalCategory).map((t) => ({
+                    label: t === modalCategory ? `${t.title} (All features)` : t.title,
+                    value: t.key,
+                  }))}
+                  initial={modalTarget.key}
+                  selected={(key) => {
+                    const target = targetsOf(modalCategory).find((t) => t.key === key)
+                    if (target) selectTarget(target)
+                  }} />
+              ) : null}
+              <Dropdown
+                id={`model-type-${modalTarget.key}`}
+                key={`model-type-${modalTarget.key}`}
+                label="Provider"
+                menuItems={modalTarget.providers.map((t) => ({ label: MODEL_TYPE_LABELS[t], value: t }))}
+                initial={modelType}
+                selected={(value) => {
+                  setModelType(value)
+                  setData({})
+                }} />
+            </VerticalStack>
           </Modal.Section>
           <Modal.Section>
             <VerticalStack gap="2">
-              {getModelSections(modelType, data, setData, modalCategory).map((section) => section.component)}
+              {getModelSections(modelType, data, setData, modalTarget).map((section) => section.component)}
             </VerticalStack>
           </Modal.Section>
         </Modal>

@@ -1,5 +1,6 @@
 package com.akto.dao.testing.sources;
 
+import com.mongodb.ReadPreference;
 import com.akto.dao.AccountsContextDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.testing.sources.TestSourceConfig;
@@ -17,6 +18,11 @@ public class TestSourceConfigsDao extends AccountsContextDao<TestSourceConfig> {
     AtomicInteger lastUpdatedTs = new AtomicInteger(0);
     private final int REFRESH_TIME = 10 * 60;
     public static final TestSourceConfigsDao instance = new TestSourceConfigsDao();
+    public static final TestSourceConfigsDao dashboardReads = new TestSourceConfigsDao(ReadPreference.secondaryPreferred());
+
+    private TestSourceConfigsDao(ReadPreference preference) {
+        super(preference);
+    }
 
     private TestSourceConfigsDao() {}
 

@@ -2,7 +2,11 @@ package com.akto.service;
 
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.opensymphony.xwork2.ActionContext;
 
+import javax.servlet.ServletRequest;
+import java.util.Collection;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
@@ -15,6 +19,54 @@ import java.util.function.ToIntFunction;
  * dashboard logs), named after the extending class.
  */
 public abstract class TimedService {
+
+    private static final String STEPS = TimedService.class.getName() + ".steps";
+
+    @FunctionalInterface
+    public interface RequestStep<T, E extends Exception> {
+        T run() throws E;
+    }
+
+    /** Collect only fixed labels, timings and counts. The metrics filter logs them once for slow APIs. */
+    public static <T, E extends Exception> T requestStep(String label, RequestStep<T, E> work) throws E {
+        ActionContext context = ActionContext.getContext();
+        ServletRequest request = context == null ? null : context.getServletRequest();
+        if (request == null) return work.run();
+
+        long start = System.nanoTime();
+        T result = null;
+        boolean completed = false;
+        try {
+            result = work.run();
+            completed = true;
+            return result;
+        } finally {
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            try {
+                appendStep(request, label, elapsed, result, completed);
+            } catch (RuntimeException ignored) {
+                // Request diagnostics must not alter the result or obscure the original exception.
+            }
+        }
+    }
+
+    private static void appendStep(ServletRequest request, String label, long elapsed, Object result, boolean completed) {
+        StringBuilder steps = (StringBuilder) request.getAttribute(STEPS);
+        if (steps == null) {
+            steps = new StringBuilder();
+            request.setAttribute(STEPS, steps);
+        }
+        steps.append(' ').append(label).append("Ms=").append(elapsed);
+        if (!completed) steps.append(" failedStep=").append(label);
+        if (result instanceof Collection<?>) {
+            steps.append(' ').append(label).append("Rows=").append(((Collection<?>) result).size());
+        }
+    }
+
+    public static String requestSteps(ServletRequest request) {
+        Object steps = request.getAttribute(STEPS);
+        return steps == null ? "" : steps.toString();
+    }
 
     protected final LoggerMaker logger = new LoggerMaker(getClass(), LogDb.DASHBOARD);
 
@@ -29,11 +81,20 @@ public abstract class TimedService {
         try {
             result = body.get();
         } catch (RuntimeException e) {
-            logger.errorAndAddToDb(describe(label, startMs) + " and failed: " + e.getMessage());
+            logTiming(describe(label, startMs), e);
             throw e;
         }
-        logger.infoAndAddToDb(describe(label, startMs) + (rowCount == null ? "" : ", " + rowCount.applyAsInt(result) + " rows"));
+        logTiming(describe(label, startMs) + (rowCount == null ? "" : ", " + rowCount.applyAsInt(result) + " rows"), null);
         return result;
+    }
+
+    /** Services profiling hot paths can override this to avoid extra database writes. */
+    protected void logTiming(String message, RuntimeException failure) {
+        if (failure == null) {
+            logger.infoAndAddToDb(message);
+        } else {
+            logger.errorAndAddToDb(message + " and failed: " + failure.getMessage());
+        }
     }
 
     protected void timed(String label, Runnable body) {

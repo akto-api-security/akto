@@ -69,6 +69,27 @@ public final class LlmServiceChains {
         CATEGORY.put(LlmServices.PROMPT_HARDENING, LlmServices.CATEGORY_RED_TEAMING);
     }
 
+    // Service key -> its feature's agent_models name; the feature's model goes ahead of the category's.
+    static final Map<String, String> FEATURE = new HashMap<>();
+    static {
+        FEATURE.put(LlmServices.ASK_AKTO_TILES, LlmServices.FEATURE_ASK_AKTO_SUGGESTIONS);
+        for (String s : new String[] {LlmServices.INSIGHTS_OVERVIEW, LlmServices.ARGUS_INSIGHT_CARDS,
+                LlmServices.ARGUS_ATTACK_FLOW}) {
+            FEATURE.put(s, LlmServices.FEATURE_INSIGHTS_NARRATIVES);
+        }
+        for (String s : new String[] {LlmServices.QUERY_TOPIC, LlmServices.AGENT_DOMAIN, LlmServices.TOOL_CAPABILITY}) {
+            FEATURE.put(s, LlmServices.FEATURE_ACTIVITY_SUMMARIES);
+        }
+        FEATURE.put(LlmServices.TEST_EDITOR, LlmServices.FEATURE_TEST_EDITOR);
+        FEATURE.put(LlmServices.VULNERABILITY_ANALYSIS, LlmServices.FEATURE_VULNERABILITY_ANALYSIS);
+        FEATURE.put(LlmServices.GUARDRAIL_COMPLIANCE, LlmServices.FEATURE_GUARDRAIL_SUGGESTIONS);
+        FEATURE.put(LlmServices.GUARDRAIL_SUGGESTION, LlmServices.FEATURE_GUARDRAIL_SUGGESTIONS);
+        FEATURE.put(LlmServices.AGENT_GUARD_LABELING, LlmServices.FEATURE_AGENT_GUARD_LABELLING);
+        FEATURE.put(LlmServices.MCP_TOOL_MALICIOUSNESS, LlmServices.FEATURE_MCP_TOOL_MALICIOUSNESS);
+        FEATURE.put(LlmServices.CONVERSATION_CONTINUITY, LlmServices.FEATURE_CONVERSATION_CONTINUITY);
+        FEATURE.put(LlmServices.PROMPT_HARDENING, LlmServices.FEATURE_PROMPT_HARDENING);
+    }
+
     private static final Map<String, Entry> CACHE = new ConcurrentHashMap<>();
     private static final Map<String, AccountModel> ACCOUNT_MODELS = new ConcurrentHashMap<>();
     private static final Map<String, Breaker> BREAKERS = new ConcurrentHashMap<>();
@@ -81,9 +102,9 @@ public final class LlmServiceChains {
         logger.info("llm chain " + service + ": called");
         Integer accountId = Context.accountId.get();
         String category = CATEGORY.get(service);
-        Model accountModel = accountModelFor(accountId, category);
-        // The account's own model (agent_models), else Akto's chain for the service key; either way
-        // the handler's Azure tier is the backup.
+        Model accountModel = accountModelFor(accountId, FEATURE.get(service));
+        if (accountModel == null) accountModel = accountModelFor(accountId, category);
+        // Account's feature model, else its category's (agent_models), else Akto's chain; Azure tier is the backup.
         List<Model> chain;
         String source;
         if (accountModel != null) {
@@ -113,6 +134,7 @@ public final class LlmServiceChains {
                 if (result != null && !result.trim().isEmpty()) {
                     breaker.skipUntil = 0;
                     logger.info("llm usage account=" + accountId + " service=" + service + " category=" + category
+                            + (own ? " agent_model=" + accountModel.getName() : "")
                             + " provider=" + target.getType() + " model=" + modelOf(target)
                             + " source=" + (!own && target.getType() == ModelType.AZURE_OPENAI ? "azure_backup" : source));
                     return result;
@@ -136,7 +158,7 @@ public final class LlmServiceChains {
         return null;
     }
 
-    // Cached per account and category for CONFIG_TTL_MS; null when the account has none we can call.
+    // Cached per account and name for CONFIG_TTL_MS; null when the account has none we can call.
     static Model accountModelFor(Integer accountId, String category) {
         if (accountId == null || category == null) return null;
         String key = accountId + "|" + category;

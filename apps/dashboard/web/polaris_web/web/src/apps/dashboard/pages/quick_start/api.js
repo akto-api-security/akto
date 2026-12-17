@@ -203,6 +203,22 @@ const api = {
         })
     },
 
+    fetchNewRelicTraceImport() {
+        return request({ url: '/api/fetchNewRelicTraceImport', method: 'post', data: {} })
+    },
+
+    removeNewRelicTraceImport() {
+        return request({ url: '/api/removeNewRelicTraceImport', method: 'post', data: {} })
+    },
+
+    discoverNewRelicTraceAccounts(newRelicUserKey) {
+        return request({
+            url: '/api/discoverNewRelicTraceAccounts',
+            method: 'post',
+            data: { newRelicUserKey },
+        })
+    },
+
     initiateMCPScan(serverUrl, authKey, authValue, dashboardUrl, testRoleHexId, miniTestingName) {
         return request({
             url: '/api/initiateMCPScan',
@@ -467,6 +483,22 @@ const api = {
             url: '/api/executeSentinelOneRemoteScript',
             method: 'post',
             data: { scriptId, executeAgentIds, executeTaskDescription, executeInputParams }
+        })
+    },
+
+    fetchSentinelOneHooksStatus() {
+        return request({
+            url: '/api/fetchSentinelOneHooksStatus',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    removeSentinelOneHooks(guardrailTargetMode, guardrailAgentIds) {
+        return request({
+            url: '/api/removeSentinelOneHooks',
+            method: 'post',
+            data: { guardrailTargetMode, guardrailAgentIds }
         })
     },
 

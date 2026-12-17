@@ -814,6 +814,27 @@ const settingRequests = {
             data: { url, authToken }
         })
     },
+    fetchSentinelIntegration() {
+        return request({
+            url: '/api/fetchSentinelIntegration',
+            method: 'post',
+            data: {}
+        })
+    },
+    saveSentinelIntegration(settings) {
+        return request({
+            url: '/api/saveSentinelIntegration',
+            method: 'post',
+            data: settings
+        })
+    },
+    testSentinelIntegration(settings) {
+        return request({
+            url: '/api/testSentinelIntegration',
+            method: 'post',
+            data: settings
+        })
+    },
     testDatadogIntegration() {
         return request({
             url: '/api/testDatadogIntegration',

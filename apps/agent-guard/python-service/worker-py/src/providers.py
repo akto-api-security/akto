@@ -61,8 +61,8 @@ _IDENTITY = {"Accept-Encoding": "identity"}
 # verdict, so a block never flips to allow between identical requests.
 _TEMPERATURE = 0.0
 
-# Process-wide cache of built providers, keyed by (provider, model, base_url, deployment).
-_PROVIDER_CACHE: dict[tuple[str, str, str, str], "LLMProvider"] = {}
+# Built providers, keyed by (provider, model, base_url, deployment), plus the api key for an account's own model.
+_PROVIDER_CACHE: dict[tuple[str, ...], "LLMProvider"] = {}
 
 
 def _redact_secret(secret: str, keep: int = 4) -> str:
@@ -85,7 +85,7 @@ def _redact_secret(secret: str, keep: int = 4) -> str:
 
 
 def _cached_provider(
-    cache_key: tuple[str, str, str, str], builder: Callable[[], Optional["LLMProvider"]]
+    cache_key: tuple[str, ...], builder: Callable[[], Optional["LLMProvider"]]
 ) -> Optional["LLMProvider"]:
     cached = _PROVIDER_CACHE.get(cache_key)
     if cached is not None:
@@ -292,18 +292,26 @@ class AnthropicProvider(LLMProvider):
         # scanned text, not our own config; for the Password scanner it IS the
         # secret the scan exists to catch.
         client = http_client.get_client()
-        body = await _post_json_logged(
-            client,
-            self._messages_url(),
-            self._headers(),
-            {
-                "model": self.model,
-                "max_tokens": _max_tokens(),
-                "messages": [{"role": "user", "content": prompt}],
-            },
-            self._log_tag,
-        )
+        request = {
+            "model": self.model,
+            "max_tokens": _max_tokens(),
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        thinking = _thinking_off(self.model)
+        if thinking:
+            request["thinking"] = thinking
+        body = await _post_json_logged(client, self._messages_url(), self._headers(), request, self._log_tag)
         return _anthropic_text(body)
+
+
+def _thinking_off(model: str) -> dict[str, str] | None:
+    """`thinking` that turns it off on Haiku 5 and Sonnet 5, which think by default; Sonnet 5.5 rejects "disabled"."""
+    name = model.lower()
+    if "sonnet-5-5" in name:
+        return {"type": "between_tools"}
+    if "haiku-5" in name or "sonnet-5" in name:
+        return {"type": "disabled"}
+    return None
 
 
 def _anthropic_text(body: dict) -> str:
@@ -1498,6 +1506,12 @@ def build_provider_from_config(entry: dict[str, Any]) -> LLMProvider | None:
         # model/baseUrl (e.g. a VPC interface endpoint) are routing, not secrets;
         # credentials and region stay env-only.
         return _dispatch(name, model, (entry.get("baseUrl") or "").strip())
+    api_key = (entry.get("apiKey") or "").strip()
+    if name == "anthropic" and api_key:
+        # the account's own key, set by account_model; Akto's env key is never used for it
+        return _cached_provider(
+            (name, model, "", "", api_key), lambda: AnthropicProvider(api_key, model or DEFAULT_ANTHROPIC_MODEL)
+        )
     return _dispatch(name, model, "")
 
 

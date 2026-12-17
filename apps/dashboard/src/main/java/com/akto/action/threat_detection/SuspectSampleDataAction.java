@@ -1,5 +1,7 @@
 package com.akto.action.threat_detection;
 
+import static com.akto.service.TimedService.requestStep;
+
 import com.akto.ProtoMessageUtils;
 import com.akto.dao.RBACDao;
 import com.akto.dao.UsersDao;
@@ -296,14 +298,14 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
     StringEntity requestEntity = new StringEntity(msg, ContentType.APPLICATION_JSON);
     post.setEntity(requestEntity);
 
-    try (CloseableHttpResponse resp = this.httpClient.execute(post)) {
-      String responseBody = ThreatsUtils.readResponseBody(resp.getEntity());
+    try (CloseableHttpResponse resp = requestStep("threatHeaders", () -> this.httpClient.execute(post))) {
+      String responseBody = requestStep("threatBody", () -> ThreatsUtils.readResponseBody(resp.getEntity()));
 
-      ProtoMessageUtils.<ListMaliciousRequestsResponse>toProtoMessage(
-          ListMaliciousRequestsResponse.class, responseBody)
+      requestStep("threatParse", () -> ProtoMessageUtils.<ListMaliciousRequestsResponse>toProtoMessage(
+          ListMaliciousRequestsResponse.class, responseBody))
           .ifPresent(
               m -> {
-                this.maliciousEvents = m.getMaliciousEventsList().stream()
+                this.maliciousEvents = requestStep("threatMap", () -> m.getMaliciousEventsList().stream()
                     .map(
                         smr -> {
                             DashboardMaliciousEvent event = new DashboardMaliciousEvent(
@@ -352,7 +354,7 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
                             }
                             return event;
                         })
-                    .collect(Collectors.toList());
+                    .collect(Collectors.toList()));
                 this.total = m.getTotal();
               });
     } catch (Exception e) {

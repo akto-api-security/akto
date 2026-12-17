@@ -31,6 +31,7 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
         isDraft,
         initialDraftId,
         initialStep,
+        enableBlockedMessageByHeader: true,
     });
     const [existingPolicies, setExistingPolicies] = useState([]);
     useEffect(() => {
@@ -244,7 +245,26 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
     let footer = null;
     if (form.currentStep === PolicyDetailsConfig.number) {
         main = (<Box padding="5">
-        <BlueprintStep name={form.name} setName={form.setName} description={form.description} setDescription={form.setDescription} blockedMessage={form.blockedMessage} setBlockedMessage={form.setBlockedMessage} severity={form.severity} setSeverity={form.setSeverity} applyToResponses={form.applyToResponses} setApplyToResponses={form.setApplyToResponses} applyBlueprint={form.applyBlueprint} onCancel={form.handleClose} onNext={form.handleNext} onCreate={() => form.handleSave({ active: true })} creating={form.loading} canCreate={form.allStepsValid && form.canCall('api/createGuardrailPolicy')}/>
+        <BlueprintStep
+            name={form.name}
+            setName={form.setName}
+            description={form.description}
+            setDescription={form.setDescription}
+            blockedMessage={form.blockedMessage}
+            setBlockedMessage={form.setBlockedMessage}
+            blockedMessageByHeader={form.blockedMessageByHeader}
+            setBlockedMessageByHeader={form.setBlockedMessageByHeader}
+            severity={form.severity}
+            setSeverity={form.setSeverity}
+            applyToResponses={form.applyToResponses}
+            setApplyToResponses={form.setApplyToResponses}
+            applyBlueprint={form.applyBlueprint}
+            onCancel={form.handleClose}
+            onNext={form.handleNext}
+            onCreate={() => form.handleSave({ active: true })}
+            creating={form.loading}
+            canCreate={form.allStepsValid && form.canCall('api/createGuardrailPolicy')}
+        />
       </Box>);
     }
     else if (form.currentStep === ContentPolicyConfig.number) {

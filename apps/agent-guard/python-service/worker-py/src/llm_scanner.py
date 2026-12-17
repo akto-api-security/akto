@@ -123,7 +123,7 @@ def parse_values_result(scanner_name: str, raw: str) -> dict[str, Any]:
     }
 
 
-def parse_llm_result(scanner_name: str, raw: str) -> dict[str, Any]:
+def parse_llm_result(scanner_name: str, raw: str, *, require_explicit_flag: bool = False) -> dict[str, Any]:
     parsed = json.loads(_clean_json(raw))
 
     details: dict[str, Any] = {}
@@ -132,6 +132,8 @@ def parse_llm_result(scanner_name: str, raw: str) -> dict[str, Any]:
         details["reason"] = reason
 
     flag_key = _SCANNER_FLAG_KEYS.get(scanner_name)
+    if require_explicit_flag and (flag_key is None or not isinstance(parsed.get(flag_key), bool)):
+        raise ValueError(f"expected a boolean verdict for {scanner_name}")
     if flag_key is None:
         return {"is_valid": True, "risk_score": 0.0, "details": details}
 
@@ -181,11 +183,21 @@ class LLMScanner:
     regenerated asynchronously rather than on the blocking path.
     """
 
-    def __init__(self, provider: LLMProvider, response_format: str = ""):
+    def __init__(self, provider: LLMProvider, response_format: str = "", prompt_name: str = ""):
         self.provider = provider
         self.response_format = (response_format or "").strip().lower()
+        # The prompt variant to build (e.g. Gemma-tuned); the provider's own unless asked for another.
+        self.prompt_name = prompt_name or provider.prompt_name
 
-    async def scan(self, scanner_name: str, scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]:
+    async def scan(
+        self,
+        scanner_name: str,
+        scanner_type: str,
+        text: str,
+        config: dict[str, Any],
+        *,
+        require_explicit_flag: bool = False,
+    ) -> dict[str, Any]:
         if scanner_name not in LLM_SUPPORTED_SCANNERS:
             raise ValueError(f"Scanner {scanner_name} not supported by LLM path")
 
@@ -210,7 +222,7 @@ class LLMScanner:
                 scanner_type,
                 config,
                 text,
-                provider_name=self.provider.prompt_name,
+                provider_name=self.prompt_name,
                 response_format=self.response_format,
             )
             if prompt is None:
@@ -219,7 +231,11 @@ class LLMScanner:
             raw = await self.provider.complete(prompt)
             logger.debug(f"[LLMScanner] {scanner_name} raw response: {raw!r}")
             effective = resolve_response_format(scanner_name, scanner_type, self.response_format)
-            result = _FORMAT_PARSERS.get(effective, parse_llm_result)(scanner_name, raw)
+            parser = _FORMAT_PARSERS.get(effective)
+            if parser is None:
+                result = parse_llm_result(scanner_name, raw, require_explicit_flag=require_explicit_flag)
+            else:
+                result = parser(scanner_name, raw)
 
         elapsed_ms = (time.time() - start) * 1000
         result["details"]["llm_provider"] = self.provider.name

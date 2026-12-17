@@ -5,6 +5,7 @@ import com.akto.dto.ApiCollectionStats;
 import com.akto.dto.rbac.UsersCollectionsList;
 import com.akto.dto.traffic.CollectionTags;
 import com.akto.util.Constants;
+import com.mongodb.ReadPreference;
 import com.mongodb.client.model.BulkWriteOptions;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.IndexOptions;
@@ -27,6 +28,13 @@ import java.util.List;
 public class ApiCollectionStatsDao extends AccountsContextDaoWithRbac<ApiCollectionStats> {
 
     public static final ApiCollectionStatsDao instance = new ApiCollectionStatsDao();
+    public static final ApiCollectionStatsDao dashboardReads = new ApiCollectionStatsDao(ReadPreference.secondaryPreferred());
+
+    public ApiCollectionStatsDao() {}
+
+    private ApiCollectionStatsDao(ReadPreference preference) {
+        super(preference);
+    }
 
     /** Name of the count field of the $group stages that count rows. */
     public static final String COUNT = SingleTypeInfoDao._COUNT;
@@ -73,6 +81,11 @@ public class ApiCollectionStatsDao extends AccountsContextDaoWithRbac<ApiCollect
      */
     @Override
     protected Bson modifyFilters(Bson originalQuery, boolean ignoreGroupFilter, boolean ignoreSummaryIdFilter) {
+        // A lagging replica may have fewer rows than the current access list. Keep the ID
+        // filter even when the counts match, since the sets of IDs can differ.
+        if (this == dashboardReads) {
+            return super.modifyFilters(originalQuery, ignoreGroupFilter, ignoreSummaryIdFilter);
+        }
         try {
             if (Context.accountId.get() != null && (Context.userId.get() != null || Context.contextSource.get() != null)) {
                 List<Integer> visible = UsersCollectionsList.getCollectionsIdForUser(Context.userId.get(), Context.accountId.get());
