@@ -4,6 +4,7 @@ import com.akto.dao.AccountsContextDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.billing.UningestedApiOverage;
 import com.akto.dto.type.URLMethods;
+import com.mongodb.ReadPreference;
 import com.mongodb.client.model.Indexes;
 import org.bson.conversions.Bson;
 import com.mongodb.client.model.Filters;
@@ -20,6 +21,11 @@ import java.util.ArrayList;
 public class UningestedApiOverageDao extends AccountsContextDao<UningestedApiOverage> {
 
     public static final UningestedApiOverageDao instance = new UningestedApiOverageDao();
+    public static final UningestedApiOverageDao dashboardReads = new UningestedApiOverageDao(ReadPreference.secondaryPreferred());
+
+    private UningestedApiOverageDao(ReadPreference preference) {
+        super(preference);
+    }
 
     private UningestedApiOverageDao() {}
 

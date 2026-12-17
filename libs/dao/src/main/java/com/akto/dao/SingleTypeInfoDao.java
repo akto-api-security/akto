@@ -19,6 +19,7 @@ import com.akto.dto.type.URLMethods;
 import com.akto.util.Constants;
 import com.akto.util.Pair;
 import com.akto.dto.type.URLMethods.Method;
+import com.mongodb.ReadPreference;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.model.*;
@@ -29,6 +30,11 @@ import org.bson.types.ObjectId;
 public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo> {
 
     public static final SingleTypeInfoDao instance = new SingleTypeInfoDao();
+    public static final SingleTypeInfoDao dashboardReads = new SingleTypeInfoDao(ReadPreference.secondaryPreferred());
+
+    private SingleTypeInfoDao(ReadPreference preference) {
+        super(preference);
+    }
 
     private SingleTypeInfoDao() {}
 
@@ -935,9 +941,9 @@ public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo
 
         long totalCount = 0;
         if (useRbacUserCollections) {
-            totalCount = SingleTypeInfoDao.instance.count(filterAllWithTs);
+            totalCount = count(filterAllWithTs);
         } else {
-            totalCount = SingleTypeInfoDao.instance.getMCollection().countDocuments(filterAllWithTs);
+            totalCount = getMCollection().countDocuments(filterAllWithTs);
         }
 
         // Query 2: Count EXCLUDED collections using $in (much faster than $nin)
@@ -952,9 +958,9 @@ public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo
             );
 
             if (useRbacUserCollections) {
-                excludedCount = SingleTypeInfoDao.instance.count(filterExcludedWithTs);
+                excludedCount = count(filterExcludedWithTs);
             } else {
-                excludedCount = SingleTypeInfoDao.instance.getMCollection().countDocuments(filterExcludedWithTs);
+                excludedCount = getMCollection().countDocuments(filterExcludedWithTs);
             }
         }
 

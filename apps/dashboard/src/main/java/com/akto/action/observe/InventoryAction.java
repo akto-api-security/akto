@@ -114,11 +114,11 @@ public class InventoryAction extends UserAction {
         if (juiceshopCollection != null) demoCollections.add(juiceshopCollection.getId());
 
         long beforeNewCount = System.currentTimeMillis();
-        newCount = SingleTypeInfoDao.instance.fetchEndpointsCount(0, endTimestamp, demoCollections);
+        newCount = SingleTypeInfoDao.dashboardReads.fetchEndpointsCount(0, endTimestamp, demoCollections);
         long newCountTime = System.currentTimeMillis() - beforeNewCount;
 
         long beforeOldCount = System.currentTimeMillis();
-        oldCount = SingleTypeInfoDao.instance.fetchEndpointsCount(0, startTimestamp, demoCollections);
+        oldCount = SingleTypeInfoDao.dashboardReads.fetchEndpointsCount(0, startTimestamp, demoCollections);
         long oldCountTime = System.currentTimeMillis() - beforeOldCount;
 
         long totalTime = System.currentTimeMillis() - startTime;
@@ -543,7 +543,7 @@ public class InventoryAction extends UserAction {
             countEndpoints = EndpointInfoViewDao.instance.getMCollection()
                     .countDocuments(endpointInfoViewWindowFilter());
         } else {
-            countEndpoints = SingleTypeInfoDao.instance.fetchEndpointsCount(startTimestamp, endTimestamp, deactivatedCollections);
+            countEndpoints = SingleTypeInfoDao.dashboardReads.fetchEndpointsCount(startTimestamp, endTimestamp, deactivatedCollections);
         }
         int countSensitiveApis = SingleTypeInfoDao.instance.getSensitiveApisCount(new ArrayList<>(), false, (
                 Filters.and(

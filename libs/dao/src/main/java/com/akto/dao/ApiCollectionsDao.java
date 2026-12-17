@@ -10,6 +10,7 @@ import com.akto.dto.type.SingleTypeInfo;
 import com.akto.util.Constants;
 import com.akto.util.Pair;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
+import com.mongodb.ReadPreference;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.MongoDatabase;
@@ -38,6 +39,11 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     private static final Logger logger = LoggerFactory.getLogger(ApiCollectionsDao.class);
 
     public static final ApiCollectionsDao instance = new ApiCollectionsDao();
+    public static final ApiCollectionsDao dashboardReads = new ApiCollectionsDao(ReadPreference.secondaryPreferred());
+
+    private ApiCollectionsDao(ReadPreference preference) {
+        super(preference);
+    }
     private static Bson projectionForApis = Projections.include(Constants.TIMESTAMP, ApiInfoKey.API_COLLECTION_ID, ApiInfoKey.URL, ApiInfoKey.METHOD);
 
     // Placeholder identity for system reads; matches no RBAC row.
@@ -447,7 +453,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
                         Accumulators.sum("count", 1)
                     ));
                     
-                    MongoCursor<BasicDBObject> cursor = SingleTypeInfoDao.instance.getMCollection()
+                    MongoCursor<BasicDBObject> cursor = forRead(SingleTypeInfoDao.instance.getMCollection())
                         .aggregate(pipeline, BasicDBObject.class).cursor();
                     
                     try {
@@ -508,7 +514,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
                                         collectionId == AllAPIsGroup.ALL_APIS_GROUP_ID
                                             ? AllAPIsGroup.visibleOwnerFilter(SingleTypeInfo._API_COLLECTION_ID) : Filters.empty()
                                     );
-                                    long count = SingleTypeInfoDao.instance.getMCollection().countDocuments(matchFilter);
+                                    long count = forRead(SingleTypeInfoDao.instance.getMCollection()).countDocuments(matchFilter);
                                     return new Pair<>(collectionId, (int)count);
                                 } finally {
                                     // Clean up ThreadLocal
@@ -556,7 +562,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
                             Accumulators.sum("count", 1)
                         ));
                         
-                        MongoCursor<BasicDBObject> cursor = SingleTypeInfoDao.instance.getMCollection()
+                        MongoCursor<BasicDBObject> cursor = forRead(SingleTypeInfoDao.instance.getMCollection())
                             .aggregate(pipeline, BasicDBObject.class)
                             .allowDiskUse(true)
                             .batchSize(1000)

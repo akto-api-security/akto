@@ -11,6 +11,7 @@ import com.akto.dto.testing.TestingEndpoints;
 import com.akto.dto.ApiStats;
 import com.akto.util.Constants;
 import com.akto.util.Pair;
+import com.mongodb.ReadPreference;
 import com.mongodb.BasicDBObject;
 import com.akto.dto.type.SingleTypeInfo;
 import com.akto.dto.type.URLMethods.Method;
@@ -44,6 +45,13 @@ import java.util.stream.Collectors;
 public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
 
     public static final ApiInfoDao instance = new ApiInfoDao();
+    public static final ApiInfoDao dashboardReads = new ApiInfoDao(ReadPreference.secondaryPreferred());
+
+    public ApiInfoDao() {}
+
+    private ApiInfoDao(ReadPreference preference) {
+        super(preference);
+    }
     public static final String ID_COLLECTION_RISK_SCORE_INDEX = "_id.apiCollectionId_1_riskScore_-1";
     public static final String COLLECTION_IDS_RISK_SCORE_INDEX = "collectionIds_1_riskScore_-1";
     public static final String COLLECTION_IDS_LAST_SEEN_INDEX = "collectionIds_1_lastSeen_-1";

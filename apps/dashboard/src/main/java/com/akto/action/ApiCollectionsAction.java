@@ -109,7 +109,7 @@ public class ApiCollectionsAction extends UserAction {
             stepStart = System.currentTimeMillis();
 
             // Build url counts
-            Map<Integer, Integer> countMap = ApiCollectionsDao.instance.buildEndpointsCountToApiCollectionMapOptimized(
+            Map<Integer, Integer> countMap = ApiCollectionsDao.dashboardReads.buildEndpointsCountToApiCollectionMapOptimized(
                     Filters.empty(), collections);
             loggerMaker.warnAndAddToDb("[fetchAllCollectionsBasic-cache] buildEndpointsCount took " + (System.currentTimeMillis() - stepStart) + "ms, countMap size=" + countMap.size());
             stepStart = System.currentTimeMillis();
@@ -261,7 +261,7 @@ public class ApiCollectionsAction extends UserAction {
 
     public List<ApiCollection> fillApiCollectionsUrlCount(List<ApiCollection> apiCollections, Bson filter) {
         long fillStart = System.currentTimeMillis();
-        Map<Integer, Integer> countMap = ApiCollectionsDao.instance.buildEndpointsCountToApiCollectionMapOptimized(filter, apiCollections);
+        Map<Integer, Integer> countMap = ApiCollectionsDao.dashboardReads.buildEndpointsCountToApiCollectionMapOptimized(filter, apiCollections);
         loggerMaker.infoAndAddToDb("[fillApiCollectionsUrlCount] buildEndpointsCount took " + (System.currentTimeMillis() - fillStart) + "ms");
         long loopStart = System.currentTimeMillis();
 
@@ -442,7 +442,7 @@ public class ApiCollectionsAction extends UserAction {
         loggerMaker.infoAndAddToDb("[fetchAllCollectionsBasic] deleteContextCollections took " + (System.currentTimeMillis() - stepStart) + "ms");
         stepStart = System.currentTimeMillis();
 
-        this.apiCollections = ApiCollectionsDao.instance.findAll(Filters.empty(), ApiCollectionsDao.LIST_PROJECTION);
+        this.apiCollections = ApiCollectionsDao.dashboardReads.findAll(Filters.empty(), ApiCollectionsDao.LIST_PROJECTION);
         AgenticObserveUtil.retainSkillsWithApiInfo(this.apiCollections);
         loggerMaker.infoAndAddToDb("[fetchAllCollectionsBasic] findAll took " + (System.currentTimeMillis() - stepStart) + "ms, size=" + this.apiCollections.size()+ ", loggedInUser=" + loggedInUser);
         stepStart = System.currentTimeMillis();
