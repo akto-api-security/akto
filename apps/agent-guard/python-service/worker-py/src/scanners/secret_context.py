@@ -33,6 +33,7 @@ _KEY_SUFFIX = re.compile(r"\s*:")
 _AUTHORIZATION = re.compile(r"\s*(bearer|basic)[ \t]+(\S+)\s*", re.I)
 _ASSIGNMENT = re.compile(r"^[ \t]*(?:export[ \t]+)?([a-z][a-z0-9_-]*)[ \t]*[:=][ \t]*(\S[^\r\n]*)", re.I | re.M)
 _PLACEHOLDER = re.compile(r"\$\{[^}]+\}|\$[A-Za-z_]\w*|<[^<>]+>|\{\{[^}]+\}\}|\[(?:[\w]+_)?REDACTED\]|\*{3,}", re.I)
+_PLACEHOLDER_WORDS = {"null", "none", "redacted", "string", "required", "optional", "true", "false", "example"}
 _FIELD_TYPES = {
     "password": "Password Field",
     "passwd": "Password Field",
@@ -40,12 +41,12 @@ _FIELD_TYPES = {
     "apikey": "API Key Field",
     "xapikey": "API Key Field",
     "clientsecret": "Client Secret Field",
+    # Bare "token" is also used for individual words in LLM logprobs.
     "accesstoken": "Token Field",
     "refreshtoken": "Token Field",
     "authtoken": "Token Field",
     "xauthtoken": "Token Field",
     "sessiontoken": "Token Field",
-    "token": "Token Field",
     "authorization": "Authorization Credential",
     "proxyauthorization": "Authorization Credential",
 }
@@ -53,7 +54,7 @@ _FIELD_TYPES = {
 
 def _literal(value: str) -> bool:
     text = value.strip()
-    return bool(text and text.lower() not in {"null", "none", "redacted"} and not _PLACEHOLDER.fullmatch(text))
+    return bool(text and text.lower() not in _PLACEHOLDER_WORDS and not _PLACEHOLDER.fullmatch(text))
 
 
 def _authorization_value(value: str) -> str:
@@ -81,10 +82,29 @@ def _credential_value(kind: str, value: str) -> str:
 
 
 def _string(token: str) -> str:
-    return json.loads(token) if "\\" in token else token[1:-1]
+    try:
+        return json.loads(token) if "\\" in token else token[1:-1]
+    except ValueError:
+        # A malformed payload can still contain other complete field pairs.
+        return ""
 
 
-def _json_credentials(text: str) -> list[SecretHit]:
+def _embedded_json(value: str) -> str | None:
+    """Only inspect one bounded layer of JSON, never arbitrary prose."""
+    if len(value) > _MAX_TOOL_RESULT_CHARS:
+        return None
+    prefix = _DOC_RESULT.match(value)
+    inner = value[prefix.end() :] if prefix else value
+    if not inner.lstrip().startswith(("{", "[")):
+        return None
+    try:
+        json.loads(inner, parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        return None
+    return inner
+
+
+def _json_credentials(text: str, *, embedded: bool = False) -> list[SecretHit]:
     hits: list[SecretHit] = []
     previous: re.Match[str] | None = None
     line = 1
@@ -97,6 +117,10 @@ def _json_credentials(text: str) -> list[SecretHit]:
                     hits.append((kind, line, value))
         else:
             line += text.count("\n", 0, token.start())
+        if not embedded and not _KEY_SUFFIX.match(text, token.end()):
+            inner = _embedded_json(_string(token[0]))
+            if inner and _has_context_hint(inner):
+                hits.extend((kind, line, value) for kind, _, value in _json_credentials(inner, embedded=True))
         previous = token
     return hits
 
@@ -176,11 +200,12 @@ def refine_hits(text: str, hits: list[SecretHit]) -> tuple[list[SecretHit], list
         duplicate_keys |= len(obj) != len(pairs)
         return obj
 
+    context_hits = _json_credentials(text) if context_hint else []
     try:
         document = json.loads(text, object_pairs_hook=collect_object, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
-        return hits, [], False
-    context_hits = _json_credentials(text) if context_hint else []
+        # Never grant identifier exceptions on malformed input.
+        return hits, context_hits, bool(context_hits)
     identifiers = _identifier_counts(document) if rpc_hint and not duplicate_keys else Counter()
     if not identifiers:
         return hits, context_hits, True
@@ -239,46 +264,28 @@ def _document_revision_hits(text: str, result: object) -> set[str]:
     return {value, "\\" + value, value + "\\"} if occurrences == 1 else set()
 
 
-def refine_embedded_tool_result(
-    text: str, hits: list[SecretHit], marker: str
-) -> tuple[list[SecretHit], list[SecretHit], str]:
+def filter_document_revision(text: str, hits: list[SecretHit]) -> list[SecretHit]:
     """Ignore an entropy-only revision ID in a recognized document update result."""
     if not hits or len(text) > _MAX_TOOL_RESULT_CHARS:
-        return hits, [], text
-    envelope_prefix = _DOC_RESULT_ENVELOPE.match(text)
-    if not envelope_prefix or not any(kind in _ENTROPY_TYPES for kind, _, _ in hits):
-        return hits, [], text
+        return hits
+    if not _DOC_RESULT_ENVELOPE.match(text) or not any(kind in _ENTROPY_TYPES for kind, _, _ in hits):
+        return hits
 
     try:
         envelope = json.loads(text, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
         if envelope.keys() != {"body"}:
-            return hits, [], text
+            return hits
         body = envelope["body"]
         prefix = _DOC_RESULT.match(body)
         if not prefix:
-            return hits, [], text
+            return hits
         inner_text = body[prefix.end() :]
         result = json.loads(inner_text, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except (ValueError, TypeError, RecursionError):
-        return hits, [], text
+        return hits
 
     spellings = _document_revision_hits(text, result)
-    retained = [hit for hit in hits if hit[0] not in _ENTROPY_TYPES or hit[2] not in spellings]
-    if len(retained) == len(hits):
-        return hits, [], text
-
-    # Do not turn an alert into a clean result when the embedded JSON also
-    # carries an explicit credential that the outer text scan did not see.
-    context = _json_credentials(inner_text) if _has_context_hint(inner_text) else []
-    if not context:
-        return retained, [], text
-    line = text.count("\n", 0, envelope_prefix.end()) + 1
-    masked = redact_json(inner_text, [], context, marker)
-    return (
-        retained,
-        [(kind, line, value) for kind, _, value in context],
-        json.dumps({"body": body[: prefix.end()] + masked}),
-    )
+    return [hit for hit in hits if hit[0] not in _ENTROPY_TYPES or hit[2] not in spellings]
 
 
 def redact_json(text: str, hits: list[SecretHit], context: list[SecretHit], marker: str) -> str:
@@ -292,18 +299,23 @@ def redact_json(text: str, hits: list[SecretHit], context: list[SecretHit], mark
     legacy_pattern = re.compile("|".join(map(re.escape, legacy_values))) if legacy_values else None
     replacement = json.dumps(marker)
 
-    def replace(token: re.Match[str]) -> str:
+    def replace(token: re.Match[str], *, embedded: bool = False) -> str:
         value = _string(token[0])
         if legacy_pattern and (legacy_pattern.search(value) or legacy_pattern.search(token[0][1:-1])):
             return replacement
-        if (
-            contextual_values
-            and not _KEY_SUFFIX.match(text, token.end())
-            and (
-                value in contextual_values
-                or _authorization_value(value) in contextual_values
-                or (context_pattern is not None and context_pattern.search(value))
-            )
+        if not contextual_values or _KEY_SUFFIX.match(token.string, token.end()):
+            return token[0]
+        if value in contextual_values:
+            return replacement
+        if not embedded and (inner := _embedded_json(value)):
+            masked = _JSON_STRING.sub(lambda part: replace(part, embedded=True), inner)
+            if masked != inner:
+                updated = value[: -len(inner)] + masked
+                # A decoded escape can be an unpaired surrogate, even in valid JSON.
+                encoded = json.dumps(updated, ensure_ascii=token[0].isascii())
+                return encoded.encode("utf-8", "backslashreplace").decode("utf-8")
+        if _authorization_value(value) in contextual_values or (
+            context_pattern is not None and context_pattern.search(value)
         ):
             return replacement
         return token[0]

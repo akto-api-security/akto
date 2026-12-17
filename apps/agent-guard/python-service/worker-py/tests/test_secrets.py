@@ -276,6 +276,7 @@ def test_embedded_document_result_keeps_provider_credential_and_masking():
     result = {"replies": [{}], "writeControl": {"requiredRevisionId": _OPAQUE_ID}, "api_key": credential}
     verdict = run(_embedded_document_result(result))
     assert verdict["details"]["types"] == ["API Key Field", "AWS Access Key"]
+    assert verdict["details"]["secrets"] == [{"type": "AWS Access Key", "line": 1}]
     assert credential not in verdict["sanitized_text"]
 
 
@@ -315,3 +316,74 @@ def test_oversized_embedded_document_result_keeps_entropy_alert():
     result = {"replies": [{}], "writeControl": {"requiredRevisionId": _OPAQUE_ID}, "other": "x" * 8192}
     verdict = run(_embedded_document_result(result))
     assert "Base64 High Entropy String" in verdict["details"]["types"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"token":"Hello","logprob":-0.1,"message":"Hello"}',
+        '{"password":"string","token":"string"}',
+        "password: required\ntoken: optional",
+        "password: OPTIONAL\napi_key: Example\naccess_token: true\nclient_secret: false",
+        '{"content":[{"text":"{\\"token\\":\\"Hello\\",\\"password\\":\\"string\\"}"}]}',
+    ],
+)
+def test_logprobs_and_schema_examples_are_unchanged(text):
+    result = run(text)
+    assert result["is_valid"]
+    assert result["sanitized_text"] == text
+
+
+def test_bare_token_still_gets_provider_detection():
+    result = run('{"token":"AKIAIOSFODNN7EXAMPLE"}')
+    assert result["details"]["types"] == ["AWS Access Key"]
+    assert json.loads(result["sanitized_text"])["token"] == secrets.REDACT_MASK
+
+
+@pytest.mark.parametrize("value", ["Blue7!secret", 'Q"7!', "example-42"])
+def test_embedded_mcp_credentials_preserve_siblings_and_outer_line(value):
+    inner = json.dumps({"password": value, "label": "café"}, ensure_ascii=False)
+    text = json.dumps({"content": [{"type": "text", "text": inner}]}, ensure_ascii=False, indent=2)
+    result = run(text)
+    assert result["details"]["secrets"] == [{"type": "Password Field", "line": 5}]
+    masked = json.dumps({"password": secrets.REDACT_MASK, "label": "café"}, ensure_ascii=False)
+    assert result["sanitized_text"] == json.dumps(
+        {"content": [{"type": "text", "text": masked}]}, ensure_ascii=False, indent=2
+    )
+
+
+def test_embedded_doc_password_without_revision_preserves_formatting():
+    text = json.dumps(
+        {"body": 'user tool_result mcp__docs__update_doc {"password":"Blue7!", "name":"é"}'},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    result = run(text)
+    assert result["details"]["types"] == ["Password Field"]
+    assert result["sanitized_text"] == text.replace("Blue7!", secrets.REDACT_MASK)
+
+
+def test_malformed_json_keeps_complete_credentials_and_disables_exceptions():
+    text = json.dumps(_rpc("update_doc", {"documentId": _OPAQUE_ID, "password": "Blue7!"})) + " trailing"
+    result = run(text)
+    assert set(result["details"]["types"]) == {"Password Field", "Base64 High Entropy String"}
+    assert "Blue7!" not in result["sanitized_text"]
+
+
+def test_same_line_distinct_credentials_are_reported_separately():
+    result = run('{"api_key":"AKIAIOSFODNN7EXAMPLE","password":"Blue7!"}')
+    assert result["details"]["secrets"] == [
+        {"type": "AWS Access Key", "line": 1},
+        {"type": "Password Field", "line": 1},
+    ]
+
+
+def test_malformed_escape_does_not_hide_another_field():
+    text = r'{"other":"\q","password":"Blue7!"}'
+    assert run(text)["sanitized_text"] == text.replace("Blue7!", secrets.REDACT_MASK)
+
+
+@pytest.mark.parametrize("suffix", [" trailing", " " * 8192])
+def test_embedded_scan_requires_bounded_complete_json(suffix):
+    text = json.dumps({"text": '{"password":"Blue7!"}' + suffix})
+    assert run(text)["is_valid"]

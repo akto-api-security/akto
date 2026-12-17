@@ -15,7 +15,7 @@ import re
 import tempfile
 from typing import Any
 
-from .secret_context import redact_context_text, redact_json, refine_embedded_tool_result, refine_hits
+from .secret_context import filter_document_revision, redact_context_text, redact_json, refine_hits
 
 REDACT_MASK = "******"
 
@@ -97,11 +97,14 @@ def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]
         os.remove(tmp.name)
 
     hits, context_hits, structured = refine_hits(text, hits)
-    hits, embedded_hits, sanitized = refine_embedded_tool_result(text, hits, REDACT_MASK)
-    findings = hits + list(dict.fromkeys(context_hits + embedded_hits))
+    hits = filter_document_revision(text, hits)
+    sanitized = text
+    # Keep both detector labels, but report a matching field and plugin only once.
+    plugin_matches = {(line, value) for _, line, value in hits}
+    findings = hits + [hit for hit in dict.fromkeys(context_hits) if (hit[1], hit[2]) not in plugin_matches]
     flagged = bool(findings)
     if flagged:
-        if structured or embedded_hits:
+        if structured:
             sanitized = redact_json(sanitized, hits, context_hits, REDACT_MASK)
             # A legacy detector can report a match outside a JSON string.
             remaining = [value for _, _, value in hits if value in sanitized]
@@ -112,7 +115,7 @@ def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]
                 redact_context_text(sanitized, context_hits, REDACT_MASK),
                 [value for _, _, value in hits],
             )
-    types = sorted({t for t, _ln, _v in findings})
+    types = sorted({kind for kind, _, _ in hits + context_hits})
     details = {
         "scanner_type": scanner_type,
         "types": types,
