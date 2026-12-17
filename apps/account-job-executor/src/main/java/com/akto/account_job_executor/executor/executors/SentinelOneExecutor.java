@@ -171,18 +171,11 @@ public class SentinelOneExecutor extends AccountJobExecutor {
         }
 
         // ── Pass 3: MCP Discovery via RemoteOps ───────────────────────────────
-        boolean scanner = isScannerEnabled();
+        boolean scanned = isScannerEnabled() && scanWindows(consoleUrl, apiToken, jobId);
         try {
-            if (scanner) {
-                new SentinelOneScanDiscovery(new SentinelOneRemoteOps(consoleUrl, apiToken),
-                    CyborgApiClient::post, () -> CyborgApiClient.updateJobHeartbeat(jobId)).run();
-            }
-        } finally {
-            try {
-                discoverMCPConfigsAndSkills(integration, jobId, scanner);
-            } catch (Exception e) {
-                loggerMaker.error("SentinelOneExecutor: MCP discovery failed — " + e.getMessage(), LogDb.DASHBOARD);
-            }
+            discoverMCPConfigsAndSkills(integration, jobId, scanned);
+        } catch (Exception e) {
+            loggerMaker.error("SentinelOneExecutor: MCP discovery failed — " + e.getMessage(), LogDb.DASHBOARD);
         }
 
         loggerMaker.info("SentinelOneExecutor: execute() method completed successfully", LogDb.DASHBOARD);
@@ -190,9 +183,22 @@ public class SentinelOneExecutor extends AccountJobExecutor {
 
     private static boolean isScannerEnabled() {
         try {
-            return CyborgApiClient.isAccountSettingEnabled(AccountSettings.SENTINEL_ONE_SCANNER_ENABLED);
+            return !CyborgApiClient.isAccountSettingOff(AccountSettings.SENTINEL_ONE_SCANNER_ENABLED);
         } catch (Exception e) {
-            loggerMaker.error("SentinelOneExecutor: could not read account settings, using the discovery scripts: "
+            loggerMaker.error("SentinelOneExecutor: could not read account settings, using the scanner: "
+                + e.getMessage(), LogDb.DASHBOARD);
+            return true;
+        }
+    }
+
+    /** False when the scanner gave nothing at all: the old scripts then cover Windows as well. */
+    private static boolean scanWindows(String consoleUrl, String apiToken, ObjectId jobId) {
+        try {
+            new SentinelOneScanDiscovery(new SentinelOneRemoteOps(consoleUrl, apiToken), CyborgApiClient::post,
+                () -> CyborgApiClient.updateJobHeartbeat(jobId)).run();
+            return true;
+        } catch (Exception e) {
+            loggerMaker.error("SentinelOneExecutor: Windows scan failed, using the discovery scripts: "
                 + e.getMessage(), LogDb.DASHBOARD);
             return false;
         }

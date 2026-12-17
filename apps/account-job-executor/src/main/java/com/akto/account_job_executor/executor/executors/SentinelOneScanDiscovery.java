@@ -8,6 +8,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.apache.commons.codec.digest.DigestUtils;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -21,7 +23,9 @@ class SentinelOneScanDiscovery {
     private static final LoggerMaker logger = new LoggerMaker(SentinelOneScanDiscovery.class, LogDb.DASHBOARD);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> BODY = new TypeReference<Map<String, Object>>() {};
-    private static final String SCRIPT = "akto-discover-windows";
+    // Written by pkgbuild-scripts/build_edr_windows_package.ps1 in akto-gateway.
+    private static final String FEED = System.getenv().getOrDefault("AKTO_SENTINELONE_FEED_URL",
+        "https://akto-endpoint-agents.s3.us-east-1.amazonaws.com/atlas-installers/sentinelone-windows/latest.json");
     private static final int BATCH_SIZE = 150;
     private static final int FETCH_SIZE = 20; // bounds how many outputs are in memory
     private static final int MAX_REQUESTS = 2000;
@@ -42,6 +46,7 @@ class SentinelOneScanDiscovery {
     }
 
     private final SentinelOneRemoteOps remote;
+    private final String feed;
     private final Replayer replayer;
     private final Runnable heartbeat;
     private final long pollMs;
@@ -49,12 +54,13 @@ class SentinelOneScanDiscovery {
     private final long settleMs;
 
     SentinelOneScanDiscovery(SentinelOneRemoteOps remote, Replayer replayer, Runnable heartbeat) {
-        this(remote, replayer, heartbeat, 3_000, 15 * 60_000, 30_000);
+        this(remote, FEED, replayer, heartbeat, 3_000, 15 * 60_000, 30_000);
     }
 
-    SentinelOneScanDiscovery(SentinelOneRemoteOps remote, Replayer replayer, Runnable heartbeat,
+    SentinelOneScanDiscovery(SentinelOneRemoteOps remote, String feed, Replayer replayer, Runnable heartbeat,
                              long pollMs, long maxWaitMs, long settleMs) {
         this.remote = remote;
+        this.feed = feed;
         this.replayer = replayer;
         this.heartbeat = heartbeat;
         this.pollMs = pollMs;
@@ -65,13 +71,10 @@ class SentinelOneScanDiscovery {
     Summary run() {
         Summary summary = new Summary();
         try {
-            String scriptId = remote.findScriptId(SCRIPT);
-            if (scriptId == null) {
-                throw new IllegalStateException("Ask an administrator to upload the package named " + SCRIPT
-                    + " to the SentinelOne script library.");
-            }
             List<Agent> agents = remote.listActiveWindowsAgents();
             summary.devices = agents.size();
+            if (agents.isEmpty()) return summary;
+            String scriptId = scriptId();
             boolean started = false;
             for (int i = 0; i < agents.size(); i += BATCH_SIZE) {
                 if (Thread.currentThread().isInterrupted()) return summary;
@@ -92,11 +95,11 @@ class SentinelOneScanDiscovery {
                 List<String> completed = poll(parent, ids, summary);
                 if (!completed.isEmpty()) readOutputs(completed, summary);
             }
-            if (!agents.isEmpty() && !started) {
+            if (!started) {
                 throw new IllegalStateException("SentinelOne failed to start every Windows discovery batch.");
             }
-            if (summary.completed > 0 && summary.badOutput == summary.completed) {
-                throw new IllegalStateException("No completed SentinelOne Windows discovery task returned readable scanner output.");
+            if (summary.badOutput == summary.completed) {
+                throw new IllegalStateException("No device returned readable scanner output (" + summary + ").");
             }
             if (summary.replayFailed > 0 && summary.replayed == 0) {
                 throw new IllegalStateException("Akto rejected every request from SentinelOne Windows discovery ("
@@ -107,11 +110,29 @@ class SentinelOneScanDiscovery {
             Thread.currentThread().interrupt();
             return summary;
         } catch (IOException e) {
-            throw new IllegalStateException("Failed to look up the SentinelOne discovery script or Windows agents: "
+            throw new IllegalStateException("Failed to look up the Windows agents or deliver the discovery script: "
                 + e.getMessage(), e);
         } finally {
             logger.info("SentinelOne Windows discovery: " + summary, LogDb.DASHBOARD);
         }
+    }
+
+    /** The current script in the customer's script library; uploaded first when it is not there yet. */
+    private String scriptId() throws IOException {
+        JsonNode script = MAPPER.readTree(remote.downloadPublic(feed)).path("discover");
+        String name = script.path("name").asText("");
+        if (!name.matches("akto-discover-windows-[A-Za-z0-9._+-]+\\.ps1")) {
+            throw new IOException("Unexpected discovery script in " + feed);
+        }
+        String id = remote.findScriptId(name);
+        if (id != null) return id;
+        byte[] content = remote.downloadPublic(script.path("url").asText(""));
+        if (!DigestUtils.sha256Hex(content).equals(script.path("sha256").asText())) {
+            throw new IOException("Wrong checksum for " + name);
+        }
+        id = remote.uploadWindowsScript(name, content);
+        logger.info("SentinelOne Windows discovery: uploaded " + name, LogDb.DASHBOARD);
+        return id;
     }
 
     private List<String> poll(String parent, List<String> ids, Summary summary) throws InterruptedException {

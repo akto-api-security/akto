@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -26,7 +27,8 @@ import java.util.zip.ZipOutputStream;
 
 public class SentinelOneScanDiscoveryTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final String SCRIPT = "akto-discover-windows";
+    private static final String SCRIPT = "akto-discover-windows-1.2.3.ps1";
+    private static final String SCRIPT_TEXT = "Write-Host scan";
     private static final String CREATE = "createCollectionForHostAndVpc";
     private static final String UPDATE = "updateModuleInfoForHeartbeat";
     private static final String OUTPUT = "{\"schemaVersion\":1,\"requests\":["
@@ -40,6 +42,9 @@ public class SentinelOneScanDiscoveryTest {
     private String second = OUTPUT;
     private boolean missing;
     private boolean offline;
+    private boolean feedDown;
+    private String sha256 = DigestUtils.sha256Hex(SCRIPT_TEXT);
+    private String uploaded;
     private boolean failFirst;
     private boolean failAll;
     private int heartbeats;
@@ -68,7 +73,7 @@ public class SentinelOneScanDiscoveryTest {
 
     private Summary runScan() {
         server.start();
-        return new SentinelOneScanDiscovery(new SentinelOneRemoteOps(url, "secret"), (path, body) -> {
+        return new SentinelOneScanDiscovery(new SentinelOneRemoteOps(url, "secret"), url + "/feed/latest.json", (path, body) -> {
             calls.add(path + body.get("n"));
             if (failAll || failFirst && calls.size() == 1) throw new IOException("replay failed");
         }, () -> heartbeats++, 1, offline ? 5 : 1000, 1).run();
@@ -110,17 +115,45 @@ public class SentinelOneScanDiscoveryTest {
     }
 
     @Test
-    public void partialMatchAloneReportsMissingPackageWithoutExecuting() {
+    public void uploadsTheScriptWhenTheLibraryHasOnlyOtherVersions() {
         missing = true;
+        assertEquals(4, runScan().replayed);
+        assertEquals("uploaded", executeBody.path("data").path("scriptId").asText());
+        assertTrue(uploaded.contains(SCRIPT_TEXT));
+        assertTrue(uploaded.contains(SCRIPT));
+        assertFalse(leaked);
+    }
+
+    @Test
+    public void doesNotUploadAgainWhenTheScriptIsThere() {
+        runScan();
+        assertEquals(null, uploaded);
+    }
+
+    @Test
+    public void refusesAScriptWithTheWrongChecksum() {
+        missing = true;
+        sha256 = DigestUtils.sha256Hex("other");
+        failsWith("checksum");
+        assertEquals(null, uploaded);
+        assertEquals(0, executes);
+    }
+
+    @Test
+    public void failsWhenTheFeedIsUnavailable() {
+        feedDown = true;
+        failsWith("HTTP 503");
+        assertEquals(0, executes);
+    }
+
+    private void failsWith(String message) {
         try {
             runScan();
-            fail("Expected missing script");
         } catch (IllegalStateException e) {
-            assertTrue(e.getMessage().contains("upload"));
-            assertTrue(e.getMessage().contains(SCRIPT));
-            assertTrue(e.getMessage().contains("SentinelOne script library"));
+            assertTrue(e.getMessage(), e.getMessage().contains(message));
+            return;
         }
-        assertEquals(0, executes);
+        fail("Expected: " + message);
     }
 
     @Test
@@ -229,6 +262,13 @@ public class SentinelOneScanDiscoveryTest {
             send(exchange, 200, zip(path.endsWith("ta") ? first : second));
             return;
         }
+        if (path.startsWith("/feed/")) {
+            if (auth != null) leaked = true;
+            String body = path.endsWith(".ps1") ? SCRIPT_TEXT : "{\"version\":\"1.2.3\",\"discover\":{\"name\":\"" + SCRIPT
+                + "\",\"url\":\"" + url + "/feed/" + SCRIPT + "\",\"sha256\":\"" + sha256 + "\"}}";
+            send(exchange, feedDown ? 503 : 200, body.getBytes(StandardCharsets.UTF_8));
+            return;
+        }
         if (!"ApiToken secret".equals(auth) || !path.startsWith("/web/api/v2.1/")) {
             send(exchange, 403, new byte[0]);
             return;
@@ -238,7 +278,18 @@ public class SentinelOneScanDiscoveryTest {
         boolean next = query != null && query.endsWith("&cursor=next%2Bpage");
         String json;
         switch (path.substring("/web/api/v2.1/".length())) {
+            case "sites":
+                json = "{\"data\":{\"sites\":[{\"id\":\"site\"}]}}";
+                break;
             case "remote-scripts":
+                if ("POST".equals(exchange.getRequestMethod())) {
+                    ByteArrayOutputStream body = new ByteArrayOutputStream();
+                    byte[] buffer = new byte[4096];
+                    for (int n; (n = exchange.getRequestBody().read(buffer)) != -1; ) body.write(buffer, 0, n);
+                    uploaded = body.toString("UTF-8");
+                    json = "{\"data\":{\"id\":\"uploaded\"}}";
+                    break;
+                }
                 if (!query.startsWith("scriptName=" + SCRIPT + "&limit=1000")) throw new IOException();
                 json = "{\"data\":[{\"id\":\"partial\",\"scriptName\":\"" + SCRIPT + "-old\"}"
                     + (missing ? "" : ",{\"id\":\"old\",\"scriptName\":\"" + SCRIPT + "\",\"updatedAt\":\"2025-01-01\"}"

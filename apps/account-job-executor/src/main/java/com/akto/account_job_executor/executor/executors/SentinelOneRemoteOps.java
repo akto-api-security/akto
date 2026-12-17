@@ -10,8 +10,10 @@ import org.apache.http.client.methods.HttpPost;
 import org.apache.http.client.methods.HttpRequestBase;
 import org.apache.http.entity.ContentType;
 import org.apache.http.entity.StringEntity;
+import org.apache.http.entity.mime.MultipartEntityBuilder;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
+import org.apache.http.util.EntityUtils;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -90,6 +92,35 @@ class SentinelOneRemoteOps {
             }
         }
         return id;
+    }
+
+    /** Same fields as the existing upload of the discovery scripts in SentinelOneExecutor. */
+    String uploadWindowsScript(String name, byte[] content) throws IOException {
+        JsonNode sites = request("sites", new HttpGet(api + "sites?limit=1")).path("data").path("sites");
+        String siteId = sites.path(0).path("id").asText("");
+        if (siteId.isEmpty()) throw new IOException("No sites found in SentinelOne");
+        HttpPost post = new HttpPost(api + "remote-scripts");
+        post.setEntity(MultipartEntityBuilder.create()
+            .addTextBody("scriptName", name)
+            .addTextBody("scriptType", "action")
+            .addTextBody("scopeLevel", "site")
+            .addTextBody("scopeId", siteId)
+            .addTextBody("inputRequired", "false")
+            .addTextBody("osTypes", "windows")
+            .addBinaryBody("file", content, ContentType.TEXT_PLAIN, name)
+            .build());
+        String id = request("remote-scripts", post).path("data").path("id").asText("");
+        if (id.isEmpty()) throw new IOException("SentinelOne returned no id for " + name);
+        return id;
+    }
+
+    /** A small file from Akto's release feed. Sent without the SentinelOne token. */
+    byte[] downloadPublic(String url) throws IOException {
+        try (CloseableHttpClient client = client(); CloseableHttpResponse response = client.execute(new HttpGet(url))) {
+            int status = response.getStatusLine().getStatusCode();
+            if (status != 200) throw new IOException("HTTP " + status + " for " + url);
+            return EntityUtils.toByteArray(response.getEntity());
+        }
     }
 
     String execute(String scriptId, List<String> agentIds, String description) throws IOException {

@@ -8,6 +8,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.util.JSONUtils;
 import com.akto.util.http_util.CoreHTTPClient;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -95,10 +96,11 @@ public class CyborgApiClient {
         makePostRequest("/" + path, body);
     }
 
-    /** Reads an on/off flag of the account's settings. A flag the server does not know is off. */
-    public static boolean isAccountSettingEnabled(String field) throws IOException {
+    /** Whether a flag in the account's settings is explicitly false; a missing one is not. */
+    public static boolean isAccountSettingOff(String field) throws IOException {
         String body = makePostRequest("/fetchAccountSettings", new HashMap<>());
-        return mapper.readTree(body).path("accountSettings").path(field).asBoolean(false);
+        JsonNode value = mapper.readTree(body).path("accountSettings").path(field);
+        return value.isBoolean() && !value.booleanValue();
     }
 
     /**
