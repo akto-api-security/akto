@@ -13,6 +13,8 @@ import com.akto.dto.type.SingleTypeInfo;
 import com.akto.dto.type.URLMethods.Method;
 import com.akto.types.CappedSet;
 import com.mongodb.BasicDBObject;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 
 import java.util.*;
@@ -20,6 +22,19 @@ import java.util.*;
 import static org.junit.Assert.*;
 
 public class TestApiCollectionsAction extends MongoBasedTest {
+
+    // The sign-up tests leave a thread behind that loads demo collections into ACCOUNT_ID, so use another account.
+    private static final int OWN_ACCOUNT_ID = 12400;
+
+    @Before
+    public void useOwnAccount() {
+        Context.accountId.set(OWN_ACCOUNT_ID);
+    }
+
+    @After
+    public void restoreAccount() {
+        Context.accountId.set(ACCOUNT_ID);
+    }
 
     private void validate(String name) {
         List<ApiCollection> apiCollectionList = ApiCollectionsDao.instance.findAll(new BasicDBObject());
