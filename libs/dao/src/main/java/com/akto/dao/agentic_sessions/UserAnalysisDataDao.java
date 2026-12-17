@@ -1,5 +1,6 @@
 package com.akto.dao.agentic_sessions;
 
+import com.mongodb.ReadPreference;
 import com.akto.dao.AccountsContextDao;
 import com.akto.dao.MCollection;
 import com.akto.dto.agentic_sessions.UserAnalysisData;
@@ -22,6 +23,13 @@ import java.util.Set;
 public class UserAnalysisDataDao extends AccountsContextDao<UserAnalysisData> {
 
     public static final UserAnalysisDataDao instance = new UserAnalysisDataDao();
+    public static final UserAnalysisDataDao dashboardReads = new UserAnalysisDataDao(ReadPreference.secondaryPreferred());
+
+    public UserAnalysisDataDao() {}
+
+    private UserAnalysisDataDao(ReadPreference preference) {
+        super(preference);
+    }
 
     public void createIndicesIfAbsent() {
         MCollection.createIndexIfAbsent(getDBName(), getCollName(),

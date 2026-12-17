@@ -1599,7 +1599,7 @@ public class StartTestAction extends UserAction {
     public String getCurrentTestStateStatus(){
         // polling api
         try {
-            List<TestingRunResultSummary> runningTrrs = TestingRunResultSummariesDao.instance.getCurrentRunningTestsSummaries();
+            List<TestingRunResultSummary> runningTrrs = TestingRunResultSummariesDao.dashboardReads.getCurrentRunningTestsSummaries();
 
             // Keep only runs visible in the current dashboard context (API / Argus / Atlas / DAST) and to this user,
             // same filter as the testing runs list and the queued count below.

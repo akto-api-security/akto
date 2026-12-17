@@ -1,5 +1,6 @@
 package com.akto.dao;
 
+import com.mongodb.ReadPreference;
 import com.akto.dao.context.Context;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dto.AgenticUsers;
@@ -29,6 +30,13 @@ import java.util.stream.Collectors;
 
 public class AgentUsersDao extends AccountsContextDao<AgenticUsers>{
     public static final AgentUsersDao instance = new AgentUsersDao();
+    public static final AgentUsersDao dashboardReads = new AgentUsersDao(ReadPreference.secondaryPreferred());
+
+    public AgentUsersDao() {}
+
+    private AgentUsersDao(ReadPreference preference) {
+        super(preference);
+    }
     private static final Logger logger = LoggerFactory.getLogger(AgentUsersDao.class);
     // The tag picker's "Select all" value; matches any value of its key.
     private static final String ALL_TAG_VALUES = "__all__";

@@ -205,7 +205,7 @@ public class IssuesAction extends UserAction {
         Bson filters = createFilters(true);
         
         // Apply dashboard filtering (RBAC + dashboardContext)
-        Bson dashboardFilter = TestingRunIssuesDao.instance.addCollectionsFilterForDashboard(filters);
+        Bson dashboardFilter = TestingRunIssuesDao.dashboardReads.addCollectionsFilterForDashboard(filters);
 
         List<Bson> pipeline = new ArrayList<>();
         pipeline.add(Aggregates.match(dashboardFilter));
@@ -239,23 +239,23 @@ public class IssuesAction extends UserAction {
         pipeline.add(Aggregates.skip(skip));
         pipeline.add(Aggregates.limit(limit));
 
-        issues = TestingRunIssuesDao.instance.getMCollection()
+        issues = TestingRunIssuesDao.dashboardReads.getMCollection()
                 .aggregate(pipeline, TestingRunIssues.class)
                 .into(new ArrayList<>());
 
         Bson countingFilters = createFilters(false);
         // Apply dashboard filtering for counts too
-        Bson dashboardCountingFilter = TestingRunIssuesDao.instance.addCollectionsFilterForDashboard(countingFilters);
-        openIssuesCount = TestingRunIssuesDao.instance.getMCollection().countDocuments(
+        Bson dashboardCountingFilter = TestingRunIssuesDao.dashboardReads.addCollectionsFilterForDashboard(countingFilters);
+        openIssuesCount = TestingRunIssuesDao.dashboardReads.getMCollection().countDocuments(
             Filters.and(dashboardCountingFilter, Filters.in(TestingRunIssues.TEST_RUN_ISSUES_STATUS, TestRunIssueStatus.OPEN.name())));
-        fixedIssuesCount = TestingRunIssuesDao.instance.getMCollection().countDocuments(
+        fixedIssuesCount = TestingRunIssuesDao.dashboardReads.getMCollection().countDocuments(
             Filters.and(dashboardCountingFilter, Filters.in(TestingRunIssues.TEST_RUN_ISSUES_STATUS, TestRunIssueStatus.FIXED.name())));
-        ignoredIssuesCount = TestingRunIssuesDao.instance.getMCollection().countDocuments(
+        ignoredIssuesCount = TestingRunIssuesDao.dashboardReads.getMCollection().countDocuments(
             Filters.and(dashboardCountingFilter, Filters.in(TestingRunIssues.TEST_RUN_ISSUES_STATUS, TestRunIssueStatus.IGNORED.name())));
 
         for (TestingRunIssues runIssue : issues) {
             if (runIssue.getId().getTestSubCategory().startsWith("http")) {
-                TestSourceConfig config = TestSourceConfigsDao.instance.getTestSourceConfig(runIssue.getId().getTestCategoryFromSourceConfig());
+                TestSourceConfig config = TestSourceConfigsDao.dashboardReads.getTestSourceConfig(runIssue.getId().getTestCategoryFromSourceConfig());
                 runIssue.getId().setTestSourceConfig(config);
             }
         }
@@ -275,7 +275,7 @@ public class IssuesAction extends UserAction {
 
             // Resolve collection names → IDs
             if (filterCollectionNames != null && !filterCollectionNames.isEmpty()) {
-                List<ApiCollection> matched = ApiCollectionsDao.instance.findAll(
+                List<ApiCollection> matched = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.or(
                         Filters.in(ApiCollection.NAME, filterCollectionNames),
                         Filters.in(ApiCollection.HOST_NAME, filterCollectionNames)

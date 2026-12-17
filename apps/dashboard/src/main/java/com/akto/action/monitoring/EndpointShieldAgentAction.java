@@ -79,7 +79,7 @@ public class EndpointShieldAgentAction extends UserAction {
                     + (System.currentTimeMillis() - t0) + "ms, rows=" + userAnalysisList.size()
                     + ", rangeMs=" + (endMs - startMs));
         } else {
-            userAnalysisList = UserAnalysisDataDao.instance.findAll(Filters.empty(),
+            userAnalysisList = UserAnalysisDataDao.dashboardReads.findAll(Filters.empty(),
                     Projections.include(UserAnalysisData.USER_NAME, UserAnalysisData.LAST_UPDATED_AT,
                             UserAnalysisData.TOTAL_INPUT_TOKENS,
                             UserAnalysisData.TOTAL_OUTPUT_TOKENS, UserAnalysisData.AI_SUMMARY,
