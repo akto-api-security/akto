@@ -87,6 +87,9 @@ const getClientTagVariants = (canonicalKey) => {
 // Canonical KNOWN_CLIENTS key for a raw wire-level tag value (identity if not an aliased variant).
 const resolveClientKey = (rawValue) => CLIENT_TAG_ALIASES[rawValue] ?? rawValue;
 
+// Exact match only: the tag must be a known AI agent key or one of its variants.
+const isKnownAiAgentTag = (tag) => KNOWN_CLIENTS[resolveClientKey(tag?.toLowerCase())]?.agentType === CLIENT_TYPES.AI_AGENT;
+
 const findClientInfo = (tagValue) => {
     if (!tagValue) return null;
     const lower = tagValue.toLowerCase();
@@ -298,6 +301,7 @@ export {
     TYPE_TAG_KEYS,
     ASSET_TAG_KEYS,
     SKILL_TAG_KEY,
-    ROW_TYPES
+    ROW_TYPES,
+    isKnownAiAgentTag
 };
 export default formatDisplayName;

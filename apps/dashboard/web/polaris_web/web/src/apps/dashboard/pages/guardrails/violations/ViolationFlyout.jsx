@@ -291,7 +291,7 @@ function ApproveServerButton({ row }) {
     const [loading, setLoading]         = useState(false);
 
     const serverId = row?.deviceId || null;                       // request Host = serverId
-    const serverName = row?.agenticAsset || row?.agenticAssetRaw || serverId || "";
+    const serverName = row?.agenticAssetServer || row?.agenticAsset || row?.agenticAssetRaw || serverId || "";
 
     const openModal = () => { setMode("ALWAYS"); setDays("7"); setModalActive(true); };
 
