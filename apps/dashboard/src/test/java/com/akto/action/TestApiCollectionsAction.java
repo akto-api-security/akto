@@ -50,11 +50,20 @@ public class TestApiCollectionsAction extends MongoBasedTest {
     @Test
     public void testMaxSize() {
         ApiCollectionsDao.instance.getMCollection().drop();
+        Context.userId.set(null);
         ApiCollectionsAction apiCollectionsAction = new ApiCollectionsAction();
-        String name = "Avneesh.123-_33333333333333333333333333333333333333333333_33333333333333333333333333333333333333333333";
+        String name = "a".repeat(512);
         apiCollectionsAction.setCollectionName(name);
-        String result = apiCollectionsAction.createCollection();
-        assertEquals(result, "ERROR");
+        assertEquals("SUCCESS", apiCollectionsAction.createCollection());
+        validate(name);
+    }
+
+    @Test
+    public void testOverMaxSize() {
+        ApiCollectionsDao.instance.getMCollection().drop();
+        ApiCollectionsAction apiCollectionsAction = new ApiCollectionsAction();
+        apiCollectionsAction.setCollectionName("a".repeat(513));
+        assertEquals("ERROR", apiCollectionsAction.createCollection());
         validate(null);
     }
 

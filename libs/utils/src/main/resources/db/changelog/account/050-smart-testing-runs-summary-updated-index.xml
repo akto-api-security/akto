@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <!--
+        Smart testing view: a test run's live runs changed since a cursor. Mirrors SmartTestingRunDao
+        .createIndicesIfAbsent; the name matches MCollection.generateIndexName, so this is a no-op where the DAO
+        already built it.
+    -->
+
+    <changeSet id="050-account-smart-testing-runs-summary-updated-index" author="akto">
+        <mongodb:createIndex collectionName="smart_testing_runs">
+            <mongodb:keys>{ "testingRunResultSummaryId": -1, "updatedTs": -1, "_id": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "testingRu-updatedTs-_id_-1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="smart_testing_runs">
+                <mongodb:keys>{ "testingRunResultSummaryId": -1, "updatedTs": -1, "_id": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>

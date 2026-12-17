@@ -42,7 +42,17 @@ public final class AIAgentConnectorConstants {
     public static final String CONNECTOR_TYPE_COPILOT_STUDIO = "COPILOT_STUDIO";
     public static final String CONNECTOR_TYPE_DATABRICKS = "DATABRICKS";
     public static final String CONNECTOR_TYPE_SNOWFLAKE = "SNOWFLAKE";
+    public static final String CONNECTOR_TYPE_NEW_RELIC = "NEW_RELIC";
+    public static final String CONFIG_NEW_RELIC_USER_KEY = "NEW_RELIC_USER_KEY";
+    public static final String CONFIG_NEW_RELIC_ACCOUNT_ID = "NEW_RELIC_ACCOUNT_ID";
+    public static final String CONFIG_NEW_RELIC_REGION = "NEW_RELIC_REGION";
+    public static final String CONFIG_NEW_RELIC_SERVICE = "NEW_RELIC_SERVICE";
+    public static final String CONFIG_NEW_RELIC_AGENT = "NEW_RELIC_AGENT";
+    public static final String CONFIG_NEW_RELIC_CURSOR_MS = "NEW_RELIC_CURSOR_MS";
+    public static final String CONFIG_NEW_RELIC_BACKFILL_CURSOR_MS = "NEW_RELIC_BACKFILL_CURSOR_MS";
+    public static final int DEFAULT_NEW_RELIC_INTERVAL_SECONDS = 300;
     public static final String CONNECTOR_TYPE_AZURE_FOUNDRY = "AZURE_FOUNDRY";
+    public static final String CONNECTOR_TYPE_GCP_VERTEX_AI = "GCP_VERTEX_AI";
     public static final String CONNECTOR_TYPE_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = "VERTEX_AI_CUSTOM_DEPLOYED_MODEL";
     public static final String CONNECTOR_TYPE_SALESFORCE = "SALESFORCE";
     public static final String CONNECTOR_TYPE_ANTHROPIC = "ANTHROPIC";
@@ -55,6 +65,7 @@ public final class AIAgentConnectorConstants {
     public static final String BINARY_NAME_COPILOT_STUDIO = "copilot-shield";
     public static final String BINARY_NAME_DATABRICKS = "databricks-shield";
     public static final String BINARY_NAME_AZURE_FOUNDRY = "foundry-shield";
+    public static final String BINARY_NAME_GCP_VERTEX_AI = "vertex-shield";
     public static final String BINARY_NAME_SNOWFLAKE = "snowflake-shield";
     public static final String BINARY_NAME_ANTHROPIC = "claude-shield";
     public static final String BINARY_NAME_OPENAI = "openai-shield";
@@ -106,6 +117,12 @@ public final class AIAgentConnectorConstants {
     public static final String CONFIG_AZURE_CLIENT_ID = "AZURE_CLIENT_ID";
     public static final String CONFIG_AZURE_CLIENT_SECRET = "AZURE_CLIENT_SECRET";
     public static final String CONFIG_AZURE_SUBSCRIPTION_IDS = "AZURE_SUBSCRIPTION_IDS";
+
+    // Configuration Keys - Google Cloud Vertex AI (GCP_SERVICE_ACCOUNT_KEY holds the service-account JSON key verbatim;
+    // projects and locations optional, comma separated)
+    public static final String CONFIG_GCP_SERVICE_ACCOUNT_KEY = "GCP_SERVICE_ACCOUNT_KEY";
+    public static final String CONFIG_GCP_PROJECT_IDS = "GCP_PROJECT_IDS";
+    public static final String CONFIG_GCP_LOCATIONS = "GCP_LOCATIONS";
 
     // Configuration Keys - Vertex AI Custom Deployed Model
     public static final String CONFIG_VERTEX_AI_PROJECT_ID = "VERTEX_AI_PROJECT_ID";
@@ -199,5 +216,6 @@ public final class AIAgentConnectorConstants {
     // Default Job Settings
     public static final int DEFAULT_RECURRING_INTERVAL_SECONDS = 5; // 5 seconds
     public static final int DEFAULT_AZURE_FOUNDRY_INTERVAL_SECONDS = 600; // 10 minutes
+    public static final int DEFAULT_GCP_VERTEX_AI_INTERVAL_SECONDS = 600; // 10 minutes
     public static final int RECURRING_JOB_INTERVAL_30_MINUTES = 1800; // 30 minutes
 }

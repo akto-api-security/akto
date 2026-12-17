@@ -1,11 +1,9 @@
 package com.akto.action;
 
 import com.akto.dao.context.Context;
-import com.akto.log.LoggerMaker;
-import com.akto.log.LoggerMaker.LogDb;
-import com.akto.utils.ReportRenderToken;
 import com.akto.utils.crons.WeeklyReportCron;
 import com.akto.utils.weekly_report.WeeklyReportCategory;
+import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.akto.utils.weekly_report.WeeklyReportTimes;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Getter;
@@ -18,15 +16,13 @@ import java.time.ZoneOffset;
 import java.util.regex.Pattern;
 
 /**
- * The weekly report page in the dashboard: downloads last week's report as a PDF, printed exactly as the
- * weekly email's (puppeteer-replay with a report token), with the logged-in user's own access.
+ * The weekly report page downloads last week's report as a PDF using the signed-in user's session.
  * Only last week (Monday to Sunday, UTC, the same week the page shows) can be downloaded: the report
  * describes the account at the end of the week, and older weeks would mix in today's data.
  * The first call (no jobId) starts the PDF and returns a jobId; later calls with that jobId poll it.
  */
 public class WeeklyReportAction extends UserAction {
 
-    private static final LoggerMaker logger = new LoggerMaker(WeeklyReportAction.class, LogDb.DASHBOARD);
     private static final SecureRandom RANDOM = new SecureRandom();
     // Random and only returned to the user who started the job, so another user cannot guess one to poll
     private static final Pattern JOB_ID = Pattern.compile("^[0-9a-f]{32}$");
@@ -48,14 +44,15 @@ public class WeeklyReportAction extends UserAction {
         }
         LocalDate weekStart = lastWeek(Context.now());
         jobId = newJobId();
+        long started = System.nanoTime();
         try {
-            String token = ReportRenderToken.create(getSUser().getLogin(), Context.accountId.get(), category.getContextSource().name());
-            PDFDownloadService.startReportPdf(jobId, WeeklyReportCron.reportUrl(category, weekStart), token);
+            PDFDownloadService.startWeeklyDownload(jobId, WeeklyReportCron.reportUrl(category, weekStart), getSUser());
         } catch (Exception e) {
-            logger.errorAndAddToDb(e, "Could not start the weekly report PDF for account " + Context.accountId.get());
+            WeeklyReportLog.job(jobId, "MANUAL", "SUBMIT", "FAILED", started, WeeklyReportLog.failureReason(e));
             addActionError("Could not start the PDF. Try again in a moment.");
             return ERROR.toUpperCase();
         }
+        WeeklyReportLog.job(jobId, "MANUAL", "SUBMIT", "ACCEPTED", started, null);
         status = "IN_PROGRESS";
         return SUCCESS.toUpperCase();
     }
@@ -65,7 +62,7 @@ public class WeeklyReportAction extends UserAction {
             addActionError("Unknown download");
             return ERROR.toUpperCase();
         }
-        JsonNode node = PDFDownloadService.pollReportPdf(jobId);
+        JsonNode node = PDFDownloadService.pollWeeklyJob(jobId, "MANUAL", System.nanoTime());
         status = node == null || node.get("status") == null ? "ERROR" : node.get("status").textValue();
         if ("COMPLETED".equals(status)) {
             pdf = node.get("base64PDF").textValue();

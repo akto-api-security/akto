@@ -10,6 +10,7 @@ import com.akto.dao.SSOConfigsDao;
 import com.akto.dao.UsersDao;
 import com.akto.dto.Config;
 import com.akto.dto.User;
+import com.akto.filter.UserDetailsFilter;
 import com.akto.listener.InitializerListener;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -98,7 +99,8 @@ public class HomeAction implements Action, SessionAware, ServletResponseAware, S
             servletRequest.setAttribute("AktoVersionGlobal", InitializerListener.aktoVersion);
         }
         logger.debug("in Home::execute: settings IS_SAAS to {}", InitializerListener.isSaas);
-        if(DashboardMode.isSaasDeployment()) {
+        // Scheduled printing has already authenticated this exact page in UserDetailsFilter.
+        if (DashboardMode.isSaasDeployment() && !UserDetailsFilter.isVerifiedReportPage(servletRequest)) {
             if(accessToken != null && servletRequest.getAttribute("username") == null) {
                 try {
                     Jws<Claims> jws = JWT.parseJwt(accessToken, "");

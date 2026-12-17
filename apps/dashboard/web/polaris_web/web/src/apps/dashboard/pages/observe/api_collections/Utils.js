@@ -1,3 +1,5 @@
+export const MAX_COLLECTION_NAME_LENGTH = 512;
+
 function nameSuffixes(tests) {
     return Object.entries(tests)
         .sort()

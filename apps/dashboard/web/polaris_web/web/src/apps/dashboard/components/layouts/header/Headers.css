@@ -59,3 +59,13 @@ body:has(.agentic-security-nav) .Polaris-TopBar__SecondaryMenu text {
     height: auto !important;
     max-height: 320px !important;
 }
+/* Size the header's side columns to their content: Polaris splits them equally, so the right-hand
+   menu (test run status, Ask Akto, icons) wrapped onto a second row and pushed the whole bar down */
+@media (min-width: 48em) {
+    .topbar .Polaris-TopBar {
+        grid-template-columns: minmax(max-content, 1fr) minmax(0, 36.25rem) minmax(max-content, 1fr);
+    }
+    .topbar .Polaris-TopBar__ContextControl {
+        width: auto;
+    }
+}

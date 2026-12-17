@@ -1,6 +1,6 @@
 package com.akto.utils;
 
-import com.akto.database_abstractor_authenticator.JwtAuthenticator;
+import com.akto.utils.weekly_report.WeeklyReportCategory;
 import io.jsonwebtoken.Claims;
 
 import java.util.Arrays;
@@ -25,7 +25,7 @@ public final class ReportRenderToken {
     private static final int VALID_MINUTES = 10;
 
     // The report page itself.
-    private static final String PAGE_PATH = "/dashboard/argus/report/weekly";
+    public static final String PAGE_PATH = WeeklyReportCategory.AGENTIC.getReportPath();
 
     // The APIs the report page calls, matched exactly. The last four are calls the app shell makes on any
     // page; refusing them makes the app think the session expired and leave for the login page.
@@ -53,7 +53,7 @@ public final class ReportRenderToken {
         claims.put("username", username);
         claims.put("accountId", accountId);
         claims.put("contextSource", contextSource);
-        return JwtAuthenticator.createJWT(claims, "Akto", AUTH_ROLE, Calendar.MINUTE, VALID_MINUTES);
+        return JWT.createJWT("", claims, "Akto", AUTH_ROLE, Calendar.MINUTE, VALID_MINUTES);
     }
 
     /**
@@ -61,16 +61,17 @@ public final class ReportRenderToken {
      * Throws when the signature is invalid or the token has expired.
      */
     public static Claims verify(String token) throws Exception {
-        Claims claims = JwtAuthenticator.authenticate(token).getBody();
+        Claims claims = JWT.parseSignedJwt(token, "").getBody();
         Date issuedAt = claims.getIssuedAt();
         Date expiresAt = claims.getExpiration();
         // Every token we issue expires VALID_MINUTES after issue; refuse ones that never expire or live longer
-        boolean shortLived = issuedAt != null && expiresAt != null
+        boolean shortLived = issuedAt != null && expiresAt != null && expiresAt.after(issuedAt)
                 && expiresAt.getTime() - issuedAt.getTime() <= TimeUnit.MINUTES.toMillis(VALID_MINUTES);
-        boolean wellFormed = AUTH_ROLE.equals(claims.get("auth_role"))
-                && claims.get("accountId") instanceof Integer
+        boolean wellFormed = "Akto".equals(claims.getIssuer())
+                && AUTH_ROLE.equals(claims.getSubject()) && AUTH_ROLE.equals(claims.get("auth_role"))
+                && claims.get("accountId") instanceof Integer && (Integer) claims.get("accountId") > 0
                 && claims.get("username") instanceof String
-                && claims.get("contextSource") instanceof String;
+                && WeeklyReportCategory.AGENTIC.getContextSource().name().equals(claims.get("contextSource"));
         return shortLived && wellFormed ? claims : null;
     }
 

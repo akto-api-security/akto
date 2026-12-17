@@ -2,7 +2,10 @@ package com.akto.filter;
 
 import com.akto.action.AccessTokenAction;
 import com.akto.action.ProfileAction;
+import com.akto.action.SignupAction;
 import com.akto.dao.ApiTokensDao;
+import com.akto.dao.RBACDao;
+import com.akto.dao.RbacCacheVersionDao;
 import com.akto.dao.SignupDao;
 import com.akto.dao.UsersDao;
 import com.akto.dao.billing.OrganizationsDao;
@@ -10,6 +13,7 @@ import com.akto.dao.context.Context;
 import com.akto.database_abstractor_authenticator.JwtAuthenticator;
 import com.akto.dto.ApiToken;
 import com.akto.dto.ApiToken.Utility;
+import com.akto.dto.RBAC;
 import com.akto.dto.SignupUserInfo;
 import com.akto.dto.User;
 import com.akto.dto.billing.Organization;
@@ -21,6 +25,8 @@ import com.akto.util.McpOAuthUtils;
 import com.akto.utils.JWT;
 import com.akto.utils.ReportRenderToken;
 import com.akto.utils.Token;
+import com.akto.utils.weekly_report.WeeklyReportCategory;
+import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.mongodb.BasicDBObject;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
@@ -54,6 +60,14 @@ public class UserDetailsFilter implements Filter {
     private static final LoggerMaker logger = new LoggerMaker(UserDetailsFilter.class, LogDb.DASHBOARD);
     public static final String LOGIN_URI = "/login";
     public static final String API_URI = "/api";
+    // Called by the frontend in the background to refresh the access token; not a page to return to after login
+    private static final String ACCESS_TOKEN_URI = "/dashboard/accessToken";
+    private static final String VERIFIED_REPORT_PAGE = UserDetailsFilter.class.getName() + ".verifiedReportPage";
+
+    public static boolean isVerifiedReportPage(HttpServletRequest request) {
+        return ReportRenderToken.PAGE_PATH.equals(request.getRequestURI())
+                && Boolean.TRUE.equals(request.getAttribute(VERIFIED_REPORT_PAGE));
+    }
 
     private static void setSession(HttpSession session, String username, String signedUp){
         session.setAttribute("username", username);
@@ -71,19 +85,6 @@ public class UserDetailsFilter implements Filter {
         return user;
     }
 
-    // The PDF printer sends no cookies, so its session lasts one request.
-    private static void doFilterInOneRequestSession(HttpSession session, ServletRequest request, ServletResponse response,
-                                                    FilterChain filterChain) throws IOException, ServletException {
-        try {
-            filterChain.doFilter(request, response);
-        } finally {
-            try {
-                session.invalidate();
-            } catch (IllegalStateException ignored) {
-            }
-        }
-    }
-
     /**
      * Weekly report printing: the PDF printer opens the report page with a short-lived ReportRenderToken
      * instead of a login. It reaches only that page and the APIs it calls, for the one account in the token.
@@ -91,28 +92,37 @@ public class UserDetailsFilter implements Filter {
     private static void filterWithReportRenderToken(String token, String requestURI, HttpServletRequest request,
                                                     HttpServletResponse response, FilterChain filterChain) throws IOException, ServletException {
         if (!ReportRenderToken.isAllowedPath(requestURI)) {
-            logger.warnAndAddToDb("Report render token rejected for " + requestURI);
+            WeeklyReportLog.authFailure(request, "ROUTE_NOT_ALLOWED", 403);
             response.sendError(403);
             return;
         }
         User user;
         int accountId;
         CONTEXT_SOURCE contextSource;
+        Claims claims;
         try {
-            Claims claims = ReportRenderToken.verify(token);
+            claims = ReportRenderToken.verify(token);
             if (claims == null) {
+                WeeklyReportLog.authFailure(request, "INVALID_CLAIMS", 403);
                 response.sendError(403);
                 return;
             }
             accountId = (Integer) claims.get("accountId");
             contextSource = CONTEXT_SOURCE.valueOf(((String) claims.get("contextSource")).toUpperCase());
+        } catch (Exception e) {
+            WeeklyReportLog.authFailure(request, WeeklyReportLog.tokenFailure(e), 403);
+            response.sendError(403);
+            return;
+        }
+        try {
             user = findUserInAccount((String) claims.get("username"), accountId);
         } catch (Exception e) {
-            logger.warnAndAddToDb("Invalid report render token: " + e.getMessage());
+            WeeklyReportLog.authFailure(request, "USER_LOOKUP_FAILED exception=" + e.getClass().getSimpleName(), 403);
             response.sendError(403);
             return;
         }
         if (user == null) {
+            WeeklyReportLog.authFailure(request, "ACCOUNT_MEMBERSHIP_REQUIRED", 403);
             response.sendError(403);
             return;
         }
@@ -120,17 +130,40 @@ public class UserDetailsFilter implements Filter {
         Context.contextSource.set(contextSource);
         Context.accountId.set(accountId);
         Context.userId.set(user.getId());
-        HttpSession session = request.getSession(true);
-        session.setAttribute("user", user);
-        session.setAttribute("accountId", accountId);
-        setSession(session, user.getLogin(), "true");
-        // The page needs what a logged-in page load gets (account, plan, features)
-        if (!requestURI.startsWith(API_URI) && !ProfileAction.executeMeta1(null, user, request, response)) {
-            session.invalidate();
+        boolean reportPage = ReportRenderToken.PAGE_PATH.equals(requestURI);
+        RbacCacheVersionDao.syncIfChanged(accountId);
+        if (RBACDao.getCurrentRoleForUser(user.getId(), accountId) != RBAC.Role.ADMIN) {
+            WeeklyReportLog.authFailure(request, "ADMIN_REQUIRED", 403);
             response.sendError(403);
             return;
         }
-        doFilterInOneRequestSession(session, request, response, filterChain);
+        if (!WeeklyReportCategory.AGENTIC.isEnabledFor(accountId)) {
+            WeeklyReportLog.authFailure(request, "ENTITLEMENT_REQUIRED", 403);
+            response.sendError(403);
+            return;
+        }
+        HttpSession session = request.getSession(true);
+        try {
+            session.setAttribute("user", user);
+            session.setAttribute("accountId", accountId);
+            setSession(session, user.getLogin(), "true");
+            if (reportPage) {
+                if (!ProfileAction.executeMeta1(null, user, request, response)) {
+                    WeeklyReportLog.authFailure(request, "PROFILE_INIT_FAILED", 403);
+                    response.sendError(403);
+                    return;
+                }
+                // Only this request may render without an interactive SaaS login.
+                request.setAttribute(VERIFIED_REPORT_PAGE, Boolean.TRUE);
+            }
+            filterChain.doFilter(request, response);
+        } finally {
+            try {
+                session.invalidate();
+            } catch (IllegalStateException ignored) {
+                // Already invalidated by the request handler.
+            }
+        }
     }
 
     @Override
@@ -138,6 +171,10 @@ public class UserDetailsFilter implements Filter {
 
     @Override
     public void destroy() {}
+
+    private static void logReportRejection(HttpServletRequest request, String reason) {
+        WeeklyReportLog.authFailure(request, reason, request.getRequestURI().contains(API_URI) ? 403 : 302);
+    }
 
     private void redirectIfNotLoginURI(FilterChain filterChain, HttpServletRequest httpServletRequest, HttpServletResponse httpServletResponse) throws IOException, ServletException {
 
@@ -149,10 +186,13 @@ public class UserDetailsFilter implements Filter {
         if (!httpServletRequest.getRequestURI().contains(LOGIN_URI) && !httpServletRequest.getRequestURI().contains("/auth/login") && !httpServletRequest.getRequestURI().contains("api/googleConfig")) {
 
             boolean isSetupLink = "/dashboard/setup".equalsIgnoreCase(httpServletRequest.getRequestURI());
+            // A background token refresh must not carry a return path: its login state would then differ from the
+            // user's own login state, and replacing the shared Auth0 state cookie would fail the user's callback
+            boolean isAccessTokenRefresh = SignupAction.AUTH0_LOGIN_FIX_ENABLED && ACCESS_TOKEN_URI.equals(httpServletRequest.getRequestURI());
             // Keep the query string so the consent page survives login
             String queryString = httpServletRequest.getQueryString();
             String target = httpServletRequest.getRequestURI() + (queryString == null ? "" : "?" + queryString);
-            String redirectParam = isSetupLink ? "" : ("?redirect_uri=" + URLEncoder.encode(target, StandardCharsets.UTF_8));
+            String redirectParam = (isSetupLink || isAccessTokenRefresh) ? "" : ("?redirect_uri=" + URLEncoder.encode(target, StandardCharsets.UTF_8));
             httpServletResponse.sendRedirect(LOGIN_URI+redirectParam);
             return;
         }
@@ -328,6 +368,8 @@ public class UserDetailsFilter implements Filter {
             signedUp = jws.getBody().get("signedUp").toString();
         } catch (Exception e) {
              if (requestURI.contains(API_URI)) {
+                 WeeklyReportLog.authFailure(httpServletRequest, accessToken == null ? "ACCESS_TOKEN_MISSING"
+                         : WeeklyReportLog.tokenFailure(e), 403);
                  ((HttpServletResponse) servletResponse).sendError(403);
                  return ;
              }
@@ -337,9 +379,11 @@ public class UserDetailsFilter implements Filter {
                 logger.debug("resetting refresh token cookie");
                 httpServletResponse.addCookie(cookie);
                 if (accessTokenFromRequest != null) {
+                    WeeklyReportLog.authFailure(httpServletRequest, WeeklyReportLog.tokenFailure(e), 403);
                     httpServletResponse.sendError(403);
                     return ;
                 }
+                WeeklyReportLog.authFailure(httpServletRequest, "NO_VALID_CREDENTIALS", 302);
                 redirectIfNotLoginURI(filterChain,httpServletRequest,httpServletResponse);
                 return ;
             }
@@ -360,6 +404,7 @@ public class UserDetailsFilter implements Filter {
             Token tempToken = AccessTokenAction.generateAccessTokenFromServletRequest(httpServletRequest);
             // If we are able to extract token from Refresh Token then this means RT is valid and new session can be created
             if (tempToken== null) {
+                logReportRejection(httpServletRequest, "SESSION_NOT_FOUND");
                 redirectIfNotLoginURI(filterChain, httpServletRequest, httpServletResponse);
                 return;
             }
@@ -379,6 +424,7 @@ public class UserDetailsFilter implements Filter {
                 usernameObj = username;
             }
             if (!Objects.equals(usernameObj, username)) {
+                logReportRejection(httpServletRequest, "SESSION_USER_MISMATCH");
                 redirectIfNotLoginURI(filterChain, httpServletRequest, httpServletResponse);
                 return ;
             }
@@ -389,6 +435,7 @@ public class UserDetailsFilter implements Filter {
                 if (logoutObj != null) {
                     int logoutTime = (int) logoutObj;
                     if (logoutTime > loginTime) {
+                        logReportRejection(httpServletRequest, "SESSION_LOGGED_OUT");
                         redirectIfNotLoginURI(filterChain, httpServletRequest, httpServletResponse);
                         return ;
                     }
@@ -396,6 +443,7 @@ public class UserDetailsFilter implements Filter {
                     //logger.debug("Logout object not found");
                 }
             } catch (Exception ignored) {
+                logReportRejection(httpServletRequest, "SESSION_STATE_INVALID");
                 redirectIfNotLoginURI(filterChain, httpServletRequest, httpServletResponse);
                 return ;
             }
@@ -444,6 +492,7 @@ public class UserDetailsFilter implements Filter {
             if (user == null || !username.equals(user.getLogin())) {
                 user = UsersDao.instance.findOne("login", username);
                 if (user == null) {
+                    logReportRejection(httpServletRequest, "USER_NOT_FOUND");
                     redirectIfNotLoginURI(filterChain, httpServletRequest, httpServletResponse);
                     return ;
                 }
@@ -451,6 +500,7 @@ public class UserDetailsFilter implements Filter {
                 session.setAttribute("username", user.getLogin());
                 String accountId = Context.accountId.get() == null ? user.findAnyAccountId() : (""+Context.accountId.get());
                 if (accountId == null) {
+                    logReportRejection(httpServletRequest, "ACCOUNT_NOT_FOUND");
                     rejectNoAccount(httpServletRequest, httpServletResponse);
                     return ;
                 }
@@ -472,6 +522,7 @@ public class UserDetailsFilter implements Filter {
 
                         accountIdStr = user.findAnyAccountId();
                         if (accountIdStr == null) {
+                            logReportRejection(httpServletRequest, "ACCOUNT_NOT_FOUND");
                             rejectNoAccount(httpServletRequest, httpServletResponse);
                             return ;
                         }
@@ -484,7 +535,16 @@ public class UserDetailsFilter implements Filter {
                     }
                 }
             }
-            if (accessTokenFromRequest == null && !ProfileAction.executeMeta1(utility, user, httpServletRequest, httpServletResponse)) {
+            // A manual PDF must fail if the browser session switched accounts during the render.
+            String reportAccount = httpServletRequest.getHeader("x-akto-report-account");
+            if (reportAccount != null && !reportAccount.equals(accountIdStr)) {
+                WeeklyReportLog.authFailure(httpServletRequest, "ACCOUNT_MISMATCH", 403);
+                httpServletResponse.sendError(403);
+                return;
+            }
+            boolean needsPageDetails = accessTokenFromRequest == null || ReportRenderToken.PAGE_PATH.equals(requestURI);
+            if (needsPageDetails && !ProfileAction.executeMeta1(utility, user, httpServletRequest, httpServletResponse)) {
+                logReportRejection(httpServletRequest, "PROFILE_INIT_FAILED");
                 rejectNoAccount(httpServletRequest, httpServletResponse);
                 return;
             }

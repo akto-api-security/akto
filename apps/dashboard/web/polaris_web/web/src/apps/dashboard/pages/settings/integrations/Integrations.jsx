@@ -180,6 +180,12 @@ function Integrations() {
       source: '/public/qradar.png'
     }
 
+    let sentinelObj = {
+      id: 'sentinel',
+      name: 'Microsoft Sentinel',
+      source: '/public/azure_logo.svg'
+    }
+
     let agentConfigObj ={
       id: 'agents',
       name:'Agents',
@@ -303,7 +309,7 @@ function Integrations() {
     const alertsItems = [slackObj, webhooksObj, teamsWebhooksObj, gmailWebhooksObj];
     const automationItems = [aktoApiObj, ciCdObj, jiraObj, azureBoardsObj, adxObj, serviceNowObj, devRevObj, linearObj, portIOObj, wizObj];
     const wafItems = [awsWafObj, f5WafObj, cloudflareWafObj];
-    const siemItems = [splunkObj, datadogObj, qradarObj];
+    const siemItems = [splunkObj, datadogObj, qradarObj, sentinelObj];
     const monitoringItems = [newRelicObj, openTelemetryObj]
     switch (tabId) {
       case 'traffic':

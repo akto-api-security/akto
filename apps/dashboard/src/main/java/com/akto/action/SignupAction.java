@@ -1,6 +1,7 @@
 package com.akto.action;
 
 import static com.akto.dao.MCollection.SET;
+import static com.akto.filter.UserDetailsFilter.LOGIN_URI;
 import static com.mongodb.client.model.Filters.eq;
 
 import com.mongodb.client.model.Filters;
@@ -38,12 +39,14 @@ import com.akto.mixpanel.AktoMixpanel;
 import com.akto.notifications.slack.NewUserJoiningAlert;
 import com.akto.notifications.slack.SlackAlerts;
 import com.akto.notifications.slack.SlackSender;
+import com.akto.notifications.slack.UserBlockedDomainNotAllowedAlert;
 import com.akto.usage.UsageMetricCalculator;
 import com.akto.util.DashboardMode;
 import com.akto.util.LoginRedirectUtils;
 import com.akto.util.Util;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.util.http_request.CustomHttpRequest;
+import com.akto.utils.AlertUtils;
 import com.akto.utils.Auth0;
 import com.akto.utils.GithubLogin;
 import com.akto.utils.JWT;
@@ -56,6 +59,7 @@ import com.akto.util.Pair;
 import com.akto.utils.SsoRoleMapping;
 import com.akto.utils.Utils;
 import com.akto.utils.sso.SsoUtils;
+import com.auth0.IdentityVerificationException;
 import com.auth0.Tokens;
 import com.auth0.jwk.Jwk;
 import com.auth0.jwk.JwkProvider;
@@ -79,6 +83,7 @@ import lombok.Setter;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.interfaces.RSAPublicKey;
 import java.util.*;
@@ -105,6 +110,12 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     public static final String DOMAIN_NOT_ALLOWED_ERROR = "DOMAIN_NOT_ALLOWED";
     public static final String ERROR_STR = "error";
     public static final String ERROR_DESCRIPTION = "error_description";
+    // Kill switch for the Auth0 login state fix (no return path on token refresh + one login retry on callback failure).
+    // On by default; set AKTO_AUTH0_LOGIN_FIX_DISABLED=true and restart to restore the previous behaviour.
+    public static final boolean AUTH0_LOGIN_FIX_ENABLED = !"true".equalsIgnoreCase(System.getenv("AKTO_AUTH0_LOGIN_FIX_DISABLED"));
+    // Marks that a failed Auth0 callback already restarted the login once, so a second failure can't loop
+    private static final String AUTH0_RETRY_COOKIE = "akto_auth0_retry";
+    private static final int AUTH0_RETRY_COOKIE_MAX_AGE = 60;
 
 
     public String getCode() {
@@ -231,6 +242,67 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         return url;
     }
 
+    // Restarts the Auth0 login once when the callback fails verification, e.g. when another request replaced the
+    // single Auth0 state cookie mid-login. The user is already signed in at Auth0, so the retry completes silently.
+    private boolean restartAuth0Login(BasicDBObject parsedState, IdentityVerificationException e) throws IOException {
+        if (!AUTH0_LOGIN_FIX_ENABLED) {
+            return false;
+        }
+        boolean alreadyRetried = hasAuth0RetryCookie();
+        boolean isInviteFlow = parsedState != null && parsedState.containsKey("signupInvitationCode");
+        if (alreadyRetried || isInviteFlow) {
+            logger.errorAndAddToDb(e, "[registerViaAuth0] Auth0 callback failed, not retrying. alreadyRetried: "
+                    + alreadyRetried + ", inviteFlow: " + isInviteFlow);
+            return false;
+        }
+        logger.infoAndAddToDb("[registerViaAuth0] Auth0 callback failed (" + e.getMessage() + "), restarting login once");
+        servletResponse.addCookie(buildAuth0RetryCookie("1", AUTH0_RETRY_COOKIE_MAX_AGE));
+
+        String returnPath = parsedState == null ? null
+                : LoginRedirectUtils.safeReturnPath(parsedState.getString(LoginRedirectUtils.RETURN_PATH_STATE_KEY));
+        String loginUrl = LOGIN_URI + (returnPath == null ? ""
+                : "?redirect_uri=" + URLEncoder.encode(returnPath, StandardCharsets.UTF_8));
+        servletResponse.sendRedirect(loginUrl);
+        return true;
+    }
+
+    private boolean hasAuth0RetryCookie() {
+        Cookie[] cookies = servletRequest.getCookies();
+        if (cookies == null) {
+            return false;
+        }
+        for (Cookie cookie : cookies) {
+            if (AUTH0_RETRY_COOKIE.equals(cookie.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void clearAuth0RetryCookie() {
+        if (hasAuth0RetryCookie()) {
+            servletResponse.addCookie(buildAuth0RetryCookie("", 0));
+        }
+    }
+
+    private static Cookie buildAuth0RetryCookie(String value, int maxAge) {
+        Cookie cookie = new Cookie(AUTH0_RETRY_COOKIE, value);
+        cookie.setMaxAge(maxAge);
+        cookie.setHttpOnly(true);
+        cookie.setPath("/");
+        if ("true".equals(System.getenv("AKTO_HTTPS_FLAG"))) {
+            cookie.setSecure(true);
+        }
+        return cookie;
+    }
+
+    // the email comes from the callback URL, so only well-formed emails are reported, once per email
+    private void sendDomainNotAllowedAlert(String email) {
+        if (InviteUserAction.EMAIL_PATTERN.matcher(email).matches() && AlertUtils.shouldSendAlert(email, DOMAIN_NOT_ALLOWED_ERROR)) {
+            SlackSender.sendAlert(1_000_000, new UserBlockedDomainNotAllowedAlert(email, StringUtils.substringAfter(email, "@")), null, true);
+        }
+    }
+
     public String registerViaAuth0() throws Exception {
         logger.debugAndAddToDb("registerViaAuth0 called");
         String error = servletRequest.getParameter(ERROR_STR);
@@ -238,6 +310,11 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         BasicDBObject parsedState = getParsedState();
         if(StringUtils.isNotEmpty(error) || StringUtils.isNotEmpty(errorDescription)) {
             if(ACCESS_DENIED_ERROR.equals(error)) {
+                if (StringUtils.startsWith(errorDescription, DOMAIN_NOT_ALLOWED_ERROR)) {
+                    sendDomainNotAllowedAlert(StringUtils.substringAfter(errorDescription, DOMAIN_NOT_ALLOWED_ERROR + ":"));
+                    servletResponse.sendRedirect(getErrorPageRedirectUrl(ACCESS_REQUESTED_URI, parsedState));
+                    return SUCCESS;
+                }
                 switch (StringUtils.defaultString(errorDescription)){
                     case VERIFY_EMAIL_ERROR:
                         servletResponse.sendRedirect(getErrorPageRedirectUrl(CHECK_INBOX_URI, parsedState));
@@ -245,15 +322,22 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                     case BUSINESS_EMAIL_REQUIRED_ERROR:
                         servletResponse.sendRedirect(getErrorPageRedirectUrl(BUSINESS_EMAIL_URI, parsedState));
                         return SUCCESS;
-                    case DOMAIN_NOT_ALLOWED_ERROR:
-                        servletResponse.sendRedirect(getErrorPageRedirectUrl(ACCESS_REQUESTED_URI, parsedState));
-                        return SUCCESS;
                     default:
                         return ERROR;
                 }
             }
         }
-        Tokens tokens = Auth0.getInstance().handle(servletRequest, servletResponse);
+        Tokens tokens;
+        try {
+            tokens = Auth0.getInstance().handle(servletRequest, servletResponse);
+        } catch (IdentityVerificationException e) {
+            // Covers InvalidRequestException: the browser's Auth0 state cookie was replaced by another login start
+            if (restartAuth0Login(parsedState, e)) {
+                return SUCCESS.toUpperCase();
+            }
+            throw e;
+        }
+        clearAuth0RetryCookie();
         String accessToken = tokens.getAccessToken();
         String refreshToken = tokens.getRefreshToken();
         String idToken = tokens.getIdToken();
@@ -584,6 +668,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
 
             Map<String,Object> tokenData = CustomHttpRequest.postRequestEncodedType(domainUrl + "/token", params);
             String accessToken = tokenData.get("access_token").toString();
+            String idToken = tokenData.get("id_token") != null ? tokenData.get("id_token").toString() : null;
             Map<String, Object> userInfo = CustomHttpRequest.getRequest(domainUrl + "/userinfo", "Bearer " + accessToken, false);
             String email = userInfo.get("email").toString();
             String username = userInfo.get("preferred_username").toString();
@@ -606,7 +691,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             }
 
             shouldLogin = "true";
-            List<String> oktaGroups = resolveOktaGroups(oktaConfig, oktaUserId, accessToken);
+            List<String> oktaGroups = resolveOktaGroups(oktaConfig, oktaUserId, accessToken, idToken, userInfo);
             Map<String, String> oktaGroupToAktoUserRoleMap = oktaConfig.getOktaGroupToAktoUserRoleMap();
             String resolvedRole = fetchOktaRole(oktaGroups, oktaGroupToAktoUserRoleMap);
             logger.infoAndAddToDb("[Okta SSO] email=" + email + ", username=" + username + ", oktaGroups=" + oktaGroups
@@ -743,13 +828,28 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     /**
      * Resolves the caller's Okta group names once per login: uses the {@code groups} claim
      * already present in the access token JWT if Okta's authorization server was configured to
-     * include it, and only falls back to a Management API call (extra network round-trip, needs
-     * an API token) when that claim is absent or empty.
+     * include it, then (only when {@code groupsFromIdToken} is on) the {@code groups} claim of the
+     * ID token or, when Okta sent a thin ID token, of the userinfo response, and only falls back to
+     * a Management API call (extra network round-trip, needs an API token) when none has groups.
      */
-    private List<String> resolveOktaGroups(Config.OktaConfig oktaConfig, String oktaUserId, String accessToken) {
+    List<String> resolveOktaGroups(Config.OktaConfig oktaConfig, String oktaUserId, String accessToken, String idToken,
+                                   Map<String, Object> userInfo) {
         List<String> groupsFromJwt = extractGroupsFromAccessTokenJwt(accessToken);
         if (!groupsFromJwt.isEmpty()) {
             return groupsFromJwt;
+        }
+        if (oktaConfig.isGroupsFromIdToken()) {
+            // the ID token and userinfo come straight from Okta over TLS, same trust as the access token above
+            List<String> groupsFromIdToken = extractGroupsFromAccessTokenJwt(idToken);
+            if (!groupsFromIdToken.isEmpty()) {
+                return groupsFromIdToken;
+            }
+            List<String> groupsFromUserInfo = groupsFromUserInfo(userInfo);
+            if (!groupsFromUserInfo.isEmpty()) {
+                return groupsFromUserInfo;
+            }
+            logger.infoAndAddToDb("[Okta SSO] Groups from ID token is on, but neither the ID token nor userinfo has a groups claim"
+                    + (idToken == null ? " (no ID token returned)" : "") + ". Check the Okta app's Groups claim filter.", LogDb.DASHBOARD);
         }
         if (StringUtils.isEmpty(oktaConfig.getManagementApiToken()) || oktaUserId == null) {
             return Collections.emptyList();
@@ -758,7 +858,18 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                 oktaConfig.getManagementBaseUrl(), oktaConfig.getManagementApiToken(), oktaUserId);
     }
 
-    /** Reads the {@code groups} claim out of a JWT access token's payload, if present. */
+    /** The {@code groups} claim of an Okta userinfo response, if present. */
+    private static List<String> groupsFromUserInfo(Map<String, Object> userInfo) {
+        Object groups = userInfo == null ? null : userInfo.get("groups");
+        if (!(groups instanceof List)) return Collections.emptyList();
+        List<String> result = new ArrayList<>();
+        for (Object group : (List<?>) groups) {
+            if (group != null) result.add(group.toString());
+        }
+        return result;
+    }
+
+    /** Reads the {@code groups} claim out of a JWT's (access or ID token) payload, if present. */
     private static List<String> extractGroupsFromAccessTokenJwt(String accessToken) {
         if (StringUtils.isEmpty(accessToken)) return Collections.emptyList();
         String[] parts = accessToken.split("\\.");
@@ -774,7 +885,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             }
             return groups;
         } catch (Exception e) {
-            logger.errorAndAddToDb("[Okta SSO] Failed to parse groups claim from access token: " + e.getMessage(), LogDb.DASHBOARD);
+            logger.errorAndAddToDb("[Okta SSO] Failed to parse groups claim from token: " + e.getMessage(), LogDb.DASHBOARD);
             return Collections.emptyList();
         }
     }
@@ -1155,8 +1266,8 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         paramMap.put("client_id", oktaConfig.getClientId());
         paramMap.put("redirect_uri", oktaConfig.getRedirectUri());
         paramMap.put("response_type", "code");
-        paramMap.put("scope", "openid%20email%20profile");
-        logger.info("OAuth parameters set - client_id, redirect_uri, response_type: code, scope: openid%20email%20profile");
+        paramMap.put("scope", oktaConfig.loginScope());
+        logger.info("OAuth parameters set - client_id, redirect_uri, response_type: code, scope: " + oktaConfig.loginScope());
 
         logger.info("Building state parameter");
         String stateParam;

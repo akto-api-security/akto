@@ -290,13 +290,17 @@ function ApiDetails(props) {
             setEndpointRiskScoreFactors([]);
             const fetchKey = `${apiCollectionId}|${method}|${endpoint}`;
             
+            // Start independent requests together, keeping each result's existing error handling.
+            const [info, graph, samplesResult] = await Promise.allSettled([
+                api.fetchEndpoint({ url: endpoint, method, apiCollectionId }),
+                api.checkIfDependencyGraphAvailable(apiCollectionId, endpoint, method),
+                api.fetchSampleData(endpoint, apiCollectionId, method)
+            ])
+
             // Fetch ApiInfo to get detectedBasePrompt
             try {
-                const apiInfoResp = await api.fetchEndpoint({
-                    url: endpoint,
-                    method: method,
-                    apiCollectionId: apiCollectionId
-                });
+                if (info.status === "rejected") throw info.reason
+                const apiInfoResp = info.value
                 const stillSelected = apiDetail?.apiCollectionId === apiCollectionId
                     && apiDetail?.method === method
                     && apiDetail?.endpoint === endpoint;
@@ -325,7 +329,8 @@ function ApiDetails(props) {
             
             try {
                 // Check endpoint-level dependencies
-                const endpointDepCheck = await api.checkIfDependencyGraphAvailable(apiCollectionId, endpoint, method);
+                if (graph.status === "rejected") throw graph.reason
+                const endpointDepCheck = graph.value;
                 setHasEndpointDependencies(endpointDepCheck.dependencyGraphExists);
 
                 // Check collection-level swagger dependencies as fallback
@@ -362,7 +367,8 @@ function ApiDetails(props) {
 
             let commonMessages = []
             try {
-                const res = await api.fetchSampleData(endpoint, apiCollectionId, method)
+                if (samplesResult.status === "rejected") throw samplesResult.reason
+                const res = samplesResult.value
                 const firstSample = (res.sampleDataList || [])[0]?.samples?.[0]
                 const isWebSocket = func.isWebSocketApiType(apiDetail?.apiType)
                     || func.isWebSocketApiType(func.parseWebSocketSampleMessage(firstSample)?.type)

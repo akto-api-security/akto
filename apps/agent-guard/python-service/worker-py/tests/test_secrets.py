@@ -1,5 +1,7 @@
 """Secrets local scanner — exercises detect-secrets (real library)."""
 
+import pytest
+
 from scanners import secrets
 
 
@@ -84,3 +86,28 @@ def test_empty_text_passes():
     r = run("   ")
     assert r["is_valid"] is True
     assert r["details"]["types"] == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["aG4bx1YZ7vcM8L0pqESIz6J9nQefT2Kd", "db2081954c76"],
+)
+def test_random_looking_ids_pass_by_default(value):
+    result = run(f'field = "{value}"')
+    assert result["is_valid"]
+    assert result["details"]["types"] == []
+
+
+@pytest.mark.parametrize(
+    "value, detector",
+    [
+        ("AKIAIOSFODNN7EXAMPLE", "AWS Access Key"),
+        ("gD1kVTs3n8MhQL9ycbJr4ZP5mN02uvUwXEKCeBiHSlO6oI7xfaqGzRFY", "Base64 High Entropy String"),
+    ],
+)
+def test_secret_detection_reports_detector(value, detector):
+    result = run(f'value = "{value}"')
+    assert not result["is_valid"]
+    assert detector in result["details"]["reason"]
+    assert value not in result["details"]["reason"]
+    assert value not in result["sanitized_text"]

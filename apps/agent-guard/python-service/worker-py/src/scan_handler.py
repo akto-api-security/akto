@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+import account_model
 import alerts
 import cascade_backpressure
 import metrics_push
@@ -74,7 +75,7 @@ async def _generate_reason(payload: dict) -> dict:
         model_configs = (payload.get("config") or {}).get("modelConfigs")
     if not model_configs:
         model_configs = get_default_config(settings.DEFAULT_MODEL_CONFIG_JSON)["modelConfigs"]
-    provider = build_arbiter(model_configs)
+    provider = build_arbiter(account_model.strip_api_keys(model_configs))
     if provider is None:
         return shape_response(scanner_name, True, 0.0, text, {"reason": ""})
     reason = ""
@@ -98,8 +99,9 @@ async def scan_payload(
     payload: dict,
     env=None,
     schedule_fn: ScheduleFn | None = None,
+    account_token: str = "",
 ) -> dict:
-    """Run one scan and return the ScanResponse-shaped dict."""
+    """Run one scan and return the ScanResponse-shaped dict; account_token's account model rechecks a block."""
     if payload.get("enrichment"):
         return await scan_enrichment(payload, env)
     started = time.perf_counter()
@@ -160,6 +162,7 @@ async def scan_payload(
                 {**cascade_backpressure.cascade_skip_details(), "scanner_type": scanner_type},
             )
         scan_diag.log_backpressure_proceeding(scanner_name)
+        config = {**config, "modelConfigs": account_model.strip_api_keys(config["modelConfigs"])}
         try:
             result = await scan_with_model_map(
                 scanner_name,
@@ -173,7 +176,15 @@ async def scan_payload(
             elapsed = result.get("execution_time_ms")
             if isinstance(elapsed, (int, float)) and elapsed > 0:
                 cascade_backpressure.record_cascade_latency(float(elapsed))
-            schedule(alerts.post_slack(scanner_name, scanner_type, text, result))
+            if not result["is_valid"] and account_token and scanner_name not in SINGLE_MODEL_SCANNERS:
+                override = await account_model.lookup(account_token)
+                if override:
+                    result = await account_model.recheck_block(
+                        result, scanner_name, scanner_type, text, config, override
+                    )
+            recheck = (result.get("details") or {}).get("recheck") or {}
+            if recheck.get("status") != "overturned":
+                schedule(alerts.post_slack(scanner_name, scanner_type, text, result))
             if alerts.has_pending_fallback_alerts():
                 schedule(alerts.flush_fallback_alerts())
             scan_diag.log_scan_outcome(

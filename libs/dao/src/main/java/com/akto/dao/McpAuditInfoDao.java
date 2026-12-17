@@ -1,5 +1,6 @@
 package com.akto.dao;
 
+import com.mongodb.ReadPreference;
 import com.akto.dto.McpAuditInfo;
 import com.akto.dao.context.Context;
 import com.akto.dao.insights.agentic.AgentFindingGroupAggregation;
@@ -21,6 +22,13 @@ import java.util.List;
 public class McpAuditInfoDao extends AccountsContextDao<McpAuditInfo> {
     public static final String COLLECTION_NAME = "mcp_audit_info";
     public static final McpAuditInfoDao instance = new McpAuditInfoDao();
+    public static final McpAuditInfoDao dashboardReads = new McpAuditInfoDao(ReadPreference.secondaryPreferred());
+
+    public McpAuditInfoDao() {}
+
+    private McpAuditInfoDao(ReadPreference preference) {
+        super(preference);
+    }
 
     @Override
     public String getCollName() {

@@ -262,6 +262,9 @@ function AgentDetails({
     const [appVulnRefreshKey, setAppVulnRefreshKey] = useState(0);
     const [cveApp, setCveApp] = useState(null); // the app whose full CVE list is open: { name, version, cves }
 
+    const canCallAgentLogsEndpoints = canCall('api/getAgentLogs');
+    const canCallEndpointShieldDiagnosticsEndpoints = canCall('api/fetchEndpointShieldDiagnostics');
+
     const fetchPage = useCallback(async (afterId, updateTotal = false) => {
         if (!selectedAgent) return;
         setLogsLoading(true);
@@ -731,8 +734,13 @@ function AgentDetails({
     const configureEnvFields = useMemo(() => {
         if (!selectedAgent) return allowedEnvFields;
         const isExtension = isExtensionAgent(selectedAgent.deviceId, selectedAgent.agentVersion);
+        // ENABLE_WSL: the Windows agent installs Akto inside its users' WSL2 distros.
+        // Meaningless on other devices (a WSL distro reports as its own Linux device).
+        const os = (selectedAgent.os || "").toLowerCase();
+        const knownNonWindows = os !== "" && os !== "-" && !os.startsWith("windows");
         return (allowedEnvFields || []).filter((field) => {
             if (isExtension && (field.key === "ENABLE_AUTO_UPDATE" || field.key === "UPDATE_TO_LATEST_VERSION")) return false;
+            if (field.key === "ENABLE_WSL" && (isExtension || knownNonWindows)) return false;
             return true;
         });
     }, [allowedEnvFields, selectedAgent]);
@@ -818,11 +826,11 @@ function AgentDetails({
                 <Banner
                     status="critical"
                     title="Last deployment failed"
-                    action={{ content: 'View error logs', onAction: showInstallErrors }}
-                    secondaryAction={{
+                    action={canCallAgentLogsEndpoints ? { content: 'View error logs', onAction: showInstallErrors } : undefined}
+                    secondaryAction={canCallEndpointShieldDiagnosticsEndpoints ? {
                         content: 'View diagnostic report',
-                        onAction: () => setSelectedTab(prev => ({ id: 'diagnostics', nonce: prev.nonce + 1 })),
-                    }}
+                        onAction: () => setSelectedTab(prev => ({ id: 'diagnostics', nonce: prev.nonce + 1 }))
+                    } : undefined}
                 >
                     <VerticalStack gap="2">
                         <Text as="p">
@@ -846,6 +854,11 @@ function AgentDetails({
     })() : null;
 
     if (!selectedAgent) return null;
+
+    const disabledTabs = [
+        ...(canCallAgentLogsEndpoints ? [] : [AgentLogsTab.id]),
+        ...(canCallEndpointShieldDiagnosticsEndpoints ? [] : [DiagnosticsTabDef.id]),
+    ];
 
     return (
         <FlyLayout
@@ -910,6 +923,7 @@ function AgentDetails({
                 <LayoutWithTabs
                     key="tabs"
                     tabs={[McpServersTab, DeviceTab, AppsTab, AgentLogsTab, DiagnosticsTabDef, ConfigureTab]}
+                    disabledTabs={disabledTabs}
                     currTab={handleTabChange}
                     selectedTabId={selectedTab.id}
                     selectedTabNonce={selectedTab.nonce}

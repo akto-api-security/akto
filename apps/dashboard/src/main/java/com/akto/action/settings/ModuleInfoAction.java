@@ -1177,6 +1177,12 @@ public class ModuleInfoAction extends UserAction {
                     continue;
                 }
                 updates.add(Updates.set(ModuleInfo.ADDITIONAL_DATA + ".env." + entry.getKey(), entry.getValue()));
+                // Also remember it as an admin-set value: the agent's env re-seed after a
+                // reinstall overwrites .env, this map is what the agent restores from.
+                if (ModuleInfoConstants.isRestorableEndpointShieldEnvKey(entry.getKey())) {
+                    updates.add(Updates.set(ModuleInfo.ADDITIONAL_DATA + "." + ModuleInfoConstants.ENV_OVERRIDES_KEY
+                            + "." + entry.getKey(), entry.getValue()));
+                }
             }
         }
 

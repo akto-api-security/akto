@@ -8,6 +8,7 @@ import WizardStepFooter from '../components/WizardStepFooter';
 import { useRadioGroupKeys } from '../components/useRadioGroupKeys';
 import AgenticAssetPicker, { buildAssetCountItems } from '../../components/targeting/AgenticAssetPicker';
 import DeviceUserTargetingCard from '../../components/targeting/DeviceUserTargetingCard';
+import { scopeCount } from '../../components/targeting/scopeSummary';
 import { GUARDRAIL_BEHAVIOUR, GUARDRAIL_BEHAVIOUR_OPTIONS } from '../../utils';
 const MODE_META = {
     [GUARDRAIL_BEHAVIOUR.BLOCK]: {
@@ -61,9 +62,9 @@ export default function ScopeStep({ onPrevious, onCreate, creating = false, canC
     const onAccountKey = useRadioGroupKeys(accountIds, p.skipEnterpriseAccounts ? 'personal' : 'all', (id) => p.setSkipEnterpriseAccounts(id === 'personal'));
     const behaviourValues = GUARDRAIL_BEHAVIOUR_OPTIONS.map((o) => o.value);
     const onBehaviourKey = useRadioGroupKeys(behaviourValues, p.policyBehaviour, p.setPolicyBehaviour);
-    const inScopeAgents = p.applyToAllServers ? agentN : (p.selectedAgentServers || []).length;
-    const inScopeMcp = p.applyToAllServers ? mcpN : (p.selectedMcpServers || []).length;
-    const inScopeLlm = p.applyToAllServers ? llmN : (p.selectedBrowserLlms || []).length;
+    const inScopeAgents = p.applyToAllServers ? agentN : scopeCount(p.negatedAgentServers, p.selectedAgentServers, agentCountItems);
+    const inScopeMcp = p.applyToAllServers ? mcpN : scopeCount(p.negatedMcpServers, p.selectedMcpServers, mcpCountItems);
+    const inScopeLlm = p.applyToAllServers ? llmN : scopeCount(p.negatedLlmServers, p.selectedBrowserLlms, llmCountItems);
     const inScopeUsers = p.applyToAllUsers ? userN : ((p.targetDeviceIds || []).length + (p.targetUserNames || []).length);
     const assetSummary = p.collectionsLoading
         ? 'Loading agentic assets…'

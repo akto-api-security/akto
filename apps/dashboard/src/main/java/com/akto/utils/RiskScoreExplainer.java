@@ -116,7 +116,7 @@ public final class RiskScoreExplainer {
 
         long started = System.currentTimeMillis();
         try (MongoCursor<BasicDBObject> cursor =
-                     ApiInfoDao.instance.aggregateWithRbac(pipeline)
+                     ApiInfoDao.dashboardReads.aggregateWithRbac(pipeline)
                              .allowDiskUse(true)
                              .maxTime(MAX_TIME_SECONDS, TimeUnit.SECONDS)
                              .cursor()) {

@@ -63,8 +63,9 @@ function OktaIntegration() {
      * every org user. Disabled until a Management API token exists, since the sync needs one. */
     const [syncGroupsToUserTags, setSyncGroupsToUserTags] = useState(false)
     const [removeAccessWithoutGroup, setRemoveAccessWithoutGroup] = useState(false)
+    const [groupsFromIdToken, setGroupsFromIdToken] = useState(false)
     // saved values, so Cancel puts the checkboxes back
-    const [savedToggles, setSavedToggles] = useState({ syncGroupsToUserTags: false, removeAccessWithoutGroup: false })
+    const [savedToggles, setSavedToggles] = useState({ syncGroupsToUserTags: false, removeAccessWithoutGroup: false, groupsFromIdToken: false })
     /** Fetched from Okta Management API (all groups) when Edit + API token; used to autosuggest group name. */
     const [oktaGroupNames, setOktaGroupNames] = useState([])
     const [loadingOktaGroups, setLoadingOktaGroups] = useState(false)
@@ -78,11 +79,13 @@ function OktaIntegration() {
         { text: "Go to your Okta admin console. Go inside 'Applications' tab and click on 'Create App Integration' button." },
         { text: "In 'Sign-in Method', choose 'OIDC - OpenID Connect' and in 'Application type', choose 'Web Application'." },
         { text: "In 'App integration name' field, fill 'Akto'." },
+        { text: "In 'Client definition', choose 'Use Okta-generated client ID'." },
+        { text: "Leave 'Proof of possession (DPoP)' unchecked, and in 'Grant type' keep only 'Authorization Code'." },
         { text: "In 'Sign-in redirect URIs' field, fill the below URL below.", component: <CopyCommand command={redirectUri} /> },
-        { text: "In 'Initiate login URI' field, fill the below URL below. (Required only if you are using 'Login initiated by Okta' option)", component: <CopyCommand command={initiateLoginUri} /> },
+        { text: "In 'Initiate login URI' field, fill the below URL below. (Required only if you are using 'Login initiated by Okta' option, and keep 'Login flow' as 'Redirect to app to initiate login (OIDC Compliant)')", component: <CopyCommand command={initiateLoginUri} /> },
         { text: "In 'Assignments' choose the access you required and then click on 'Save'." },
         { text: "Copy the 'CLIENT_ID' and 'CLIENT_SECRET'." },
-        { text: "Add a groups claim to your Okta authorization server access token so Akto can map Okta groups to Akto roles." },
+        { text: "To map Okta groups to Akto roles, send the user's groups. With an authorization server ID, add a 'groups' claim to that server's access token. Without one, in the app's 'Sign On' tab under 'OpenID Connect ID Token', set the Groups claim filter to 'groups', 'Matches regex', '.*', then turn on 'Read groups from the ID token' in Akto." },
         { text: "Optional API token (Security → API → Tokens): Akto reads groups from the access token first; if the token has no groups, it fetches membership from Okta’s Management API at login." },
     ]
 
@@ -156,7 +159,8 @@ function OktaIntegration() {
                 setSavedOktaGroupToAktoScopeRoleMap(scopeMap)
                 setSyncGroupsToUserTags(resp.syncGroupsToUserTags === true)
                 setRemoveAccessWithoutGroup(resp.removeAccessWithoutGroup === true)
-                setSavedToggles({ syncGroupsToUserTags: resp.syncGroupsToUserTags === true, removeAccessWithoutGroup: resp.removeAccessWithoutGroup === true })
+                setGroupsFromIdToken(resp.groupsFromIdToken === true)
+                setSavedToggles({ syncGroupsToUserTags: resp.syncGroupsToUserTags === true, removeAccessWithoutGroup: resp.removeAccessWithoutGroup === true, groupsFromIdToken: resp.groupsFromIdToken === true })
                 setComponentType(2)
             }
         } catch {
@@ -210,7 +214,7 @@ function OktaIntegration() {
             let toastMsg = 'Group mappings saved successfully!'
             let resp
             const removeAccess = removeAccessWithoutGroup && mappingCount > 0
-            const baseOpts = { syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess, oktaGroupToAktoScopeRoleMap }
+            const baseOpts = { syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess, groupsFromIdToken, oktaGroupToAktoScopeRoleMap }
             if (!hasSavedManagementToken) {
                 const t = editApiToken.trim()
                 resp = await settingRequests.saveOktaGroupRoleMapping(
@@ -235,7 +239,7 @@ function OktaIntegration() {
             setSavedOktaGroupToAktoUserRoleMap({ ...oktaGroupToAktoUserRoleMap })
             setSavedOktaGroupToAktoScopeRoleMap({ ...oktaGroupToAktoScopeRoleMap })
             setRemoveAccessWithoutGroup(removeAccess)
-            setSavedToggles({ syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess })
+            setSavedToggles({ syncGroupsToUserTags, removeAccessWithoutGroup: removeAccess, groupsFromIdToken })
             setEditMode(false)
             resetMappingDraft()
             setEditApiToken('')
@@ -252,6 +256,7 @@ function OktaIntegration() {
         setOktaGroupToAktoScopeRoleMap({ ...savedOktaGroupToAktoScopeRoleMap })
         setSyncGroupsToUserTags(savedToggles.syncGroupsToUserTags)
         setRemoveAccessWithoutGroup(savedToggles.removeAccessWithoutGroup)
+        setGroupsFromIdToken(savedToggles.groupsFromIdToken)
         setEditMode(false)
         setEditApiToken('')
         setOktaGroupNames([])
@@ -264,6 +269,10 @@ function OktaIntegration() {
         setSavedOktaGroupToAktoUserRoleMap({ ...oktaGroupToAktoUserRoleMap })
         setSavedOktaGroupToAktoScopeRoleMap({ ...oktaGroupToAktoScopeRoleMap })
         setEditApiToken(hasSavedManagementToken ? (managementApiTokenMasked || '') : '')
+        // first setup (nothing saved yet): start with groups read from the ID token, the usual source without an API token
+        if (!hasGroupMappings && !hasSavedManagementToken && !savedToggles.groupsFromIdToken) {
+            setGroupsFromIdToken(true)
+        }
         setOktaGroupNames([])
         setNewGroupName('')
         setNewProductRoles({})
@@ -344,11 +353,26 @@ function OktaIntegration() {
         </React.Fragment>
     ))
 
+    const sectionHeading = (title, description) => (
+        <VerticalStack gap="1">
+            <Text fontWeight="semibold" variant="headingXs">{title}</Text>
+            {description ? <Text variant="bodySm" color="subdued">{description}</Text> : null}
+        </VerticalStack>
+    )
+
+    const statusRow = (label, on, onText, offText, onLabel = 'On', offLabel = 'Off') => (
+        <HorizontalStack gap="2" blockAlign="center" wrap>
+            <Text variant="bodySm" fontWeight="semibold" color="subdued">{label}</Text>
+            <Badge status={on ? 'success' : 'info'}>{on ? onLabel : offLabel}</Badge>
+            <Text variant="bodySm" color="subdued">{on ? onText : offText}</Text>
+        </HorizontalStack>
+    )
+
     const viewModeContent = (
-        <VerticalStack gap="4">
-            {hasGroupMappings ? (
-                <VerticalStack gap="2">
-                    <Text fontWeight="semibold" variant="headingXs" color="subdued">Okta group → Akto role</Text>
+        <VerticalStack gap="5">
+            <VerticalStack gap="2">
+                {sectionHeading('Group → role mappings')}
+                {hasGroupMappings ? (
                     <Box borderWidth="1" borderColor="border-subdued" borderRadius="2" padding="3">
                         <VerticalStack gap="0">
                             <Box paddingBlockEnd="2">
@@ -361,48 +385,41 @@ function OktaIntegration() {
                             {mappingRows}
                         </VerticalStack>
                     </Box>
-                </VerticalStack>
-            ) : (
-                <Box padding="4" borderWidth="1" borderColor="border-subdued" borderRadius="2">
-                    <Text variant="bodyMd" color="subdued" alignment="center">
-                        No group mappings yet. Use Edit to add mappings and optional API access.
-                    </Text>
-                </Box>
-            )}
-            <HorizontalStack gap="2" blockAlign="center" wrap>
-                <Text variant="bodySm" fontWeight="semibold" color="subdued">Management API token</Text>
-                <Badge status={hasSavedManagementToken ? 'success' : 'info'}>
-                    {hasSavedManagementToken ? 'Configured' : 'Not set'}
-                </Badge>
-                <Text variant="bodySm" color="subdued">
-                    {hasSavedManagementToken
-                        ? 'Required for the group sync setting below.'
-                        : 'Set a token to unlock the group sync setting below.'}
-                </Text>
-            </HorizontalStack>
-            <HorizontalStack gap="2" blockAlign="center" wrap>
-                <Text variant="bodySm" fontWeight="semibold" color="subdued">Remove access for users not in a mapped group</Text>
-                <Badge status={savedToggles.removeAccessWithoutGroup ? 'success' : 'info'}>
-                    {savedToggles.removeAccessWithoutGroup ? 'On' : 'Off'}
-                </Badge>
-                <Text variant="bodySm" color="subdued">
-                    {savedToggles.removeAccessWithoutGroup
-                        ? 'Users not in any mapped group lose access at login. Admins keep their role.'
-                        : 'Users not in any mapped group get the Security Engineer role at login.'}
-                </Text>
-            </HorizontalStack>
+                ) : (
+                    <Box padding="4" borderWidth="1" borderColor="border-subdued" borderRadius="2">
+                        <Text variant="bodyMd" color="subdued" alignment="center">
+                            No group mappings yet. Use Set up to add them.
+                        </Text>
+                    </Box>
+                )}
+            </VerticalStack>
+            <Divider />
+            <VerticalStack gap="2">
+                {sectionHeading('How Akto gets groups', 'Akto reads groups from the access token first. If it has none, it uses these.')}
+                {statusRow('Read groups from the ID token', savedToggles.groupsFromIdToken,
+                    'Groups come from the Okta app\'s Groups claim filter.',
+                    'Not used.')}
+                {statusRow('Management API token', hasSavedManagementToken,
+                    'Used if neither token has groups, and to suggest group names.',
+                    'Not set.', 'Configured', 'Not set')}
+            </VerticalStack>
+            <Divider />
+            <VerticalStack gap="2">
+                {sectionHeading('At login')}
+                {statusRow('Remove access for users not in a mapped group', savedToggles.removeAccessWithoutGroup,
+                    'Users not in any mapped group lose access. Admins keep their role.',
+                    'Users not in any mapped group get the Security Engineer role.')}
+            </VerticalStack>
             {hasSavedManagementToken && (
-                <HorizontalStack gap="2" blockAlign="center" wrap>
-                    <Text variant="bodySm" fontWeight="semibold" color="subdued">Sync Okta groups to device tags</Text>
-                    <Badge status={syncGroupsToUserTags ? 'success' : 'info'}>
-                        {syncGroupsToUserTags ? 'On' : 'Off'}
-                    </Badge>
-                    <Text variant="bodySm" color="subdued">
-                        {syncGroupsToUserTags
-                            ? 'Every Okta group is kept in sync as a "group" tag for every user in the background.'
-                            : 'Off — no group tags are written.'}
-                    </Text>
-                </HorizontalStack>
+                <>
+                    <Divider />
+                    <VerticalStack gap="2">
+                        {sectionHeading('Device tags')}
+                        {statusRow('Sync Okta groups to device tags', syncGroupsToUserTags,
+                            'Every Okta group is kept in sync as a "group" tag for every user in the background.',
+                            'No group tags are written.')}
+                    </VerticalStack>
+                </>
             )}
         </VerticalStack>
     )
@@ -410,107 +427,115 @@ function OktaIntegration() {
     const givableRoleOptions = [...rolesOptions, ...customRoleOptions]
 
     const editModeContent = (
-        <VerticalStack gap="4">
-            <Text fontWeight="semibold" variant="headingXs">Group → role mappings</Text>
-            {hasGroupMappings ? (
-                <Box borderWidth="1" borderColor="border-subdued" borderRadius="2" padding="3">
-                    <VerticalStack gap="0">{mappingRows}</VerticalStack>
-                </Box>
-            ) : (
-                <Text variant="bodySm" color="subdued">
-                    Add mappings below, or save with only an API token if you use convention-based group names.
-                </Text>
-            )}
-            <Text fontWeight="semibold" variant="headingXs">Add mapping</Text>
-            <Text variant="bodySm" color="subdued">
-                Give the Okta group a role in each product it needs. Products not picked have no access.
-                A role in a product can be mapped to only one Okta group.
-                Use the exact Okta group name (from the access token or from Okta when using the Management API).
-                {hasSavedManagementToken && oktaGroupNames.length > 0 && ' Suggestions are loaded from Okta.'}
-            </Text>
-            <VerticalStack gap="3">
-                <HorizontalGrid columns={2} gap="6" alignItems="start">
-                    <Box>
-                        {hasSavedManagementToken && oktaGroupNames.length > 0 ? (
-                            <Autocomplete
-                                options={oktaGroupNames
-                                    .filter((name) => {
-                                        const q = (newGroupName || '').trim().toLowerCase()
-                                        return !q || name.toLowerCase().includes(q)
-                                    })
-                                    .map((name) => ({ label: name, value: name }))}
-                                selected={newGroupName && oktaGroupNames.includes(newGroupName) ? [newGroupName] : []}
-                                onSelect={(selected) => setNewGroupName(selected.length > 0 ? selected[0] : '')}
-                                textField={
-                                    <Autocomplete.TextField
-                                        label="Okta group name"
-                                        value={newGroupName}
-                                        onChange={setNewGroupName}
-                                        placeholder={loadingOktaGroups ? 'Loading groups…' : 'e.g. Akto Admin'}
-                                        autoComplete="off"
-                                        disabled={loadingOktaGroups}
-                                    />
-                                }
-                            />
-                        ) : (
-                            <TextField
-                                label="Okta group name"
-                                placeholder={loadingOktaGroups ? 'Loading groups…' : 'e.g. Akto Admin'}
-                                value={newGroupName}
-                                onChange={setNewGroupName}
-                                autoComplete="off"
-                                disabled={loadingOktaGroups}
-                            />
-                        )}
+        <VerticalStack gap="5">
+            <VerticalStack gap="4">
+                {sectionHeading('Group → role mappings', 'Give each Okta group a role in the products it needs. Products not picked have no access. A role in a product can be mapped to only one Okta group.')}
+                {hasGroupMappings ? (
+                    <Box borderWidth="1" borderColor="border-subdued" borderRadius="2" padding="3">
+                        <VerticalStack gap="0">{mappingRows}</VerticalStack>
                     </Box>
-                    <Box>
-                        <VerticalStack gap="1">
-                            <Text>Products and roles</Text>
-                            <ProductRolePicker productScopes={productScopes} roleOptions={givableRoleOptions} mapping={newProductRoles}
-                                setMapping={setNewProductRoles} startingRole="GUEST" disabled={false} idPrefix="okta-role" />
-                        </VerticalStack>
-                    </Box>
-                </HorizontalGrid>
-                <HorizontalStack align="end"><Button onClick={handleAddMapping}>Add mapping</Button></HorizontalStack>
+                ) : (
+                    <Text variant="bodySm" color="subdued">No mappings yet. Add one below.</Text>
+                )}
+                <VerticalStack gap="3">
+                    <HorizontalGrid columns={2} gap="6" alignItems="start">
+                        <Box>
+                            {hasSavedManagementToken && oktaGroupNames.length > 0 ? (
+                                <Autocomplete
+                                    options={oktaGroupNames
+                                        .filter((name) => {
+                                            const q = (newGroupName || '').trim().toLowerCase()
+                                            return !q || name.toLowerCase().includes(q)
+                                        })
+                                        .map((name) => ({ label: name, value: name }))}
+                                    selected={newGroupName && oktaGroupNames.includes(newGroupName) ? [newGroupName] : []}
+                                    onSelect={(selected) => setNewGroupName(selected.length > 0 ? selected[0] : '')}
+                                    textField={
+                                        <Autocomplete.TextField
+                                            label="Okta group name"
+                                            value={newGroupName}
+                                            onChange={setNewGroupName}
+                                            placeholder={loadingOktaGroups ? 'Loading groups…' : 'e.g. Akto Admin'}
+                                            helpText="Suggestions are loaded from Okta."
+                                            autoComplete="off"
+                                            disabled={loadingOktaGroups}
+                                        />
+                                    }
+                                />
+                            ) : (
+                                <TextField
+                                    label="Okta group name"
+                                    placeholder={loadingOktaGroups ? 'Loading groups…' : 'e.g. Akto Admin'}
+                                    helpText="Use the name exactly as Okta sends it, including case and spaces."
+                                    value={newGroupName}
+                                    onChange={setNewGroupName}
+                                    autoComplete="off"
+                                    disabled={loadingOktaGroups}
+                                />
+                            )}
+                        </Box>
+                        <Box>
+                            <VerticalStack gap="1">
+                                <Text>Products and roles</Text>
+                                <ProductRolePicker productScopes={productScopes} roleOptions={givableRoleOptions} mapping={newProductRoles}
+                                    setMapping={setNewProductRoles} startingRole="GUEST" disabled={false} idPrefix="okta-role" />
+                            </VerticalStack>
+                        </Box>
+                    </HorizontalGrid>
+                    <HorizontalStack align="end"><Button onClick={handleAddMapping}>Add mapping</Button></HorizontalStack>
+                </VerticalStack>
             </VerticalStack>
             <Divider />
-            <Text fontWeight="semibold" variant="headingXs">Management API token</Text>
-            <Text variant="bodySm" color="subdued">
-                Optional (Okta: Security → API → Tokens). Required to enable group sync below.
-            </Text>
-            <TextField
-                label="API token"
-                type="password"
-                value={editApiToken}
-                onChange={setEditApiToken}
-                autoComplete="new-password"
-                name="okta-sso-management-api-token-edit"
-                placeholder={hasSavedManagementToken ? undefined : 'Paste SSWS token if needed'}
-                helpText={hasSavedManagementToken ? undefined : 'Paste an SSWS token from Okta to unlock group sync below.'}
-            />
-            <Checkbox
-                label="Sync Okta groups to device tags"
-                checked={syncGroupsToUserTags}
-                onChange={setSyncGroupsToUserTags}
-                disabled={!tokenWillBePresentInEdit}
-                helpText={tokenWillBePresentInEdit
-                    ? 'Every Okta group is kept in sync as a "group" tag for every user in the background.'
-                    : 'Set a Management API token above to enable this.'}
-            />
-            <Checkbox
-                label="Remove access for users not in a mapped group"
-                checked={removeAccessWithoutGroup && mappingCount > 0}
-                onChange={setRemoveAccessWithoutGroup}
-                disabled={mappingCount === 0}
-                helpText={mappingCount === 0
-                    ? "Map at least one Okta group to a role first."
-                    : "At every Okta login, users get the role of their mapped group in each product (the highest role if they are in several groups). When on, users not in any mapped group lose access, and Admins keep their role. When off, users not in any mapped group get the Security Engineer role, and Admins are also updated from their groups."}
-            />
-            {removeAccessWithoutGroup && mappingCount > 0 ? (
-                <Banner status="warning">
-                    <Text as="p">Users not in any mapped Okta group will lose access at their next login. Admins are not affected.</Text>
-                </Banner>
-            ) : null}
+            <VerticalStack gap="3">
+                {sectionHeading('How Akto gets groups', 'At each login, Akto reads groups from the access token first. If it has none, it uses the options below.')}
+                <Checkbox
+                    label="Read groups from the ID token"
+                    checked={groupsFromIdToken}
+                    onChange={setGroupsFromIdToken}
+                    helpText="For setups without an authorization server ID. In Okta, open the Akto app → Sign On → OpenID Connect ID Token and set the Groups claim filter (name: groups)."
+                />
+                <TextField
+                    label="Management API token (optional)"
+                    type="password"
+                    value={editApiToken}
+                    onChange={setEditApiToken}
+                    autoComplete="new-password"
+                    name="okta-sso-management-api-token-edit"
+                    placeholder={hasSavedManagementToken ? undefined : 'Paste SSWS token if needed'}
+                    helpText="Okta: Security → API → Tokens. Used if neither token has groups, to suggest group names above, and for device tag sync."
+                />
+            </VerticalStack>
+            <Divider />
+            <VerticalStack gap="3">
+                {sectionHeading('At login')}
+                <Checkbox
+                    label="Remove access for users not in a mapped group"
+                    checked={removeAccessWithoutGroup && mappingCount > 0}
+                    onChange={setRemoveAccessWithoutGroup}
+                    disabled={mappingCount === 0}
+                    helpText={mappingCount === 0
+                        ? "Map at least one Okta group to a role first."
+                        : "At every Okta login, users get the role of their mapped group in each product (the highest role if they are in several groups). When on, users not in any mapped group lose access, and Admins keep their role. When off, users not in any mapped group get the Security Engineer role, and Admins are also updated from their groups."}
+                />
+                {removeAccessWithoutGroup && mappingCount > 0 ? (
+                    <Banner status="warning">
+                        <Text as="p">Users not in any mapped Okta group will lose access at their next login. Admins are not affected.</Text>
+                    </Banner>
+                ) : null}
+            </VerticalStack>
+            <Divider />
+            <VerticalStack gap="3">
+                {sectionHeading('Device tags (optional)')}
+                <Checkbox
+                    label="Sync Okta groups to device tags"
+                    checked={syncGroupsToUserTags}
+                    onChange={setSyncGroupsToUserTags}
+                    disabled={!tokenWillBePresentInEdit}
+                    helpText={tokenWillBePresentInEdit
+                        ? 'Every Okta group is kept in sync as a "group" tag for every user in the background.'
+                        : 'Needs a Management API token above.'}
+                />
+            </VerticalStack>
             <HorizontalStack align="end" gap="2">
                 <Button onClick={handleCancelEdit}>Cancel</Button>
                 <AllowedAction allowed={canCall('api/saveOktaGroupRoleMapping')}>
@@ -528,7 +553,7 @@ function OktaIntegration() {
                         <VerticalStack gap="1">
                             <Text fontWeight="semibold" variant="headingSm">Group mapping &amp; API access</Text>
                             <Text variant="bodyMd" color="subdued">
-                                Map Okta groups to Akto roles and device tags, and optionally set a Management API token. Edit updates everything in one place.
+                                Map Okta groups to Akto roles, choose how Akto gets each user's groups, and set what happens at login.
                             </Text>
                         </VerticalStack>
                         {!editMode && (

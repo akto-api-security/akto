@@ -14,6 +14,8 @@ import McpComponentsView from "./McpComponentsView";
 import AgentComponentsView from "./AgentComponentsView";
 import SkillComponentsView from "./SkillComponentsView";
 import PluginComponentsView from "./PluginComponentsView";
+import AgentDiscoverGraph from "../api_collections/AgentDiscoverGraph";
+import ApiTraces from "../api_collections/ApiTraces";
 import { ApprovalStatusBadge, RiskScoreCellRenderer } from "./AgenticCellRenderers";
 import { buildAgentInlineTopologyComponents, countAgentComponentsTab } from "./agenticPageBuilders";
 import { APPROVAL_ACTIONS, approvalActionApplies, approvalActionRequires, canTargetGuardrail } from "./agenticObserveApi";
@@ -234,6 +236,7 @@ export default function AgenticAssetFlyout({
             { id: "components", content: componentCount > 0 && asset.type !== "Skill" ? `Components (${componentCount})` : "Components" },
             { id: "violations", content: violationsTotal == null ? "Violations" : `Violations (${violationsTotal})` },
             { id: "devices",    content: `Devices (${asset.endpointsCount || 0})` },
+            ...(asset.connectorSource === "NEW_RELIC" ? [{ id: "traces", content: "Traces" }] : []),
         ];
     }, [asset, violationsTotal]);
     tabsRef.current = tabs;
@@ -314,7 +317,16 @@ export default function AgenticAssetFlyout({
                     <Box padding="8"><Spinner accessibilityLabel="Loading asset details" size="large" /></Box>
                 ) : (
                     <>
-                        {selectedTab === 0 && <AssetOverview asset={asset} enrichMaps={enrichMaps} startTimestamp={startTimestamp} endTimestamp={endTimestamp} onOpenTab={openTabById} />}
+                        {selectedTab === 0 && (
+                            <>
+                                <AssetOverview asset={asset} enrichMaps={enrichMaps} startTimestamp={startTimestamp} endTimestamp={endTimestamp} onOpenTab={openTabById} />
+                                {asset.connectorSource === "NEW_RELIC" && asset.collectionIds?.length > 0 && (
+                                    <Box padding="4">
+                                        <AgentDiscoverGraph apiCollectionId={asset.collectionIds[0]} maxHeight={460} />
+                                    </Box>
+                                )}
+                            </>
+                        )}
                         {selectedTab === 1 && (
                             <Box padding="2" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
                                 <AgenticComponentsTab asset={asset} onNavChange={handleNavChange} onNavigateToAsset={onNavigateToAsset} />
@@ -328,6 +340,11 @@ export default function AgenticAssetFlyout({
                         {selectedTab === 3 && (
                             <Box padding="2" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
                                 <DevicesTab asset={asset} enrichMaps={enrichMaps} startTimestamp={startTimestamp} endTimestamp={endTimestamp} />
+                            </Box>
+                        )}
+                        {tabs[selectedTab]?.id === "traces" && asset.collectionIds?.length > 0 && (
+                            <Box padding="4">
+                                <ApiTraces key={asset.collectionIds[0]} apiCollectionId={asset.collectionIds[0]} />
                             </Box>
                         )}
                     </>

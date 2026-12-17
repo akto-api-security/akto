@@ -15,7 +15,7 @@ const ControlInfoIcon = ({ description, examples = [], onTryPrompt, onEnable, pr
         // outside closes other popovers" listener.
         event.preventDefault();
         onEnable?.();
-        onTryPrompt?.(example.text);
+        onTryPrompt?.(example.text, example.ensure);
         setActive(false);
     };
 

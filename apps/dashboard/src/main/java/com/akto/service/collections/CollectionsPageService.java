@@ -62,7 +62,7 @@ public class CollectionsPageService extends TimedService {
     private static final int MAX_UNTRACKED_URLS_PER_COLLECTION = 200;
     private static final String TOTAL = "total";
 
-    private static final ApiCollectionStatsDao statsDao = ApiCollectionStatsDao.instance;
+    private static final ApiCollectionStatsDao statsDao = ApiCollectionStatsDao.dashboardReads;
 
     private static final int DETAILS_TIMEOUT_SECONDS = 8;
     // the queries on other collections (issues, coverage) run beside the page's own work; a few requests at a time
@@ -203,7 +203,7 @@ public class CollectionsPageService extends TimedService {
     }
 
     protected Map<Integer, Integer> loadCoverage(List<Integer> ids) {
-        return ApiInfoDao.instance.getCoverageCountForCollections(ids, detailsTimeoutSeconds);
+        return ApiInfoDao.dashboardReads.getCoverageCountForCollections(ids, detailsTimeoutSeconds);
     }
 
     /** Header numbers: tab counts, summary card, tag filter choices. */
@@ -243,7 +243,7 @@ public class CollectionsPageService extends TimedService {
     }
 
     private List<ApiCollection> loadCollectionsInOrder(List<Integer> ids, Map<Integer, Integer> endpointCounts) {
-        Map<Integer, ApiCollection> byId = ids.isEmpty() ? new HashMap<>() : ApiCollectionsDao.instance
+        Map<Integer, ApiCollection> byId = ids.isEmpty() ? new HashMap<>() : ApiCollectionsDao.dashboardReads
                 .findAll(Filters.in(ApiCollection.ID, ids), 0, ids.size(), null, ApiCollectionsDao.LIST_PROJECTION).stream()
                 .collect(Collectors.toMap(ApiCollection::getId, c -> c));
         // a stats row can outlive its collection until the next attr sync
@@ -263,7 +263,7 @@ public class CollectionsPageService extends TimedService {
 
     protected Map<Integer, Map<String, Integer>> loadSeverityInfo(List<Integer> ids) {
         if (ids.isEmpty()) return new HashMap<>();
-        Map<Integer, Map<String, Integer>> all = TestingRunIssuesDao.instance
+        Map<Integer, Map<String, Integer>> all = TestingRunIssuesDao.dashboardReads
                 .getSeveritiesMapForCollections(Filters.in(SingleTypeInfo._COLLECTION_IDS, ids));
         // unwinding an issue's collectionIds also yields the other collections it belongs to
         return all.entrySet().stream().filter(e -> ids.contains(e.getKey()))
@@ -276,8 +276,8 @@ public class CollectionsPageService extends TimedService {
      */
     private List<Integer> visibleCollectionIds() {
         try {
-            List<Integer> ids = UsersCollectionsList.getCollectionsIdForUser(Context.userId.get(), Context.accountId.get());
-            return ids == null || ids.size() >= statsDao.estimatedDocumentCount() ? null : ids;
+            // Replica counts cannot establish that every row is visible to this user.
+            return UsersCollectionsList.getCollectionsIdForUser(Context.userId.get(), Context.accountId.get());
         } catch (Exception e) {
             return null;
         }
@@ -291,7 +291,7 @@ public class CollectionsPageService extends TimedService {
     }
 
     private long countUntracked(List<Integer> accessibleIds) {
-        BasicDBObject count = UningestedApiOverageDao.instance.getMCollection().aggregate(Arrays.asList(
+        BasicDBObject count = UningestedApiOverageDao.dashboardReads.getMCollection().aggregate(Arrays.asList(
                 Aggregates.match(uningestedFilter(accessibleIds)),
                 Aggregates.group(field(UningestedApiOverage.API_COLLECTION_ID)),
                 Aggregates.count(TOTAL)), BasicDBObject.class).first();
@@ -302,7 +302,7 @@ public class CollectionsPageService extends TimedService {
         List<Integer> accessibleIds = visibleCollectionIds();
         page.setTotal(timed("count untracked collections", () -> countUntracked(accessibleIds)));
 
-        List<BasicDBObject> groups = timed("page of untracked collections", () -> UningestedApiOverageDao.instance.getMCollection().aggregate(Arrays.asList(
+        List<BasicDBObject> groups = timed("page of untracked collections", () -> UningestedApiOverageDao.dashboardReads.getMCollection().aggregate(Arrays.asList(
                 Aggregates.match(uningestedFilter(accessibleIds)),
                 Aggregates.group(field(UningestedApiOverage.API_COLLECTION_ID), Accumulators.sum(ApiCollectionStatsDao.COUNT, 1)),
                 Aggregates.sort(Sorts.orderBy(Sorts.descending(ApiCollectionStatsDao.COUNT), Sorts.ascending(ApiCollectionStatsDao.ID_FIELD))),
@@ -325,7 +325,7 @@ public class CollectionsPageService extends TimedService {
     }
 
     private List<UntrackedApi> uningestedApis(int apiCollectionId) {
-        return UningestedApiOverageDao.instance.getMCollection()
+        return UningestedApiOverageDao.dashboardReads.getMCollection()
                 .find(Filters.and(UNINGESTED_FILTER, Filters.eq(UningestedApiOverage.API_COLLECTION_ID, apiCollectionId)))
                 .limit(MAX_UNTRACKED_URLS_PER_COLLECTION)
                 .into(new ArrayList<>()).stream().map(UntrackedApi::new).collect(Collectors.toList());

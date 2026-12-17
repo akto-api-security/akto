@@ -166,6 +166,7 @@ public class FlushMessagesToDB {
                 MaliciousEventDao.instance.upsertByDedupeKey(accountId, event);
             } else {
                 QRadarForwarder.enqueue(accountId, event); // queued first, so a stored event is never missed
+                SentinelForwarder.enqueue(accountId, event);
                 MaliciousEventDao.instance.insertOne(accountId, event);
             }
             lastSuccessfulMongoWriteEpochMs.set(System.currentTimeMillis());

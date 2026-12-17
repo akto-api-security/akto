@@ -54,11 +54,30 @@ export default {
         })
         return resp
     },
-    async sendSmartTestingRunMessage(testingRunResultSummaryHexId, text) {
+    // the workspace's poll: runs changed since a cursor (a page at a time) with their numbers, messages and replies
+    async fetchSmartTestingRunState(testingRunResultSummaryHexId, cursor) {
+        const resp = await request({
+            url: '/api/fetchSmartTestingRunState',
+            method: 'post',
+            data: { testingRunResultSummaryHexId, ...cursor }
+        })
+        return resp
+    },
+    // the steps of the tests of an opened API: after afterSeqs[i] for runKeys[i] (0: the newest page), or before beforeSeq
+    async fetchSmartTestingRunEvents(testingRunResultSummaryHexId, runKeys, afterSeqs, beforeSeq) {
+        const resp = await request({
+            url: '/api/fetchSmartTestingRunEvents',
+            method: 'post',
+            data: { testingRunResultSummaryHexId, runKeys, afterSeqs, ...(beforeSeq ? { beforeSeq } : {}) }
+        })
+        return resp
+    },
+    // api: { method, url } for a message about one API (only its tests read it); none: every test of the run
+    async sendSmartTestingRunMessage(testingRunResultSummaryHexId, text, api) {
         const resp = await request({
             url: '/api/sendSmartTestingRunMessage',
             method: 'post',
-            data: { testingRunResultSummaryHexId, text }
+            data: { testingRunResultSummaryHexId, text, ...(api ? { apiMethod: api.method, apiUrl: api.url } : {}) }
         })
         return resp
     },
