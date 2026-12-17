@@ -9,6 +9,7 @@ import com.akto.dto.sentinelone_integration.SentinelOneIntegration;
 import org.bson.types.ObjectId;
 import com.akto.log.LoggerMaker;
 import com.akto.sentinelone.SentinelOneRemoteOps;
+import com.akto.sentinelone.SentinelOneRemoteOps.Platform;
 import com.akto.log.LoggerMaker.LogDb;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,6 +28,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -36,6 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Consumer;
 
 public class SentinelOneExecutor extends AccountJobExecutor {
 
@@ -172,7 +175,9 @@ public class SentinelOneExecutor extends AccountJobExecutor {
         }
 
         // ── Pass 3: MCP Discovery via RemoteOps ───────────────────────────────
-        boolean scanned = isScannerEnabled() && scanWindows(consoleUrl, apiToken, jobId);
+        Set<Platform> scanned = scanPlatforms(isScannerEnabled(),
+            platform -> scanPlatform(platform, consoleUrl, apiToken, jobId));
+        if (Thread.currentThread().isInterrupted()) return;
         try {
             discoverMCPConfigsAndSkills(integration, jobId, scanned);
         } catch (Exception e) {
@@ -192,29 +197,44 @@ public class SentinelOneExecutor extends AccountJobExecutor {
         }
     }
 
-    /** False when the scanner gave nothing at all: the old scripts then cover Windows as well. */
-    private static boolean scanWindows(String consoleUrl, String apiToken, ObjectId jobId) {
-        try {
-            new SentinelOneScanDiscovery(new SentinelOneRemoteOps(consoleUrl, apiToken),
-                new SentinelOneScanDiscovery.Akto() {
-                    public void post(String path, Map<String, Object> body) throws IOException {
-                        CyborgApiClient.post(path, body);
-                    }
-
-                    public List<String> findUncheckedSkills(List<String> keys) throws IOException {
-                        return CyborgApiClient.findUncheckedSkills(keys);
-                    }
-
-                    public void validateSkill(Map<String, Object> skill) throws IOException {
-                        CyborgApiClient.validateSkill(skill);
-                    }
-                }, () -> CyborgApiClient.updateJobHeartbeat(jobId)).run();
-            return true;
-        } catch (Exception e) {
-            loggerMaker.error("SentinelOneExecutor: Windows scan failed, using the discovery scripts: "
-                + e.getMessage(), LogDb.DASHBOARD);
-            return false;
+    static Set<Platform> scanPlatforms(boolean enabled, Consumer<Platform> scan) {
+        Set<Platform> scanned = EnumSet.noneOf(Platform.class);
+        if (!enabled) return scanned;
+        for (Platform platform : Platform.values()) {
+            if (Thread.currentThread().isInterrupted()) break;
+            try {
+                scan.accept(platform);
+                scanned.add(platform);
+            } catch (Exception e) {
+                loggerMaker.error("SentinelOneExecutor: " + platform.label + " scan failed, using the discovery scripts: "
+                    + e.getMessage(), LogDb.DASHBOARD);
+            }
         }
+        return scanned;
+    }
+
+    static boolean needsLegacyScan(String osType, String osName, Set<Platform> scanned) {
+        if (osType.contains("windows") || osName.contains("windows")) return !scanned.contains(Platform.WINDOWS);
+        if (osType.contains("linux")) return true;
+        if (osType.contains("mac") || osName.contains("mac")) return !scanned.contains(Platform.MACOS);
+        return true;
+    }
+
+    private static void scanPlatform(Platform platform, String consoleUrl, String apiToken, ObjectId jobId) {
+        new SentinelOneScanDiscovery(new SentinelOneRemoteOps(consoleUrl, apiToken), platform,
+            new SentinelOneScanDiscovery.Akto() {
+                public void post(String path, Map<String, Object> body) throws IOException {
+                    CyborgApiClient.post(path, body);
+                }
+
+                public List<String> findUncheckedSkills(List<String> keys) throws IOException {
+                    return CyborgApiClient.findUncheckedSkills(keys);
+                }
+
+                public void validateSkill(Map<String, Object> skill) throws IOException {
+                    CyborgApiClient.validateSkill(skill);
+                }
+            }, () -> CyborgApiClient.updateJobHeartbeat(jobId)).run();
     }
 
     // ── Agent helpers ─────────────────────────────────────────────────────────
@@ -985,11 +1005,11 @@ public class SentinelOneExecutor extends AccountJobExecutor {
 
 
     public static Map<String, Object> discoverMCPConfigsAndSkills(SentinelOneIntegration integration, ObjectId jobId) {
-        return discoverMCPConfigsAndSkills(integration, jobId, false);
+        return discoverMCPConfigsAndSkills(integration, jobId, EnumSet.noneOf(Platform.class));
     }
 
     private static Map<String, Object> discoverMCPConfigsAndSkills(SentinelOneIntegration integration,
-                                                                  ObjectId jobId, boolean skipWindows) {
+                                                                  ObjectId jobId, Set<Platform> scanned) {
         Map<String, Object> results = new HashMap<>();
         results.put("mcp_configs", new ArrayList<>());
         results.put("skills", new ArrayList<>());
@@ -1031,12 +1051,11 @@ public class SentinelOneExecutor extends AccountJobExecutor {
             
             loggerMaker.info("Agent OS detection: name=" + agentName + ", osType=" + osType + ", osName=" + osName, LogDb.DASHBOARD);
             
+            if (!needsLegacyScan(osType, osName, scanned)) continue;
             if (osType.contains("windows") || osName.contains("windows")) {
-                if (skipWindows) continue;
                 windowsAgentIds.add(agentId);
                 loggerMaker.info("Classified as Windows: " + agentName, LogDb.DASHBOARD);
-            } else if (!skipWindows || osType.contains("linux") || osType.contains("mac")
-                    || osName.contains("linux") || osName.contains("mac")) {
+            } else {
                 unixAgentIds.add(agentId);
                 loggerMaker.info("Classified as Unix/Linux/macOS: " + agentName, LogDb.DASHBOARD);
             }
