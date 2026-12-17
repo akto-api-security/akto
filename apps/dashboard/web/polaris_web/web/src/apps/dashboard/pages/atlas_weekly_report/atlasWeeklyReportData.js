@@ -6,6 +6,7 @@ import discoveryApi from '../observe/atlas/discovery/discoveryApi'
 import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
+import { getRiskLevel } from '../observe/agentic/agenticPageBuilders'
 import { DAY, WEEK, SEVERITIES, settle, resolveWeekStart } from '../weekly_report/shared'
 
 export { DAY, WEEK, SEVERITIES, resolveWeekStart }
@@ -35,10 +36,23 @@ const RISK_BANDS = [
     { max: 75, label: 'High', severity: 'HIGH' },
     { max: 100, label: 'Critical', severity: 'CRITICAL' },
 ]
+const TOOL_RISK_LABEL = {
+    CRITICAL: { label: 'Critical', severity: 'CRITICAL' },
+    HIGH: { label: 'High', severity: 'HIGH' },
+    MEDIUM: { label: 'Medium', severity: 'MEDIUM' },
+    LOW: { label: 'Low', severity: 'LOW' },
+}
 
+/** Composite AI risk score (0–100). */
 export function riskLabel(score) {
     if (score === null || score === undefined) return null
     return RISK_BANDS.find((b) => score <= b.max) || RISK_BANDS[RISK_BANDS.length - 1]
+}
+
+/** Tool inventory risk score (0–5), same bands as AI inventory. */
+export function toolRiskLabel(score) {
+    if (score === null || score === undefined) return null
+    return TOOL_RISK_LABEL[getRiskLevel(score)] || TOOL_RISK_LABEL.LOW
 }
 
 async function fetchAllPages(fetchPage) {
@@ -89,10 +103,12 @@ function toolsDiscoveredTrend(tools, weekStart) {
     return buckets
 }
 
+/** Active at or after week start, and already enrolled by week end. */
 function countReporting(devices, start, end) {
     return (devices || []).filter((d) => {
         const hb = d.lastHeartbeat || 0
-        return hb >= start && hb <= end
+        const firstSeen = d.firstSeen || 0
+        return hb >= start && (!firstSeen || firstSeen <= end)
     }).length
 }
 
@@ -115,13 +131,9 @@ export async function fetchAtlasWeeklyReport(weekStart) {
     const asOf = weekEnd + 1
 
     const newIssuesCalls = {}
-    const fixedIssuesCalls = {}
     SEVERITIES.forEach((sev) => {
         newIssuesCalls['newIssues_' + sev] = () =>
             issuesApi.fetchIssues(0, 1, ['OPEN'], [], [sev], [], 'severity', -1, weekStart, weekEnd + 1)
-        // FIXED issues open for lastUpdated filtering; creation window is unbounded.
-        fixedIssuesCalls['fixedIssues_' + sev] = () =>
-            issuesApi.fetchIssues(0, 200, ['FIXED'], [], [sev], [], 'severity', -1, 0, asOf)
     })
 
     const { data, errors } = await settle({
@@ -140,7 +152,6 @@ export async function fetchAtlasWeeklyReport(weekStart) {
         openSeverity: () => testingApi.fetchSeverityInfoForIssues({ filterStatus: ['OPEN'] }, [], asOf),
         topFindings: () => issuesApi.fetchIssues(0, TOP_FINDINGS, ['OPEN'], [], [], [], 'severity', -1, 0, asOf),
         ...newIssuesCalls,
-        ...fixedIssuesCalls,
     })
 
     const subTypes = [...new Set((data.topFindings?.issues || []).map((i) => i.id?.testSubCategory).filter(Boolean))]
@@ -155,54 +166,54 @@ export async function fetchAtlasWeeklyReport(weekStart) {
     }
 
     const summary = data.postureSummary?.response || data.postureSummary || {}
-    const devices = data.devices || []
-    const tools = data.tools || []
-    const agentMcp = tools.filter((t) => AGENT_MCP_CATEGORIES.has(t.category))
+    const devicesUnavailable = Boolean(errors.devices)
+    const toolsUnavailable = Boolean(errors.tools)
+    const devices = devicesUnavailable ? null : (data.devices || [])
+    const tools = toolsUnavailable ? null : (data.tools || [])
+    const agentMcp = tools ? tools.filter((t) => AGENT_MCP_CATEGORIES.has(t.category)) : null
 
-    const endpointsThisWeek = countReporting(devices, weekStart, weekEnd)
-    const endpointsLastWeek = countReporting(devices, prevStart, prevEnd)
-    const agentsMcpThis = countDiscoveredBy(agentMcp, () => true, weekEnd)
-    const agentsMcpLast = countDiscoveredBy(agentMcp, () => true, prevEnd)
-    const unsanctioned = tools.filter((t) => t.status === 'UNAPPROVED')
-    const unsanctionedThis = unsanctioned.length
+    const endpointsThisWeek = devices ? countReporting(devices, weekStart, weekEnd) : null
+    const endpointsLastWeek = devices ? countReporting(devices, prevStart, prevEnd) : null
+    const agentsMcpThis = agentMcp ? countDiscoveredBy(agentMcp, () => true, weekEnd) : null
+    const agentsMcpLast = agentMcp ? countDiscoveredBy(agentMcp, () => true, prevEnd) : null
+    const unsanctioned = tools
+        ? tools.filter((t) => t.governable !== false && t.status === 'UNAPPROVED' && (t.firstSeen || 0) > 0 && t.firstSeen <= weekEnd)
+        : null
+    const unsanctionedThis = unsanctioned ? unsanctioned.length : null
     // Status is today's; vs last week approximates by firstSeen up to each week's end among today's unapproved.
-    const unsanctionedLast = unsanctioned.filter((t) => (t.firstSeen || 0) > 0 && t.firstSeen <= prevEnd).length
+    const unsanctionedLast = unsanctioned
+        ? unsanctioned.filter((t) => t.firstSeen <= prevEnd).length
+        : null
 
     const newBySeverity = emptySeverity()
-    const fixedBySeverity = emptySeverity()
     SEVERITIES.forEach((sev) => {
         const r = data['newIssues_' + sev]
         newBySeverity[sev] = r
             ? (r.openIssuesCount || 0) + (r.fixedIssuesCount || 0) + (r.ignoredIssuesCount || 0)
             : null
-        const fixed = data['fixedIssues_' + sev]
-        if (fixed?.issues) {
-            fixedBySeverity[sev] = fixed.issues.filter((issue) => {
-                const ts = issue.lastUpdated || issue.lastSeen || 0
-                return ts >= weekStart && ts <= weekEnd
-            }).length
-        } else {
-            fixedBySeverity[sev] = null
-        }
     })
 
     const newlyDiscovered = agentMcp
-        .filter((t) => (t.firstSeen || 0) >= weekStart && t.firstSeen <= weekEnd)
-        .sort((a, b) => (b.riskScore || 0) - (a.riskScore || 0) || (b.devices || 0) - (a.devices || 0))
-        .slice(0, NEW_TOOLS_ROWS)
-        .map((t) => ({
-            name: t.name,
-            type: TYPE_LABEL[t.category] || t.category,
-            category: t.category,
-            endpoints: t.devices ?? null,
-            riskScore: t.riskScore ?? null,
-            risk: riskLabel(t.riskScore),
-            status: STATUS_LABEL[t.status] || t.status,
-            statusKey: t.status,
-        }))
+        ? agentMcp
+            .filter((t) => (t.firstSeen || 0) >= weekStart && t.firstSeen <= weekEnd)
+            .sort((a, b) => (b.riskScore || 0) - (a.riskScore || 0) || (b.devices || 0) - (a.devices || 0))
+            .slice(0, NEW_TOOLS_ROWS)
+            .map((t) => ({
+                name: t.name,
+                type: TYPE_LABEL[t.category] || t.category,
+                category: t.category,
+                endpoints: t.devices ?? null,
+                riskScore: t.riskScore ?? null,
+                risk: toolRiskLabel(t.riskScore),
+                status: STATUS_LABEL[t.status] || t.status,
+                statusKey: t.status,
+            }))
+        : null
 
-    const topUnapproved = [...unsanctioned].sort((a, b) => (b.devices || 0) - (a.devices || 0))[0] || null
-    const newMcp = newlyDiscovered.find((t) => t.category === 'mcp') || null
+    const topUnapproved = unsanctioned
+        ? ([...unsanctioned].sort((a, b) => (b.devices || 0) - (a.devices || 0))[0] || null)
+        : null
+    const newMcp = newlyDiscovered ? (newlyDiscovered.find((t) => t.category === 'mcp') || null) : null
 
     return {
         weekStart,
@@ -215,10 +226,12 @@ export async function fetchAtlasWeeklyReport(weekStart) {
         endpoints: {
             thisWeek: endpointsThisWeek,
             lastWeek: endpointsLastWeek,
-            managed: data.shieldStats?.deviceStats?.managedDevices
-                ?? data.shieldStats?.managedDevices
-                ?? devices.length,
-            stale7d: countStale(devices, asOf),
+            managed: devicesUnavailable
+                ? null
+                : (data.shieldStats?.deviceStats?.managedDevices
+                    ?? data.shieldStats?.managedDevices
+                    ?? devices.length),
+            stale7d: devices ? countStale(devices, asOf) : null,
         },
         discovery: {
             agentsMcp: agentsMcpThis,
@@ -232,7 +245,7 @@ export async function fetchAtlasWeeklyReport(weekStart) {
                 devices: topUnapproved.devices ?? 0,
                 employees: topUnapproved.employees ?? topUnapproved.users?.length ?? 0,
             } : null,
-            trend: toolsDiscoveredTrend(tools, weekStart),
+            trend: tools ? toolsDiscoveredTrend(tools, weekStart) : null,
         },
         guardrail: {
             blocked: data.guardrailThisWeek?.total?.blocked ?? null,
@@ -241,7 +254,6 @@ export async function fetchAtlasWeeklyReport(weekStart) {
         findings: {
             open: data.openSeverity ? openBySeverity(data.openSeverity.severityInfo) : null,
             newThisWeek: newBySeverity,
-            fixedThisWeek: fixedBySeverity,
             top: (data.topFindings?.issues || []).map((issue) => {
                 const sc = subCategoryMap[issue.id?.testSubCategory]
                 const endpoint = issue.id?.apiInfoKey

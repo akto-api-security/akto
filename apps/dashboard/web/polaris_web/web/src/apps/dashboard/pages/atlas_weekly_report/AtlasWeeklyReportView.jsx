@@ -7,6 +7,8 @@ import PageWithMultipleCards from '../../components/layouts/PageWithMultipleCard
 import SpinnerCentered from '../../components/progress/SpinnerCentered'
 import func from '@/util/func'
 import request from '@/util/request'
+import PersistStore from '@/apps/main/PersistStore'
+import { CATEGORY_ENDPOINT_SECURITY, isEndpointSecurityCategory } from '@/apps/main/labelHelper'
 import { AtlasWeeklyReportPages } from './AtlasWeeklyReport'
 import { fetchAtlasWeeklyReport, resolveWeekStart } from './atlasWeeklyReportData'
 import { WEEK, weeklyReportAccess } from '../weekly_report/shared'
@@ -14,6 +16,7 @@ import '../weekly_report/styles.css'
 
 const POLL_MS = 3000
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000
+const ENDPOINT_CONTEXT = { contextSource: 'ENDPOINT' }
 
 const weekLabel = (start) => {
     const opts = { month: 'short', day: 'numeric', timeZone: 'UTC' }
@@ -21,7 +24,12 @@ const weekLabel = (start) => {
     return `${new Date(start * 1000).toLocaleDateString('en-US', opts)} – ${new Date(end * 1000).toLocaleDateString('en-US', { ...opts, year: 'numeric' })}`
 }
 
-const downloadWeeklyReportPdf = (data = {}) => request({ url: '/api/downloadWeeklyReportPdf', method: 'post', data })
+const downloadWeeklyReportPdf = (data = {}) => request({
+    url: '/api/downloadWeeklyReportPdf',
+    method: 'post',
+    data,
+    ...ENDPOINT_CONTEXT,
+})
 
 async function downloadPdf(fileWeek) {
     const started = await downloadWeeklyReportPdf()
@@ -54,6 +62,9 @@ function AtlasWeeklyReportView() {
     useEffect(() => () => { mounted.current = false }, [])
 
     useEffect(() => {
+        if (!isEndpointSecurityCategory()) {
+            PersistStore.getState().setDashboardCategory(CATEGORY_ENDPOINT_SECURITY)
+        }
         if (!allowed) return undefined
         let cancelled = false
         setReport(null)

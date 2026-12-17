@@ -162,6 +162,23 @@ public class TestWeeklyReportAction {
     }
 
     @Test
+    public void entitlementDenialBlocksPollingAnExistingJob() {
+        Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
+        WeeklyReportAction action = new WeeklyReportAction();
+        action.setJobId("0123456789abcdef0123abcdef123456");
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+            client.verifyNoInteractions();
+            assertNull(action.getPdf());
+        }
+    }
+
+    @Test
     public void atlasManualDownloadUsesAtlasReportUrl() throws Exception {
         Context.contextSource.set(CONTEXT_SOURCE.ENDPOINT);
         User user = new User();

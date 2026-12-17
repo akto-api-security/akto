@@ -33,10 +33,6 @@ public class WeeklyReportAction extends UserAction {
     @Getter private String error;
 
     public String downloadWeeklyReportPdf() {
-        return StringUtils.isBlank(jobId) ? start() : poll();
-    }
-
-    private String start() {
         WeeklyReportCategory category = WeeklyReportCategory.fromContextSource(Context.contextSource.get());
         if (category == null) {
             addActionError("This dashboard has no weekly report");
@@ -46,6 +42,10 @@ public class WeeklyReportAction extends UserAction {
             addActionError("The weekly report is not enabled for this account");
             return "FORBIDDEN";
         }
+        return StringUtils.isBlank(jobId) ? start(category) : poll();
+    }
+
+    private String start(WeeklyReportCategory category) {
         LocalDate weekStart = lastWeek(Context.now());
         jobId = newJobId();
         long started = System.nanoTime();

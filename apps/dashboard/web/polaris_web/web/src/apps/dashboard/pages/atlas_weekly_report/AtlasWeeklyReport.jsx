@@ -27,7 +27,11 @@ function shortEndpoint(endpoint) {
 
 function buildGlance(r) {
     const parts = []
-    parts.push(`${plural(r.endpoints.thisWeek, 'endpoint')} reported AI activity this week.`)
+    if (r.endpoints.thisWeek === null) {
+        parts.push('Endpoint activity for this week is unavailable.')
+    } else {
+        parts.push(`${plural(r.endpoints.thisWeek, 'endpoint')} reported AI activity this week.`)
+    }
     if (r.discovery.agentsMcp !== null) {
         parts.push(`${plural(r.discovery.agentsMcp, 'AI agent or MCP server')} ${r.discovery.agentsMcp === 1 ? 'is' : 'are'} discovered.`)
     }
@@ -47,7 +51,9 @@ function buildGlance(r) {
 
 function buildHighlights(r) {
     const items = []
-    if (r.discovery.newMcp) {
+    if (r.discovery.newlyDiscovered === null) {
+        items.push('Newly discovered AI agents and MCP servers are unavailable.')
+    } else if (r.discovery.newMcp) {
         items.push(`A new MCP server “${r.discovery.newMcp.name}” was discovered this week`
             + (r.discovery.newMcp.risk ? ` (${r.discovery.newMcp.risk.label} risk)` : '')
             + (r.discovery.newMcp.endpoints ? ` on ${plural(r.discovery.newMcp.endpoints, 'endpoint')}` : '')
@@ -59,7 +65,9 @@ function buildHighlights(r) {
     } else {
         items.push('No new AI agents or MCP servers were discovered this week.')
     }
-    if (r.discovery.topUnapproved) {
+    if (r.discovery.unsanctioned === null) {
+        items.push('Unsanctioned AI tool data is unavailable.')
+    } else if (r.discovery.topUnapproved) {
         const u = r.discovery.topUnapproved
         items.push(`“${u.name}” is the top unsanctioned tool`
             + (u.devices > 0 ? `, used on ${plural(u.devices, 'endpoint')}` : '')
@@ -73,6 +81,8 @@ function buildHighlights(r) {
         items.push(`Policy violations blocked ${diff >= 0 ? 'rose' : 'fell'} ${Math.abs(pct)}% compared with last week (${fmt(r.guardrail.blockedLastWeek)} → ${fmt(r.guardrail.blocked)}).`)
     } else if (r.score.delta !== null && r.score.delta !== undefined) {
         items.push(`Your AI risk score ${r.score.delta > 0 ? 'rose' : r.score.delta < 0 ? 'fell' : 'held'}${r.score.delta !== 0 ? ` by ${Math.abs(r.score.delta)} points` : ' steady'} vs last week${r.score.delta > 0 ? ', meaning more risk' : r.score.delta < 0 ? ', meaning less risk' : ''}.`)
+    } else if (r.endpoints.stale7d === null) {
+        items.push('Endpoint check-in data is unavailable.')
     } else {
         items.push(`${plural(r.endpoints.stale7d, 'endpoint')} ${r.endpoints.stale7d === 1 ? 'has' : 'have'} not checked in for 7+ days.`)
     }
@@ -161,14 +171,17 @@ function PageOne({ r, customer, period }) {
             <section className="awr-two-col">
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">Open findings by severity</h2>
-                    <SeverityBoxes open={r.findings.open} newThisWeek={r.findings.newThisWeek}
-                        fixedThisWeek={r.findings.fixedThisWeek} />
+                    <SeverityBoxes open={r.findings.open} newThisWeek={r.findings.newThisWeek} />
                 </div>
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">8-week trend</h2>
-                    <TrendChart buckets={r.discovery.trend} weekStart={r.weekStart} valueKey="discovered"
-                        ariaLabel="AI tools discovered, last 8 weeks"
-                        caption="AI agents & MCP servers discovered, per week" />
+                    {r.discovery.trend === null
+                        ? <p className="awr-p awr-muted">Discovery trend is unavailable.</p>
+                        : (
+                            <TrendChart buckets={r.discovery.trend} weekStart={r.weekStart} valueKey="discovered"
+                                ariaLabel="AI tools discovered, last 8 weeks"
+                                caption="AI agents & MCP servers discovered, per week" />
+                        )}
                 </div>
             </section>
             <section className="awr-col awr-gap-12">
@@ -209,7 +222,11 @@ function PageTwo({ r, customer, period }) {
             </section>
             <section className="awr-col awr-gap-8">
                 <h2 className="awr-h2">Newly discovered AI agents &amp; MCP servers</h2>
-                {r.discovery.newlyDiscovered.length === 0 ? <p className="awr-p awr-muted">No new AI agents or MCP servers this week.</p> : (
+                {r.discovery.newlyDiscovered === null ? (
+                    <p className="awr-p awr-muted">Newly discovered tools are unavailable.</p>
+                ) : r.discovery.newlyDiscovered.length === 0 ? (
+                    <p className="awr-p awr-muted">No new AI agents or MCP servers this week.</p>
+                ) : (
                     <table className="awr-table">
                         <thead><tr><th>Name</th><th>Type</th><th className="awr-right">Endpoints</th><th>Risk</th><th>Status</th></tr></thead>
                         <tbody>
@@ -256,16 +273,15 @@ function DebugPanel({ r }) {
     const rows = [
         ['AI risk score', r.score.value, 'fetchPostureSummary → kpis[riskScore].value'],
         ['Score change', r.score.delta, 'fetchPostureSummary → kpis[riskScore].delta (vs prior equal window)'],
-        ['Endpoints monitored', `${r.endpoints.thisWeek} (last week ${r.endpoints.lastWeek})`, 'fetchAtlasDevices → lastHeartbeat in week'],
+        ['Endpoints monitored', `${r.endpoints.thisWeek} (last week ${r.endpoints.lastWeek})`, 'fetchAtlasDevices → lastHeartbeat ≥ week start and firstSeen ≤ week end'],
         ['Stale endpoints (7d+)', r.endpoints.stale7d, 'fetchAtlasDevices → lastHeartbeat older than 7 days'],
         ['Agents & MCP discovered', `${r.discovery.agentsMcp} (last week end ${r.discovery.agentsMcpLastWeek})`, 'fetchAtlasTools category agents|mcp, firstSeen ≤ week end'],
-        ['Unsanctioned tools', r.discovery.unsanctioned, 'fetchAtlasTools status UNAPPROVED (today)'],
+        ['Unsanctioned tools', r.discovery.unsanctioned, 'fetchAtlasTools governable UNAPPROVED with firstSeen ≤ week end'],
         ['Policy violations blocked', `${fmt(r.guardrail.blocked)} (last week ${fmt(r.guardrail.blockedLastWeek)})`, 'fetchGuardrailActionCounts → total.blocked'],
         ['Open findings', JSON.stringify(r.findings.open), 'fetchSeverityInfoForIssues(OPEN)'],
         ['New findings this week', JSON.stringify(r.findings.newThisWeek), 'fetchAllIssues(creationTime in week)'],
-        ['Fixed findings this week', JSON.stringify(r.findings.fixedThisWeek), 'fetchAllIssues(FIXED) filtered by lastUpdated in week'],
-        ['8-week trend', r.discovery.trend.map((b) => b.discovered).join(', '), 'fetchAtlasTools firstSeen bucketed by week'],
-        ['Newly discovered', r.discovery.newlyDiscovered.map((t) => t.name).join(', '), 'fetchAtlasTools firstSeen in week, agents|mcp'],
+        ['8-week trend', r.discovery.trend === null ? '–' : r.discovery.trend.map((b) => b.discovered).join(', '), 'fetchAtlasTools firstSeen bucketed by week'],
+        ['Newly discovered', r.discovery.newlyDiscovered === null ? '–' : r.discovery.newlyDiscovered.map((t) => t.name).join(', '), 'fetchAtlasTools firstSeen in week, agents|mcp'],
     ]
     return (
         <div className="awr-debug">
