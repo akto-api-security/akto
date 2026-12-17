@@ -8,6 +8,7 @@ import func from '@/util/func'
 // SentinelOneHooksRun.Device's states
 const HOOKS_STATUS = {
     waiting: { label: 'Waiting for device', badge: 'attention' },
+    needs_trust: { label: 'Codex needs trust', badge: 'attention' },
     installed: { label: 'Installed', badge: 'success' },
     removed: { label: 'Removed', badge: 'success' },
     no_tools: { label: 'No selected tool found' },
@@ -20,12 +21,12 @@ const MAX_HOOKS_ROWS = 50
 const isHooksRunActive = (run) => (run?.devices || []).some((device) => device.status === 'waiting')
 
 function HooksRun({ run }) {
-    // Failures first, they need somebody's attention
-    const devices = [...run.devices].sort((a, b) => (b.status === 'failed') - (a.status === 'failed'))
+    const priority = (device) => device.status === 'failed' ? 2 : device.needsTrust?.length ? 1 : 0
+    const devices = [...run.devices].sort((a, b) => priority(b) - priority(a))
     const done = devices.filter((device) => device.status !== 'waiting').length
     return (
         <VerticalStack gap="2">
-            <Text variant="headingSm">{run.remove ? 'Removing hooks' : 'Hooks on Windows devices'}</Text>
+            <Text variant="headingSm">{run.remove ? 'Removing hooks' : 'Hooks on Windows and macOS devices'}</Text>
             <Text variant="bodySm" color="subdued">
                 {`Started ${func.prettifyEpoch(run.startedTs)}. ${done} of ${devices.length} device(s) finished. Offline devices run it when they are back online.`}
             </Text>
@@ -35,9 +36,13 @@ function HooksRun({ run }) {
                     <VerticalStack key={device.agentId} gap="1">
                         <HorizontalStack gap="2" blockAlign="center">
                             <Text variant="bodyMd">{device.computerName || device.agentId}</Text>
+                            {device.platform && <Text variant="bodySm" color="subdued">{device.platform}</Text>}
                             <Badge status={status.badge}>{status.label}</Badge>
                         </HorizontalStack>
                         {device.hooks?.length > 0 && <Text variant="bodySm" color="subdued">{device.hooks.join(', ')}</Text>}
+                        {device.needsTrust?.length > 0 && (
+                            <Text variant="bodySm">{`In Codex, run /hooks and trust the Akto entries for ${device.needsTrust.join(', ')}.`}</Text>
+                        )}
                         {device.failed?.length > 0 && <Text variant="bodySm" color="critical">{`Failed: ${device.failed.join(', ')}`}</Text>}
                         {device.message && <Text variant="bodySm" color="critical">{device.message}</Text>}
                     </VerticalStack>
@@ -220,7 +225,7 @@ function SentinelOneConnector() {
                 
                 if (result.hooksRun) setHooksRun(result.hooksRun)
                 const messages = []
-                if (result.hooksRun) messages.push(`Hooks started on ${result.hooksRun.devices.length} Windows device(s)`)
+                if (result.hooksRun) messages.push(`Hooks started on ${result.hooksRun.devices.length} device(s)`)
                 if (total > 0) messages.push(`Guardrail scripts started: ${totalSuccess}/${total}, ${totalFail} failed`)
                 func.setToast(true, false, messages.join('. '))
             })
@@ -229,13 +234,13 @@ function SentinelOneConnector() {
     }
 
     const handleRemoveHooks = () => {
-        const target = runOnAllDevices ? 'all Windows devices' : `${selectedAgentIds.length} selected device(s)`
+        const target = runOnAllDevices ? 'all Windows and macOS devices' : `${selectedAgentIds.length} selected device(s)`
         func.showConfirmationModal(`Remove all Akto hooks from ${target}? Prompts and tool calls there are then no longer checked.`, 'Remove hooks', () => {
             setRemovingHooks(true)
             api.removeSentinelOneHooks(runOnAllDevices ? 'all' : 'selected', runOnAllDevices ? [] : selectedAgentIds)
                 .then((result) => {
                     setHooksRun(result.hooksRun)
-                    func.setToast(true, false, `Removing hooks from ${result.hooksRun.devices.length} Windows device(s)`)
+                    func.setToast(true, false, `Removing hooks from ${result.hooksRun.devices.length} device(s)`)
                 })
                 .catch(() => func.setToast(true, true, 'Failed to remove the hooks'))
                 .finally(() => setRemovingHooks(false))
@@ -279,7 +284,7 @@ function SentinelOneConnector() {
                     <VerticalStack gap="4">
                         <Text variant="headingMd">Guardrails Installation</Text>
                         <Text variant="bodySm" color="subdued">
-                            Select and configure security guardrails for your SentinelOne managed endpoints. On Windows,
+                            Select and configure security guardrails for your SentinelOne managed endpoints. On Windows and macOS,
                             running this also removes the hooks of tools that are not selected.
                         </Text>
 
@@ -397,7 +402,7 @@ function SentinelOneConnector() {
                                         loading={removingHooks}
                                         disabled={removingHooks || executingGuardrails || (!runOnAllDevices && selectedAgentIds.length === 0)}
                                     >
-                                        Remove hooks (Windows)
+                                        Remove hooks
                                     </Button>
                                     <Button
                                         primary

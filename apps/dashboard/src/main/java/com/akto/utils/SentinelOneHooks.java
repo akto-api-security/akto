@@ -11,6 +11,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.sentinelone.SentinelOneRemoteOps;
 import com.akto.sentinelone.SentinelOneRemoteOps.Agent;
+import com.akto.sentinelone.SentinelOneRemoteOps.Platform;
 import com.akto.sentinelone.SentinelOneRemoteOps.Task;
 import com.akto.util.AuthTokenIds;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,6 +20,7 @@ import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -28,10 +30,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 /**
- * Guardrails hooks on Windows devices without the Akto agent: runs akto-hooks-windows.ps1 (akto-gateway,
+ * Guardrails hooks on Windows and macOS devices without the Akto agent. Runs the platform script (akto-gateway,
  * mcp-endpoint-shield/edr/sentinelone) through SentinelOne and reads back what it did.
  */
 public class SentinelOneHooks {
@@ -58,31 +60,45 @@ public class SentinelOneHooks {
         tools.put("github-cli-hooks", "GITHUB_CLI");
         tools.put("vscode-copilot-hooks", "VSCODE_COPILOT");
         tools.put("opencode-hooks", "OPENCODE");
+        tools.put("kiro-cli-hooks", "KIRO_CLI");
+        tools.put("pi-hooks", "PI");
         TOOLS = Collections.unmodifiableMap(tools);
     }
 
     private SentinelOneHooks() {
     }
 
-    /** Hooks for the given types, and none for the other tools. IllegalArgumentException has a message for the user. */
-    public static String installInput(SentinelOneIntegration integration, Collection<String> types) {
+    private static boolean supports(Platform platform, String type) {
+        if ("pi-hooks".equals(type) || "kiro-cli-hooks".equals(type)) return platform == Platform.MACOS;
+        if ("vscode-copilot-hooks".equals(type)) return platform == Platform.WINDOWS;
+        return TOOLS.containsKey(type);
+    }
+
+    static String origin(SentinelOneIntegration integration, Platform platform) {
         String url = integration.getDataIngestionUrl() == null ? "" : integration.getDataIngestionUrl().trim().replaceAll("/+$", "");
-        // It ends up on a command line on the device.
-        if (!url.matches("https://[A-Za-z0-9.-]+(:\\d+)?(/[A-Za-z0-9._~/-]*)?")) {
-            throw new IllegalArgumentException("Hooks on Windows need a Data Ingestion Service URL that starts with https://");
+        String pattern = platform == Platform.MACOS
+            ? "https://[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*"
+            : "https://[A-Za-z0-9.-]+(:\\d+)?(/[A-Za-z0-9._~/-]*)?";
+        if (!url.matches(pattern)) {
+            throw new IllegalArgumentException("Enter a valid HTTPS Data Ingestion Service URL for " + platform.label);
         }
+        return url;
+    }
+
+    static String installInput(Platform platform, String url, String token, Collection<String> types) {
+        if (!token.matches("[A-Za-z0-9_.-]+")) throw new IllegalArgumentException("Invalid Akto token");
         List<String> flags = new ArrayList<>();
         for (Map.Entry<String, String> tool : TOOLS.entrySet()) {
-            if (types.contains(tool.getKey())) continue; // on by default
+            if (!supports(platform, tool.getKey()) || types.contains(tool.getKey())) continue;
             flags.add("ENABLE_PROMPT_HOOKS_" + tool.getValue() + "=false");
             flags.add("ENABLE_MCP_HOOKS_" + tool.getValue() + "=false");
         }
-        return "-ApiToken " + aktoToken(integration) + " -BaseUrl " + url
+        return "-ApiToken " + token + " -BaseUrl " + url
             + (flags.isEmpty() ? "" : " -Flags " + String.join(",", flags));
     }
 
     /** The devices' own Akto token. Kept, so that every run uses the same one, until it is revoked or runs out. */
-    private static String aktoToken(SentinelOneIntegration integration) {
+    static String aktoToken(SentinelOneIntegration integration) {
         String token = integration.getAktoApiToken();
         if (token != null && !token.isEmpty()) {
             AuthToken record = AuthTokensDao.instance.findOne(Filters.eq(AuthToken.ID, AuthTokenIds.idOf(token)));
@@ -98,39 +114,66 @@ public class SentinelOneHooks {
         return token;
     }
 
-    /**
-     * Starts the script on the targeted Windows devices; offline ones run it once they are back. Returns the
-     * new run, also saved, or null when no Windows device is targeted.
-     *
-     * @param agentIds the targeted devices, null for all
-     */
-    public static SentinelOneHooksRun start(SentinelOneRemoteOps remote, String feed, Collection<String> agentIds,
-                                            boolean remove, Supplier<String> input) throws IOException {
-        SentinelOneHooksRun run = new SentinelOneHooksRun();
-        for (Agent agent : remote.listWindowsAgents(false)) {
-            if (agentIds == null || agentIds.contains(agent.id)) run.getDevices().add(new Device(agent.id, agent.computerName));
+    /** Deliver both scripts before starting any batches. Missing feeds stay on the legacy path. */
+    public static SentinelOneHooksRun start(SentinelOneRemoteOps remote, SentinelOneIntegration integration,
+            Collection<String> types, Collection<String> agentIds, boolean remove,
+            Function<Platform, String> feed) throws IOException {
+        Map<Platform, List<Device>> targets = new LinkedHashMap<>();
+        Map<Platform, String> scripts = new LinkedHashMap<>();
+        Map<Platform, String> urls = new LinkedHashMap<>();
+        FileNotFoundException missing = null;
+        for (Platform platform : Platform.values()) {
+            if (!remove && types.stream().noneMatch(type -> supports(platform, type))) continue;
+            List<Device> devices = new ArrayList<>();
+            for (Agent agent : remote.listAgents(platform, false)) {
+                if (agentIds == null || agentIds.contains(agent.id)) {
+                    Device device = new Device(agent.id, agent.computerName);
+                    device.setPlatform(platform.label);
+                    devices.add(device);
+                }
+            }
+            if (devices.isEmpty()) continue;
+            try {
+                scripts.put(platform, remote.deliverScript(platform, feed.apply(platform), "hooks"));
+            } catch (FileNotFoundException e) {
+                missing = e;
+                if (!remove) continue;
+                for (Device device : devices) finish(device, Device.FAILED, "Removal package unavailable");
+            }
+            if (!remove) urls.put(platform, origin(integration, platform));
+            targets.put(platform, devices);
         }
-        if (run.getDevices().isEmpty()) return null;
-        String scriptId = remote.deliverWindowsScript(feed, "hooks");
-        String params = input.get(); // after the script is there, because it can create a token
+        if (scripts.isEmpty()) {
+            if (missing != null) throw missing;
+            return null;
+        }
 
+        // Create at most one token, only after validating all selected platforms.
+        String token = remove ? "" : aktoToken(integration);
+        SentinelOneHooksRun run = new SentinelOneHooksRun();
         run.setStartedTs(Context.now());
         run.setRemove(remove);
-        IOException error = null;
-        for (int i = 0; i < run.getDevices().size(); i += BATCH_SIZE) {
-            List<Device> batch = run.getDevices().subList(i, Math.min(i + BATCH_SIZE, run.getDevices().size()));
-            List<String> ids = new ArrayList<>();
-            for (Device device : batch) ids.add(device.getAgentId());
-            try {
-                run.getParentTaskIds().add(remote.execute(scriptId, ids,
-                    remove ? "Akto guardrails hooks: remove" : "Akto guardrails hooks: install", params));
-            } catch (IOException e) {
-                error = e;
-                loggerMaker.error("SentinelOne hooks: could not start the script: " + e.getMessage(), LogDb.DASHBOARD);
-                for (Device device : batch) finish(device, Device.FAILED, "SentinelOne did not start the script");
+        for (Map.Entry<Platform, List<Device>> entry : targets.entrySet()) {
+            Platform platform = entry.getKey();
+            List<Device> devices = entry.getValue();
+            run.getDevices().addAll(devices);
+            if (!scripts.containsKey(platform)) continue;
+            String params = remove ? "-Uninstall" : installInput(platform, urls.get(platform), token, types);
+            for (int i = 0; i < devices.size(); i += BATCH_SIZE) {
+                List<Device> batch = devices.subList(i, Math.min(i + BATCH_SIZE, devices.size()));
+                List<String> ids = new ArrayList<>();
+                for (Device device : batch) ids.add(device.getAgentId());
+                try {
+                    run.getParentTaskIds().add(remote.execute(scripts.get(platform), ids,
+                        "Akto " + platform.label + " guardrails hooks " + (remove ? "removal" : "installation"), params));
+                } catch (IOException e) {
+                    // Console errors can echo inputParams. Never log or return that body.
+                    loggerMaker.error("SentinelOne could not start " + platform.label + " hooks", LogDb.DASHBOARD);
+                    for (Device device : batch) finish(device, Device.FAILED, "SentinelOne did not start the script");
+                }
             }
         }
-        if (run.getParentTaskIds().isEmpty()) throw error;
+        if (run.getParentTaskIds().isEmpty()) throw new IOException("SentinelOne could not start the hooks job");
         SentinelOneIntegrationDao.instance.updateOne(new BasicDBObject(), Updates.set(SentinelOneIntegration.HOOKS_RUN, run));
         return run;
     }
@@ -182,7 +225,7 @@ public class SentinelOneHooks {
                     read(device, result, run.isRemove());
                 } else if (Context.now() - device.getFinishedTs() >= OUTPUT_WAIT_SECONDS) {
                     finish(device, Device.FAILED, "completed".equalsIgnoreCase(task.status)
-                        ? "The script ended without a result" : "The script failed: " + task.detailedStatus);
+                        ? "The script ended without a result" : "The script failed without a result");
                 }
             }
         }
@@ -205,10 +248,12 @@ public class SentinelOneHooks {
 
     private static void read(Device device, JsonNode result, boolean remove) {
         device.setHooks(texts(result.path("hooks")));
+        device.setNeedsTrust(texts(result.path("needsTrust")));
         device.setFailed(texts(result.path("failed")));
         if (!device.getFailed().isEmpty()) finish(device, Device.FAILED, null);
         else if (result.path("action").asText().startsWith("skipped")) finish(device, Device.SKIPPED, null);
         else if (remove) finish(device, Device.REMOVED, null);
+        else if (!device.getNeedsTrust().isEmpty()) finish(device, Device.NEEDS_TRUST, null);
         else finish(device, device.getHooks().isEmpty() ? Device.NO_TOOLS : Device.INSTALLED, null);
     }
 

@@ -412,7 +412,7 @@ public class SentinelOneIntegrationAction extends UserAction {
         Map<String, Object> cursorHooks = new HashMap<>();
         cursorHooks.put("type", "cursor-hooks");
         cursorHooks.put("displayName", "Cursor IDE Hooks");
-        cursorHooks.put("description", "Install Akto guardrails hooks for Cursor IDE");
+        cursorHooks.put("description", "Cursor IDE on Windows, macOS and Linux");
         
         guardrailTypes.add(cursorHooks);
         
@@ -452,24 +452,30 @@ public class SentinelOneIntegrationAction extends UserAction {
         Map<String, Object> claudeCliHooks = new HashMap<>();
         claudeCliHooks.put("type", "claude-cli-hooks");
         claudeCliHooks.put("displayName", "Claude CLI Hooks");
-        claudeCliHooks.put("description", "Monitor and secure Claude AI CLI assistant");
+        claudeCliHooks.put("description", "Claude CLI on Windows, macOS and Linux");
         
         guardrailTypes.add(claudeCliHooks);
 
-        guardrailTypes.add(windowsHooks("codex-hooks", "Codex CLI Hooks"));
-        guardrailTypes.add(windowsHooks("gemini-hooks", "Gemini CLI Hooks"));
-        guardrailTypes.add(windowsHooks("github-cli-hooks", "GitHub Copilot CLI Hooks"));
-        guardrailTypes.add(windowsHooks("vscode-copilot-hooks", "VS Code Copilot Hooks"));
-        guardrailTypes.add(windowsHooks("opencode-hooks", "OpenCode Hooks"));
+        guardrailTypes.add(platformHooks("codex-hooks", "Codex CLI Hooks"));
+        guardrailTypes.add(platformHooks("gemini-hooks", "Gemini CLI Hooks"));
+        guardrailTypes.add(platformHooks("github-cli-hooks", "GitHub Copilot CLI Hooks"));
+        guardrailTypes.add(platformHooks("vscode-copilot-hooks", "VS Code Copilot Hooks"));
+        guardrailTypes.add(platformHooks("opencode-hooks", "OpenCode Hooks"));
+        guardrailTypes.add(platformHooks("kiro-cli-hooks", "Kiro CLI Hooks"));
+        guardrailTypes.add(platformHooks("pi-hooks", "pi Hooks"));
         
         return Action.SUCCESS.toUpperCase();
     }
 
-    private static Map<String, Object> windowsHooks(String type, String displayName) {
+    private static Map<String, Object> platformHooks(String type, String displayName) {
         Map<String, Object> hooks = new HashMap<>();
         hooks.put("type", type);
         hooks.put("displayName", displayName);
-        hooks.put("description", "Windows only");
+        String description = "Windows and macOS";
+        if ("vscode-copilot-hooks".equals(type)) description = "Windows only. On macOS select GitHub Copilot CLI Hooks.";
+        if ("github-cli-hooks".equals(type)) description = "Windows and macOS. Includes VS Code Copilot on macOS.";
+        if ("pi-hooks".equals(type) || "kiro-cli-hooks".equals(type)) description = "macOS only";
+        hooks.put("description", description);
         return hooks;
     }
 
@@ -581,7 +587,7 @@ public class SentinelOneIntegrationAction extends UserAction {
                 // Determine script based on guardrail type
                 String scriptPath = getScriptPath(guardrailTypeItem);
                 if (scriptPath == null && SentinelOneHooks.TOOLS.containsKey(guardrailTypeItem)) {
-                    continue; // Windows only, see startHooks
+                    continue; // packaged hooks only, see startHooks
                 }
                 if (scriptPath == null) {
                     loggerMaker.error("Unknown guardrail type: " + guardrailTypeItem, LogDb.DASHBOARD);
@@ -629,7 +635,7 @@ public class SentinelOneIntegrationAction extends UserAction {
 
             int totalExecutions = totalSuccessCount + totalFailCount;
             if (totalExecutions == 0 && hooksAgentIds.isEmpty()) {
-                throw new IllegalArgumentException("Nothing to install: the selected hooks are for Windows devices only");
+                throw new IllegalArgumentException("No selected device supports the requested hooks with the available packages");
             }
 
             // Update status
@@ -667,18 +673,18 @@ public class SentinelOneIntegrationAction extends UserAction {
         }
     }
 
-    /**
-     * Hooks on Windows come from Akto's hooks script, one run per device for all tools. Returns the devices it
-     * was started on. The scripts below cover the others: macOS, Linux, and Windows while the account is
-     * switched off the new scripts or Akto has not published them.
-     */
+    /** Exclude devices covered by a packaged job from the legacy hook scripts. */
     private Set<String> startHooks(SentinelOneIntegration integration, List<String> types, List<String> agentIds) throws IOException {
         if (Collections.disjoint(types, SentinelOneHooks.TOOLS.keySet())) return Collections.emptySet();
-        AccountSettings settings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
-        if (settings != null && Boolean.FALSE.equals(settings.getSentinelOneScannerEnabled())) return Collections.emptySet();
         try {
-            hooksRun = SentinelOneHooks.start(remoteOps(integration), SentinelOneRemoteOps.FEED, new HashSet<>(agentIds),
-                false, () -> SentinelOneHooks.installInput(integration, types));
+            AccountSettings settings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
+            if (settings != null && Boolean.FALSE.equals(settings.getSentinelOneScannerEnabled())) return Collections.emptySet();
+        } catch (RuntimeException e) {
+            loggerMaker.error("SentinelOne hooks: settings unavailable, using packaged hooks", LogDb.DASHBOARD);
+        }
+        try {
+            hooksRun = SentinelOneHooks.start(remoteOps(integration), integration, types,
+                new HashSet<>(agentIds), false, platform -> platform.feed);
         } catch (FileNotFoundException e) {
             loggerMaker.error("SentinelOne hooks package is not published, using the old scripts: " + e.getMessage(), LogDb.DASHBOARD);
         }
@@ -687,7 +693,7 @@ public class SentinelOneIntegrationAction extends UserAction {
         return started;
     }
 
-    /** Takes Akto's hooks off the Windows devices in guardrailAgentIds, or off all of them. */
+    /** Takes Akto's hooks off the Windows and macOS devices in guardrailAgentIds, or off all of them. */
     public String removeSentinelOneHooks() {
         if (!"all".equals(guardrailTargetMode) && (guardrailAgentIds == null || guardrailAgentIds.isEmpty())) {
             addActionError("Please select at least one device");
@@ -699,15 +705,15 @@ public class SentinelOneIntegrationAction extends UserAction {
             return Action.ERROR.toUpperCase();
         }
         try {
-            hooksRun = SentinelOneHooks.start(remoteOps(integration), SentinelOneRemoteOps.FEED,
-                "all".equals(guardrailTargetMode) ? null : new HashSet<>(guardrailAgentIds), true, () -> "-Uninstall");
+            hooksRun = SentinelOneHooks.start(remoteOps(integration), integration, Collections.emptyList(),
+                "all".equals(guardrailTargetMode) ? null : new HashSet<>(guardrailAgentIds), true, platform -> platform.feed);
         } catch (IOException e) {
             loggerMaker.error("Error removing hooks: " + e.getMessage(), LogDb.DASHBOARD);
             addActionError("Could not remove the hooks: " + e.getMessage());
             return Action.ERROR.toUpperCase();
         }
         if (hooksRun == null) {
-            addActionError("No Windows devices selected");
+            addActionError("No Windows or macOS devices selected");
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
