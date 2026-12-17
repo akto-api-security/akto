@@ -523,6 +523,12 @@ public class JiraIntegrationAction extends UserAction implements ServletRequestA
             if (biDirSettings == null || !biDirSettings.isEnabled()) {
                 mapping.setStatuses(null);
             }
+
+            // Use the stored priority mapping for the project
+            ProjectMapping existingMapping = existingProjectMappings.get(entry.getKey());
+            if (existingMapping != null && existingMapping.getPriorityFieldMapping() != null) {
+                mapping.setPriorityFieldMapping(existingMapping.getPriorityFieldMapping());
+            }
         }
 
         existingProjectMappings.putAll(projectMappings);
