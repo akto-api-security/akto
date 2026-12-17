@@ -45,7 +45,7 @@ public class SentinelOneHooks {
     private static final int OUTPUTS_PER_REFRESH = 100;
     private static final int OUTPUT_WAIT_SECONDS = 180; // SentinelOne stores the output a little after the task ends
     private static final int MAX_ITEMS = 200;           // the output comes from a customer's device
-    private static final int MAX_TEXT = 200;
+    private static final int MAX_TEXT = 400;
     private static final int TOKEN_MONTHS = 24;
     private static final int TOKEN_RENEW_SECONDS = 180 * 24 * 60 * 60;
 
@@ -250,7 +250,10 @@ public class SentinelOneHooks {
         device.setHooks(texts(result.path("hooks")));
         device.setNeedsTrust(texts(result.path("needsTrust")));
         device.setFailed(texts(result.path("failed")));
-        if (!device.getFailed().isEmpty()) finish(device, Device.FAILED, null);
+        if (!device.getFailed().isEmpty()) {
+            List<String> reasons = texts(result.path("errors")); // older scripts do not send them
+            finish(device, Device.FAILED, reasons.isEmpty() ? null : String.join("; ", reasons));
+        }
         else if (result.path("action").asText().startsWith("skipped")) finish(device, Device.SKIPPED, null);
         else if (remove) finish(device, Device.REMOVED, null);
         else if (!device.getNeedsTrust().isEmpty()) finish(device, Device.NEEDS_TRUST, null);
