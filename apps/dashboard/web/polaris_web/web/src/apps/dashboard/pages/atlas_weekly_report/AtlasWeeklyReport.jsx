@@ -17,12 +17,12 @@ if (categoryOverride) {
 }
 
 const CONTACT_EMAIL = 'support@akto.io'
-const STATUS_LABEL = { OPEN: 'Open', FIXED: 'Fixed', IGNORED: 'Ignored' }
-
-/** Drop scheme and query so a long endpoint fits in an action card. */
-function shortEndpoint(endpoint) {
-    if (!endpoint) return ''
-    return endpoint.replace(/^[A-Z]+\s+https?:\/\//i, (m) => m.split(/\s+/)[0] + ' ').replace(/\?.*$/, '')
+const STATUS_LABEL = {
+    ACTIVE: 'Open',
+    OPEN: 'Open',
+    UNDER_REVIEW: 'Under review',
+    IGNORED: 'Ignored',
+    FIXED: 'Fixed',
 }
 
 function buildGlance(r) {
@@ -44,7 +44,7 @@ function buildGlance(r) {
     }
     const openCrit = r.findings.open?.CRITICAL || 0
     if (openCrit > 0) {
-        parts.push(`Start with the ${plural(openCrit, 'open critical finding')}.`)
+        parts.push(`Start with the ${plural(openCrit, 'open critical guardrail violation')}.`)
     }
     return parts.join(' ')
 }
@@ -95,8 +95,10 @@ function buildActions(r) {
     const top = r.findings.top[0]
     if ((open.CRITICAL || 0) > 0) {
         actions.push({
-            title: `Fix ${plural(open.CRITICAL, 'critical finding')}`,
-            why: top ? `Start with “${top.name}” on ${shortEndpoint(top.endpoint) || 'an endpoint'}, open for ${plural(top.openDays, 'day')}.` : 'Critical findings can be exploited directly.',
+            title: `Triage ${plural(open.CRITICAL, 'critical guardrail violation')}`,
+            why: top
+                ? `Start with “${top.name}” on ${top.endpoint || 'an agent'}, open for ${plural(top.openDays, 'day')}.`
+                : 'Critical guardrail violations need an owner and a next step.',
         })
     }
     if (r.discovery.unsanctioned > 0) {
@@ -115,7 +117,7 @@ function buildActions(r) {
     }
     if ((open.HIGH || 0) > 0) {
         actions.push({
-            title: `Triage ${plural(open.HIGH, 'high-severity finding')}`,
+            title: `Triage ${plural(open.HIGH, 'high-severity guardrail violation')}`,
             why: 'Assign each one an owner and a target date.',
         })
     }
@@ -170,7 +172,7 @@ function PageOne({ r, customer, period }) {
             </section>
             <section className="awr-two-col">
                 <div className="awr-col awr-gap-10">
-                    <h2 className="awr-h2">Open findings by severity</h2>
+                    <h2 className="awr-h2">Open guardrail violations by severity</h2>
                     <SeverityBoxes open={r.findings.open} newThisWeek={r.findings.newThisWeek} />
                 </div>
                 <div className="awr-col awr-gap-10">
@@ -202,10 +204,10 @@ function PageTwo({ r, customer, period }) {
         <div className="awr-page awr-page-dense">
             <ReportHeader page={2} period={period} customer={customer} product="Atlas" />
             <section className="awr-col awr-gap-8">
-                <h2 className="awr-h2">Top open findings</h2>
-                {r.findings.top.length === 0 ? <p className="awr-p awr-muted">No open findings.</p> : (
+                <h2 className="awr-h2">Top open guardrail violations</h2>
+                {r.findings.top.length === 0 ? <p className="awr-p awr-muted">No open guardrail violations.</p> : (
                     <table className="awr-table">
-                        <thead><tr><th>Finding</th><th>Endpoint</th><th>Severity</th><th>Status</th><th className="awr-right awr-nowrap">Open for</th></tr></thead>
+                        <thead><tr><th>Policy</th><th>Agent / tool</th><th>Severity</th><th>Status</th><th className="awr-right awr-nowrap">Open for</th></tr></thead>
                         <tbody>
                             {r.findings.top.map((f, i) => (
                                 <tr key={i}>
@@ -278,8 +280,9 @@ function DebugPanel({ r }) {
         ['Agents & MCP discovered', `${r.discovery.agentsMcp} (last week end ${r.discovery.agentsMcpLastWeek})`, 'fetchAtlasTools category agents|mcp, firstSeen ≤ week end'],
         ['Unsanctioned tools', r.discovery.unsanctioned, 'fetchAtlasTools governable UNAPPROVED with firstSeen ≤ week end'],
         ['Policy violations blocked', `${fmt(r.guardrail.blocked)} (last week ${fmt(r.guardrail.blockedLastWeek)})`, 'fetchGuardrailActionCounts → total.blocked'],
-        ['Open findings', JSON.stringify(r.findings.open), 'fetchSeverityInfoForIssues(OPEN)'],
-        ['New findings this week', JSON.stringify(r.findings.newThisWeek), 'fetchAllIssues(creationTime in week)'],
+        ['Open guardrail violations', JSON.stringify(r.findings.open), 'fetchCountBySeverity(ACTIVE)'],
+        ['New violations this week', JSON.stringify(r.findings.newThisWeek), 'fetchCountBySeverity(week range)'],
+        ['Top open violations', (r.findings.top || []).map((f) => f.name).join(', ') || '–', 'fetchSuspectSampleData(ACTIVE, sortBySeverity)'],
         ['8-week trend', r.discovery.trend === null ? '–' : r.discovery.trend.map((b) => b.discovered).join(', '), 'fetchAtlasTools firstSeen bucketed by week'],
         ['Newly discovered', r.discovery.newlyDiscovered === null ? '–' : r.discovery.newlyDiscovered.map((t) => t.name).join(', '), 'fetchAtlasTools firstSeen in week, agents|mcp'],
     ]

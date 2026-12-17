@@ -52,9 +52,8 @@ public final class ReportRenderToken {
             "/api/fetchAtlasTools",
             "/api/fetchAtlasDevices",
             "/api/fetchGuardrailActionCounts",
-            "/api/fetchSeverityInfoForIssues",
-            "/api/fetchAllIssues",
-            "/api/fetchSubCategoriesByTestSubTypes"
+            "/api/fetchCountBySeverity",
+            "/api/fetchSuspectSampleData"
     )));
 
     private static final Map<CONTEXT_SOURCE, Set<String>> APIS_BY_SOURCE;

@@ -4,9 +4,8 @@ import dashboardApi from '../dashboard/api'
 import settingsApi from '../settings/api'
 import discoveryApi from '../observe/atlas/discovery/discoveryApi'
 import threatApi from '../threat_detection/api'
-import testingApi from '../testing/api'
-import issuesApi from '../issues/api'
 import { getRiskLevel } from '../observe/agentic/agenticPageBuilders'
+import { getRecentActivityLabel, parseHostForDisplay } from '../threat_detection/utils/threatDashboardUtils'
 import { DAY, WEEK, SEVERITIES, settle, resolveWeekStart } from '../weekly_report/shared'
 
 export { DAY, WEEK, SEVERITIES, resolveWeekStart }
@@ -73,18 +72,19 @@ function kpiDelta(summary, id) {
     return (summary?.kpis || []).find((k) => k.id === id)?.delta ?? null
 }
 
-function openBySeverity(severityInfo) {
-    const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }
-    Object.values(severityInfo || {}).forEach((bySeverity) => {
-        Object.entries(bySeverity || {}).forEach(([sev, n]) => {
-            if (counts[sev] !== undefined) counts[sev] += n || 0
-        })
-    })
-    return counts
-}
-
 function emptySeverity() {
     return { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }
+}
+
+/** categoryCounts from fetchCountBySeverity: [{ subCategory|severity, count }]. */
+function severityFromCategoryCounts(resp) {
+    if (!resp || !Array.isArray(resp.categoryCounts)) return null
+    const counts = emptySeverity()
+    resp.categoryCounts.forEach((item) => {
+        const sev = String(item.subCategory || item.severity || '').toUpperCase()
+        if (counts[sev] !== undefined) counts[sev] = item.count || 0
+    })
+    return counts
 }
 
 function toolsDiscoveredTrend(tools, weekStart) {
@@ -123,18 +123,29 @@ function countDiscoveredBy(tools, predicate, asOfEnd) {
     return (tools || []).filter((t) => predicate(t) && (t.firstSeen || 0) > 0 && t.firstSeen <= asOfEnd).length
 }
 
+function agentToolFromEvent(event) {
+    const { agent } = parseHostForDisplay(event?.host)
+    if (agent) return agent
+    return event?.host || event?.url || ''
+}
+
+function mapViolation(event, asOf) {
+    const ts = event?.timestamp || event?.groupFirstDetectedAt || 0
+    return {
+        name: getRecentActivityLabel(event),
+        endpoint: agentToolFromEvent(event),
+        severity: String(event?.severity || 'HIGH').toUpperCase(),
+        status: event?.status || 'ACTIVE',
+        openDays: ts ? Math.max(0, Math.floor((asOf - ts) / DAY)) : null,
+    }
+}
+
 export async function fetchAtlasWeeklyReport(weekStart) {
     const weekEnd = weekStart + WEEK - 1
     const prevStart = weekStart - WEEK
     const prevEnd = weekStart - 1
     const now = Math.floor(Date.now() / 1000)
     const asOf = weekEnd + 1
-
-    const newIssuesCalls = {}
-    SEVERITIES.forEach((sev) => {
-        newIssuesCalls['newIssues_' + sev] = () =>
-            issuesApi.fetchIssues(0, 1, ['OPEN'], [], [sev], [], 'severity', -1, weekStart, weekEnd + 1)
-    })
 
     const { data, errors } = await settle({
         postureSummary: () => dashboardApi.fetchPostureSummary(weekStart, weekEnd),
@@ -149,21 +160,13 @@ export async function fetchAtlasWeeklyReport(weekStart) {
         shieldStats: () => settingsApi.fetchEndpointShieldStats({ deviceScope: 'all' }),
         guardrailThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}),
         guardrailLastWeek: () => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}),
-        openSeverity: () => testingApi.fetchSeverityInfoForIssues({ filterStatus: ['OPEN'] }, [], asOf),
-        topFindings: () => issuesApi.fetchIssues(0, TOP_FINDINGS, ['OPEN'], [], [], [], 'severity', -1, 0, asOf),
-        ...newIssuesCalls,
+        openSeverity: () => threatApi.fetchCountBySeverity(0, asOf, 'ACTIVE'),
+        newSeverity: () => threatApi.fetchCountBySeverity(weekStart, weekEnd),
+        topViolations: () => threatApi.fetchSuspectSampleData(
+            0, [], [], [], [], {}, 0, asOf, [], TOP_FINDINGS, 'ACTIVE',
+            undefined, undefined, undefined, undefined, [], true,
+        ),
     })
-
-    const subTypes = [...new Set((data.topFindings?.issues || []).map((i) => i.id?.testSubCategory).filter(Boolean))]
-    let subCategoryMap = {}
-    if (subTypes.length > 0) {
-        try {
-            const resp = await testingApi.fetchSubCategoriesByTestSubTypes(subTypes, false, 0, subTypes.length)
-            ;(resp?.subCategories || []).forEach((x) => { subCategoryMap[x.name] = x })
-        } catch (e) {
-            errors.subCategories = e?.message || String(e)
-        }
-    }
 
     const summary = data.postureSummary?.response || data.postureSummary || {}
     const devicesUnavailable = Boolean(errors.devices)
@@ -184,14 +187,6 @@ export async function fetchAtlasWeeklyReport(weekStart) {
     const unsanctionedLast = unsanctioned
         ? unsanctioned.filter((t) => t.firstSeen <= prevEnd).length
         : null
-
-    const newBySeverity = emptySeverity()
-    SEVERITIES.forEach((sev) => {
-        const r = data['newIssues_' + sev]
-        newBySeverity[sev] = r
-            ? (r.openIssuesCount || 0) + (r.fixedIssuesCount || 0) + (r.ignoredIssuesCount || 0)
-            : null
-    })
 
     const newlyDiscovered = agentMcp
         ? agentMcp
@@ -214,6 +209,8 @@ export async function fetchAtlasWeeklyReport(weekStart) {
         ? ([...unsanctioned].sort((a, b) => (b.devices || 0) - (a.devices || 0))[0] || null)
         : null
     const newMcp = newlyDiscovered ? (newlyDiscovered.find((t) => t.category === 'mcp') || null) : null
+
+    const topEvents = errors.topViolations ? null : (data.topViolations?.maliciousEvents || [])
 
     return {
         weekStart,
@@ -252,21 +249,9 @@ export async function fetchAtlasWeeklyReport(weekStart) {
             blockedLastWeek: data.guardrailLastWeek?.total?.blocked ?? null,
         },
         findings: {
-            open: data.openSeverity ? openBySeverity(data.openSeverity.severityInfo) : null,
-            newThisWeek: newBySeverity,
-            top: (data.topFindings?.issues || []).map((issue) => {
-                const sc = subCategoryMap[issue.id?.testSubCategory]
-                const endpoint = issue.id?.apiInfoKey
-                    ? `${issue.id.apiInfoKey.method} ${issue.id.apiInfoKey.url}`
-                    : ''
-                return {
-                    name: sc?.testName || issue.id?.testSubCategory,
-                    endpoint,
-                    severity: issue.severity,
-                    status: issue.testRunIssueStatus,
-                    openDays: issue.creationTime ? Math.max(0, Math.floor((asOf - issue.creationTime) / DAY)) : null,
-                }
-            }),
+            open: errors.openSeverity ? null : severityFromCategoryCounts(data.openSeverity),
+            newThisWeek: errors.newSeverity ? null : severityFromCategoryCounts(data.newSeverity),
+            top: topEvents === null ? [] : topEvents.map((e) => mapViolation(e, asOf)),
         },
         raw: data,
         errors,
