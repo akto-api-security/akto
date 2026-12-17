@@ -73,6 +73,9 @@ function SentinelOneConnector() {
 
     // Device selection
     const [agents, setAgents] = useState([])
+    const [agentStatus, setAgentStatus] = useState('loading')
+    const [inventoryRevision, setInventoryRevision] = useState(0)
+    const refreshDevices = () => setInventoryRevision(n => n + 1)
     const [runOnAllDevices, setRunOnAllDevices] = useState(true)
     const [selectedAgentIds, setSelectedAgentIds] = useState([])
     const [searchInput, setSearchInput] = useState('')
@@ -138,16 +141,30 @@ function SentinelOneConnector() {
                 if (integration.guardrailAgentIds && integration.guardrailAgentIds.length > 0) {
                     setSelectedAgentIds(integration.guardrailAgentIds)
                 }
-
-                // Fetch agents list
-                api.fetchSentinelOneAgents().then((agentsRes) => {
-                    if (agentsRes && agentsRes.agents) {
-                        setAgents(agentsRes.agents)
-                    }
-                }).catch(() => {})
             }
         }).catch(() => {})
     }, [])
+
+    // A newly saved integration has no inventory from the initial config fetch.
+    // Ignore a late response if the console changes or the integration is removed.
+    useEffect(() => {
+        if (!isSaved) return
+        let stale = false
+        setAgentStatus('loading')
+        setAgents([])
+        api.fetchSentinelOneAgents().then((res) => {
+            if (stale) return
+            if (!Array.isArray(res?.agents)) {
+                setAgentStatus('error')
+                return
+            }
+            setAgents(res.agents)
+            setAgentStatus('ready')
+        }).catch(() => {
+            if (!stale) setAgentStatus('error')
+        })
+        return () => { stale = true }
+    }, [isSaved, inventoryRevision])
 
     // Follow the hooks run until every device has answered
     const hooksRunActive = isHooksRunActive(hooksRun)
@@ -174,6 +191,7 @@ function SentinelOneConnector() {
             parseInt(recurringIntervalSeconds) || 3600
         ).then(() => {
             setApiToken('')
+            if (isSaved) refreshDevices()
             setIsSaved(true)
             func.setToast(true, false, 'SentinelOne integration saved successfully')
         }).catch(() => func.setToast(true, true, 'Failed to save SentinelOne integration'))
@@ -183,6 +201,9 @@ function SentinelOneConnector() {
         api.removeSentinelOneIntegration().then(() => {
             setApiToken(''); setConsoleUrl(''); setDataIngestionUrl('')
             setRecurringIntervalSeconds('3600'); setIsSaved(false)
+            setSelectedAgentIds([])
+            setSearchInput('')
+            setRunOnAllDevices(true)
             func.setToast(true, false, 'SentinelOne integration removed successfully')
         }).catch(() => func.setToast(true, true, 'Failed to remove SentinelOne integration'))
     }
@@ -353,6 +374,7 @@ function SentinelOneConnector() {
                                                             <Combobox.TextField
                                                                 prefix={<Icon source={SearchMinor} />}
                                                                 onChange={setSearchInput}
+                                                                disabled={agentStatus !== 'ready'}
                                                                 label="Search devices"
                                                                 value={searchInput}
                                                                 placeholder="Search and select devices..."
@@ -387,9 +409,20 @@ function SentinelOneConnector() {
                                                             })}
                                                         </HorizontalStack>
                                                     )}
-                                                    <Text variant="bodySm" color="subdued">
-                                                        {selectedAgentIds.length} of {agents.length} device(s) selected
-                                                    </Text>
+                                                    <HorizontalStack gap="2" blockAlign="center">
+                                                        {agentStatus === 'error' ? (
+                                                            <Text variant="bodySm" color="critical">Could not load SentinelOne devices. Check the console URL and API token, then retry.</Text>
+                                                        ) : (
+                                                            <Text variant="bodySm" color="subdued">
+                                                                {agentStatus === 'loading' ? 'Loading devices…' : agents.length === 0
+                                                                    ? 'SentinelOne returned no devices.'
+                                                                    : `${selectedAgentIds.length} of ${agents.length} device(s) selected`}
+                                                            </Text>
+                                                        )}
+                                                        <Button plain disabled={agentStatus === 'loading'} onClick={refreshDevices}>
+                                                            {agentStatus === 'error' ? 'Retry' : 'Refresh devices'}
+                                                        </Button>
+                                                    </HorizontalStack>
                                                 </VerticalStack>
                                             </Box>
                                         )}
