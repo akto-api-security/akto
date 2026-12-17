@@ -19,6 +19,12 @@ if (categoryOverride) {
 const CONTACT_EMAIL = 'support@akto.io'
 const STATUS_LABEL = { OPEN: 'Open', FIXED: 'Fixed', IGNORED: 'Ignored' }
 
+/** Drop scheme and query so a long endpoint fits in an action card. */
+function shortEndpoint(endpoint) {
+    if (!endpoint) return ''
+    return endpoint.replace(/^[A-Z]+\s+https?:\/\//i, (m) => m.split(/\s+/)[0] + ' ').replace(/\?.*$/, '')
+}
+
 function buildGlance(r) {
     const parts = []
     parts.push(`${plural(r.endpoints.thisWeek, 'endpoint')} reported AI activity this week.`)
@@ -80,7 +86,7 @@ function buildActions(r) {
     if ((open.CRITICAL || 0) > 0) {
         actions.push({
             title: `Fix ${plural(open.CRITICAL, 'critical finding')}`,
-            why: top ? `Start with “${top.name}” on ${top.endpoint || 'an endpoint'}, open for ${plural(top.openDays, 'day')}.` : 'Critical findings can be exploited directly.',
+            why: top ? `Start with “${top.name}” on ${shortEndpoint(top.endpoint) || 'an endpoint'}, open for ${plural(top.openDays, 'day')}.` : 'Critical findings can be exploited directly.',
         })
     }
     if (r.discovery.unsanctioned > 0) {

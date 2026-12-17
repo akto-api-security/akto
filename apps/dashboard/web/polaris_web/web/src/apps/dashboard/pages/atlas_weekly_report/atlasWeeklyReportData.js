@@ -12,6 +12,7 @@ export { DAY, WEEK, SEVERITIES, resolveWeekStart }
 
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
+const NEW_TOOLS_ROWS = 4
 const PAGE_SIZE = 500
 const PAGE_LIMIT = 10000
 const AGENT_MCP_CATEGORIES = new Set(['agents', 'mcp'])
@@ -188,7 +189,7 @@ export async function fetchAtlasWeeklyReport(weekStart) {
     const newlyDiscovered = agentMcp
         .filter((t) => (t.firstSeen || 0) >= weekStart && t.firstSeen <= weekEnd)
         .sort((a, b) => (b.riskScore || 0) - (a.riskScore || 0) || (b.devices || 0) - (a.devices || 0))
-        .slice(0, 8)
+        .slice(0, NEW_TOOLS_ROWS)
         .map((t) => ({
             name: t.name,
             type: TYPE_LABEL[t.category] || t.category,
