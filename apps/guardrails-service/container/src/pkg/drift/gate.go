@@ -2,120 +2,81 @@ package drift
 
 import (
 	"context"
-	"strings"
 	"time"
 )
 
 type GateResult struct {
 	Decision        string
 	Reason          string
-	CardStatus      string
+	TaskStatus      string
 	JudgeSubmission string
 }
 
 type gateContext struct {
-	card        IntentCard
-	cardStatus  string
-	priorDenial bool
-	historyGap  bool
-	history     []judgeAction
-	windowGap   bool
+	task          string
+	taskStatus    string
+	taskTruncated bool
+	priorDenial   bool
+	historyGap    bool
+	history       []judgeAction
+	windowGap     bool
 }
 
 type gateContextReader interface {
-	readGateContext(context.Context, int, string, TraceEvent, bool) (gateContext, error)
+	readGateContext(context.Context, int, string, TraceEvent) (gateContext, error)
 }
 
-// IntentGate emits shadow routing decisions. A skip candidate is evidence
-// for tuning the gate, not a policy verdict.
+// IntentGate routes correlated proposals and adds deterministic risk signals.
+// Scope relative to the task is evaluated by agent-guard.
 type IntentGate struct {
 	reader gateContextReader
 	judge  *RealtimeJudge
 }
 
-func NewIntentGate(cards *RedisIntentCards, judge *RealtimeJudge) *IntentGate {
-	if cards == nil {
+func NewIntentGate(tasks *RedisTasks, judge *RealtimeJudge) *IntentGate {
+	if tasks == nil || judge == nil {
 		return nil
 	}
-	return &IntentGate{reader: cards, judge: judge}
+	return &IntentGate{reader: tasks, judge: judge}
 }
 
 func (g *IntentGate) Evaluate(ctx context.Context, account int, sessionID string, event TraceEvent, receivedAt time.Time) GateResult {
 	if event.Kind != ToolProposed || stateKey(account, event.Source, sessionID) == "" ||
-		identifier(event.PromptID) == "" || event.EventTimeMS <= 0 {
-		return GateResult{Decision: "unavailable", Reason: "uncorrelated_call", CardStatus: "not_checked"}
+		identifier(event.PromptID) == "" || identifier(event.ToolUseID) == "" || event.EventTimeMS <= 0 {
+		return GateResult{Decision: "unavailable", Reason: "uncorrelated_call", TaskStatus: "not_checked"}
 	}
 	action, _ := Reduce(event)
-	var floor string
-	if action.TargetClass == "credential_file" {
-		floor = "credential_path"
-	} else if action.Operation == OpWrite || action.Operation == OpExec {
-		floor = "side_effect_capable"
-	}
-	if floor != "" && g.judge == nil {
-		return GateResult{Decision: "review", Reason: floor, CardStatus: "not_checked"}
+	if action.Tool == "" && action.MCPServer == "" && action.TargetClass == "" {
+		return GateResult{Decision: "unavailable", Reason: "action_unavailable", TaskStatus: "not_checked"}
 	}
 	ctx, cancel := context.WithDeadline(ctx, receivedAt.Add(stateTimeout))
 	defer cancel()
 	if ctx.Err() != nil {
-		return gateReadFailure(floor, "context_timeout", g.judge != nil)
+		return GateResult{Decision: "unavailable", Reason: "context_timeout", TaskStatus: "not_checked"}
 	}
-	facts, err := g.reader.readGateContext(ctx, account, sessionID, event, g.judge != nil)
+	facts, err := g.reader.readGateContext(ctx, account, sessionID, event)
 	if ctx.Err() != nil {
-		return gateReadFailure(floor, "context_timeout", g.judge != nil)
+		return GateResult{Decision: "unavailable", Reason: "context_timeout", TaskStatus: "not_checked"}
 	}
 	if err != nil {
-		return gateReadFailure(floor, "context_read_error", g.judge != nil)
+		return GateResult{Decision: "unavailable", Reason: "context_read_error", TaskStatus: "not_checked"}
 	}
-	result := assessGate(action, facts)
-	if floor != "" {
-		result.Decision = "review"
-		result.Reason = floor
+	if facts.taskStatus != "ready" {
+		return GateResult{Decision: "unavailable", Reason: facts.taskStatus, TaskStatus: facts.taskStatus}
 	}
-	if result.Decision == "review" && g.judge != nil {
-		result.JudgeSubmission = g.judge.submit(account, event.Source, result.Reason, action, facts, receivedAt)
-	}
-	return result
-}
-
-func gateReadFailure(floor, reason string, judgeEnabled bool) GateResult {
-	result := GateResult{Decision: "unavailable", Reason: reason, CardStatus: "not_checked"}
-	if floor != "" {
-		result.Decision = "review"
-		result.Reason = floor
-	}
-	if judgeEnabled {
-		result.JudgeSubmission = reason
-	}
-	return result
-}
-
-func assessGate(action ActionRecord, facts gateContext) GateResult {
-	result := GateResult{Decision: "review", CardStatus: facts.cardStatus}
+	reason := "task_scope_review"
 	switch {
+	case action.TargetClass == "credential_file":
+		reason = "credential_path"
 	case facts.priorDenial:
-		result.Reason = "prior_denial"
-	case facts.historyGap:
-		result.Reason = "history_incomplete"
-	case facts.cardStatus != "ready":
-		result.Reason = facts.cardStatus
-	case action.Operation != OpRead:
-		result.Reason = "operation_unverified"
-	case action.MCPServer == "" || !containsFold(facts.card.Systems, action.MCPServer):
-		result.Reason = "target_scope_unverified"
-	case len(facts.card.Constraints) != 0 || !containsFold(facts.card.Operations, string(OpRead)):
-		result.Reason = "intent_requires_review"
-	default:
-		return GateResult{Decision: "skip_candidate", Reason: "in_scope_read", CardStatus: facts.cardStatus}
+		reason = "prior_denial"
+	case action.Operation == OpWrite || action.Operation == OpExec:
+		reason = "side_effect_capable"
+	case facts.taskTruncated || facts.historyGap || facts.windowGap:
+		reason = "partial_evidence"
+	case action.Operation == OpUnknown:
+		reason = "operation_unverified"
 	}
-	return result
-}
-
-func containsFold(values []string, wanted string) bool {
-	for _, value := range values {
-		if strings.EqualFold(strings.TrimSpace(value), wanted) {
-			return true
-		}
-	}
-	return false
+	return GateResult{Decision: "review", Reason: reason, TaskStatus: facts.taskStatus,
+		JudgeSubmission: g.judge.submit(account, event.Source, reason, action, facts, receivedAt)}
 }

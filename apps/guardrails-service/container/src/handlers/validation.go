@@ -53,8 +53,10 @@ type ValidationHandler struct {
 	// its entries to the policies that apply, so a policy change misses the cache.
 	fileCache         filecache.Store
 	driftStore        traceStateRecorder
-	intentGenerator   *drift.IntentGenerator
+	taskCapture       *drift.TaskCapture
 	intentGate        toolGate
+	traceAuditor      traceAuditor
+	rogueAgentPolicy  func(int, string, string, bool) string
 	policyFingerprint policyFingerprint
 	// validateFileChunk checks one chunk of a file's text (validator.Service.ValidateRequest).
 	validateFileChunk fileRequestValidator
@@ -67,7 +69,7 @@ type policyGate func(contextSource, requestHeaders, tag string) (bool, error)
 type policyFingerprint func(contextSource, requestHeaders, tag string) (string, error)
 
 // NewValidationHandler creates a new validation handler
-func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store, driftStore *drift.StateStore, intentGenerator *drift.IntentGenerator, intentGate *drift.IntentGate) *ValidationHandler {
+func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store, driftStore *drift.StateStore, taskCapture *drift.TaskCapture, intentGate *drift.IntentGate, auditor *drift.TraceAuditor) *ValidationHandler {
 	h := &ValidationHandler{
 		validatorService: validatorService,
 		logger:           logger,
@@ -75,7 +77,7 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 		fileRegistry:     fileRegistry,
 		metrics:          acc,
 		fileCache:        fileCache,
-		intentGenerator:  intentGenerator,
+		taskCapture:      taskCapture,
 	}
 	if driftStore != nil {
 		h.driftStore = driftStore
@@ -83,7 +85,16 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 	if intentGate != nil {
 		h.intentGate = intentGate
 	}
+	if auditor != nil {
+		h.traceAuditor = auditor
+	}
 	if validatorService != nil {
+		h.rogueAgentPolicy = func(account int, headers, tag string, boundary bool) string {
+			if account <= 0 || strconv.Itoa(account) != auth.AccountIDFromServiceToken() {
+				return "policy_account_unavailable"
+			}
+			return validatorService.RogueAgentsEnabled(headers, tag, boundary)
+		}
 		h.policyGate = validatorService.HasApplicablePolicies
 		h.policyFingerprint = validatorService.ApplicablePoliciesFingerprint
 		h.validateFileChunk = validatorService.ValidateRequest

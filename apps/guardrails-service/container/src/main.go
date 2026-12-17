@@ -182,18 +182,27 @@ func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logg
 	} else {
 		logger.Info("File verdict cache on", zap.Int("ttlSec", cfg.File.CacheTTLSec))
 	}
-	var intentGenerator *drift.IntentGenerator
+	var taskCapture *drift.TaskCapture
 	var intentGate *drift.IntentGate
-	if enabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_INTENT_CARDS")); enabled {
-		cards := drift.NewRedisIntentCards(redisClient)
-		intentGenerator = drift.NewIntentGenerator(cards, logger)
-		var judge *drift.RealtimeJudge
-		if enabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_REALTIME_JUDGE")); enabled {
-			judge = drift.NewRealtimeJudge(cards, scannerAPIURL(), logger)
+	var traceAuditor *drift.TraceAuditor
+	realtimeEnabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_REALTIME_JUDGE"))
+	auditEnabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_ASYNC_AUDIT"))
+	if realtimeEnabled || auditEnabled {
+		token := os.Getenv("INTENT_DRIFT_WORKER_TOKEN")
+		if token == "" {
+			logger.Warn("Rogue-agent evaluation disabled without INTENT_DRIFT_WORKER_TOKEN")
+		} else {
+			tasks := drift.NewRedisTasks(redisClient)
+			taskCapture = drift.NewTaskCapture(tasks, logger)
+			if realtimeEnabled {
+				intentGate = drift.NewIntentGate(tasks, drift.NewRealtimeJudge(tasks, scannerAPIURL(), token, logger))
+			}
+			if auditEnabled {
+				traceAuditor = drift.NewTraceAuditor(tasks, scannerAPIURL(), token, logger)
+			}
 		}
-		intentGate = drift.NewIntentGate(cards, judge)
 	}
-	validationHandler := handlers.NewValidationHandler(validatorService, logger, cfg, fileRegistry, acc, fileCache, drift.NewRedisStateStore(redisClient), intentGenerator, intentGate)
+	validationHandler := handlers.NewValidationHandler(validatorService, logger, cfg, fileRegistry, acc, fileCache, drift.NewRedisStateStore(redisClient), taskCapture, intentGate, traceAuditor)
 
 	var authMiddleware gin.HandlerFunc
 	if cfg.AuthEnabled {

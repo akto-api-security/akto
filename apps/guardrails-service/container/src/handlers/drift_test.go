@@ -169,35 +169,6 @@ func TestInlineShadowStateFailureAndUnverifiedTenant(t *testing.T) {
 	}
 }
 
-func TestIntentSubmissionRequiresFirstStoredAnchor(t *testing.T) {
-	t.Setenv("INTENT_DRIFT_MODE", "shadow")
-	core, logs := observer.New(zap.InfoLevel)
-	status := drift.UpdateApplied
-	handler := &ValidationHandler{
-		logger: zap.New(core),
-		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
-			return status, nil
-		}),
-	}
-	anchor := drift.TraceEvent{Kind: drift.PromptSubmitted, Source: "gemini_cli", PromptID: "p", Prompt: "Fetch Jira tickets"}
-	now := time.Now()
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", anchor, nil, "inline", now)
-	status = drift.UpdateDuplicate
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", anchor, nil, "inline", now)
-	status = drift.UpdateApplied
-	anchor.Kind, anchor.ToolUseID = drift.ToolProposed, "tool"
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", anchor, nil, "inline", now)
-	entries := logs.FilterMessage("drift_event").All()
-	if len(entries) != 3 || entries[0].ContextMap()["intent_card_submission"] != "disabled" {
-		t.Fatalf("first stored anchor should check generator configuration: %+v", entries)
-	}
-	for _, entry := range entries[1:] {
-		if _, ok := entry.ContextMap()["intent_card_submission"]; ok {
-			t.Fatal("non-anchor or duplicate event reached the intent generator")
-		}
-	}
-}
-
 type toolGateFunc func(context.Context, int, string, drift.TraceEvent, time.Time) drift.GateResult
 
 func (f toolGateFunc) Evaluate(ctx context.Context, account int, session string, event drift.TraceEvent, receivedAt time.Time) drift.GateResult {
@@ -208,8 +179,10 @@ func TestShadowGateRunsOnlyForNewToolProposals(t *testing.T) {
 	core, logs := observer.New(zap.InfoLevel)
 	gateCalls := 0
 	status := drift.UpdateApplied
+	policy := "policy_disabled"
 	handler := &ValidationHandler{
-		logger: zap.New(core),
+		logger:           zap.New(core),
+		rogueAgentPolicy: func(int, string, string, bool) string { return policy },
 		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
 			return status, nil
 		}),
@@ -218,25 +191,73 @@ func TestShadowGateRunsOnlyForNewToolProposals(t *testing.T) {
 			if account != 42 || session != "s" || event.ToolUseID != "tool" {
 				t.Fatal("incorrect gate correlation")
 			}
-			return drift.GateResult{Decision: "review", Reason: "credential_path", CardStatus: "ready", JudgeSubmission: "submitted"}
+			return drift.GateResult{Decision: "review", Reason: "credential_path", TaskStatus: "ready", JudgeSubmission: "submitted"}
 		}),
 	}
 	event := drift.TraceEvent{Kind: drift.ToolProposed, Source: "codex_cli", PromptID: "p", ToolUseID: "tool"}
 	start := time.Now()
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", start)
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", "", "", start)
+	policy = "enabled"
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", "", "", start)
 	status = drift.UpdateDuplicate
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", start)
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", "", "", start)
 	status = drift.UpdateApplied
 	event.Kind = drift.ToolCompleted
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", start)
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", "", "", start)
 	entries := logs.FilterMessage("drift_event").All()
-	if gateCalls != 1 || len(entries) != 3 || entries[0].ContextMap()["intent_gate_decision"] != "review" ||
-		entries[0].ContextMap()["realtime_judge_submission"] != "submitted" {
+	if gateCalls != 1 || len(entries) != 4 || entries[1].ContextMap()["intent_gate_decision"] != "review" ||
+		entries[1].ContextMap()["realtime_judge_submission"] != "submitted" {
 		t.Fatalf("gateCalls=%d events=%d", gateCalls, len(entries))
 	}
-	for _, entry := range entries[1:] {
+	for _, entry := range append(entries[:1], entries[2:]...) {
 		if _, ok := entry.ContextMap()["intent_gate_decision"]; ok {
 			t.Fatal("retry or completion received gate decision")
 		}
+	}
+}
+
+type traceAuditFunc func(int, string, drift.TraceEvent) string
+
+func (f traceAuditFunc) Submit(account int, session string, event drift.TraceEvent) string {
+	return f(account, session, event)
+}
+
+func TestShadowAuditRunsOnlyForStoredBoundaries(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+	status := drift.UpdateApplied
+	var boundaries []drift.EventKind
+	handler := &ValidationHandler{
+		logger:           zap.New(core),
+		rogueAgentPolicy: func(int, string, string, bool) string { return "enabled" },
+		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
+			return status, nil
+		}),
+		traceAuditor: traceAuditFunc(func(account int, session string, event drift.TraceEvent) string {
+			if account != 42 || session != "s" || event.PromptID != "p" {
+				t.Fatalf("unexpected audit scope: %d %s %+v", account, session, event)
+			}
+			boundaries = append(boundaries, event.Kind)
+			return "submitted"
+		}),
+	}
+	event := drift.TraceEvent{Kind: drift.PromptSubmitted, Source: "cursor", PromptID: "p"}
+	record := func(delivery string) {
+		handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, delivery, "", "", time.Now())
+	}
+	record("inline")
+	event.Kind = drift.TraceStopped
+	record("ingestion")
+	status = drift.UpdateDuplicate
+	record("inline")
+	status, event.Kind = drift.UpdateApplied, drift.ToolCompleted
+	event.ToolUseID = "t"
+	record("inline")
+	if len(boundaries) != 2 || boundaries[0] != drift.PromptSubmitted || boundaries[1] != drift.TraceStopped {
+		t.Fatalf("audited unexpected boundaries: %v", boundaries)
+	}
+	entries := logs.FilterMessage("drift_event").All()
+	if len(entries) != 4 || entries[0].ContextMap()["async_audit_submission"] != "submitted" ||
+		entries[1].ContextMap()["async_audit_submission"] != "submitted" {
+		t.Fatalf("missing shadow audit status: %v", entries)
 	}
 }

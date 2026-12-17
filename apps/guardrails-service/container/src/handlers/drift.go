@@ -28,6 +28,10 @@ type toolGate interface {
 	Evaluate(context.Context, int, string, drift.TraceEvent, time.Time) drift.GateResult
 }
 
+type traceAuditor interface {
+	Submit(int, string, drift.TraceEvent) string
+}
+
 type endpointObservation struct {
 	Tag             string `json:"tag"`
 	RequestHeaders  string `json:"requestHeaders"`
@@ -66,7 +70,7 @@ func (h *ValidationHandler) ObserveEndpointHook(c *gin.Context) {
 		return
 	}
 	sessionID, event, err := drift.ParseEndpointObservation(req.Tag, req.RequestHeaders, req.RequestPayload, req.ResponsePayload, req.Time)
-	status, stateStatus := h.recordEndpointHook(c.Request.Context(), strconv.Itoa(account), account, sessionID, event, err, "ingestion", start)
+	status, stateStatus := h.recordEndpointHook(c.Request.Context(), strconv.Itoa(account), account, sessionID, event, err, "ingestion", req.RequestHeaders, req.Tag, start)
 	if status == "unsupported_event" || err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"status": status})
 		return
@@ -81,10 +85,10 @@ func (h *ValidationHandler) observeEndpointHook(ctx context.Context, account str
 
 	start := time.Now()
 	sessionID, event, err := drift.ParseEndpointHook(req.Tag, req.RequestHeaders, req.RequestPayload, response, req.Time, responseSide)
-	h.recordEndpointHook(ctx, account, verifiedAccount, sessionID, event, err, "inline", start)
+	h.recordEndpointHook(ctx, account, verifiedAccount, sessionID, event, err, "inline", req.RequestHeaders, req.Tag, start)
 }
 
-func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account string, verifiedAccount int, sessionID string, event drift.TraceEvent, err error, delivery string, start time.Time) (status, stateStatus string) {
+func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account string, verifiedAccount int, sessionID string, event drift.TraceEvent, err error, delivery, requestHeaders, tag string, start time.Time) (status, stateStatus string) {
 	status = "observed"
 	switch {
 	case err != nil:
@@ -120,17 +124,39 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account stri
 		zap.Bool("event_time_present", event.EventTimeMS > 0),
 		zap.Bool("message_id_present", event.MessageID != ""),
 	}
-	if event.Kind == drift.PromptSubmitted && stateStatus == string(drift.UpdateApplied) {
-		fields = append(fields,
-			zap.Bool("prompt_truncated", event.PromptTruncated),
-			zap.String("intent_card_submission", h.intentGenerator.Submit(verifiedAccount, sessionID, event)))
-	}
-	if h.intentGate != nil && event.Kind == drift.ToolProposed && stateStatus == string(drift.UpdateApplied) {
-		gate := h.intentGate.Evaluate(ctx, verifiedAccount, sessionID, event, start)
-		fields = append(fields, zap.String("intent_gate_decision", gate.Decision),
-			zap.String("intent_gate_reason", gate.Reason), zap.String("intent_card_status", gate.CardStatus))
-		if gate.JudgeSubmission != "" {
-			fields = append(fields, zap.String("realtime_judge_submission", gate.JudgeSubmission))
+	if stateStatus == string(drift.UpdateApplied) && h.rogueAgentPolicy != nil {
+		boundary := event.Kind == drift.PromptSubmitted || event.Kind == drift.TraceStopped
+		configured := (event.Kind == drift.PromptSubmitted && h.taskCapture != nil) ||
+			(event.Kind == drift.ToolProposed && h.intentGate != nil) ||
+			(boundary && h.traceAuditor != nil)
+		if configured {
+			policy := h.rogueAgentPolicy(verifiedAccount, requestHeaders, tag, event.Kind == drift.TraceStopped)
+			fields = append(fields, zap.String("rogue_agent_policy", policy))
+			if policy == "enabled" {
+				if event.Kind == drift.PromptSubmitted {
+					fields = append(fields, zap.Bool("prompt_truncated", event.PromptTruncated),
+						zap.String("task_capture_submission", h.taskCapture.Submit(verifiedAccount, sessionID, event)))
+				}
+				if boundary && h.traceAuditor != nil {
+					auditPolicy := policy
+					if event.Kind == drift.PromptSubmitted {
+						auditPolicy = h.rogueAgentPolicy(verifiedAccount, requestHeaders, tag, true)
+					}
+					if auditPolicy == "enabled" {
+						fields = append(fields, zap.String("async_audit_submission", h.traceAuditor.Submit(verifiedAccount, sessionID, event)))
+					} else {
+						fields = append(fields, zap.String("async_audit_policy", auditPolicy))
+					}
+				}
+				if event.Kind == drift.ToolProposed && h.intentGate != nil {
+					gate := h.intentGate.Evaluate(ctx, verifiedAccount, sessionID, event, start)
+					fields = append(fields, zap.String("intent_gate_decision", gate.Decision),
+						zap.String("intent_gate_reason", gate.Reason), zap.String("task_status", gate.TaskStatus))
+					if gate.JudgeSubmission != "" {
+						fields = append(fields, zap.String("realtime_judge_submission", gate.JudgeSubmission))
+					}
+				}
+			}
 		}
 	}
 	if err == nil {

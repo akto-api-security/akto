@@ -208,11 +208,7 @@ func decodeHookRequest(request string, event *TraceEvent) error {
 			return errHookPayload
 		}
 		if len(event.Prompt) > maxAnchorBytes {
-			end := maxAnchorBytes
-			for !utf8.RuneStart(event.Prompt[end]) {
-				end--
-			}
-			event.Prompt = event.Prompt[:end]
+			event.Prompt = clipUTF8(event.Prompt, maxAnchorBytes)
 			event.PromptTruncated = true
 		}
 	default:
@@ -283,4 +279,14 @@ func decodeHookResult(response string) json.RawMessage {
 		return nil
 	}
 	return body.Result
+}
+
+func clipUTF8(value string, limit int) string {
+	if len(value) <= limit {
+		return value
+	}
+	for !utf8.RuneStart(value[limit]) {
+		limit--
+	}
+	return value[:limit]
 }
