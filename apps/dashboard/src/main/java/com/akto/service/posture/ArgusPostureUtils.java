@@ -4,6 +4,7 @@ import com.akto.dto.ApiCollection;
 import com.akto.dto.GuardrailPolicies;
 import com.akto.dto.test_editor.Info;
 import com.akto.dto.traffic.CollectionTags;
+import com.akto.jobs.executors.AIAgentConnectorConstants;
 import com.akto.service.insights.InsightUtil;
 import com.akto.util.AgenticObserveUtil;
 import com.akto.util.Constants;
@@ -41,9 +42,15 @@ public class ArgusPostureUtils {
     }
 
     public static String agentDisplayName(ApiCollection c) {
-        // Not extractServiceName(hostName): it mis-parses real DNS hosts ("mcp.kite.trade" -> "trade").
-        String assetValue = AgenticObserveUtil.getAssetTagValue(c);
-        if (assetValue != null && !assetValue.trim().isEmpty()) return AgenticObserveUtil.formatDisplayName(assetValue);
+        List<CollectionTags> tags = c.getTagsList();
+        String source = AgenticObserveUtil.getTagValue(tags, Constants.AKTO_ENDPOINT_SOURCE_TAG);
+        if (AIAgentConnectorConstants.CONNECTOR_TYPE_NEW_RELIC.equals(source)) {
+            String agentName = AgenticObserveUtil.getTagValue(tags, Constants.AKTO_COPILOT_BOT_NAME_TAG);
+            if (StringUtils.isNotBlank(agentName)) return agentName.trim();
+        } else {
+            String assetValue = AgenticObserveUtil.getAssetTagValue(c);
+            if (StringUtils.isNotBlank(assetValue)) return AgenticObserveUtil.formatDisplayName(assetValue);
+        }
         if (c.getName() != null && !c.getName().trim().isEmpty()) return c.getName();
         return c.getHostName() != null ? c.getHostName() : UNKNOWN_AGENT;
     }
