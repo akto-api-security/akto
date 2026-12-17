@@ -13,6 +13,7 @@ import com.akto.DaoInit;
 import com.akto.dao.AccountsDao;
 import com.akto.dao.BrowserExtensionConfigCommonDao;
 import com.akto.dao.DashboardLogsDao;
+import com.akto.dao.CheckedSkillDao;
 import com.akto.dao.SkillValidationCacheDao;
 import com.akto.dao.TestingRunWebhookDao;
 import com.akto.dao.context.Context;
@@ -112,6 +113,7 @@ public class InitializerListener implements ServletContextListener {
                             ModuleInfoDao.instance.createIndicesIfAbsent();
                             BrowserExtensionConfigCommonDao.instance.createIndicesIfAbsent();
                             SkillValidationCacheDao.instance.createIndicesIfAbsent();
+                            CheckedSkillDao.instance.createIndicesIfAbsent();
                             calledOnce = true;
                         }
                         checkMongoConnection();
