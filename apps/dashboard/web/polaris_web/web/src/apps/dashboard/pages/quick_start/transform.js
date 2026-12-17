@@ -757,7 +757,7 @@ const newRelicImportObj = {
     icon: '/public/new-relic-logo.svg',
     label: "New Relic",
     text: "Import AI agent traces from your New Relic account.",
-    docsUrl: 'https://docs.newrelic.com/docs/apis/nerdgraph/examples/nerdgraph-nrql-tutorial/',
+    docsUrl: 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security/new-relic',
     key: "NEW_RELIC_IMPORT",
     component: <Suspense fallback={null}><NewRelicConnector /></Suspense>
 }
