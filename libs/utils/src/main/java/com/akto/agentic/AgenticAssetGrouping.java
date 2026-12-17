@@ -122,7 +122,11 @@ public final class AgenticAssetGrouping {
      * (which caches the result) and usage metering, so both group the same data.
      */
     public static List<ApiCollection> fetchCollections() {
-        List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+        return fetchCollections(ApiCollectionsDao.instance);
+    }
+
+    public static List<ApiCollection> fetchCollections(ApiCollectionsDao dao) {
+        List<ApiCollection> collections = dao.findAll(
                 Filters.empty(),
                 Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.TAGS_STRING, ApiCollection.SKILLS, ApiCollection.START_TS,
                         ApiCollection.BASE_RISK_SCORE, ApiCollection.BASE_RISK_SCORE_REASON, ApiCollection._DEACTIVATED, ApiCollection.DESCRIPTION)

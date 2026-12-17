@@ -421,7 +421,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
         if (StringUtils.isBlank(deviceId)) {
             return Collections.emptySet();
         }
-        return com.akto.dao.ApiCollectionsDao.instance.findAll(
+        return com.akto.dao.ApiCollectionsDao.dashboardReads.findAll(
                 Filters.regex(com.akto.dto.ApiCollection.HOST_NAME, "^" + Pattern.quote(deviceId) + "\\."),
                 Projections.include(Constants.ID)
         ).stream().map(com.akto.dto.ApiCollection::getId).collect(java.util.stream.Collectors.toSet());
@@ -456,7 +456,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
     private Set<Integer> getDemoCollections() {
         Set<Integer> demoCollections = new HashSet<>(UsageMetricCalculator.getDeactivated());
-        com.akto.dto.ApiCollection juiceshop = com.akto.dao.ApiCollectionsDao.instance.findByName("juice_shop_demo");
+        com.akto.dto.ApiCollection juiceshop = com.akto.dao.ApiCollectionsDao.dashboardReads.findByName("juice_shop_demo");
         if (juiceshop != null) {
             demoCollections.add(juiceshop.getId());
         }
@@ -713,7 +713,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 return SUCCESS.toUpperCase();
             }
 
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+            List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.in(Constants.ID, ids),
                     // TAGS_STRING needed so accumulateDevices can read a plugin collection's own
                     // AKTO_PLUGIN_STATUS_TAG (getEnvType()/getPluginTagValue) for Plugin-asset devices.
@@ -967,7 +967,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 return SUCCESS.toUpperCase();
             }
 
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+            List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.in(Constants.ID, ids),
                     Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.TAGS_STRING,
                             ApiCollection.SKILLS, ApiCollection.START_TS, ApiCollection.BASE_RISK_SCORE,
@@ -1317,7 +1317,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 return SUCCESS.toUpperCase();
             }
 
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+            List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.in(Constants.ID, ids),
                     Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.SKILLS, ApiCollection.TAGS_STRING)
             );
@@ -1515,7 +1515,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 }
                 Map<Integer, ApiCollection> mcpCollectionById = new HashMap<>();
                 if (!mcpCollectionIdSet.isEmpty()) {
-                    List<ApiCollection> mcpCollections = ApiCollectionsDao.instance.findAll(
+                    List<ApiCollection> mcpCollections = ApiCollectionsDao.dashboardReads.findAll(
                             Filters.in(Constants.ID, new ArrayList<>(mcpCollectionIdSet)),
                             Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.DESCRIPTION));
                     for (ApiCollection c : mcpCollections) mcpCollectionById.put(c.getId(), c);
@@ -1866,7 +1866,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 return cached;
             }
             long tStart = System.currentTimeMillis();
-            List<ApiCollection> collections = AgenticAssetGrouping.fetchCollections();
+            List<ApiCollection> collections = AgenticAssetGrouping.fetchCollections(ApiCollectionsDao.dashboardReads);
             long tFindAll = System.currentTimeMillis();
             Map<String, GroupSummary> groups = classifyAllGroups(collections, traffic, risk, sensitive);
             long tClassify = System.currentTimeMillis();
@@ -1944,7 +1944,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
     private Map<String, Map<String, Integer>> attributeHostCountsToCollections(Map<String, Map<String, Integer>> byHost) {
         if (byHost == null || byHost.isEmpty()) return new HashMap<>();
-        List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+        List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                 Filters.empty(),
                 Projections.include(Constants.ID, ApiCollection.HOST_NAME)
         );
@@ -3465,7 +3465,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             Map<String, String> usernames = getOrComputeUsernameMap();
             Map<String, List<Map<String, String>>> tagsByUser = getOrComputeTagsByUsername();
 
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+            List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.empty(),
                     Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.TAGS_STRING, ApiCollection.SKILLS, ApiCollection.START_TS)
             );
@@ -3559,7 +3559,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             Map<String, Double> risk = riskScoreMap != null ? riskScoreMap : Collections.emptyMap();
             Map<String, String> usernames = getOrComputeUsernameMap();
             Map<String, List<Map<String, String>>> tagsByUser = getOrComputeTagsByUsername();
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+            List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.empty(),
                     Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.TAGS_STRING, ApiCollection.SKILLS, ApiCollection.START_TS)
             );
@@ -3844,7 +3844,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             Map<String, Map<String, Integer>> violations = violationsByCollectionId != null ? violationsByCollectionId : Collections.emptyMap();
             Map<String, List<Map<String, String>>> tagsByUser = getOrComputeTagsByUsername();
 
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+            List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.empty(),
                     Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.TAGS_STRING, ApiCollection.SKILLS, ApiCollection.START_TS)
             );
@@ -4036,7 +4036,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             Map<String, String> usernames = getOrComputeUsernameMap();
             Map<String, Map<String, String>> deviceMeta = getOrComputeDeviceMetadataMap();
 
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+            List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.empty(),
                     Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.TAGS_STRING, ApiCollection.START_TS)
             );

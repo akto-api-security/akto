@@ -21,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
 
 import static com.mongodb.client.model.Filters.*;
@@ -68,6 +69,19 @@ public abstract class MCollection<T> {
     }
 
     private final ReadPreference readPreference;
+    private static final ThreadLocal<Set<Class<?>>> secondaryReadDaos = new ThreadLocal<>();
+
+    /** Only for synchronous, read-only actions. Workers must select their own read preference. */
+    public static <R> R withSecondaryReads(Set<Class<?>> daos, Callable<R> action) throws Exception {
+        Set<Class<?>> previous = secondaryReadDaos.get();
+        secondaryReadDaos.set(daos);
+        try {
+            return action.call();
+        } finally {
+            if (previous == null) secondaryReadDaos.remove();
+            else secondaryReadDaos.set(previous);
+        }
+    }
 
     protected MCollection() {
         this(null);
@@ -79,7 +93,10 @@ public abstract class MCollection<T> {
 
     /** Apply the same preference to a related data query without changing its DAO or the shared client. */
     protected <V> MongoCollection<V> forRead(MongoCollection<V> collection) {
-        return readPreference == null ? collection : collection.withReadPreference(readPreference);
+        if (readPreference != null) return collection.withReadPreference(readPreference);
+        Set<Class<?>> daos = secondaryReadDaos.get();
+        return daos != null && daos.contains(getClass())
+                ? collection.withReadPreference(ReadPreference.secondaryPreferred()) : collection;
     }
 
     public MongoCollection<T> getMCollection() {

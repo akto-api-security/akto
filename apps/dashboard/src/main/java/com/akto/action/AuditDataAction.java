@@ -210,7 +210,7 @@ public class AuditDataAction extends UserAction {
                 addActionError("API Collection ID cannot be -1");
                 return ERROR.toUpperCase();
             }
-            ApiCollection apiCollection = ApiCollectionsDao.instance.findOne(
+            ApiCollection apiCollection = ApiCollectionsDao.dashboardReads.findOne(
                     Filters.eq(Constants.ID, apiCollectionId),
                     Projections.include(ApiCollection.HOST_NAME)
             );
@@ -247,7 +247,7 @@ public class AuditDataAction extends UserAction {
         List<Integer> ids = apiCollectionIds.size() > MCP_AUDIT_BATCH_CAP
                 ? apiCollectionIds.subList(0, MCP_AUDIT_BATCH_CAP) : apiCollectionIds;
         try {
-            List<ApiCollection> collections = ApiCollectionsDao.instance.findAll(
+            List<ApiCollection> collections = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.in(Constants.ID, ids),
                     Projections.include(Constants.ID, ApiCollection.HOST_NAME)
             );

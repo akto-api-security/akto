@@ -275,7 +275,7 @@ public class IssuesAction extends UserAction {
 
             // Resolve collection names → IDs
             if (filterCollectionNames != null && !filterCollectionNames.isEmpty()) {
-                List<ApiCollection> matched = ApiCollectionsDao.instance.findAll(
+                List<ApiCollection> matched = ApiCollectionsDao.dashboardReads.findAll(
                     Filters.or(
                         Filters.in(ApiCollection.NAME, filterCollectionNames),
                         Filters.in(ApiCollection.HOST_NAME, filterCollectionNames)

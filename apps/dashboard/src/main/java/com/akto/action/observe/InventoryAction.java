@@ -110,7 +110,7 @@ public class InventoryAction extends UserAction {
         demoCollections.add(RuntimeListener.LLM_API_COLLECTION_ID);
         demoCollections.add(RuntimeListener.VULNERABLE_API_COLLECTION_ID);
 
-        ApiCollection juiceshopCollection = ApiCollectionsDao.instance.findByName("juice_shop_demo");
+        ApiCollection juiceshopCollection = ApiCollectionsDao.dashboardReads.findByName("juice_shop_demo");
         if (juiceshopCollection != null) demoCollections.add(juiceshopCollection.getId());
 
         long beforeNewCount = System.currentTimeMillis();
@@ -344,7 +344,7 @@ public class InventoryAction extends UserAction {
 
     private void attachCodeAnalysisInResponse(BasicDBObject response){
         BasicDBObject codeAnalysisCollectionInfo = new BasicDBObject();
-        ApiCollection apiCollection = ApiCollectionsDao.instance.getMeta(apiCollectionId);
+        ApiCollection apiCollection = ApiCollectionsDao.dashboardReads.getMeta(apiCollectionId);
         CodeAnalysisCollection codeAnalysisCollection = null;
         if (apiCollection != null) {
             codeAnalysisCollection = CodeAnalysisCollectionDao.instance.findOne(
@@ -380,7 +380,7 @@ public class InventoryAction extends UserAction {
         if (apiCollectionIds != null && !apiCollectionIds.isEmpty()) {
             return fetchApiInfosFromSTIsBatch();
         }
-        ApiCollection collection = ApiCollectionsDao.instance.findOne(
+        ApiCollection collection = ApiCollectionsDao.dashboardReads.findOne(
                 Filters.in(Constants.ID, apiCollectionId),
                 Projections.include(ApiCollection.HOST_NAME, ApiCollection._TYPE)
         );
@@ -420,7 +420,7 @@ public class InventoryAction extends UserAction {
         for (int i = 0; i < cap; i++) {
             int id = apiCollectionIds.get(i);
             try {
-                ApiCollection collection = ApiCollectionsDao.instance.findOne(
+                ApiCollection collection = ApiCollectionsDao.dashboardReads.findOne(
                         Filters.eq(Constants.ID, id),
                         Projections.include(ApiCollection.HOST_NAME, ApiCollection._TYPE)
                 );

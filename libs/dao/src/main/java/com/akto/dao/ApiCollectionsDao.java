@@ -112,7 +112,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     }
 
     public ApiCollection getMeta(int apiCollectionId) {
-        List<ApiCollection> ret = ApiCollectionsDao.instance.findAll(Filters.eq("_id", apiCollectionId), Projections.exclude("urls"));
+        List<ApiCollection> ret = this.findAll(Filters.eq("_id", apiCollectionId), Projections.exclude("urls"));
 
         return (ret != null && ret.size() > 0) ? ret.get(0) : null;
     }
@@ -258,12 +258,12 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     public ApiCollection findByName(String name) {
         // the display name is derived from these three fields only, so match on a projection of them
         // and load the one matching document in full; the documents carry every url of the collection
-        List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(new BasicDBObject(),
+        List<ApiCollection> apiCollections = this.findAll(new BasicDBObject(),
                 Projections.include(ApiCollection.ID, ApiCollection.NAME, ApiCollection.HOST_NAME, ApiCollection.SERVICE_TAG));
         for (ApiCollection apiCollection: apiCollections) {
             if (apiCollection.getDisplayName() == null) continue;
             if (apiCollection.getDisplayName().equalsIgnoreCase(name)) {
-                return ApiCollectionsDao.instance.findOne(Filters.eq(ApiCollection.ID, apiCollection.getId()));
+                return this.findOne(Filters.eq(ApiCollection.ID, apiCollection.getId()));
             }
         }
         return null;
