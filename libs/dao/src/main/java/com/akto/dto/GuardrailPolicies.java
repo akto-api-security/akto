@@ -38,6 +38,7 @@ public class GuardrailPolicies {
     private String name;
     private String description;
     private String blockedMessage;
+    private BlockedMessageByHeader blockedMessageByHeader;
     private String severity;
     private int createdTimestamp;
     private int updatedTimestamp;
@@ -347,6 +348,22 @@ public class GuardrailPolicies {
             this.pattern = pattern;
             this.behavior = behavior;
         }
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    public static class BlockedMessageByHeader {
+        private String headerName;
+        private List<BlockedMessageOverride> overrides;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    public static class BlockedMessageOverride {
+        private String headerValue;
+        private String message;
     }
 
     /**
