@@ -4415,6 +4415,24 @@ public class DbLayer {
         }
     }
 
+    /** The keys of a device scan's skills that were not checked yet, or so long ago that they are due again. */
+    public static List<String> findUncheckedSkills(List<String> keys) {
+        String prefix = Context.accountId.get() + ":";
+        List<String> ids = keys.stream().map(key -> prefix + key).collect(Collectors.toList());
+        Set<String> checked = CheckedSkillDao.instance.findAll(Filters.in("_id", ids)).stream()
+                .map(CheckedSkill::getId).collect(Collectors.toSet());
+        return keys.stream().filter(key -> !checked.contains(prefix + key)).collect(Collectors.toList());
+    }
+
+    public static void markSkillChecked(String key, int ttlSeconds) {
+        try {
+            CheckedSkillDao.instance.updateOne(Filters.eq("_id", Context.accountId.get() + ":" + key),
+                    Updates.set(CheckedSkill.EXPIRES_AT, new Date((Context.now() + (long) ttlSeconds) * 1000L)));
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in markSkillChecked: " + e.getMessage());
+        }
+    }
+
     public static List<GuardrailPolicies> fetchGuardrailPolicies(Integer updatedAfter, CONTEXT_SOURCE contextSource) {
         try {
             List<Bson> filters = new ArrayList<>();

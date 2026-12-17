@@ -7,6 +7,7 @@ import com.akto.action.skill_validation_v3.SkillThreatReporterV3;
 import com.akto.action.skill_validation_v3.SkillValidationEngine;
 import com.akto.action.skill_validation_v3.SkillValidationEngine.Result;
 import com.akto.dao.context.Context;
+import com.akto.data_actor.DbLayer;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.opensymphony.xwork2.Action;
@@ -33,7 +34,7 @@ public class SkillValidationV2Action extends ActionSupport {
 
     private static final LoggerMaker logger = new LoggerMaker(SkillValidationV2Action.class, LogDb.DB_ABS);
 
-    static final String NO_FILES = "(none — the skill runs no other files, or none were collected)";
+    public static final String NO_FILES = "(none — the skill runs no other files, or none were collected)";
 
     // Input fields, the agent's ValidateSkillRequest
     private String skillName;
@@ -55,8 +56,27 @@ public class SkillValidationV2Action extends ActionSupport {
     // null (an older agent) counts as true
     private Boolean reportThreat;
 
+    // Set for a skill from a device without the agent (SentinelOne): remembered once the skill was checked
+    private String skillKey;
+
+    // findUncheckedSkills: the scan's keys in, the unchecked ones out
+    private List<String> skillKeys;
+
     // Output field
     private Map<String, Object> validationResult;
+
+    static final int CHECKED_SKILL_TTL_SECONDS = 30 * 24 * 60 * 60;
+    static final int MAX_SKILL_KEYS = 10_000;
+
+    /** Which skills of a device scan Akto has not checked yet; the caller then asks the device for their texts. */
+    public String findUncheckedSkills() {
+        if (skillKeys == null || skillKeys.size() > MAX_SKILL_KEYS) {
+            addActionError("skillKeys is required, with at most " + MAX_SKILL_KEYS + " keys");
+            return Action.ERROR.toUpperCase();
+        }
+        skillKeys = DbLayer.findUncheckedSkills(skillKeys);
+        return Action.SUCCESS.toUpperCase();
+    }
 
     public String validateAndReportSkillV2() {
         if (skillName == null || skillName.isEmpty()) {
@@ -92,6 +112,7 @@ public class SkillValidationV2Action extends ActionSupport {
         }
 
         result.recordAudit(agentName);
+        if (skillKey != null && !skillKey.isEmpty()) DbLayer.markSkillChecked(skillKey, CHECKED_SKILL_TTL_SECONDS);
 
         List<String> tagLabels = result.tagLabels();
         List<Map<String, Object>> annotations = result.annotations();

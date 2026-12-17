@@ -2811,6 +2811,20 @@
         </result>
       </action>
 
+      <!-- Called by the job executor for skills found through SentinelOne -->
+      <action name="api/findUncheckedSkills" class="com.akto.action.SkillValidationV2Action" method="findUncheckedSkills">
+        <interceptor-ref name="json"/>
+        <interceptor-ref name="defaultStack"/>
+        <result name="SUCCESS" type="json">
+          <param name="includeProperties">^skillKeys.*</param>
+        </result>
+        <result name="ERROR" type="json">
+          <param name="statusCode">422</param>
+          <param name="ignoreHierarchy">false</param>
+          <param name="includeProperties">^actionErrors.*</param>
+        </result>
+      </action>
+
       <!-- Called only by the dashboard's skill revalidation job -->
       <action name="api/validateSkillV3" class="com.akto.action.skill_validation_v3.SkillValidationV3Action" method="validateSkillV3">
         <interceptor-ref name="json"/>
