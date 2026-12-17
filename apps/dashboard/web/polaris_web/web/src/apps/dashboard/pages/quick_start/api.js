@@ -486,6 +486,22 @@ const api = {
         })
     },
 
+    fetchSentinelOneHooksStatus() {
+        return request({
+            url: '/api/fetchSentinelOneHooksStatus',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    removeSentinelOneHooks(guardrailTargetMode, guardrailAgentIds) {
+        return request({
+            url: '/api/removeSentinelOneHooks',
+            method: 'post',
+            data: { guardrailTargetMode, guardrailAgentIds }
+        })
+    },
+
     getSentinelOneScriptTaskStatus(parentTaskId) {
         return request({
             url: '/api/getSentinelOneScriptTaskStatus',

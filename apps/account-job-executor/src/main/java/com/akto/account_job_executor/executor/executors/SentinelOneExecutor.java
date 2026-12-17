@@ -8,6 +8,7 @@ import com.akto.dto.jobs.AccountJob;
 import com.akto.dto.sentinelone_integration.SentinelOneIntegration;
 import org.bson.types.ObjectId;
 import com.akto.log.LoggerMaker;
+import com.akto.sentinelone.SentinelOneRemoteOps;
 import com.akto.log.LoggerMaker.LogDb;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

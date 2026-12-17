@@ -1,9 +1,10 @@
 package com.akto.account_job_executor.executor.executors;
 
-import com.akto.account_job_executor.executor.executors.SentinelOneRemoteOps.Agent;
-import com.akto.account_job_executor.executor.executors.SentinelOneRemoteOps.Task;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.sentinelone.SentinelOneRemoteOps;
+import com.akto.sentinelone.SentinelOneRemoteOps.Agent;
+import com.akto.sentinelone.SentinelOneRemoteOps.Task;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,9 +35,6 @@ class SentinelOneScanDiscovery {
     private static final LoggerMaker logger = new LoggerMaker(SentinelOneScanDiscovery.class, LogDb.DASHBOARD);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final TypeReference<Map<String, Object>> BODY = new TypeReference<Map<String, Object>>() {};
-    // Written by pkgbuild-scripts/build_edr_windows_package.ps1 in akto-gateway.
-    private static final String FEED = System.getenv().getOrDefault("AKTO_SENTINELONE_FEED_URL",
-        "https://akto-endpoint-agents.s3.us-east-1.amazonaws.com/atlas-installers/sentinelone-windows/latest.json");
     private static final int BATCH_SIZE = 150;
     private static final int FETCH_SIZE = 20; // bounds how many outputs are in memory
     private static final int MAX_REQUESTS = 2000;
@@ -84,7 +82,7 @@ class SentinelOneScanDiscovery {
     private boolean skillsUnavailable;
 
     SentinelOneScanDiscovery(SentinelOneRemoteOps remote, Akto akto, Runnable heartbeat) {
-        this(remote, FEED, akto, heartbeat, 3_000, 15 * 60_000, 30_000, 20 * 60_000);
+        this(remote, SentinelOneRemoteOps.FEED, akto, heartbeat, 3_000, 15 * 60_000, 30_000, 20 * 60_000);
     }
 
     SentinelOneScanDiscovery(SentinelOneRemoteOps remote, String feed, Akto akto, Runnable heartbeat,
@@ -102,10 +100,10 @@ class SentinelOneScanDiscovery {
     Summary run() {
         Summary summary = new Summary();
         try {
-            List<Agent> agents = remote.listActiveWindowsAgents();
+            List<Agent> agents = remote.listWindowsAgents(true);
             summary.devices = agents.size();
             if (agents.isEmpty()) return summary;
-            String scriptId = scriptId();
+            String scriptId = remote.deliverWindowsScript(feed, "discover");
             boolean started = false;
             for (int i = 0; i < agents.size(); i += BATCH_SIZE) {
                 if (Thread.currentThread().isInterrupted()) return summary;
@@ -154,24 +152,6 @@ class SentinelOneScanDiscovery {
         } finally {
             logger.info("SentinelOne Windows discovery: " + summary, LogDb.DASHBOARD);
         }
-    }
-
-    /** The current script in the customer's script library; uploaded first when it is not there yet. */
-    private String scriptId() throws IOException {
-        JsonNode script = MAPPER.readTree(remote.downloadPublic(feed)).path("discover");
-        String name = script.path("name").asText("");
-        if (!name.matches("akto-discover-windows-[A-Za-z0-9._+-]+\\.ps1")) {
-            throw new IOException("Unexpected discovery script in " + feed);
-        }
-        String id = remote.findScriptId(name);
-        if (id != null) return id;
-        byte[] content = remote.downloadPublic(script.path("url").asText(""));
-        if (!DigestUtils.sha256Hex(content).equals(script.path("sha256").asText())) {
-            throw new IOException("Wrong checksum for " + name);
-        }
-        id = remote.uploadWindowsScript(name, content);
-        logger.info("SentinelOne Windows discovery: uploaded " + name, LogDb.DASHBOARD);
-        return id;
     }
 
     private Collection<Task> poll(String parent, List<String> ids) throws InterruptedException {
