@@ -1,8 +1,11 @@
-package com.akto.account_job_executor.executor.executors;
+package com.akto.sentinelone;
 
+import com.akto.log.LoggerMaker;
+import com.akto.log.LoggerMaker.LogDb;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.methods.CloseableHttpResponse;
 import org.apache.http.client.methods.HttpGet;
@@ -16,6 +19,7 @@ import org.apache.http.impl.client.HttpClients;
 import org.apache.http.util.EntityUtils;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -28,7 +32,13 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-class SentinelOneRemoteOps {
+/** SentinelOne RemoteOps: puts Akto's scripts in the customer's script library, runs them and reads their output. */
+public class SentinelOneRemoteOps {
+    // Written by pkgbuild-scripts/build_edr_windows_package.ps1 in akto-gateway.
+    public static final String FEED = System.getenv().getOrDefault("AKTO_SENTINELONE_FEED_URL",
+        "https://akto-endpoint-agents.s3.us-east-1.amazonaws.com/atlas-installers/sentinelone-windows/latest.json");
+
+    private static final LoggerMaker logger = new LoggerMaker(SentinelOneRemoteOps.class, LogDb.DASHBOARD);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int MAX_ENTRY_BYTES = 16 * 1024 * 1024;
     private static final RequestConfig CONFIG = RequestConfig.custom()
@@ -37,14 +47,14 @@ class SentinelOneRemoteOps {
     private final String api;
     private final String apiToken;
 
-    SentinelOneRemoteOps(String consoleUrl, String apiToken) {
+    public SentinelOneRemoteOps(String consoleUrl, String apiToken) {
         this.api = consoleUrl.replaceFirst("/$", "") + "/web/api/v2.1/";
         this.apiToken = apiToken;
     }
 
-    static class Agent {
-        final String id;
-        final String computerName;
+    public static class Agent {
+        public final String id;
+        public final String computerName;
 
         Agent(JsonNode node) {
             id = node.path("id").asText();
@@ -52,12 +62,12 @@ class SentinelOneRemoteOps {
         }
     }
 
-    static class Task {
-        final String id;
-        final String agentId;
-        final String agentComputerName;
-        final String status;
-        final String detailedStatus;
+    public static class Task {
+        public final String id;
+        public final String agentId;
+        public final String agentComputerName;
+        public final String status;
+        public final String detailedStatus;
 
         Task(JsonNode node) {
             id = node.path("id").asText("");
@@ -68,10 +78,11 @@ class SentinelOneRemoteOps {
         }
     }
 
-    List<Agent> listActiveWindowsAgents() throws IOException {
+    public List<Agent> listWindowsAgents(boolean onlyActive) throws IOException {
         List<Agent> agents = new ArrayList<>();
-        for (JsonNode node : pages("agents", "osTypes=windows&isActive=true")) {
-            if ("windows".equalsIgnoreCase(node.path("osType").asText()) && node.path("isActive").asBoolean(true)
+        for (JsonNode node : pages("agents", "osTypes=windows" + (onlyActive ? "&isActive=true" : ""))) {
+            if ("windows".equalsIgnoreCase(node.path("osType").asText())
+                    && (!onlyActive || node.path("isActive").asBoolean(true))
                     && !node.path("id").asText("").isEmpty()) {
                 agents.add(new Agent(node));
             }
@@ -79,7 +90,28 @@ class SentinelOneRemoteOps {
         return agents;
     }
 
-    String findScriptId(String name) throws IOException {
+    /**
+     * The feed's current script ("discover" or "hooks") in the customer's script library; uploaded first
+     * when it is not there yet. FileNotFoundException when Akto has not published the package.
+     */
+    public String deliverWindowsScript(String feed, String part) throws IOException {
+        JsonNode script = MAPPER.readTree(downloadPublic(feed)).path(part);
+        String name = script.path("name").asText("");
+        if (!name.matches("akto-" + part + "-windows-[A-Za-z0-9._+-]+\\.ps1")) {
+            throw new IOException("Unexpected " + part + " script in " + feed);
+        }
+        String id = findScriptId(name);
+        if (id != null) return id;
+        byte[] content = downloadPublic(script.path("url").asText(""));
+        if (!DigestUtils.sha256Hex(content).equals(script.path("sha256").asText())) {
+            throw new IOException("Wrong checksum for " + name);
+        }
+        id = uploadWindowsScript(name, content);
+        logger.info("SentinelOne: uploaded " + name, LogDb.DASHBOARD);
+        return id;
+    }
+
+    public String findScriptId(String name) throws IOException {
         String id = null;
         String latest = "";
         for (JsonNode script : pages("remote-scripts", "scriptName=" + encode(name))) {
@@ -95,7 +127,7 @@ class SentinelOneRemoteOps {
     }
 
     /** Same fields as the existing upload of the discovery scripts in SentinelOneExecutor. */
-    String uploadWindowsScript(String name, byte[] content) throws IOException {
+    public String uploadWindowsScript(String name, byte[] content) throws IOException {
         JsonNode sites = request("sites", new HttpGet(api + "sites?limit=1")).path("data").path("sites");
         String siteId = sites.path(0).path("id").asText("");
         if (siteId.isEmpty()) throw new IOException("No sites found in SentinelOne");
@@ -115,16 +147,18 @@ class SentinelOneRemoteOps {
     }
 
     /** A small file from Akto's release feed. Sent without the SentinelOne token. */
-    byte[] downloadPublic(String url) throws IOException {
+    public byte[] downloadPublic(String url) throws IOException {
         try (CloseableHttpClient client = client(); CloseableHttpResponse response = client.execute(new HttpGet(url))) {
             int status = response.getStatusLine().getStatusCode();
+            // S3 answers 403 for a file that does not exist.
+            if (status == 403 || status == 404) throw new FileNotFoundException("HTTP " + status + " for " + url);
             if (status != 200) throw new IOException("HTTP " + status + " for " + url);
             return EntityUtils.toByteArray(response.getEntity());
         }
     }
 
     /** inputParams is put after the script's name on its command line; "" for none. */
-    String execute(String scriptId, List<String> agentIds, String description, String inputParams) throws IOException {
+    public String execute(String scriptId, List<String> agentIds, String description, String inputParams) throws IOException {
         ObjectNode body = MAPPER.createObjectNode();
         ObjectNode data = body.putObject("data").put("scriptId", scriptId).put("outputDestination", "SentinelCloud")
             .put("taskDescription", description);
@@ -135,7 +169,7 @@ class SentinelOneRemoteOps {
         return parent;
     }
 
-    List<Task> taskStatuses(String parentTaskId) throws IOException {
+    public List<Task> taskStatuses(String parentTaskId) throws IOException {
         List<Task> tasks = new ArrayList<>();
         for (JsonNode node : pages("remote-scripts/status", "parent_task_id=" + encode(parentTaskId))) {
             tasks.add(new Task(node));
@@ -143,7 +177,7 @@ class SentinelOneRemoteOps {
         return tasks;
     }
 
-    Map<String, String> fetchStdout(List<String> taskIds) throws IOException {
+    public Map<String, String> fetchStdout(List<String> taskIds) throws IOException {
         ObjectNode body = MAPPER.createObjectNode();
         body.putObject("data").set("taskIds", MAPPER.valueToTree(taskIds));
         JsonNode links = post("remote-scripts/fetch-files", body).path("download_links");

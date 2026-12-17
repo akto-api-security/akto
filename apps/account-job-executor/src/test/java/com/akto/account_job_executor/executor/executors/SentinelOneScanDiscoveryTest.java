@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import com.akto.account_job_executor.executor.executors.SentinelOneScanDiscovery.Summary;
+import com.akto.sentinelone.SentinelOneRemoteOps;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
