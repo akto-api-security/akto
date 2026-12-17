@@ -8,6 +8,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.util.JSONUtils;
 import com.akto.util.http_util.CoreHTTPClient;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -17,7 +18,10 @@ import okhttp3.Response;
 import org.bson.types.ObjectId;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -37,6 +41,8 @@ public class CyborgApiClient {
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build();
+
+    private static final OkHttpClient slowHttpClient = httpClient.newBuilder().readTimeout(150, TimeUnit.SECONDS).build();
 
     /**
      * Build Cyborg service URL from environment variable.
@@ -70,6 +76,10 @@ public class CyborgApiClient {
      * This bypasses ApiExecutor's SSRF protection since we're making trusted internal calls.
      */
     private static String makePostRequest(String endpoint, Map<String, Object> requestBody) throws IOException {
+        return makePostRequest(httpClient, endpoint, requestBody);
+    }
+
+    private static String makePostRequest(OkHttpClient httpClient, String endpoint, Map<String, Object> requestBody) throws IOException {
         String jsonBody = mapper.writeValueAsString(requestBody);
         RequestBody body = RequestBody.create(jsonBody, MediaType.parse("application/json"));
         Request request = new Request.Builder()
@@ -89,6 +99,30 @@ public class CyborgApiClient {
 
             return responseBody;
         }
+    }
+
+    public static void post(String path, Map<String, Object> body) throws IOException {
+        makePostRequest("/" + path, body);
+    }
+
+    /** Which of a device scan's skills Akto has not checked yet. */
+    public static List<String> findUncheckedSkills(List<String> skillKeys) throws IOException {
+        String body = makePostRequest("/findUncheckedSkills", Collections.singletonMap("skillKeys", skillKeys));
+        List<String> unchecked = new ArrayList<>();
+        mapper.readTree(body).path("skillKeys").forEach(key -> unchecked.add(key.asText()));
+        return unchecked;
+    }
+
+    /** Has a skill checked for malicious content (an LLM call, so it can take long) and published. */
+    public static void validateSkill(Map<String, Object> skill) throws IOException {
+        makePostRequest(slowHttpClient, "/validateAndReportSkillV2", skill);
+    }
+
+    /** Whether a flag in the account's settings is explicitly false; a missing one is not. */
+    public static boolean isAccountSettingOff(String field) throws IOException {
+        String body = makePostRequest("/fetchAccountSettings", new HashMap<>());
+        JsonNode value = mapper.readTree(body).path("accountSettings").path(field);
+        return value.isBoolean() && !value.booleanValue();
     }
 
     /**
