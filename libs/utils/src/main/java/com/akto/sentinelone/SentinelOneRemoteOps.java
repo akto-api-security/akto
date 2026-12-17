@@ -34,9 +34,27 @@ import java.util.zip.ZipInputStream;
 
 /** SentinelOne RemoteOps: puts Akto's scripts in the customer's script library, runs them and reads their output. */
 public class SentinelOneRemoteOps {
-    // Written by pkgbuild-scripts/build_edr_windows_package.ps1 in akto-gateway.
-    public static final String FEED = System.getenv().getOrDefault("AKTO_SENTINELONE_FEED_URL",
-        "https://akto-endpoint-agents.s3.us-east-1.amazonaws.com/atlas-installers/sentinelone-windows/latest.json");
+    public enum Platform {
+        WINDOWS("windows", "Windows", "ps1", "AKTO_SENTINELONE_FEED_URL"),
+        MACOS("macos", "macOS", "sh", "AKTO_SENTINELONE_MACOS_FEED_URL");
+
+        public final String osType;
+        public final String label;
+        public final String extension;
+        public final String feed;
+
+        Platform(String osType, String label, String extension, String variable) {
+            this.osType = osType;
+            this.label = label;
+            this.extension = extension;
+            this.feed = System.getenv().getOrDefault(variable,
+                "https://akto-endpoint-agents.s3.us-east-1.amazonaws.com/atlas-installers/sentinelone-"
+                + osType + "/latest.json");
+        }
+    }
+
+    // Keep the existing Windows dashboard API until it supports both platforms.
+    public static final String FEED = Platform.WINDOWS.feed;
 
     private static final LoggerMaker logger = new LoggerMaker(SentinelOneRemoteOps.class, LogDb.DASHBOARD);
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -79,9 +97,13 @@ public class SentinelOneRemoteOps {
     }
 
     public List<Agent> listWindowsAgents(boolean onlyActive) throws IOException {
+        return listAgents(Platform.WINDOWS, onlyActive);
+    }
+
+    public List<Agent> listAgents(Platform platform, boolean onlyActive) throws IOException {
         List<Agent> agents = new ArrayList<>();
-        for (JsonNode node : pages("agents", "osTypes=windows" + (onlyActive ? "&isActive=true" : ""))) {
-            if ("windows".equalsIgnoreCase(node.path("osType").asText())
+        for (JsonNode node : pages("agents", "osTypes=" + platform.osType + (onlyActive ? "&isActive=true" : ""))) {
+            if (platform.osType.equalsIgnoreCase(node.path("osType").asText())
                     && (!onlyActive || node.path("isActive").asBoolean(true))
                     && !node.path("id").asText("").isEmpty()) {
                 agents.add(new Agent(node));
@@ -95,9 +117,13 @@ public class SentinelOneRemoteOps {
      * when it is not there yet. FileNotFoundException when Akto has not published the package.
      */
     public String deliverWindowsScript(String feed, String part) throws IOException {
+        return deliverScript(Platform.WINDOWS, feed, part);
+    }
+
+    public String deliverScript(Platform platform, String feed, String part) throws IOException {
         JsonNode script = MAPPER.readTree(downloadPublic(feed)).path(part);
         String name = script.path("name").asText("");
-        if (!name.matches("akto-" + part + "-windows-[A-Za-z0-9._+-]+\\.ps1")) {
+        if (!name.matches("akto-" + part + "-" + platform.osType + "-[A-Za-z0-9._+-]+\\." + platform.extension)) {
             throw new IOException("Unexpected " + part + " script in " + feed);
         }
         String id = findScriptId(name);
@@ -106,7 +132,7 @@ public class SentinelOneRemoteOps {
         if (!DigestUtils.sha256Hex(content).equals(script.path("sha256").asText())) {
             throw new IOException("Wrong checksum for " + name);
         }
-        id = uploadWindowsScript(name, content);
+        id = uploadScript(platform, name, content);
         logger.info("SentinelOne: uploaded " + name, LogDb.DASHBOARD);
         return id;
     }
@@ -127,7 +153,7 @@ public class SentinelOneRemoteOps {
     }
 
     /** Same fields as the existing upload of the discovery scripts in SentinelOneExecutor. */
-    public String uploadWindowsScript(String name, byte[] content) throws IOException {
+    private String uploadScript(Platform platform, String name, byte[] content) throws IOException {
         JsonNode sites = request("sites", new HttpGet(api + "sites?limit=1")).path("data").path("sites");
         String siteId = sites.path(0).path("id").asText("");
         if (siteId.isEmpty()) throw new IOException("No sites found in SentinelOne");
@@ -138,7 +164,7 @@ public class SentinelOneRemoteOps {
             .addTextBody("scopeLevel", "site")
             .addTextBody("scopeId", siteId)
             .addTextBody("inputRequired", "false")
-            .addTextBody("osTypes", "windows")
+            .addTextBody("osTypes", platform.osType)
             .addBinaryBody("file", content, ContentType.TEXT_PLAIN, name)
             .build());
         String id = request("remote-scripts", post).path("data").path("id").asText("");

@@ -7,6 +7,7 @@ import static org.junit.Assert.fail;
 
 import com.akto.account_job_executor.executor.executors.SentinelOneScanDiscovery.Summary;
 import com.akto.sentinelone.SentinelOneRemoteOps;
+import com.akto.sentinelone.SentinelOneRemoteOps.Platform;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -15,6 +16,8 @@ import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -29,9 +32,22 @@ import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+@RunWith(Parameterized.class)
 public class SentinelOneScanDiscoveryTest {
+    @Parameterized.Parameters(name = "{0}")
+    public static Platform[] platforms() {
+        return Platform.values();
+    }
+
+    private final Platform platform;
+    private final String script;
+
+    public SentinelOneScanDiscoveryTest(Platform platform) {
+        this.platform = platform;
+        this.script = platform == Platform.MACOS ? "akto-discover-macos-1.2.3.sh" : "akto-discover-windows-1.2.3.ps1";
+    }
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final String SCRIPT = "akto-discover-windows-1.2.3.ps1";
     private static final String SCRIPT_TEXT = "Write-Host scan";
     private static final String CREATE = "createCollectionForHostAndVpc";
     private static final String UPDATE = "updateModuleInfoForHeartbeat";
@@ -83,7 +99,7 @@ public class SentinelOneScanDiscoveryTest {
 
     private Summary runScan() {
         server.start();
-        return new SentinelOneScanDiscovery(new SentinelOneRemoteOps(url, "secret"), url + "/feed/latest.json",
+        return new SentinelOneScanDiscovery(new SentinelOneRemoteOps(url, "secret"), platform, url + "/feed/latest.json",
             new SentinelOneScanDiscovery.Akto() {
                 public void post(String path, Map<String, Object> body) throws IOException {
                     calls.add(path + body.get("n"));
@@ -144,12 +160,36 @@ public class SentinelOneScanDiscoveryTest {
     }
 
     @Test
+    public void failedFeedFallsBackOnlyForItsPlatform() {
+        feedDown = true;
+        List<Platform> attempted = new ArrayList<>();
+        Set<Platform> scanned = SentinelOneExecutor.scanPlatforms(true, os -> {
+            attempted.add(os);
+            if (os == platform) runScan();
+        });
+        assertEquals(Arrays.asList(Platform.WINDOWS, Platform.MACOS), attempted);
+        for (Platform os : Platform.values()) {
+            assertEquals(os == platform, SentinelOneExecutor.needsLegacyScan(os.osType, "", scanned));
+        }
+        assertTrue(SentinelOneExecutor.needsLegacyScan("linux", "", scanned));
+    }
+
+    @Test
+    public void disabledScannerUsesLegacyScriptsWithoutContactingAFeed() {
+        Set<Platform> scanned = SentinelOneExecutor.scanPlatforms(false, os -> fail("unexpected scan"));
+        assertTrue(SentinelOneExecutor.needsLegacyScan(platform.osType, "", scanned));
+        assertTrue(SentinelOneExecutor.needsLegacyScan("linux", "", scanned));
+    }
+
+    @Test
     public void uploadsTheScriptWhenTheLibraryHasOnlyOtherVersions() {
         missing = true;
         assertEquals(4, runScan().replayed);
         assertEquals("uploaded", executeBody.path("data").path("scriptId").asText());
         assertTrue(uploaded.contains(SCRIPT_TEXT));
-        assertTrue(uploaded.contains(SCRIPT));
+        assertTrue(uploaded.contains(script));
+        assertTrue(uploaded.contains("\r\n\r\n" + platform.osType + "\r\n"));
+        assertTrue(executeBody.path("data").path("taskDescription").asText().contains(platform.label));
         assertFalse(leaked);
     }
 
@@ -372,8 +412,8 @@ public class SentinelOneScanDiscoveryTest {
         }
         if (path.startsWith("/feed/")) {
             if (auth != null) leaked = true;
-            String body = path.endsWith(".ps1") ? SCRIPT_TEXT : "{\"version\":\"1.2.3\",\"discover\":{\"name\":\"" + SCRIPT
-                + "\",\"url\":\"" + url + "/feed/" + SCRIPT + "\",\"sha256\":\"" + sha256 + "\"}}";
+            String body = path.endsWith(script) ? SCRIPT_TEXT : "{\"version\":\"1.2.3\",\"discover\":{\"name\":\"" + script
+                + "\",\"url\":\"" + url + "/feed/" + script + "\",\"sha256\":\"" + sha256 + "\"}}";
             send(exchange, feedDown ? 503 : 200, body.getBytes(StandardCharsets.UTF_8));
             return;
         }
@@ -398,23 +438,23 @@ public class SentinelOneScanDiscoveryTest {
                     json = "{\"data\":{\"id\":\"uploaded\"}}";
                     break;
                 }
-                if (!query.startsWith("scriptName=" + SCRIPT + "&limit=1000")) throw new IOException();
-                json = "{\"data\":[{\"id\":\"partial\",\"scriptName\":\"" + SCRIPT + "-old\"}"
-                    + (missing ? "" : ",{\"id\":\"old\",\"scriptName\":\"" + SCRIPT + "\",\"updatedAt\":\"2025-01-01\"}"
-                        + ",{\"id\":\"latest\",\"scriptName\":\"" + SCRIPT + "\",\"updatedAt\":\"2026-01-01\"}"
-                        + ",{\"id\":\"undated\",\"scriptName\":\"" + SCRIPT + "\"}") + "]}";
+                if (!query.startsWith("scriptName=" + script + "&limit=1000")) throw new IOException();
+                json = "{\"data\":[{\"id\":\"partial\",\"scriptName\":\"" + script + "-old\"}"
+                    + (missing ? "" : ",{\"id\":\"old\",\"scriptName\":\"" + script + "\",\"updatedAt\":\"2025-01-01\"}"
+                        + ",{\"id\":\"latest\",\"scriptName\":\"" + script + "\",\"updatedAt\":\"2026-01-01\"}"
+                        + ",{\"id\":\"undated\",\"scriptName\":\"" + script + "\"}") + "]}";
                 break;
             case "agents":
-                if (!query.startsWith("osTypes=windows&isActive=true&limit=1000")) throw new IOException();
+                if (!query.startsWith("osTypes=" + platform.osType + "&isActive=true&limit=1000")) throw new IOException();
                 StringBuilder extra = new StringBuilder();
                 if (extraBatch && !next) {
                     for (int i = 0; i < 150; i++) {
-                        extra.append("{\"id\":\"").append(i).append("\",\"osType\":\"windows\"},");
+                        extra.append("{\"id\":\"").append(i).append("\",\"osType\":\"" + platform.osType + "\"},");
                     }
                 }
-                json = next ? "{\"data\":[{\"id\":\"b\",\"osType\":\"Windows\"}]}"
-                    : "{\"data\":[" + extra + "{\"id\":\"a\",\"osType\":\"windows\",\"isActive\":true},"
-                        + "{\"id\":\"x\",\"osType\":\"linux\"},{\"id\":\"y\",\"osType\":\"windows\",\"isActive\":false}],"
+                json = next ? "{\"data\":[{\"id\":\"b\",\"osType\":\"" + platform.label + "\"}]}"
+                    : "{\"data\":[" + extra + "{\"id\":\"a\",\"osType\":\"" + platform.osType + "\",\"isActive\":true},"
+                        + "{\"id\":\"x\",\"osType\":\"linux\"},{\"id\":\"y\",\"osType\":\"" + platform.osType + "\",\"isActive\":false}],"
                         + "\"pagination\":{\"nextCursor\":\"next+page\"}}";
                 break;
             case "remote-scripts/execute":

@@ -3,6 +3,7 @@ package com.akto.account_job_executor.executor.executors;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.sentinelone.SentinelOneRemoteOps;
+import com.akto.sentinelone.SentinelOneRemoteOps.Platform;
 import com.akto.sentinelone.SentinelOneRemoteOps.Agent;
 import com.akto.sentinelone.SentinelOneRemoteOps.Task;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -69,6 +70,7 @@ class SentinelOneScanDiscovery {
     }
 
     private final SentinelOneRemoteOps remote;
+    private final Platform platform;
     private final String feed;
     private final Akto akto;
     private final Runnable heartbeat;
@@ -81,13 +83,17 @@ class SentinelOneScanDiscovery {
     private final Map<String, Map<String, String>> pendingSkills = new LinkedHashMap<>();
     private boolean skillsUnavailable;
 
-    SentinelOneScanDiscovery(SentinelOneRemoteOps remote, Akto akto, Runnable heartbeat) {
-        this(remote, SentinelOneRemoteOps.FEED, akto, heartbeat, 3_000, 15 * 60_000, 30_000, 20 * 60_000);
+    SentinelOneScanDiscovery(SentinelOneRemoteOps remote, Platform platform, Akto akto, Runnable heartbeat) {
+        // Reserve an equal share of the job budget for each OS so the first
+        // platform cannot use all the time available for skill checks.
+        this(remote, platform, platform.feed, akto, heartbeat, 3_000, 15 * 60_000, 30_000,
+            20 * 60_000 / Platform.values().length);
     }
 
-    SentinelOneScanDiscovery(SentinelOneRemoteOps remote, String feed, Akto akto, Runnable heartbeat,
+    SentinelOneScanDiscovery(SentinelOneRemoteOps remote, Platform platform, String feed, Akto akto, Runnable heartbeat,
                              long pollMs, long maxWaitMs, long settleMs, long skillBudgetMs) {
         this.remote = remote;
+        this.platform = platform;
         this.feed = feed;
         this.akto = akto;
         this.heartbeat = heartbeat;
@@ -100,10 +106,11 @@ class SentinelOneScanDiscovery {
     Summary run() {
         Summary summary = new Summary();
         try {
-            List<Agent> agents = remote.listWindowsAgents(true);
+            heartbeat.run();
+            List<Agent> agents = remote.listAgents(platform, true);
             summary.devices = agents.size();
             if (agents.isEmpty()) return summary;
-            String scriptId = remote.deliverWindowsScript(feed, "discover");
+            String scriptId = remote.deliverScript(platform, feed, "discover");
             boolean started = false;
             for (int i = 0; i < agents.size(); i += BATCH_SIZE) {
                 if (Thread.currentThread().isInterrupted()) return summary;
@@ -114,7 +121,7 @@ class SentinelOneScanDiscovery {
                 }
                 String parent;
                 try {
-                    parent = remote.execute(scriptId, ids, "Akto Windows MCP/Skill Discovery", "");
+                    parent = remote.execute(scriptId, ids, "Akto " + platform.label + " MCP/Skill Discovery", "");
                 } catch (IOException | RuntimeException e) {
                     logError("could not start the scan on " + ids.size() + " device(s)", e);
                     summary.failed += ids.size();
@@ -125,20 +132,20 @@ class SentinelOneScanDiscovery {
                 if (!completed.isEmpty()) {
                     readOutputs(completed, (task, stdout) -> {
                         if (replay(task.agentId, stdout, summary)) return;
-                        logger.error("SentinelOne Windows discovery: no readable scan output for task " + task.id, LogDb.DASHBOARD);
+                        logger.error("SentinelOne " + platform.label + " discovery: no readable scan output for task " + task.id, LogDb.DASHBOARD);
                         summary.badOutput++;
                         summary.failed++;
                     });
                 }
             }
             if (!started) {
-                throw new IllegalStateException("SentinelOne failed to start every Windows discovery batch.");
+                throw new IllegalStateException("SentinelOne failed to start every " + platform.label + " discovery batch.");
             }
             if (summary.badOutput == summary.completed) {
                 throw new IllegalStateException("No device returned readable scanner output (" + summary + ").");
             }
             if (summary.replayFailed > 0 && summary.replayed == 0) {
-                throw new IllegalStateException("Akto rejected every request from SentinelOne Windows discovery ("
+                throw new IllegalStateException("Akto rejected every request from SentinelOne " + platform.label + " discovery ("
                     + summary.replayFailed + ").");
             }
             checkSkills(scriptId, summary);
@@ -147,10 +154,10 @@ class SentinelOneScanDiscovery {
             Thread.currentThread().interrupt();
             return summary;
         } catch (IOException e) {
-            throw new IllegalStateException("Failed to look up the Windows agents or deliver the discovery script: "
+            throw new IllegalStateException("Failed to look up the " + platform.label + " agents or deliver the discovery script: "
                 + e.getMessage(), e);
         } finally {
-            logger.info("SentinelOne Windows discovery: " + summary, LogDb.DASHBOARD);
+            logger.info("SentinelOne " + platform.label + " discovery: " + summary, LogDb.DASHBOARD);
         }
     }
 
@@ -229,8 +236,8 @@ class SentinelOneScanDiscovery {
         }
     }
 
-    private static void logError(String what, Exception e) {
-        logger.error("SentinelOne Windows discovery: " + what + ": " + e.getMessage(), LogDb.DASHBOARD);
+    private void logError(String what, Exception e) {
+        logger.error("SentinelOne " + platform.label + " discovery: " + what + ": " + e.getMessage(), LogDb.DASHBOARD);
     }
 
     /** The scan in a script's output, or null when there is none. */
@@ -333,7 +340,7 @@ class SentinelOneScanDiscovery {
                 }
                 Collection<Task> finished;
                 try {
-                    finished = poll(remote.execute(scriptId, asked, "Akto Windows skill check",
+                    finished = poll(remote.execute(scriptId, asked, "Akto " + platform.label + " skill check",
                         "-Skills " + String.join(",", wanted)), asked);
                 } catch (IOException | RuntimeException e) {
                     logError("could not start the skill check", e);
@@ -393,7 +400,7 @@ class SentinelOneScanDiscovery {
                 } catch (ExecutionException e) {
                     if (e.getCause() instanceof TimeoutException) break; // out of time, left for the next job
                     if (summary.skillsFailed++ == 0) {
-                        logger.error("SentinelOne Windows discovery: a skill could not be checked: "
+                        logger.error("SentinelOne " + platform.label + " discovery: a skill could not be checked: "
                             + e.getCause().getMessage(), LogDb.DASHBOARD);
                     }
                 }
