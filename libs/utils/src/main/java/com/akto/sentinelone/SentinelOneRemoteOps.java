@@ -53,9 +53,6 @@ public class SentinelOneRemoteOps {
         }
     }
 
-    // Keep the existing Windows dashboard API until it supports both platforms.
-    public static final String FEED = Platform.WINDOWS.feed;
-
     private static final LoggerMaker logger = new LoggerMaker(SentinelOneRemoteOps.class, LogDb.DASHBOARD);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int MAX_ENTRY_BYTES = 16 * 1024 * 1024;
@@ -96,10 +93,6 @@ public class SentinelOneRemoteOps {
         }
     }
 
-    public List<Agent> listWindowsAgents(boolean onlyActive) throws IOException {
-        return listAgents(Platform.WINDOWS, onlyActive);
-    }
-
     public List<Agent> listAgents(Platform platform, boolean onlyActive) throws IOException {
         List<Agent> agents = new ArrayList<>();
         for (JsonNode node : pages("agents", "osTypes=" + platform.osType + (onlyActive ? "&isActive=true" : ""))) {
@@ -116,10 +109,6 @@ public class SentinelOneRemoteOps {
      * The feed's current script ("discover" or "hooks") in the customer's script library; uploaded first
      * when it is not there yet. FileNotFoundException when Akto has not published the package.
      */
-    public String deliverWindowsScript(String feed, String part) throws IOException {
-        return deliverScript(Platform.WINDOWS, feed, part);
-    }
-
     public String deliverScript(Platform platform, String feed, String part) throws IOException {
         JsonNode script = MAPPER.readTree(downloadPublic(feed)).path(part);
         String name = script.path("name").asText("");

@@ -1,6 +1,7 @@
 package com.akto.utils;
 
 import com.akto.MongoBasedTest;
+import com.akto.action.SentinelOneIntegrationAction;
 import com.akto.dao.AuthTokensDao;
 import com.akto.dao.ConfigsDao;
 import com.akto.dao.SentinelOneIntegrationDao;
@@ -10,6 +11,7 @@ import com.akto.dto.sentinelone_integration.SentinelOneHooksRun;
 import com.akto.dto.sentinelone_integration.SentinelOneHooksRun.Device;
 import com.akto.dto.sentinelone_integration.SentinelOneIntegration;
 import com.akto.sentinelone.SentinelOneRemoteOps;
+import com.akto.sentinelone.SentinelOneRemoteOps.Platform;
 import com.akto.util.AuthTokenIds;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,7 +42,6 @@ import java.util.zip.ZipOutputStream;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -56,6 +57,9 @@ public class SentinelOneHooksTest extends MongoBasedTest {
     private final Map<String, String> statuses = new HashMap<>();  // agent -> SentinelOne's status
     private final Map<String, String> outputs = new HashMap<>();   // agent -> stdout
     private boolean published = true;
+    private boolean includeMac;
+    private boolean macPublished = true;
+    private final Map<String, JsonNode> executions = new HashMap<>();
     private JsonNode executed;
 
     @Before
@@ -90,8 +94,11 @@ public class SentinelOneHooksTest extends MongoBasedTest {
     }
 
     private SentinelOneHooksRun install(List<String> agentIds, String... types) throws IOException {
-        return SentinelOneHooks.start(remote, url + "/feed", agentIds, false,
-            () -> SentinelOneHooks.installInput(saved(), Arrays.asList(types)));
+        return SentinelOneHooks.start(remote, saved(), Arrays.asList(types), agentIds, false, this::feed);
+    }
+
+    private String feed(Platform platform) {
+        return url + (platform == Platform.MACOS ? "/mac" : "/feed");
     }
 
     private static Device device(SentinelOneHooksRun run, String agentId) {
@@ -105,23 +112,78 @@ public class SentinelOneHooksTest extends MongoBasedTest {
 
         assertEquals("[\"a\"]", executed.at("/filter/ids").toString());
         String input = executed.at("/data/inputParams").asText();
-        assertTrue(input, input.startsWith("-ApiToken " + saved().getAktoApiToken() + " -BaseUrl https://1-guardrails.akto.io -Flags "));
-        assertFalse(input, input.contains("CURSOR") || input.contains("CLAUDE"));
-        assertTrue(input, input.contains("ENABLE_PROMPT_HOOKS_GEMINI=false,ENABLE_MCP_HOOKS_GEMINI=false"));
+        assertTrue(input.startsWith("-ApiToken " + saved().getAktoApiToken() + " -BaseUrl https://1-guardrails.akto.io -Flags "));
+        assertFalse(input.contains("CURSOR") || input.contains("CLAUDE"));
+        assertTrue(input.contains("ENABLE_PROMPT_HOOKS_GEMINI=false,ENABLE_MCP_HOOKS_GEMINI=false"));
         assertNull(install(Collections.singletonList("linux"), "cursor-hooks"));
     }
 
     @Test
+    public void mixedRunUsesSeparateFlagsAndReportsCodexTrust() throws Exception {
+        includeMac = true;
+        SentinelOneHooksRun run = install(null, "codex-hooks", "kiro-cli-hooks");
+        assertEquals(3, run.getDevices().size());
+        assertEquals(2, run.getParentTaskIds().size());
+        String windows = executions.get("a").at("/data/inputParams").asText();
+        String mac = executions.get("m").at("/data/inputParams").asText();
+        assertTrue(windows.contains("VSCODE_COPILOT") && !windows.contains("KIRO_CLI") && !windows.contains("_PI="));
+        assertTrue(mac.contains("HOOKS_PI=false") && !mac.contains("VSCODE_COPILOT") && !mac.contains("KIRO_CLI"));
+        assertTrue(mac.contains(saved().getAktoApiToken()) && windows.contains(saved().getAktoApiToken()));
+        assertFalse(MAPPER.writeValueAsString(run).contains(saved().getAktoApiToken()));
+        statuses.put("m", "completed");
+        outputs.put("m", "{\"schemaVersion\":1,\"action\":\"install\",\"needsTrust\":[\"u/codex\"]}");
+        SentinelOneHooks.refresh(remote, run);
+        Device device = device(saved().getHooksRun(), "m");
+        assertEquals("macOS", device.getPlatform());
+        assertEquals(Device.NEEDS_TRUST, device.getStatus());
+        assertEquals(Collections.singletonList("u/codex"), device.getNeedsTrust());
+        run = SentinelOneHooks.start(remote, saved(), Collections.emptyList(), null, true, this::feed);
+        assertEquals(3, run.getDevices().size());
+        assertEquals("-Uninstall", executions.get("m").at("/data/inputParams").asText());
+        assertEquals("-Uninstall", executions.get("a").at("/data/inputParams").asText());
+    }
+
+    @Test
+    public void integrationResponseExcludesBothCredentials() throws IOException {
+        SentinelOneIntegrationDao.instance.updateOne(new BasicDBObject(),
+            Updates.set(SentinelOneIntegration.API_TOKEN, "fixture-console-key"));
+        includeMac = true;
+        install(null, "cursor-hooks");
+        SentinelOneIntegrationAction action = new SentinelOneIntegrationAction();
+        action.fetchSentinelOneIntegration();
+        SentinelOneIntegration response = action.getSentinelOneIntegration();
+        assertNull(response.getApiToken());
+        assertNull(response.getAktoApiToken());
+        String json = MAPPER.writeValueAsString(response);
+        assertFalse(json.contains(saved().getAktoApiToken()));
+        assertFalse(json.contains("fixture-console-key"));
+    }
+
+    @Test
+    public void macOnlyToolsNeverReconfigureWindows() throws Exception {
+        includeMac = true;
+        assertEquals(1, install(null, "pi-hooks").getDevices().size());
+        assertEquals(Collections.singleton("m"), executions.keySet());
+    }
+
+    @Test
+    public void unpublishedMacFeedLeavesWindowsCovered() throws Exception {
+        includeMac = true;
+        macPublished = false;
+        assertEquals(2, install(null, "cursor-hooks").getDevices().size());
+        assertFalse(executions.containsKey("m"));
+    }
+
+    @Test
     public void theTokenIsReusedUntilItIsRevoked() {
-        List<String> all = Collections.singletonList("cursor-hooks");
-        String input = SentinelOneHooks.installInput(saved(), all);
+        String input = SentinelOneHooks.aktoToken(saved());
         String token = saved().getAktoApiToken();
-        assertEquals(input, SentinelOneHooks.installInput(saved(), all));
-        AuthTokenService.revoke(AuthTokenIds.idOf(token), "", "");
-        // A token minted in the same second would be the same one.
-        assertThrows(IllegalArgumentException.class, () -> SentinelOneHooks.installInput(saved(), all));
+        assertTrue(input.equals(SentinelOneHooks.aktoToken(saved())));
+        assertTrue(AuthTokenService.revoke(AuthTokenIds.idOf(token), "", ""));
+        // Cross a full second before minting. The database round trip can itself
+        // cross a second boundary, so an immediate collision is not guaranteed.
         await(1100);
-        assertNotEquals(input, SentinelOneHooks.installInput(saved(), all));
+        assertFalse(input.equals(SentinelOneHooks.aktoToken(saved())));
     }
 
     @Test
@@ -129,8 +191,9 @@ public class SentinelOneHooksTest extends MongoBasedTest {
         SentinelOneIntegration integration = new SentinelOneIntegration();
         for (String bad : new String[]{null, "http://a.io", "https://a.io -Uninstall", "https://a.io/;calc", "https://a.io/$(x)"}) {
             integration.setDataIngestionUrl(bad);
-            assertThrows(bad, IllegalArgumentException.class,
-                () -> SentinelOneHooks.installInput(integration, Collections.singletonList("cursor-hooks")));
+            for (Platform platform : Platform.values()) {
+                assertThrows(bad, IllegalArgumentException.class, () -> SentinelOneHooks.origin(integration, platform));
+            }
         }
     }
 
@@ -178,7 +241,7 @@ public class SentinelOneHooksTest extends MongoBasedTest {
         assertEquals(Device.SKIPPED, device(run, "a").getStatus());
         assertEquals(Device.NO_TOOLS, device(run, "b").getStatus());
 
-        run = SentinelOneHooks.start(remote, url + "/feed", null, true, () -> "-Uninstall");
+        run = SentinelOneHooks.start(remote, saved(), Collections.emptyList(), null, true, this::feed);
         assertEquals("-Uninstall", executed.at("/data/inputParams").asText());
         statuses.put("a", "expired");
         SentinelOneHooks.refresh(remote, run);
@@ -209,9 +272,11 @@ public class SentinelOneHooksTest extends MongoBasedTest {
             ? MAPPER.readTree(exchange.getRequestBody()) : null;
         byte[] response;
         int code = 200;
-        if (path.equals("/feed")) {
-            if (!published) code = 403;
-            response = ("{\"hooks\":{\"name\":\"akto-hooks-windows-1.ps1\",\"url\":\"" + url + "/script\",\"sha256\":\""
+        if (path.equals("/feed") || path.equals("/mac")) {
+            boolean mac = path.equals("/mac");
+            if (!published || mac && !macPublished) code = 403;
+            String script = mac ? "akto-hooks-macos-1.sh" : "akto-hooks-windows-1.ps1";
+            response = ("{\"hooks\":{\"name\":\"" + script + "\",\"url\":\"" + url + "/script\",\"sha256\":\""
                 + DigestUtils.sha256Hex(SCRIPT) + "\"}}").getBytes(StandardCharsets.UTF_8);
         } else if (path.equals("/script")) {
             response = SCRIPT.getBytes(StandardCharsets.UTF_8);
@@ -232,18 +297,20 @@ public class SentinelOneHooksTest extends MongoBasedTest {
 
     private String console(String path, JsonNode body) {
         if (path.endsWith("/agents")) {
-            return "[{\"id\":\"a\",\"computerName\":\"A\",\"osType\":\"windows\"},{\"id\":\"b\",\"computerName\":\"B\","
+            String mac = includeMac ? "{\"id\":\"m\",\"computerName\":\"M\",\"osType\":\"macos\"}," : "";
+            return "[" + mac + "{\"id\":\"a\",\"computerName\":\"A\",\"osType\":\"windows\"},{\"id\":\"b\",\"computerName\":\"B\","
                 + "\"osType\":\"windows\",\"isActive\":false},{\"id\":\"linux\",\"osType\":\"linux\"}]";
         }
         if (path.endsWith("/sites")) return "{\"sites\":[{\"id\":\"s\"}]}";
         if (path.endsWith("/remote-scripts")) return path.startsWith("POST") ? "{\"id\":\"script\"}" : "[]";
         if (path.endsWith("/execute")) {
             executed = body;
+            executions.put(body.at("/filter/ids/0").asText(), body);
             return "{\"parentTaskId\":\"p\"}";
         }
         if (path.endsWith("/status")) {
             StringBuilder tasks = new StringBuilder();
-            for (String agent : new String[]{"a", "b"}) {
+            for (String agent : new String[]{"a", "b", "m"}) {
                 tasks.append(tasks.length() == 0 ? "" : ",").append("{\"id\":\"t").append(agent).append("\",\"agentId\":\"")
                     .append(agent).append("\",\"status\":\"").append(statuses.getOrDefault(agent, "pending")).append("\"}");
             }
