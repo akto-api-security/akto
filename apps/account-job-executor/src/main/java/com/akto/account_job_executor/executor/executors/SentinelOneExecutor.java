@@ -170,10 +170,18 @@ public class SentinelOneExecutor extends AccountJobExecutor {
         }
 
         // ── Pass 3: MCP Discovery via RemoteOps ───────────────────────────────
+        boolean scanner = SentinelOneIntegration.DISCOVERY_MODE_SCANNER.equals(integration.getDiscoveryMode());
         try {
-            discoverMCPConfigsAndSkills(integration, jobId);
-        } catch (Exception e) {
-            loggerMaker.error("SentinelOneExecutor: MCP discovery failed — " + e.getMessage(), LogDb.DASHBOARD);
+            if (scanner) {
+                new SentinelOneScanDiscovery(new SentinelOneRemoteOps(consoleUrl, apiToken),
+                    CyborgApiClient::post, () -> CyborgApiClient.updateJobHeartbeat(jobId)).run();
+            }
+        } finally {
+            try {
+                discoverMCPConfigsAndSkills(integration, jobId, scanner);
+            } catch (Exception e) {
+                loggerMaker.error("SentinelOneExecutor: MCP discovery failed — " + e.getMessage(), LogDb.DASHBOARD);
+            }
         }
 
         loggerMaker.info("SentinelOneExecutor: execute() method completed successfully", LogDb.DASHBOARD);
@@ -947,6 +955,11 @@ public class SentinelOneExecutor extends AccountJobExecutor {
 
 
     public static Map<String, Object> discoverMCPConfigsAndSkills(SentinelOneIntegration integration, ObjectId jobId) {
+        return discoverMCPConfigsAndSkills(integration, jobId, false);
+    }
+
+    private static Map<String, Object> discoverMCPConfigsAndSkills(SentinelOneIntegration integration,
+                                                                  ObjectId jobId, boolean skipWindows) {
         Map<String, Object> results = new HashMap<>();
         results.put("mcp_configs", new ArrayList<>());
         results.put("skills", new ArrayList<>());
@@ -989,9 +1002,11 @@ public class SentinelOneExecutor extends AccountJobExecutor {
             loggerMaker.info("Agent OS detection: name=" + agentName + ", osType=" + osType + ", osName=" + osName, LogDb.DASHBOARD);
             
             if (osType.contains("windows") || osName.contains("windows")) {
+                if (skipWindows) continue;
                 windowsAgentIds.add(agentId);
                 loggerMaker.info("Classified as Windows: " + agentName, LogDb.DASHBOARD);
-            } else {
+            } else if (!skipWindows || osType.contains("linux") || osType.contains("mac")
+                    || osName.contains("linux") || osName.contains("mac")) {
                 unixAgentIds.add(agentId);
                 loggerMaker.info("Classified as Unix/Linux/macOS: " + agentName, LogDb.DASHBOARD);
             }

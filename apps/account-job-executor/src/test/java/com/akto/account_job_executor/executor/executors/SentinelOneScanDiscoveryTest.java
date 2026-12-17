@@ -1,0 +1,313 @@
+package com.akto.account_job_executor.executor.executors;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import com.akto.account_job_executor.executor.executors.SentinelOneScanDiscovery.Summary;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+public class SentinelOneScanDiscoveryTest {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String SCRIPT = "akto-discover-windows";
+    private static final String CREATE = "createCollectionForHostAndVpc";
+    private static final String UPDATE = "updateModuleInfoForHeartbeat";
+    private static final String OUTPUT = "{\"schemaVersion\":1,\"requests\":["
+        + "{\"path\":\"" + CREATE + "\",\"body\":{\"n\":1}},"
+        + "{\"path\":\"" + UPDATE + "\",\"body\":{\"n\":2}}],\"skills\":[{\"hash\":\"abc\"}]}";
+
+    private HttpServer server;
+    private String url;
+    private final List<String> calls = new ArrayList<>();
+    private String first = OUTPUT;
+    private String second = OUTPUT;
+    private boolean missing;
+    private boolean offline;
+    private boolean failFirst;
+    private boolean failAll;
+    private int heartbeats;
+    private volatile int executes;
+    private volatile int fetches;
+    private volatile int polls;
+    private volatile boolean leaked;
+    private volatile JsonNode executeBody;
+    private volatile JsonNode fetched;
+    private int fetchErrors;
+    private int pollErrors;
+    private int executeErrors;
+    private boolean extraBatch;
+
+    @Before
+    public void start() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        url = "http://127.0.0.1:" + server.getAddress().getPort();
+        server.createContext("/", this::handle);
+    }
+
+    @After
+    public void stop() {
+        server.stop(0);
+    }
+
+    private Summary runScan() {
+        server.start();
+        return new SentinelOneScanDiscovery(new SentinelOneRemoteOps(url, "secret"), (path, body) -> {
+            calls.add(path + body.get("n"));
+            if (failAll || failFirst && calls.size() == 1) throw new IOException("replay failed");
+        }, () -> heartbeats++, 1, offline ? 5 : 1000, 1).run();
+    }
+
+    @Test
+    public void scansBothPagesAndReplaysInOrderWithoutLeakingAuthorization() {
+        first = "starting scanner\r\n" + OUTPUT;
+        Summary s = runScan();
+        assertEquals(2, s.devices);
+        assertEquals(2, s.completed);
+        assertEquals(0, s.failed);
+        assertEquals(4, s.replayed);
+        assertEquals(2, s.skills);
+        assertEquals(Arrays.asList(CREATE + "1", UPDATE + "2", CREATE + "1", UPDATE + "2"), calls);
+        assertEquals("latest", executeBody.path("data").path("scriptId").asText());
+        assertEquals("SentinelCloud", executeBody.path("data").path("outputDestination").asText());
+        assertEquals("[\"a\",\"b\"]", executeBody.path("filter").path("ids").toString());
+        assertFalse(leaked);
+        assertTrue(heartbeats > 0);
+    }
+
+    @Test
+    public void dropsUnknownPathsAndNonObjectBodies() {
+        first = OUTPUT.replace(CREATE, "deleteAccount").replace("{\"n\":2}", "[]");
+        Summary s = runScan();
+        assertEquals(2, s.dropped);
+        assertEquals(Arrays.asList(CREATE + "1", UPDATE + "2"), calls);
+    }
+
+    @Test
+    public void pendingDeviceDoesNotBlockCompletedDevice() {
+        offline = true;
+        Summary s = runScan();
+        assertEquals(1, s.unfinished);
+        assertEquals(1, s.completed);
+        assertEquals(2, s.replayed);
+        assertEquals("[\"ta\"]", fetched.toString());
+    }
+
+    @Test
+    public void partialMatchAloneReportsMissingPackageWithoutExecuting() {
+        missing = true;
+        try {
+            runScan();
+            fail("Expected missing script");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("upload"));
+            assertTrue(e.getMessage().contains(SCRIPT));
+            assertTrue(e.getMessage().contains("SentinelOne script library"));
+        }
+        assertEquals(0, executes);
+    }
+
+    @Test
+    public void corruptZipDoesNotLoseOtherDevice() {
+        first = null;
+        Summary s = runScan();
+        assertEquals(1, s.badOutput);
+        assertEquals(1, s.failed);
+        assertEquals(2, s.replayed);
+    }
+
+    @Test
+    public void rejectsUnknownSchema() {
+        first = OUTPUT.replace("Version\":1", "Version\":2");
+        Summary s = runScan();
+        assertEquals(1, s.failed);
+        assertEquals(1, s.badOutput);
+        assertEquals(1, s.skills);
+        assertEquals(2, s.replayed);
+    }
+
+    @Test
+    public void failsJobWhenNoOutputIsReadable() {
+        first = null;
+        second = "not JSON";
+        try {
+            runScan();
+            fail("Expected unreadable output failure");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("readable"));
+        }
+    }
+
+    @Test
+    public void continuesAfterFailedReplay() {
+        failFirst = true;
+        Summary s = runScan();
+        assertEquals(1, s.replayFailed);
+        assertEquals(3, s.replayed);
+        assertEquals(UPDATE + "2", calls.get(1));
+    }
+
+    @Test
+    public void failsJobWhenAktoRejectsEverything() {
+        failAll = true;
+        try {
+            runScan();
+            fail("Expected rejected requests failure");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("rejected every request"));
+        }
+        assertEquals(4, calls.size());
+    }
+
+    @Test
+    public void limitsRequestsPerDeviceAndKeepsHeartbeating() {
+        StringBuilder json = new StringBuilder("{\"schemaVersion\":1,\"requests\":[");
+        for (int i = 0; i < 2001; i++) {
+            if (i > 0) json.append(',');
+            json.append("{\"path\":\"").append(CREATE).append("\",\"body\":{}}");
+        }
+        first = json.append("]}").toString();
+        Summary s = runScan();
+        assertEquals(2002, s.replayed);
+        assertEquals(1, s.dropped);
+        assertTrue(heartbeats >= 80);
+    }
+
+    @Test
+    public void startsNextBatchAfterExecuteFailure() {
+        extraBatch = true;
+        executeErrors = 1;
+        Summary s = runScan();
+        assertEquals(2, executes);
+        assertEquals(152, s.devices);
+        assertEquals(150, s.failed);
+        assertEquals(4, s.replayed);
+    }
+
+    @Test
+    public void failsJobIfNoBatchStarted() {
+        executeErrors = 1;
+        try {
+            runScan();
+            fail("Expected batch failure");
+        } catch (IllegalStateException e) {
+            assertTrue(e.getMessage().contains("failed to start"));
+        }
+        assertEquals(0, polls);
+    }
+
+    @Test
+    public void retriesPollAndFetch() {
+        pollErrors = 1;
+        fetchErrors = 2;
+        assertEquals(4, runScan().replayed);
+        assertEquals(2, polls);
+        assertEquals(3, fetches);
+    }
+
+    private void handle(HttpExchange exchange) throws IOException {
+        String path = exchange.getRequestURI().getPath();
+        String auth = exchange.getRequestHeaders().getFirst("Authorization");
+        if (path.startsWith("/files/")) {
+            if (auth != null) leaked = true;
+            send(exchange, 200, zip(path.endsWith("ta") ? first : second));
+            return;
+        }
+        if (!"ApiToken secret".equals(auth) || !path.startsWith("/web/api/v2.1/")) {
+            send(exchange, 403, new byte[0]);
+            return;
+        }
+
+        String query = exchange.getRequestURI().getRawQuery();
+        boolean next = query != null && query.endsWith("&cursor=next%2Bpage");
+        String json;
+        switch (path.substring("/web/api/v2.1/".length())) {
+            case "remote-scripts":
+                if (!query.startsWith("scriptName=" + SCRIPT + "&limit=1000")) throw new IOException();
+                json = "{\"data\":[{\"id\":\"partial\",\"scriptName\":\"" + SCRIPT + "-old\"}"
+                    + (missing ? "" : ",{\"id\":\"old\",\"scriptName\":\"" + SCRIPT + "\",\"updatedAt\":\"2025-01-01\"}"
+                        + ",{\"id\":\"latest\",\"scriptName\":\"" + SCRIPT + "\",\"updatedAt\":\"2026-01-01\"}"
+                        + ",{\"id\":\"undated\",\"scriptName\":\"" + SCRIPT + "\"}") + "]}";
+                break;
+            case "agents":
+                if (!query.startsWith("osTypes=windows&isActive=true&limit=1000")) throw new IOException();
+                StringBuilder extra = new StringBuilder();
+                if (extraBatch && !next) {
+                    for (int i = 0; i < 150; i++) {
+                        extra.append("{\"id\":\"").append(i).append("\",\"osType\":\"windows\"},");
+                    }
+                }
+                json = next ? "{\"data\":[{\"id\":\"b\",\"osType\":\"Windows\"}]}"
+                    : "{\"data\":[" + extra + "{\"id\":\"a\",\"osType\":\"windows\",\"isActive\":true},"
+                        + "{\"id\":\"x\",\"osType\":\"linux\"},{\"id\":\"y\",\"osType\":\"windows\",\"isActive\":false}],"
+                        + "\"pagination\":{\"nextCursor\":\"next+page\"}}";
+                break;
+            case "remote-scripts/execute":
+                executes++;
+                executeBody = MAPPER.readTree(exchange.getRequestBody());
+                if (executes <= executeErrors) {
+                    send(exchange, 503, new byte[0]);
+                    return;
+                }
+                json = "{\"data\":{\"parentTaskId\":\"parent\"}}";
+                break;
+            case "remote-scripts/status":
+                if (!query.startsWith("parent_task_id=parent&limit=1000")) throw new IOException();
+                if (!next && ++polls <= pollErrors) {
+                    send(exchange, 503, new byte[0]);
+                    return;
+                }
+                json = next ? "{\"data\":[{\"id\":\"tb\",\"agentId\":\"b\",\"status\":\""
+                    + (offline ? "pending" : "completed") + "\"}]}"
+                    : "{\"data\":[{\"id\":\"ta\",\"agentId\":\"a\",\"status\":\"Completed\"}],"
+                        + "\"pagination\":{\"nextCursor\":\"next+page\"}}";
+                break;
+            case "remote-scripts/fetch-files":
+                fetched = MAPPER.readTree(exchange.getRequestBody()).path("data").path("taskIds");
+                if (++fetches <= fetchErrors) {
+                    send(exchange, 503, new byte[0]);
+                    return;
+                }
+                json = "{\"data\":{\"download_links\":[{\"taskId\":\"ta\",\"downloadUrl\":\"" + url + "/files/ta\"}"
+                    + (fetched.size() == 2 ? ",{\"taskId\":\"tb\",\"downloadUrl\":\"" + url + "/files/tb\"}" : "")
+                    + "]}}";
+                break;
+            default:
+                send(exchange, 404, new byte[0]);
+                return;
+        }
+        send(exchange, 200, json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static byte[] zip(String stdout) throws IOException {
+        if (stdout == null) return new byte[]{1, 2, 3};
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("output/stdout_123.txt"));
+            zip.write(stdout.getBytes(StandardCharsets.UTF_8));
+        }
+        return bytes.toByteArray();
+    }
+
+    private static void send(HttpExchange exchange, int status, byte[] bytes) throws IOException {
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
+    }
+}

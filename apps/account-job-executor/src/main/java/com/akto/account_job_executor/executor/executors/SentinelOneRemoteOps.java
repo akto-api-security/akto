@@ -1,0 +1,220 @@
+package com.akto.account_job_executor.executor.executors;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.apache.http.client.config.RequestConfig;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.client.methods.HttpGet;
+import org.apache.http.client.methods.HttpPost;
+import org.apache.http.client.methods.HttpRequestBase;
+import org.apache.http.entity.ContentType;
+import org.apache.http.entity.StringEntity;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.impl.client.HttpClients;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+class SentinelOneRemoteOps {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final int MAX_ENTRY_BYTES = 16 * 1024 * 1024;
+    private static final RequestConfig CONFIG = RequestConfig.custom()
+        .setConnectTimeout(30_000).setSocketTimeout(60_000).setRedirectsEnabled(false).build();
+
+    private final String api;
+    private final String apiToken;
+
+    SentinelOneRemoteOps(String consoleUrl, String apiToken) {
+        this.api = consoleUrl.replaceFirst("/$", "") + "/web/api/v2.1/";
+        this.apiToken = apiToken;
+    }
+
+    static class Agent {
+        final String id;
+        final String computerName;
+
+        Agent(JsonNode node) {
+            id = node.path("id").asText();
+            computerName = node.path("computerName").asText();
+        }
+    }
+
+    static class Task {
+        final String id;
+        final String agentId;
+        final String agentComputerName;
+        final String status;
+        final String detailedStatus;
+
+        Task(JsonNode node) {
+            id = node.path("id").asText("");
+            agentId = node.path("agentId").asText("");
+            agentComputerName = node.path("agentComputerName").asText("");
+            status = node.path("status").asText("");
+            detailedStatus = node.path("detailedStatus").asText("");
+        }
+    }
+
+    List<Agent> listActiveWindowsAgents() throws IOException {
+        List<Agent> agents = new ArrayList<>();
+        for (JsonNode node : pages("agents", "osTypes=windows&isActive=true")) {
+            if ("windows".equalsIgnoreCase(node.path("osType").asText()) && node.path("isActive").asBoolean(true)
+                    && !node.path("id").asText("").isEmpty()) {
+                agents.add(new Agent(node));
+            }
+        }
+        return agents;
+    }
+
+    String findScriptId(String name) throws IOException {
+        String id = null;
+        String latest = "";
+        for (JsonNode script : pages("remote-scripts", "scriptName=" + encode(name))) {
+            String scriptName = script.path("scriptName").asText(script.path("name").asText());
+            String updated = script.path("updatedAt").asText("");
+            String candidate = script.path("id").asText("");
+            if (name.equals(scriptName) && !candidate.isEmpty() && (id == null || updated.compareTo(latest) > 0)) {
+                id = candidate;
+                latest = updated;
+            }
+        }
+        return id;
+    }
+
+    String execute(String scriptId, List<String> agentIds, String description) throws IOException {
+        ObjectNode body = MAPPER.createObjectNode();
+        body.putObject("data").put("scriptId", scriptId).put("outputDestination", "SentinelCloud")
+            .put("taskDescription", description);
+        body.putObject("filter").set("ids", MAPPER.valueToTree(agentIds));
+        String parent = post("remote-scripts/execute", body).path("parentTaskId").asText("");
+        if (parent.trim().isEmpty()) throw new IOException("SentinelOne execute returned no parentTaskId");
+        return parent;
+    }
+
+    List<Task> taskStatuses(String parentTaskId) throws IOException {
+        List<Task> tasks = new ArrayList<>();
+        for (JsonNode node : pages("remote-scripts/status", "parent_task_id=" + encode(parentTaskId))) {
+            tasks.add(new Task(node));
+        }
+        return tasks;
+    }
+
+    Map<String, String> fetchStdout(List<String> taskIds) throws IOException {
+        ObjectNode body = MAPPER.createObjectNode();
+        body.putObject("data").set("taskIds", MAPPER.valueToTree(taskIds));
+        JsonNode links = post("remote-scripts/fetch-files", body).path("download_links");
+        if (!links.isArray()) throw new IOException("SentinelOne fetch-files returned no download links");
+
+        Map<String, String> outputs = new HashMap<>();
+        try (CloseableHttpClient client = client()) {
+            for (JsonNode link : links) {
+                String id = link.path("taskId").asText("");
+                if (!taskIds.contains(id)) continue;
+                try {
+                    String stdout = download(client, link.path("downloadUrl").asText(""));
+                    if (stdout != null) outputs.put(id, stdout);
+                } catch (IOException | RuntimeException ignored) {
+                    // Missing output is counted per task. Download errors may contain signed URLs.
+                }
+            }
+        }
+        return outputs;
+    }
+
+    private String download(CloseableHttpClient client, String url) throws IOException {
+        HttpGet get = new HttpGet(url);
+        String scheme = get.getURI().getScheme();
+        if (!"https".equalsIgnoreCase(scheme) && !("http".equalsIgnoreCase(scheme) && api.startsWith("http://"))) {
+            throw new IOException("Invalid download protocol");
+        }
+        try (CloseableHttpResponse response = client.execute(get)) {
+            checkStatus("download", response);
+            try (ZipInputStream zip = new ZipInputStream(response.getEntity().getContent())) {
+                byte[] buffer = new byte[8192];
+                String stdout = null;
+                ZipEntry entry;
+                while ((entry = zip.getNextEntry()) != null) {
+                    String name = entry.getName();
+                    name = name.substring(name.lastIndexOf('/') + 1);
+                    boolean output = name.equals("stdout") || name.equals("stdout.txt") || name.startsWith("stdout_");
+                    ByteArrayOutputStream bytes = output ? new ByteArrayOutputStream() : null;
+                    int total = 0;
+                    int n;
+                    while ((n = zip.read(buffer, 0, Math.min(buffer.length, MAX_ENTRY_BYTES - total + 1))) != -1) {
+                        total += n;
+                        if (total > MAX_ENTRY_BYTES) throw new IOException("ZIP entry exceeds 16 MB");
+                        if (output) bytes.write(buffer, 0, n);
+                    }
+                    if (output) stdout = bytes.toString("UTF-8");
+                }
+                return stdout;
+            }
+        }
+    }
+
+    private List<JsonNode> pages(String path, String query) throws IOException {
+        List<JsonNode> rows = new ArrayList<>();
+        String url = api + path + "?" + query + "&limit=1000";
+        String cursor = "";
+        do {
+            HttpGet get = new HttpGet(url + (cursor.isEmpty() ? "" : "&cursor=" + encode(cursor)));
+            JsonNode page = request(path, get);
+            JsonNode data = page.path("data");
+            if (!data.isArray()) throw new IOException("Invalid SentinelOne " + path + " response");
+            data.forEach(rows::add);
+            cursor = page.path("pagination").path("nextCursor").asText("");
+        } while (!cursor.isEmpty());
+        return rows;
+    }
+
+    private static String encode(String value) throws IOException {
+        return URLEncoder.encode(value, "UTF-8");
+    }
+
+    private JsonNode post(String path, ObjectNode body) throws IOException {
+        HttpPost post = new HttpPost(api + path);
+        post.setEntity(new StringEntity(body.toString(), ContentType.APPLICATION_JSON));
+        return request(path, post).path("data");
+    }
+
+    private static CloseableHttpClient client() {
+        return HttpClients.custom().setDefaultRequestConfig(CONFIG).disableAutomaticRetries().build();
+    }
+
+    private JsonNode request(String path, HttpRequestBase request) throws IOException {
+        request.setHeader("Authorization", "ApiToken " + apiToken);
+        try (CloseableHttpClient client = client();
+             CloseableHttpResponse response = client.execute(request)) {
+            checkStatus(path, response);
+            if (response.getEntity() == null) throw new IOException("Empty SentinelOne " + path + " response");
+            return MAPPER.readTree(response.getEntity().getContent());
+        }
+    }
+
+    private static void checkStatus(String call, CloseableHttpResponse response) throws IOException {
+        int status = response.getStatusLine().getStatusCode();
+        if (status < 200 || status >= 300) {
+            char[] body = new char[300];
+            int length = 0;
+            if (response.getEntity() != null) {
+                Reader reader = new InputStreamReader(response.getEntity().getContent(), StandardCharsets.UTF_8);
+                int n;
+                while (length < body.length && (n = reader.read(body, length, body.length - length)) != -1) {
+                    length += n;
+                }
+            }
+            throw new IOException("SentinelOne " + call + " HTTP " + status + ": " + new String(body, 0, length));
+        }
+    }
+}

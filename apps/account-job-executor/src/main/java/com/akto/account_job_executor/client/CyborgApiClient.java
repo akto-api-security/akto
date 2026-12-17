@@ -91,6 +91,10 @@ public class CyborgApiClient {
         }
     }
 
+    public static void post(String path, Map<String, Object> body) throws IOException {
+        makePostRequest("/" + path, body);
+    }
+
     /**
      * Fetch and claim one AccountJob atomically from Cyborg service.
      * This is called by the job executor to poll for scheduled jobs.
