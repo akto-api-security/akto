@@ -38,19 +38,22 @@ DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 _DEFAULT_MAX_TOKENS = 256
 _ASYNC_MAX_TOKENS = 4096
 _relaxed_limits: ContextVar[bool] = ContextVar("relaxed_limits", default=False)
+_reply_token_limit: ContextVar[int | None] = ContextVar("reply_token_limit", default=None)
 
 
 @contextmanager
-def relaxed_limits(enabled: bool = True):
+def relaxed_limits(enabled: bool = True, *, max_tokens: int | None = None):
     token = _relaxed_limits.set(enabled)
+    reply_token = _reply_token_limit.set(max_tokens)
     try:
         yield
     finally:
         _relaxed_limits.reset(token)
+        _reply_token_limit.reset(reply_token)
 
 
 def _max_tokens() -> int:
-    return _ASYNC_MAX_TOKENS if _relaxed_limits.get() else _DEFAULT_MAX_TOKENS
+    return _reply_token_limit.get() or (_ASYNC_MAX_TOKENS if _relaxed_limits.get() else _DEFAULT_MAX_TOKENS)
 
 
 DEFAULT_ANTHROPIC_MODEL = "claude-haiku-4-5-20251001"

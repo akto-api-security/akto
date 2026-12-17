@@ -82,7 +82,7 @@ def _with_backup(provider: Any, model_configs: Any, primary_timeout_s: float | N
     return FallbackProvider(provider, backup_entry, primary_timeout_s, backup_timeout_s)
 
 
-def build_arbiter(model_configs: Any, model_override: str = "") -> Any | None:
+def build_arbiter(model_configs: Any, model_override: str = "", *, allow_backup: bool = True) -> Any | None:
     """The FINAL_ARBITER provider of a modelConfigs list, with its FINAL_ARBITER_BACKUP entry (if any) as fallback."""
     entry = _role_entry(model_configs, _ROLE_ARBITER)
     if entry is None:
@@ -90,7 +90,7 @@ def build_arbiter(model_configs: Any, model_override: str = "") -> Any | None:
     if model_override:
         entry = {**entry, "model": model_override}
     provider = build_provider_from_config(entry)
-    return _with_backup(provider, model_configs) if provider is not None else None
+    return _with_backup(provider, model_configs) if provider is not None and allow_backup else provider
 
 
 def _classify(result: dict[str, Any], entry: dict[str, Any]) -> bool:
