@@ -44,7 +44,7 @@ import NewLayoutTooltip from "@/apps/dashboard/pages/observe/agentic/NewLayoutTo
 import { isEndpointSecurityCategory, isAgenticSecurityCategory } from "@/apps/main/labelHelper";
 
 import { fetchEndpointShieldUsernameMap, getUsernameForCollection } from "@/apps/dashboard/pages/observe/api_collections/endpointShieldHelper";
-import { formatDisplayName, findClientInfo, CLIENT_TYPES } from "@/apps/dashboard/pages/observe/agentic/mcpClientHelper";
+import { formatDisplayName, isKnownAiAgentTag } from "@/apps/dashboard/pages/observe/agentic/mcpClientHelper";
 import { extractServiceName } from "@/apps/dashboard/pages/observe/agentic/constants";
 
 import TitleWithInfo from "@/apps/dashboard/components/shared/TitleWithInfo";
@@ -109,28 +109,15 @@ function getClaudeInferenceHookClient(host) {
 
 const MCP_TOOL_RPC_PATH = /^\/(?:mcp\/)?tools\/(?:call|list)(?=[/?#]|$)/i;
 
-// Clients and labels repeat across rows, so cache them rather than redo the client lookup per row.
-const knownAgentClients = new Map();
-const assetLabels = new Map();
-
-function isKnownAgentClient(client) {
-    if (!knownAgentClients.has(client)) knownAgentClients.set(client, findClientInfo(client)?.agentType === CLIENT_TYPES.AI_AGENT);
-    return knownAgentClients.get(client);
-}
-
-function assetLabel(tag) {
-    if (!assetLabels.has(tag)) assetLabels.set(tag, formatDisplayName(tag));
-    return assetLabels.get(tag);
-}
-
-// MCP tool calls come from <device>.<client>.<server>; when <client> is a known AI agent, that agent is the asset, not the tool.
-function getMcpToolRpcAgent(host, url) {
+// MCP tool calls from an AI agent come from <device>.<client>.<server>: the agent is the asset, the server is what gets approved.
+// Argus hosts are real service hostnames, never in this format.
+function getMcpToolRpcAgent(host, url, inferenceHookClient) {
     if (!host || !MCP_TOOL_RPC_PATH.test(url || "")) return null;
-    const inferenceHookClient = getClaudeInferenceHookClient(host);
-    if (inferenceHookClient) return inferenceHookClient;
+    // Inference-hook servers are internal ids (Cowork's workspace sandbox, connector UUIDs), so only the agent is readable.
+    if (inferenceHookClient) return { agent: inferenceHookClient, server: null };
     const parts = host.split(".");
-    if (parts.length < 3 || extractServiceName(host) === host) return null;
-    return isKnownAgentClient(parts[1]) ? parts[1] : null;
+    if (isAgenticSecurityCategory() || parts.length < 3 || extractServiceName(host) === host) return null;
+    return isKnownAiAgentTag(parts[1]) ? { agent: parts[1], server: parts.slice(2).join(".") } : null;
 }
 
 function getAssetServiceName(raw) {
@@ -148,7 +135,7 @@ function getAssetServiceName(raw) {
 
 export function formatAssetDisplayName(raw) {
     if (!raw) return null;
-    return assetLabel(getAssetServiceName(raw));
+    return formatDisplayName(getAssetServiceName(raw));
 }
 
 function AssetCellRenderer({ value, data }) {
@@ -643,8 +630,10 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
     const userDisplay = (resolvedUser && resolvedUser !== "-") ? resolvedUser : (rawHost ? rawHost.split('.')[0] : "-");
 
     const rawAsset = collectionsMap?.[event.apiCollectionId] || meta.agenticAsset || meta.agentName || event.host || null;
-    const toolRpcAgent = getMcpToolRpcAgent(event.host, event.url);
-    const agenticAssetTag = toolRpcAgent || getClaudeInferenceHookClient(event.host) || getAssetServiceName(rawAsset);
+    const inferenceHookClient = getClaudeInferenceHookClient(event.host);
+    const toolRpc = getMcpToolRpcAgent(event.host, event.url, inferenceHookClient);
+    const toolRpcAgent = toolRpc?.agent;
+    const agenticAssetTag = toolRpcAgent || inferenceHookClient || getAssetServiceName(rawAsset);
     const skillOrToolName = toolRpcAgent ? null : deriveSkillOrToolName(event.url);
 
     const isPromptOrTool = typeLabel === "Prompt" || typeLabel === "Tool";
@@ -699,11 +688,11 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
         actor: event.actor || "",
         user: userDisplay,
         userHost: rawHost,
-        agenticAsset: skillOrToolName || (agenticAssetTag ? assetLabel(agenticAssetTag) : null),
+        agenticAsset: skillOrToolName || (agenticAssetTag ? formatDisplayName(agenticAssetTag) : null),
         agenticAssetRaw: rawAsset,
         agenticAssetTag: skillOrToolName ? (typeLabel === "Skill" ? "skill" : typeLabel === "Tool" ? "tool" : agenticAssetTag) : agenticAssetTag,
         // The column names the agent for MCP tool calls; approvals target the host, so name its server.
-        agenticAssetServer: toolRpcAgent ? formatAssetDisplayName(rawAsset) : null,
+        agenticAssetServer: toolRpc?.server ? formatDisplayName(toolRpc.server) : null,
         action,
         policyName,
         _status: event.status || "ACTIVE",
