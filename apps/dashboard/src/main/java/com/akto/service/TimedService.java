@@ -29,11 +29,20 @@ public abstract class TimedService {
         try {
             result = body.get();
         } catch (RuntimeException e) {
-            logger.errorAndAddToDb(describe(label, startMs) + " and failed: " + e.getMessage());
+            logTiming(describe(label, startMs), e);
             throw e;
         }
-        logger.infoAndAddToDb(describe(label, startMs) + (rowCount == null ? "" : ", " + rowCount.applyAsInt(result) + " rows"));
+        logTiming(describe(label, startMs) + (rowCount == null ? "" : ", " + rowCount.applyAsInt(result) + " rows"), null);
         return result;
+    }
+
+    /** Services profiling hot paths can override this to avoid extra database writes. */
+    protected void logTiming(String message, RuntimeException failure) {
+        if (failure == null) {
+            logger.infoAndAddToDb(message);
+        } else {
+            logger.errorAndAddToDb(message + " and failed: " + failure.getMessage());
+        }
     }
 
     protected void timed(String label, Runnable body) {
