@@ -82,9 +82,9 @@ public class InventoryAction extends UserAction {
     private String subType;
     private static final int LIMIT = 10_000;
     public List<SingleTypeInfo> fetchSensitiveParams() {
-        Bson filterStandardSensitiveParams = SingleTypeInfoDao.instance.filterForSensitiveParamsExcludingUserMarkedSensitive(apiCollectionId, url, method, subType);
+        Bson filterStandardSensitiveParams = SingleTypeInfoDao.dashboardReads.filterForSensitiveParamsExcludingUserMarkedSensitive(apiCollectionId, url, method, subType);
 
-        List<SingleTypeInfo> list = SingleTypeInfoDao.instance.findAll(filterStandardSensitiveParams, 0, LIMIT, null, Projections.exclude("values"));
+        List<SingleTypeInfo> list = SingleTypeInfoDao.dashboardReads.findAll(filterStandardSensitiveParams, 0, LIMIT, null, Projections.exclude("values"));
         return list;
     }
 
@@ -347,7 +347,7 @@ public class InventoryAction extends UserAction {
         ApiCollection apiCollection = ApiCollectionsDao.dashboardReads.getMeta(apiCollectionId);
         CodeAnalysisCollection codeAnalysisCollection = null;
         if (apiCollection != null) {
-            codeAnalysisCollection = CodeAnalysisCollectionDao.instance.findOne(
+            codeAnalysisCollection = CodeAnalysisCollectionDao.dashboardReads.findOne(
                     Filters.eq("name", apiCollection.getName())
             );
         }
@@ -356,7 +356,7 @@ public class InventoryAction extends UserAction {
         // Fetch code analysis endpoints
         Map<String, CodeAnalysisApiInfo> codeAnalysisApisMap = new HashMap<>();
         if (codeAnalysisCollection != null) {
-            List<CodeAnalysisApiInfo> codeAnalysisApiInfoList = CodeAnalysisApiInfoDao.instance.findAll(
+            List<CodeAnalysisApiInfo> codeAnalysisApiInfoList = CodeAnalysisApiInfoDao.dashboardReads.findAll(
                     Filters.eq("_id.codeAnalysisCollectionId", codeAnalysisCollection.getId()
                     )
             );
@@ -396,9 +396,9 @@ public class InventoryAction extends UserAction {
             if (collection.getType() != null && collection.getType().equals(ApiCollection.Type.API_GROUP) && Context.accountId.get() == 1729478227) {
                 filter = Filters.and(SingleTypeInfoDao.filterForHostHeader(0, false), filter);
             }
-            list = ApiCollectionsDao.fetchEndpointsInCollection(filter, 0, -1, Utils.DELTA_PERIOD_VALUE);
+            list = ApiCollectionsDao.fetchEndpointsInCollection(SingleTypeInfoDao.dashboardReads, filter, 0, -1, Utils.DELTA_PERIOD_VALUE);
         }else{
-            list = ApiCollectionsDao.fetchEndpointsInCollectionUsingHost(apiCollectionId, 0, collection.getId() == AllAPIsGroup.ALL_APIS_GROUP_ID);
+            list = ApiCollectionsDao.fetchEndpointsInCollectionUsingHost(SingleTypeInfoDao.dashboardReads, apiCollectionId, 0, collection.getId() == AllAPIsGroup.ALL_APIS_GROUP_ID);
         }
 
         response = new BasicDBObject();
@@ -435,9 +435,9 @@ public class InventoryAction extends UserAction {
                     if (collection.getType() != null && collection.getType().equals(ApiCollection.Type.API_GROUP) && Context.accountId.get() == 1729478227) {
                         filter = Filters.and(SingleTypeInfoDao.filterForHostHeader(0, false), filter);
                     }
-                    list = ApiCollectionsDao.fetchEndpointsInCollection(filter, 0, -1, Utils.DELTA_PERIOD_VALUE);
+                    list = ApiCollectionsDao.fetchEndpointsInCollection(SingleTypeInfoDao.dashboardReads, filter, 0, -1, Utils.DELTA_PERIOD_VALUE);
                 } else {
-                    list = ApiCollectionsDao.fetchEndpointsInCollectionUsingHost(id, 0, collection.getId() == AllAPIsGroup.ALL_APIS_GROUP_ID);
+                    list = ApiCollectionsDao.fetchEndpointsInCollectionUsingHost(SingleTypeInfoDao.dashboardReads, id, 0, collection.getId() == AllAPIsGroup.ALL_APIS_GROUP_ID);
                 }
                 byCollection.put(String.valueOf(id), list);
             } catch (Exception e) {
@@ -453,7 +453,7 @@ public class InventoryAction extends UserAction {
         if (apiCollectionIds != null && !apiCollectionIds.isEmpty()) {
             return fetchApiInfosForCollectionBatch();
         }
-        List<ApiInfo> apiInfos = ApiInfoDao.instance.findAll(
+        List<ApiInfo> apiInfos = ApiInfoDao.dashboardReads.findAll(
                 Filters.and(
                         Filters.in(SingleTypeInfo._COLLECTION_IDS, apiCollectionId),
                         Filters.nin(ApiInfo.ID_API_COLLECTION_ID, deactivatedCollections),
@@ -483,7 +483,7 @@ public class InventoryAction extends UserAction {
     private String fetchApiInfosForCollectionBatch() {
         List<Integer> ids = apiCollectionIds.size() > API_INFO_BATCH_CAP
                 ? apiCollectionIds.subList(0, API_INFO_BATCH_CAP) : apiCollectionIds;
-        List<ApiInfo> apiInfos = ApiInfoDao.instance.findAll(
+        List<ApiInfo> apiInfos = ApiInfoDao.dashboardReads.findAll(
                 Filters.and(
                         Filters.in(SingleTypeInfo._COLLECTION_IDS, ids),
                         Filters.nin(ApiInfo.ID_API_COLLECTION_ID, deactivatedCollections)
@@ -751,7 +751,7 @@ public class InventoryAction extends UserAction {
                 filterCustomSensitiveParams.add(methodFilter);
             }
 
-            List<SensitiveParamInfo> customSensitiveList = SensitiveParamInfoDao.instance.findAll(Filters.and(filterCustomSensitiveParams));
+            List<SensitiveParamInfo> customSensitiveList = SensitiveParamInfoDao.dashboardReads.findAll(Filters.and(filterCustomSensitiveParams));
             list.addAll(customSensitiveList);
         }
 
@@ -1405,7 +1405,7 @@ public class InventoryAction extends UserAction {
         }
 
         Bson filter = Filters.in(SingleTypeInfo._COLLECTION_IDS, apiCollectionId);
-        this.severityMapForCollection = TestingRunIssuesDao.instance.getSeveritiesMapForApiInfoKeys(filter, false);
+        this.severityMapForCollection = TestingRunIssuesDao.dashboardReads.getSeveritiesMapForApiInfoKeys(filter, false);
         return SUCCESS.toUpperCase();
     }
 

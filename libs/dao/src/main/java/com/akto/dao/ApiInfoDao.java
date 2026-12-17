@@ -246,7 +246,7 @@ public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
         pipeline.add(Aggregates.sort(Sorts.orderBy(Sorts.descending(ApiInfo.ID_API_COLLECTION_ID), Sorts.descending(ApiInfo.LAST_SEEN))));
         pipeline.add(Aggregates.group(groupedId, Accumulators.first(ApiInfo.LAST_SEEN, "$lastSeen")));
         
-        MongoCursor<ApiInfo> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, ApiInfo.class).cursor();
+        MongoCursor<ApiInfo> cursor = this.getMCollection().aggregate(pipeline, ApiInfo.class).cursor();
         while(cursor.hasNext()){
             try {
                ApiInfo apiInfo = cursor.next();
@@ -272,7 +272,7 @@ public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
         pipeline.add(Aggregates.group(groupedId, Accumulators.max(ApiInfo.LAST_SEEN, "$lastSeen")));
 
         Set<Integer> allowedIds = collectionIds != null ? new HashSet<>(collectionIds) : null;
-        MongoCursor<ApiInfo> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, ApiInfo.class).cursor();
+        MongoCursor<ApiInfo> cursor = this.getMCollection().aggregate(pipeline, ApiInfo.class).cursor();
         while(cursor.hasNext()){
             try {
                ApiInfo apiInfo = cursor.next();
@@ -300,7 +300,7 @@ public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
         BasicDBObject groupedId = new BasicDBObject("apiCollectionId", "$" + ApiInfo.ID_API_COLLECTION_ID);
         pipeline.add(Aggregates.group(groupedId, Accumulators.max(ApiInfo.LAST_SEEN, "$" + ApiInfo.LAST_SEEN)));
 
-        MongoCursor<BasicDBObject> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> cursor = this.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         while (cursor.hasNext()) {
             try {
                 BasicDBObject doc = cursor.next();
@@ -348,7 +348,7 @@ public class ApiInfoDao extends AccountsContextDaoWithRbac<ApiInfo>{
         BasicDBObject groupedId = new BasicDBObject("apiCollectionId", "$" + ApiInfo.ID_API_COLLECTION_ID);
         pipeline.add(Aggregates.group(groupedId, Accumulators.max(ApiInfo.RISK_SCORE, "$" + ApiInfo.RISK_SCORE)));
 
-        MongoCursor<BasicDBObject> cursor = ApiInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> cursor = this.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         while (cursor.hasNext()) {
             try {
                 BasicDBObject doc = cursor.next();

@@ -89,6 +89,10 @@ public final class AgenticObserveUtil {
     }
 
     public static void retainSkillsWithApiInfo(List<ApiCollection> collections) {
+        retainSkillsWithApiInfo(collections, ApiInfoDao.instance);
+    }
+
+    public static void retainSkillsWithApiInfo(List<ApiCollection> collections, ApiInfoDao apiInfoDao) {
         List<Integer> idsWithSkills = new ArrayList<>();
         for (ApiCollection c : collections) {
             if (c.getSkills() != null && !c.getSkills().isEmpty()) {
@@ -100,7 +104,7 @@ public final class AgenticObserveUtil {
         }
 
         Set<String> existing = new HashSet<>();
-        List<ApiInfo> infos = ApiInfoDao.instance.findAll(
+        List<ApiInfo> infos = apiInfoDao.findAll(
             Filters.and(
                 Filters.in(ApiInfo.ID_API_COLLECTION_ID, idsWithSkills),
                 Filters.regex(ApiInfo.ID_URL, "^/skills/")),

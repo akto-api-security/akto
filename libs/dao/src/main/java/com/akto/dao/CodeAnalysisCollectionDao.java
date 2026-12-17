@@ -12,7 +12,7 @@ public class CodeAnalysisCollectionDao extends AccountsContextDao<CodeAnalysisCo
     
     public static final CodeAnalysisCollectionDao instance = new CodeAnalysisCollectionDao();
 
-    static final CodeAnalysisCollectionDao dashboardReads = new CodeAnalysisCollectionDao(ReadPreference.secondaryPreferred());
+    public static final CodeAnalysisCollectionDao dashboardReads = new CodeAnalysisCollectionDao(ReadPreference.secondaryPreferred());
 
     public CodeAnalysisCollectionDao() {}
 

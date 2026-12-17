@@ -1,5 +1,6 @@
 package com.akto.dao;
 
+import com.mongodb.ReadPreference;
 import com.akto.dto.ApiInfo;
 import com.akto.dto.SensitiveParamInfo;
 import com.mongodb.client.model.Filters;
@@ -14,6 +15,13 @@ import java.util.Set;
 public class SensitiveParamInfoDao extends AccountsContextDaoWithRbac<SensitiveParamInfo> {
 
     public static final SensitiveParamInfoDao instance = new SensitiveParamInfoDao();
+    public static final SensitiveParamInfoDao dashboardReads = new SensitiveParamInfoDao(ReadPreference.secondaryPreferred());
+
+    public SensitiveParamInfoDao() {}
+
+    private SensitiveParamInfoDao(ReadPreference preference) {
+        super(preference);
+    }
 
     @Override
     public String getCollName() {

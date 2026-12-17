@@ -184,7 +184,7 @@ public class TestingRunIssuesDao extends AccountsContextDaoWithRbac<TestingRunIs
         if(pipeline.isEmpty()){
             return resultMap;
         }
-        MongoCursor<BasicDBObject> severitiesCursor = TestingRunIssuesDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> severitiesCursor = this.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
 
         while(severitiesCursor.hasNext()) {
             try {

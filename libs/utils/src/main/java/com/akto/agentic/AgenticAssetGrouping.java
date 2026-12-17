@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 
 import com.akto.dao.ApiCollectionsDao;
+import com.akto.dao.ApiInfoDao;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.traffic.CollectionTags;
 import com.akto.util.AgenticObserveUtil;
@@ -122,16 +123,16 @@ public final class AgenticAssetGrouping {
      * (which caches the result) and usage metering, so both group the same data.
      */
     public static List<ApiCollection> fetchCollections() {
-        return fetchCollections(ApiCollectionsDao.instance);
+        return fetchCollections(ApiCollectionsDao.instance, ApiInfoDao.instance);
     }
 
-    public static List<ApiCollection> fetchCollections(ApiCollectionsDao dao) {
+    public static List<ApiCollection> fetchCollections(ApiCollectionsDao dao, ApiInfoDao apiInfoDao) {
         List<ApiCollection> collections = dao.findAll(
                 Filters.empty(),
                 Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.TAGS_STRING, ApiCollection.SKILLS, ApiCollection.START_TS,
                         ApiCollection.BASE_RISK_SCORE, ApiCollection.BASE_RISK_SCORE_REASON, ApiCollection._DEACTIVATED, ApiCollection.DESCRIPTION)
         );
-        AgenticObserveUtil.retainSkillsWithApiInfo(collections);
+        AgenticObserveUtil.retainSkillsWithApiInfo(collections, apiInfoDao);
         return collections;
     }
 

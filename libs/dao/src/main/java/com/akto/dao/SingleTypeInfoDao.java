@@ -643,7 +643,7 @@ public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo
         BasicDBObject groupedId = new BasicDBObject(SingleTypeInfo._API_COLLECTION_ID, "$apiCollectionId");
         Bson customFilter = Filters.in(SingleTypeInfo._API_COLLECTION_ID, collectionIds);
         List<Bson> pipeline = generateFilterForSubtypes(sensitiveParameters, groupedId, false, customFilter);
-        MongoCursor<BasicDBObject> collectionsCursor = SingleTypeInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> collectionsCursor = this.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         while(collectionsCursor.hasNext()){
             try {
                 BasicDBObject basicDBObject = collectionsCursor.next();
@@ -902,11 +902,12 @@ public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo
 
     public long fetchEndpointsCount(int startTimestamp, int endTimestamp, Set<Integer> deactivatedCollections, boolean useRbacUserCollections) {
         long prep1Start = System.currentTimeMillis();
-        List <Integer> nonHostApiCollectionIds = ApiCollectionsDao.instance.fetchNonTrafficApiCollectionsIds();
+        ApiCollectionsDao collectionsDao = this == dashboardReads ? ApiCollectionsDao.dashboardReads : ApiCollectionsDao.instance;
+        List<Integer> nonHostApiCollectionIds = collectionsDao.fetchNonTrafficApiCollectionsIds();
         nonHostApiCollectionIds.addAll(deactivatedCollections);
 
         Bson hostFilterQ = SingleTypeInfoDao.filterForHostHeader(0, false);
-        List<ApiCollection> existingCollections = ApiCollectionsDao.instance.findAll(Filters.ne(ApiCollection._TYPE, ApiCollection.Type.API_GROUP.name()), Projections.include(Constants.ID));
+        List<ApiCollection> existingCollections = collectionsDao.findAll(Filters.ne(ApiCollection._TYPE, ApiCollection.Type.API_GROUP.name()), Projections.include(Constants.ID));
         List<Integer> existingCollectionIds = existingCollections.stream()
                 .map(ApiCollection::getId)
                 .collect(Collectors.toList());

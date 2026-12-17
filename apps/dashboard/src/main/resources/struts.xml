@@ -22,7 +22,6 @@
             <!-- The feature labels for the usage interceptor are defined in stigg feature -> metadata. -->
             <interceptor name="usageInterceptor" class="com.akto.interceptor.UsageInterceptor" />
             <interceptor name="roleAccessInterceptor" class="com.akto.interceptor.RoleAccessInterceptor" />
-            <interceptor name="observeRead" class="com.akto.interceptor.ObserveReadInterceptor" />
             <interceptor name="collectionInterceptor" class="com.akto.interceptor.CollectionInterceptor" />
             <interceptor name="contextBasedUsageInterceptor" class="com.akto.interceptor.ContextBasedUsageInterceptor" />
         </interceptors>
@@ -1314,7 +1313,6 @@
                 <param name="accessType">READ</param>
             </interceptor-ref>
 
-            <interceptor-ref name="observeRead" />
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
                 <param name="ignoreHierarchy">false</param>
@@ -2252,7 +2250,6 @@
                 <param name="accessType">READ</param>
             </interceptor-ref>
 
-            <interceptor-ref name="observeRead" />
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
                 <param name="ignoreHierarchy">false</param>
@@ -2281,7 +2278,6 @@
                 <param name="accessType">READ</param>
             </interceptor-ref>
 
-            <interceptor-ref name="observeRead" />
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
                 <param name="ignoreHierarchy">false</param>
@@ -2311,7 +2307,6 @@
                 <param name="accessType">READ</param>
             </interceptor-ref>
 
-            <interceptor-ref name="observeRead" />
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
                 <param name="ignoreHierarchy">false</param>
@@ -2341,7 +2336,6 @@
                 <param name="accessType">READ</param>
             </interceptor-ref>
 
-            <interceptor-ref name="observeRead" />
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
                 <param name="ignoreHierarchy">false</param>
@@ -2578,7 +2572,6 @@
                 <param name="includeProperties">^actionErrors.*</param>
             </result>
             <interceptor-ref name="collectionInterceptor"/>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS"   type="json">
                 <param name="root">response</param>
             </result>
@@ -2673,7 +2666,6 @@
                 <param name="includeProperties">^actionErrors.*</param>
             </result>
             <interceptor-ref name="collectionInterceptor"/>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json"/>
             <result name="ERROR" type="json">
                 <param name="statusCode">422</param>
@@ -4119,7 +4111,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
                 <param name="ignoreHierarchy">false</param>
@@ -4479,7 +4470,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
                 <param name="ignoreHierarchy">false</param>
@@ -8271,7 +8261,6 @@
                 <param name="accessType">READ</param>
             </interceptor-ref>
 
-            <interceptor-ref name="observeRead" />
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
                 <param name="ignoreHierarchy">false</param>
@@ -15246,7 +15235,6 @@
             </interceptor-ref>
 
 
-            <interceptor-ref name="observeRead" />
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
                 <param name="ignoreHierarchy">false</param>
@@ -15829,7 +15817,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json">
                 <param name="root">response</param>
             </result>
@@ -15852,7 +15839,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json">
                 <param name="root">response</param>
             </result>
@@ -15875,7 +15861,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json"/>
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
@@ -15896,7 +15881,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json">
                 <param name="root">response</param>
             </result>
@@ -15919,7 +15903,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json"/>
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>
@@ -15940,7 +15923,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json">
                 <param name="root">response</param>
             </result>
@@ -15963,7 +15945,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json">
                 <param name="root">response</param>
             </result>
@@ -15986,7 +15967,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json">
                 <param name="root">response</param>
             </result>
@@ -16009,7 +15989,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json">
                 <param name="root">response</param>
             </result>
@@ -16032,7 +16011,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json">
                 <param name="root">response</param>
             </result>
@@ -16254,7 +16232,6 @@
                 <param name="featureLabel">API_COLLECTIONS</param>
                 <param name="accessType">READ</param>
             </interceptor-ref>
-            <interceptor-ref name="observeRead" />
             <result name="SUCCESS" type="json">
                 <param name="root">response</param>
             </result>

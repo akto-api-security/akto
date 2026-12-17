@@ -18,7 +18,7 @@ public class CodeAnalysisApiInfoDao extends AccountsContextDao<CodeAnalysisApiIn
     
     public static final CodeAnalysisApiInfoDao instance = new CodeAnalysisApiInfoDao();
 
-    static final CodeAnalysisApiInfoDao dashboardReads = new CodeAnalysisApiInfoDao(ReadPreference.secondaryPreferred());
+    public static final CodeAnalysisApiInfoDao dashboardReads = new CodeAnalysisApiInfoDao(ReadPreference.secondaryPreferred());
 
     public CodeAnalysisApiInfoDao() {}
 

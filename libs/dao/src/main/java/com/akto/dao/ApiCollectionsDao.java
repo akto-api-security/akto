@@ -277,11 +277,11 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     // traffic collection with internal api... do not have hosts and will also be included
     public List<ApiCollection> fetchNonTrafficApiCollections() {
         // eq null also matches a missing hostName; callers only read the id
-        return instance.findAll(Filters.eq(ApiCollection.HOST_NAME, null), Projections.include(ApiCollection.ID));
+        return findAll(Filters.eq(ApiCollection.HOST_NAME, null), Projections.include(ApiCollection.ID));
     }
 
     public List<Integer> fetchNonTrafficApiCollectionsIds() {
-        List<ApiCollection> nonTrafficApiCollections = ApiCollectionsDao.instance.fetchNonTrafficApiCollections();
+        List<ApiCollection> nonTrafficApiCollections = fetchNonTrafficApiCollections();
         List<Integer> apiCollectionIds = new ArrayList<>();
         for (ApiCollection apiCollection: nonTrafficApiCollections) {
             apiCollectionIds.add(apiCollection.getId());
@@ -625,6 +625,10 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     }
 
     public static List<BasicDBObject> fetchEndpointsInCollection(Bson filter, int skip, int limit, int deltaPeriodValue) {
+        return fetchEndpointsInCollection(SingleTypeInfoDao.instance, filter, skip, limit, deltaPeriodValue);
+    }
+
+    public static List<BasicDBObject> fetchEndpointsInCollection(SingleTypeInfoDao stiDao, Bson filter, int skip, int limit, int deltaPeriodValue) {
         List<Bson> pipeline = new ArrayList<>();
         BasicDBObject groupedId =
                 new BasicDBObject(ApiInfoKey.API_COLLECTION_ID, "$apiCollectionId")
@@ -656,7 +660,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
         }
 
         pipeline.add(Aggregates.sort(Sorts.descending("startTs")));
-        MongoCursor<BasicDBObject> endpointsCursor = SingleTypeInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> endpointsCursor = stiDao.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         List<BasicDBObject> endpoints = new ArrayList<>();
         while(endpointsCursor.hasNext()) {
             endpoints.add(endpointsCursor.next());
@@ -672,6 +676,10 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     public static final int STIS_LIMIT = 10_000;
 
     public static List<SingleTypeInfo> fetchHostSTIsForGroups(int apiCollectionId,int skip, ObjectId lastScannedId, Bson projection){
+        return fetchHostSTIsForGroups(SingleTypeInfoDao.instance, apiCollectionId, skip, lastScannedId, projection);
+    }
+
+    private static List<SingleTypeInfo> fetchHostSTIsForGroups(SingleTypeInfoDao stiDao, int apiCollectionId, int skip, ObjectId lastScannedId, Bson projection) {
         Bson filterQ = SingleTypeInfoDao.filterForHostHeader(apiCollectionId, false);
         if(lastScannedId != null){
             filterQ = Filters.and(filterQ, Filters.in(SingleTypeInfo._COLLECTION_IDS, apiCollectionId), Filters.gte(Constants.ID, lastScannedId));
@@ -679,7 +687,7 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
         if (apiCollectionId == AllAPIsGroup.ALL_APIS_GROUP_ID) {
             filterQ = Filters.and(filterQ, AllAPIsGroup.visibleOwnerFilter(SingleTypeInfo._API_COLLECTION_ID));
         }
-        return SingleTypeInfoDao.instance.findAll(filterQ, skip, STIS_LIMIT, Sorts.ascending(Constants.ID), projection);
+        return stiDao.findAll(filterQ, skip, STIS_LIMIT, Sorts.ascending(Constants.ID), projection);
     }
 
     public static List<SingleTypeInfo> fetchHostSTIWithinTsRange(int apiCollectionId, int skip, ObjectId lastScannedId, Bson projection, int startTs, int endTs) {
@@ -694,23 +702,31 @@ public class ApiCollectionsDao extends AccountsContextDaoWithRbac<ApiCollection>
     }
 
     public static List<SingleTypeInfo> fetchHostSTI(int apiCollectionId, int skip, ObjectId lastScannedId, Bson projection) {
+        return fetchHostSTI(SingleTypeInfoDao.instance, apiCollectionId, skip, lastScannedId, projection);
+    }
+
+    private static List<SingleTypeInfo> fetchHostSTI(SingleTypeInfoDao stiDao, int apiCollectionId, int skip, ObjectId lastScannedId, Bson projection) {
         Bson filterQ = SingleTypeInfoDao.filterForHostHeader(apiCollectionId, true);
         if(lastScannedId != null){
             filterQ = Filters.and(filterQ, Filters.gte(Constants.ID, lastScannedId));
         }
-        return SingleTypeInfoDao.instance.findAll(filterQ, skip, STIS_LIMIT, Sorts.ascending(Constants.ID), projection);
+        return stiDao.findAll(filterQ, skip, STIS_LIMIT, Sorts.ascending(Constants.ID), projection);
     }
 
     public static List<BasicDBObject> fetchEndpointsInCollectionUsingHost(int apiCollectionId, int skip, boolean isApiGroup) {
+        return fetchEndpointsInCollectionUsingHost(SingleTypeInfoDao.instance, apiCollectionId, skip, isApiGroup);
+    }
+
+    public static List<BasicDBObject> fetchEndpointsInCollectionUsingHost(SingleTypeInfoDao stiDao, int apiCollectionId, int skip, boolean isApiGroup) {
         List<SingleTypeInfo> allUrlsInCollection = new ArrayList<>();
         ObjectId lastScannedId = null;
         
         while(true){
             List<SingleTypeInfo> stis = new ArrayList<>();
             if(isApiGroup) {
-                stis = fetchHostSTIsForGroups(apiCollectionId, 0, lastScannedId, projectionForApis);
+                stis = fetchHostSTIsForGroups(stiDao, apiCollectionId, 0, lastScannedId, projectionForApis);
             } else {
-                stis = fetchHostSTI(apiCollectionId, 0, lastScannedId, projectionForApis);
+                stis = fetchHostSTI(stiDao, apiCollectionId, 0, lastScannedId, projectionForApis);
             }
             lastScannedId = stis.size() != 0 ? stis.get(stis.size() - 1).getId() : null;
             allUrlsInCollection.addAll(stis);
