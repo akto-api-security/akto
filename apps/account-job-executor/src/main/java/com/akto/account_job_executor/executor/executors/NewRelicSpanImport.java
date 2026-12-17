@@ -157,8 +157,8 @@ final class NewRelicSpanImport {
         return start;
     }
 
-    private void saveCursor(String field, long cursor) throws IOException {
-        CyborgApiClient.updateJobOrThrow(job.getId(), Collections.<String, Object>singletonMap(
+    private void saveCursor(String field, long cursor) {
+        CyborgApiClient.updateJob(job.getId(), Collections.<String, Object>singletonMap(
                 AccountJob.CONFIG + "." + field, Long.toString(cursor)));
     }
 
