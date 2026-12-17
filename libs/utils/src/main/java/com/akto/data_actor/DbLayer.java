@@ -4545,6 +4545,23 @@ public class DbLayer {
         SpanDao.instance.insertMany(spans);
     }
 
+    public static void upsertNewRelicTrace(Trace trace, List<Span> spans) {
+        if (trace == null || trace.getId() == null || !trace.getId().matches("newrelic-[a-f0-9-]{36}")
+                || spans == null || spans.isEmpty() || spans.size() > 2000) {
+            throw new IllegalArgumentException("Invalid New Relic trace write");
+        }
+        List<WriteModel<Span>> writes = new ArrayList<>(spans.size());
+        for (Span span : spans) {
+            if (span == null || !trace.getId().equals(span.getTraceId()) || span.getId() == null
+                    || !span.getId().startsWith(trace.getId() + ":")) {
+                throw new IllegalArgumentException("Invalid New Relic span write");
+            }
+            writes.add(new ReplaceOneModel<>(Filters.eq("_id", span.getId()), span, new ReplaceOptions().upsert(true)));
+        }
+        SpanDao.instance.bulkWrite(writes, new BulkWriteOptions().ordered(false));
+        TraceDao.instance.replaceOne(Filters.eq("_id", trace.getId()), trace);
+    }
+
     public static void storeTestingRunWebhook(TestingRunWebhook testingRunWebhook) {
         TestingRunWebhookDao.instance.insertOne(testingRunWebhook);
     }
