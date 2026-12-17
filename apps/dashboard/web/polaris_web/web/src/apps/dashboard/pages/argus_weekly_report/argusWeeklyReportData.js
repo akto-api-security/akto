@@ -56,11 +56,11 @@ const sum = (arr) => arr.reduce((a, b) => a + (b || 0), 0)
 const guardrailTotal = (t) => (t ? (t.blocked || 0) + (t.alerted || 0) + (t.flagged || 0) : 0)
 // pass + fail. Not skip: the backend counts a result as skipped whenever it has an errors list, even an
 // empty one, so skip overlaps pass.
-const testsRun = (rows) => sum((rows || []).map((r) => (r.pass || 0) + (r.fail || 0)))
+export const testsRun = (rows) => sum((rows || []).map((r) => (r.pass || 0) + (r.fail || 0)))
 // fetchCategoryWiseScores returns the rows as the JSON root.
 const scoreRows = (resp) => (Array.isArray(resp) ? resp : resp?.categoryWiseScores || [])
 
-function openBySeverity(severityInfo) {
+export function openBySeverity(severityInfo) {
     const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }
     Object.values(severityInfo || {}).forEach((bySeverity) => {
         Object.entries(bySeverity || {}).forEach(([sev, n]) => {

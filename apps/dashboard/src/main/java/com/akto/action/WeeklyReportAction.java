@@ -1,6 +1,11 @@
 package com.akto.action;
 
+import com.akto.dao.RBACDao;
 import com.akto.dao.context.Context;
+import com.akto.dto.RBAC;
+import com.akto.listener.InitializerListener;
+import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
+import com.akto.utils.ReportRenderToken;
 import com.akto.utils.crons.WeeklyReportCron;
 import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportLog;
@@ -33,20 +38,29 @@ public class WeeklyReportAction extends UserAction {
     @Getter private String error;
 
     public String downloadWeeklyReportPdf() {
-        return StringUtils.isBlank(jobId) ? start() : poll();
-    }
-
-    private String start() {
-        WeeklyReportCategory category = WeeklyReportCategory.fromContextSource(Context.contextSource.get());
-        if (category == null) {
+        CONTEXT_SOURCE source = Context.contextSource.get();
+        // The existing interceptors check the weekly entitlement and sync RBAC on submit and poll.
+        if (source == CONTEXT_SOURCE.API && (getSUser() == null
+                || RBACDao.getCurrentRoleForUser(getSUser().getId(), Context.accountId.get()) != RBAC.Role.ADMIN)) {
+            addActionError("The weekly report is available to API Security admins only");
+            return ERROR.toUpperCase();
+        }
+        WeeklyReportCategory category = WeeklyReportCategory.fromContextSource(source);
+        if (source != CONTEXT_SOURCE.API && category == null) {
             addActionError("This dashboard has no weekly report");
             return ERROR.toUpperCase();
         }
+        return StringUtils.isBlank(jobId) ? start(source, category) : poll();
+    }
+
+    private String start(CONTEXT_SOURCE source, WeeklyReportCategory category) {
         LocalDate weekStart = lastWeek(Context.now());
         jobId = newJobId();
         long started = System.nanoTime();
         try {
-            PDFDownloadService.startWeeklyDownload(jobId, WeeklyReportCron.reportUrl(category, weekStart), getSUser());
+            String reportUrl = source == CONTEXT_SOURCE.API ? apiReportUrl(weekStart)
+                    : WeeklyReportCron.reportUrl(category, weekStart);
+            PDFDownloadService.startWeeklyDownload(jobId, reportUrl, getSUser());
         } catch (Exception e) {
             WeeklyReportLog.job(jobId, "MANUAL", "SUBMIT", "FAILED", started, WeeklyReportLog.failureReason(e));
             addActionError("Could not start the PDF. Try again in a moment.");
@@ -55,6 +69,13 @@ public class WeeklyReportAction extends UserAction {
         WeeklyReportLog.job(jobId, "MANUAL", "SUBMIT", "ACCEPTED", started, null);
         status = "IN_PROGRESS";
         return SUCCESS.toUpperCase();
+    }
+
+    // Use the same print page and base URL as Argus without registering an API email schedule.
+    private static String apiReportUrl(LocalDate weekStart) {
+        String base = StringUtils.defaultIfBlank(System.getenv("WEEKLY_REPORT_RENDER_URL"),
+                InitializerListener.getDashboardBaseUrl());
+        return base + ReportRenderToken.PAGE_PATH + "?category=" + CONTEXT_SOURCE.API.name() + "&week=" + weekStart;
     }
 
     private String poll() {

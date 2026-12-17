@@ -86,6 +86,8 @@ import {TableContextProvider} from "@/apps/dashboard/components/tables/TableCont
 import VulnerabilityReport from "../dashboard/pages/testing/vulnerability_report/VulnerabilityReport";
 import ThreatDetectionPage from "../dashboard/pages/threat_detection/ThreatDetectionPage";
 import ThreatReport from "../dashboard/pages/threat_detection/threat_report/ThreatReport";
+import { getReportCategoryShortName } from "./labelHelper";
+import { ApiWeeklyReportView, ApiWeeklyReportPrint } from "../dashboard/pages/api_weekly_report/ApiWeeklyReport";
 import ArgusWeeklyReport from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReport";
 import ArgusWeeklyReportView from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReportView";
 
@@ -186,6 +188,10 @@ const router = createBrowserRouter([
                     {
                         path: "home",
                         element: <HomeDashboard/>,
+                    },
+                    {
+                        path: "home/weekly-report",
+                        element: <ApiWeeklyReportView/>,
                     },
                     {
                         path: "agentic-dashboard",
@@ -834,9 +840,9 @@ const router = createBrowserRouter([
                 element: <ThreatReport/>
             },
             {
-                // Argus weekly report (printed to PDF for the weekly email); not linked from the UI.
+                // The PDF printer waits for the weekly ready signal on this path for both products.
                 path: "argus/report/weekly",
-                element: <ArgusWeeklyReport/>
+                element: getReportCategoryShortName() === "API" ? <ApiWeeklyReportPrint/> : <ArgusWeeklyReport/>
             },
             {
                 path: "mcp-oauth/consent",

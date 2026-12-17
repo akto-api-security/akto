@@ -114,6 +114,13 @@ public class UserDetailsFilter implements Filter {
             response.sendError(403);
             return;
         }
+        boolean reportPage = ReportRenderToken.PAGE_PATH.equals(requestURI);
+        String requestedCategory = reportPage ? request.getParameter("category") : null;
+        if (requestedCategory != null && !contextSource.name().equalsIgnoreCase(requestedCategory)) {
+            WeeklyReportLog.authFailure(request, "CATEGORY_MISMATCH", 403);
+            response.sendError(403);
+            return;
+        }
         try {
             user = findUserInAccount((String) claims.get("username"), accountId);
         } catch (Exception e) {
@@ -130,7 +137,6 @@ public class UserDetailsFilter implements Filter {
         Context.contextSource.set(contextSource);
         Context.accountId.set(accountId);
         Context.userId.set(user.getId());
-        boolean reportPage = ReportRenderToken.PAGE_PATH.equals(requestURI);
         RbacCacheVersionDao.syncIfChanged(accountId);
         if (RBACDao.getCurrentRoleForUser(user.getId(), accountId) != RBAC.Role.ADMIN) {
             WeeklyReportLog.authFailure(request, "ADMIN_REQUIRED", 403);
