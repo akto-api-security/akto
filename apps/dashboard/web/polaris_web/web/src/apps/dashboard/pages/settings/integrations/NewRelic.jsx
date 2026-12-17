@@ -1,4 +1,4 @@
-import { Divider, LegacyCard, Text, VerticalStack } from "@shopify/polaris"
+import { Divider, LegacyCard, Text, TextField, VerticalStack } from "@shopify/polaris"
 import IntegrationsLayout from "./IntegrationsLayout"
 import PasswordTextField from "@/apps/dashboard/components/layouts/PasswordTextField"
 import { useEffect, useState } from "react"
@@ -95,7 +95,7 @@ function NewRelic() {
             }]}
         >
             <LegacyCard.Section>
-                <Text variant="headingMd">Metrics and heartbeats</Text>
+                <Text variant="headingMd">Integrate New Relic</Text>
             </LegacyCard.Section>
 
 
