@@ -6,12 +6,12 @@ export const WEEK = 7 * DAY
 export const SEVERITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 
 /**
- * Admins of accounts with the given Stigg feature. Pass { localBypass: true } so a local
- * dashboard can open the report without Stigg (Atlas only).
+ * Admins of accounts with ARGUS_WEEKLY_REPORT. Local dashboards skip Stigg when localBypass is true
+ * (the default), so both Argus and Atlas reports can be tested without the feature map.
  */
-export function weeklyReportAccess(featureLabel, { localBypass = false } = {}) {
+export function weeklyReportAccess({ localBypass = true } = {}) {
     const isAdmin = window.USER_ROLE === 'ADMIN'
-    const featureGranted = (localBypass && func.checkLocal()) || func.checkForFeatureSaas(featureLabel)
+    const featureGranted = (localBypass && func.checkLocal()) || func.checkForFeatureSaas('ARGUS_WEEKLY_REPORT')
     return { isAdmin, featureGranted, allowed: isAdmin && featureGranted }
 }
 

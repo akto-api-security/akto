@@ -9,7 +9,8 @@ import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
 import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
 import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK } from '../weekly_report/shared'
-import { fetchArgusWeeklyReport, resolveWeekStart, weeklyReportAccess } from './argusWeeklyReportData'
+import { fetchArgusWeeklyReport, resolveWeekStart } from './argusWeeklyReportData'
+import { weeklyReportAccess } from '../weekly_report/shared'
 import '../weekly_report/styles.css'
 
 // Set the category before the first request so every call runs as Argus (x-context-source: AGENTIC).

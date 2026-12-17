@@ -1,5 +1,5 @@
 // Atlas weekly report inside the dashboard: AI Security Posture > Weekly report.
-// Admins of accounts with ATLAS_WEEKLY_REPORT (or local deploy). Shows last week's pages and PDF download.
+// Admins of accounts with ARGUS_WEEKLY_REPORT (or local deploy). Shows last week's pages and PDF download.
 import { useEffect, useRef, useState } from 'react'
 import { Box, Button, Text } from '@shopify/polaris'
 import { ArrowDownMinor } from '@shopify/polaris-icons'
@@ -8,8 +8,8 @@ import SpinnerCentered from '../../components/progress/SpinnerCentered'
 import func from '@/util/func'
 import request from '@/util/request'
 import { AtlasWeeklyReportPages } from './AtlasWeeklyReport'
-import { fetchAtlasWeeklyReport, resolveWeekStart, weeklyReportAccess } from './atlasWeeklyReportData'
-import { WEEK } from '../weekly_report/shared'
+import { fetchAtlasWeeklyReport, resolveWeekStart } from './atlasWeeklyReportData'
+import { WEEK, weeklyReportAccess } from '../weekly_report/shared'
 import '../weekly_report/styles.css'
 
 const POLL_MS = 3000

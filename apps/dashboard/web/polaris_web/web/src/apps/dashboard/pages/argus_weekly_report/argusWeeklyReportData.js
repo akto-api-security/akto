@@ -4,7 +4,7 @@ import dashboardApi from '../dashboard/api'
 import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
-import { DAY, WEEK, SEVERITIES, settle, resolveWeekStart, weeklyReportAccess as sharedWeeklyReportAccess } from '../weekly_report/shared'
+import { DAY, WEEK, SEVERITIES, settle, resolveWeekStart } from '../weekly_report/shared'
 
 export { DAY, WEEK, SEVERITIES, resolveWeekStart }
 
@@ -13,11 +13,6 @@ const TOP_FINDINGS = 5
 const RUNS_TO_SCAN = 10
 const REDTEAM_DASHBOARD_CATEGORY = 'Agentic Security'
 const PROMPT_INJECTION_FILTER = { subCategory: ['PromptInjection'] }
-
-// Admins of accounts with ARGUS_WEEKLY_REPORT. No local bypass (that is Atlas-only).
-export function weeklyReportAccess() {
-    return sharedWeeklyReportAccess('ARGUS_WEEKLY_REPORT')
-}
 
 const sum = (arr) => arr.reduce((a, b) => a + (b || 0), 0)
 const guardrailTotal = (t) => (t ? (t.blocked || 0) + (t.alerted || 0) + (t.flagged || 0) : 0)

@@ -7,7 +7,8 @@ import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/lab
 import PersistStore from '@/apps/main/PersistStore'
 import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
 import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK } from '../weekly_report/shared'
-import { fetchAtlasWeeklyReport, resolveWeekStart, weeklyReportAccess, riskLabel } from './atlasWeeklyReportData'
+import { fetchAtlasWeeklyReport, resolveWeekStart, riskLabel } from './atlasWeeklyReportData'
+import { weeklyReportAccess } from '../weekly_report/shared'
 import '../weekly_report/styles.css'
 
 const categoryOverride = shortNameToCategory[getReportCategoryShortName()]

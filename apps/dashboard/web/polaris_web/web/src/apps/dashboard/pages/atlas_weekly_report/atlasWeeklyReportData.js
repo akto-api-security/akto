@@ -6,7 +6,7 @@ import discoveryApi from '../observe/atlas/discovery/discoveryApi'
 import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
-import { DAY, WEEK, SEVERITIES, settle, resolveWeekStart, weeklyReportAccess as sharedWeeklyReportAccess } from '../weekly_report/shared'
+import { DAY, WEEK, SEVERITIES, settle, resolveWeekStart } from '../weekly_report/shared'
 
 export { DAY, WEEK, SEVERITIES, resolveWeekStart }
 
@@ -34,10 +34,6 @@ const RISK_BANDS = [
     { max: 75, label: 'High', severity: 'HIGH' },
     { max: 100, label: 'Critical', severity: 'CRITICAL' },
 ]
-
-export function weeklyReportAccess() {
-    return sharedWeeklyReportAccess('ATLAS_WEEKLY_REPORT', { localBypass: true })
-}
 
 export function riskLabel(score) {
     if (score === null || score === undefined) return null

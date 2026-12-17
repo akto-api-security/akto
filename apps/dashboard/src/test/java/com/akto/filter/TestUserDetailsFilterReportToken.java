@@ -91,11 +91,9 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
         grants = mockStatic(UsageMetricUtils.class);
         grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC))
                 .thenReturn(FeatureAccess.fullAccess);
-        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ARGUS_WEEKLY_REPORT"))
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
                 .thenReturn(FeatureAccess.fullAccess);
         grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, UsageMetricUtils.FEATURE_ENDPOINT_SECURITY))
-                .thenReturn(FeatureAccess.fullAccess);
-        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ATLAS_WEEKLY_REPORT"))
                 .thenReturn(FeatureAccess.fullAccess);
     }
 
@@ -240,20 +238,26 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     public void revokingArgusBlocksTheScheduledPageAndApi() throws Exception {
         String token = reportToken();
         assertReached(request(REPORT_API, token));
-        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC))
-                .thenReturn(FeatureAccess.noAccess);
-        assertBlocked(request(ARGUS_PAGE, token));
-        assertBlocked(request(REPORT_API, token));
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertBlocked(request(ARGUS_PAGE, token));
+            assertBlocked(request(REPORT_API, token));
+        }
     }
 
     @Test
     public void revokingWeeklyReportsBlocksTheScheduledPageAndApi() throws Exception {
         String token = reportToken();
         assertReached(request(REPORT_API, token));
-        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ARGUS_WEEKLY_REPORT"))
-                .thenReturn(FeatureAccess.noAccess);
-        assertBlocked(request(ARGUS_PAGE, token));
-        assertBlocked(request(REPORT_API, token));
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertBlocked(request(ARGUS_PAGE, token));
+            assertBlocked(request(REPORT_API, token));
+        }
     }
 
     @Test
@@ -317,7 +321,7 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
         assertReached(request(ATLAS_REPORT_API, token));
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
             mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
-            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ATLAS_WEEKLY_REPORT"))
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
                     .thenReturn(FeatureAccess.noAccess);
             assertBlocked(request(ATLAS_PAGE, token));
             assertBlocked(request(ATLAS_REPORT_API, token));
@@ -327,7 +331,7 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     @Test
     public void atlasIsAllowedOnLocalDeploymentWithoutStigg() throws Exception {
         String token = atlasReportToken();
-        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, "ATLAS_WEEKLY_REPORT"))
+        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
                 .thenReturn(FeatureAccess.noAccess);
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
             mode.when(DashboardMode::isLocalDeployment).thenReturn(true);

@@ -14,13 +14,16 @@ public enum WeeklyReportCategory {
 
     AGENTIC(CONTEXT_SOURCE.AGENTIC, "Akto Argus", "Argus",
             "/dashboard/argus/report/weekly", "/dashboard/agentic-dashboard",
-            UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC, "ARGUS_WEEKLY_REPORT",
-            "how your AI agents fared this week", false, 1, 8),
+            UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC,
+            "how your AI agents fared this week", 1, 8),
 
     ENDPOINT(CONTEXT_SOURCE.ENDPOINT, "Akto Atlas", "Atlas",
             "/dashboard/atlas/report/weekly", "/dashboard/endpoint-dashboard",
-            UsageMetricUtils.FEATURE_ENDPOINT_SECURITY, "ATLAS_WEEKLY_REPORT",
-            "how AI is being used across your workforce this week", true, 1, 9);
+            UsageMetricUtils.FEATURE_ENDPOINT_SECURITY,
+            "how AI is being used across your workforce this week", 1, 9);
+
+    /** One Stigg feature switches on every product's weekly report. */
+    public static final String WEEKLY_REPORT_FEATURE = "ARGUS_WEEKLY_REPORT";
 
     private final CONTEXT_SOURCE contextSource;
     private final String productName;      // in the subject and body: "Akto Argus"
@@ -28,24 +31,19 @@ public enum WeeklyReportCategory {
     private final String reportPath;       // the page printed to PDF
     private final String dashboardPath;    // where the email links to
     private final String productFeature;   // the account has the product
-    private final String reportFeature;    // the weekly report is switched on for the account
     private final String summary;          // the one-line summary in the email body
-    private final boolean localDeploymentAllowed; // local dashboards may use this report without Stigg
     private final int dayOfWeek;           // when it is sent, unless the account's schedule overrides it:
     private final int hour;                // ISO day of week (1 = Monday) and hour, in the account's timezone
 
     WeeklyReportCategory(CONTEXT_SOURCE contextSource, String productName, String shortName, String reportPath,
-                         String dashboardPath, String productFeature, String reportFeature, String summary,
-                         boolean localDeploymentAllowed, int dayOfWeek, int hour) {
+                         String dashboardPath, String productFeature, String summary, int dayOfWeek, int hour) {
         this.contextSource = contextSource;
         this.productName = productName;
         this.shortName = shortName;
         this.reportPath = reportPath;
         this.dashboardPath = dashboardPath;
         this.productFeature = productFeature;
-        this.reportFeature = reportFeature;
         this.summary = summary;
-        this.localDeploymentAllowed = localDeploymentAllowed;
         this.dayOfWeek = dayOfWeek;
         this.hour = hour;
     }
@@ -65,13 +63,13 @@ public enum WeeklyReportCategory {
         return null;
     }
 
-    /** Both billing features must be granted: the product itself and its weekly report. */
+    /** Both billing features must be granted: the product itself and the shared weekly report flag. */
     public boolean isEnabledFor(int accountId) {
-        if (localDeploymentAllowed && DashboardMode.isLocalDeployment()) {
+        if (DashboardMode.isLocalDeployment()) {
             return true;
         }
         return UsageMetricUtils.getFeatureAccessSaas(accountId, productFeature).getIsGranted()
-                && UsageMetricUtils.getFeatureAccessSaas(accountId, reportFeature).getIsGranted();
+                && UsageMetricUtils.getFeatureAccessSaas(accountId, WEEKLY_REPORT_FEATURE).getIsGranted();
     }
 
     public CONTEXT_SOURCE getContextSource() { return contextSource; }
@@ -79,7 +77,6 @@ public enum WeeklyReportCategory {
     public String getShortName() { return shortName; }
     public String getReportPath() { return reportPath; }
     public String getDashboardPath() { return dashboardPath; }
-    public String getReportFeature() { return reportFeature; }
     public String getSummary() { return summary; }
     public int getDayOfWeek() { return dayOfWeek; }
     public int getHour() { return hour; }

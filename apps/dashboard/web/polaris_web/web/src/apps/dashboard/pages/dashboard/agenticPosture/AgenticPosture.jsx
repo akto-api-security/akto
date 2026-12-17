@@ -8,6 +8,7 @@ import DateRangeFilter from '../../../components/layouts/DateRangeFilter'
 import SpinnerCentered from '../../../components/progress/SpinnerCentered'
 import PostureDrillFlyout from '../PostureDrillFlyout'
 import func from '@/util/func'
+import { weeklyReportAccess } from '../../weekly_report/shared'
 import values from '@/util/values'
 import postureDataSource from './postureDataSource'
 import EnvironmentTabs from './overview/EnvironmentTabs'
@@ -421,7 +422,7 @@ function AgenticPosture() {
                     components={[<Box key="body">{pageBody}</Box>]}
                     secondaryActions={
                         <HorizontalStack gap="2">
-                            {window.USER_ROLE === 'ADMIN' && func.checkForFeatureSaas('ARGUS_WEEKLY_REPORT') && (
+                            {weeklyReportAccess().allowed && (
                                 <Button icon={NoteMajor} onClick={() => navigate('/dashboard/agentic-posture/weekly-report')}>Weekly report</Button>
                             )}
                             <AllowedAction allowed={canCall('api/triggerArgusPostureRegenerate')}><Button icon={RefreshMajor} onClick={regenerate} loading={regenerating} disabled={regenerating}>Regenerate</Button></AllowedAction>
