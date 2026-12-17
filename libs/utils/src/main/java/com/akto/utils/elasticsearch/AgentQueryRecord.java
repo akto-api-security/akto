@@ -35,6 +35,7 @@ public class AgentQueryRecord {
     private final String traceId;
     private final String spanId;
     private final boolean isAtlasTraffic;
+    private Map<String, Object> importedSpan;
 
     // Guardrail result for this prompt, recorded on the traffic by the ingestion gateway
     // (Gateway.recordGuardrailVerdict). Not final: set once by setGuardrailVerdict right after the
@@ -129,6 +130,8 @@ public class AgentQueryRecord {
     public String getTraceId()           { return traceId; }
     public String getSpanId()            { return spanId; }
     public boolean getIsAtlasTraffic()   { return isAtlasTraffic; }
+    public Map<String, Object> getImportedSpan() { return importedSpan; }
+    public void setImportedSpan(Map<String, Object> importedSpan) { this.importedSpan = importedSpan; }
 
     public Boolean getGuardrailViolated() { return guardrailViolated; }
     public String getGuardrailAction()    { return guardrailAction; }
@@ -152,6 +155,7 @@ public class AgentQueryRecord {
         copy.guardrailReason = guardrailReason;
         copy.guardrailSeverity = guardrailSeverity;
         copy.payloadRedaction = payloadRedaction;
+        copy.importedSpan = importedSpan;
         return copy;
     }
 

@@ -5118,6 +5118,19 @@ public class ClientActor extends DataActor {
         }
     }
 
+    @Override
+    public void upsertNewRelicTrace(Trace trace, List<Span> spans) throws Exception {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("trace", trace);
+        payload.put("spans", spans);
+        OriginalHttpRequest request = new OriginalHttpRequest(url + "/upsertNewRelicTrace", "", "POST",
+                gson.toJson(payload), buildHeaders(), "");
+        OriginalHttpResponse response = ApiExecutor.sendRequest(request, true, null, false, null);
+        if (response.getStatusCode() != 200) {
+            throw new IllegalStateException("New Relic trace write failed with status " + response.getStatusCode());
+        }
+    }
+
     public boolean updateServiceGraphEdges(int apiCollectionId, Map<String, ApiCollection.ServiceGraphEdgeInfo> serviceGraphEdges) {
         Map<String, List<String>> headers = buildHeaders();
         Map<String, Object> payload = new HashMap<>();

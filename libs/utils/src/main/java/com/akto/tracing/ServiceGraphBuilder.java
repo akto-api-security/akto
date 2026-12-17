@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Predicate;
 
 public class ServiceGraphBuilder {
 
@@ -52,6 +53,11 @@ public class ServiceGraphBuilder {
                 return false;
             }
         }
+        return updateServiceGraph(apiCollectionId, edges, edge -> false);
+    }
+
+    public boolean updateServiceGraph(int apiCollectionId, Map<String, ServiceGraphEdgeInfo> edges,
+                                      Predicate<ServiceGraphEdgeInfo> obsoleteEdge) {
         if (edges == null || edges.isEmpty()) {
             logger.info("No service graph edges to update for collection: {}", apiCollectionId);
             return true;
@@ -71,9 +77,9 @@ public class ServiceGraphBuilder {
                 existingEdges = new HashMap<>();
             }
 
-            // Merge new edges with existing
+            boolean edgeRemoved = existingEdges.values().removeIf(edge -> edge != null && obsoleteEdge.test(edge));
             boolean edgeAdded = mergeNewEdges(existingEdges, edges);
-            if (!edgeAdded) {
+            if (!edgeAdded && !edgeRemoved) {
                 // every edge is already stored, so writing the map back would not change anything
                 return true;
             }

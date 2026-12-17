@@ -383,6 +383,8 @@ public abstract class DataActor {
 
     public abstract void storeSpans(List<Span> spans);
 
+    public abstract void upsertNewRelicTrace(Trace trace, List<Span> spans) throws Exception;
+
     public abstract boolean updateServiceGraphEdges(int apiCollectionId, Map<String, ApiCollection.ServiceGraphEdgeInfo> serviceGraphEdges);
 
     public abstract void storeTestingRunWebhook(TestingRunWebhook testingRunWebhook);

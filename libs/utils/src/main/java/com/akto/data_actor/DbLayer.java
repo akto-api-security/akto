@@ -1633,6 +1633,15 @@ public static void createCollectionSimpleForVpc(int vxlanId, String vpcId, List<
         SpanDao.instance.insertMany(spans);
     }
 
+    public static void upsertNewRelicTrace(Trace trace, List<Span> spans) {
+        List<WriteModel<Span>> writes = new ArrayList<>(spans.size());
+        for (Span span : spans) {
+            writes.add(new ReplaceOneModel<>(Filters.eq("_id", span.getId()), span, new ReplaceOptions().upsert(true)));
+        }
+        SpanDao.instance.bulkWrite(writes, new BulkWriteOptions().ordered(false));
+        TraceDao.instance.replaceOne(Filters.eq("_id", trace.getId()), trace);
+    }
+
     public static void storeTestingRunWebhook(TestingRunWebhook testingRunWebhook) {
         TestingRunWebhookDao.instance.insertOne(testingRunWebhook);
     }

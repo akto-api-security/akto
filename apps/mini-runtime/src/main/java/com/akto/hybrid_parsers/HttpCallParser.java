@@ -48,6 +48,7 @@ import com.akto.tracing.TraceParseResult;
 import com.akto.tracing.copilot.CopilotActivityParser;
 import com.akto.tracing.copilot.CopilotInventoryParser;
 import com.akto.tracing.n8n.N8nTraceParser;
+import com.akto.tracing.newrelic.NewRelicTraceParser;
 import com.akto.tracing.snowflake.SnowflakeTraceParser;
 import com.akto.tracing.bedrock.BedrockAgentTraceParser;
 import com.akto.tracing.alibaba.AlibabaCloudTraceParser;
@@ -1419,6 +1420,35 @@ public class HttpCallParser {
         }
     }
 
+    private void storeNewRelicTrace(HttpResponseParams response, int apiCollectionId) {
+        try {
+            TraceParseResult result = NewRelicTraceParser.parse(response.getPayload(), apiCollectionId);
+            dataActor.upsertNewRelicTrace(result.getTrace(), result.getSpans());
+            ServiceGraphBuilder.getInstance().updateServiceGraph(apiCollectionId,
+                    buildServiceGraphFromSpans(result.getSpans(), null),
+                    edge -> "null".equals(edge.getSourceService()) || "null".equals(edge.getTargetService()));
+            FeatureAccess access = UsageMetricUtils.getFeatureAccessSaas(Context.getActualAccountId(), "AGENT_TRAFFIC_LOGS");
+            if (access != null && access.getIsGranted()) {
+                String host = getHeaderValue(response.getRequestParams().getHeaders(), "host");
+                if (host != null && !host.isEmpty()) {
+                    for (Span span : result.getSpans()) {
+                        AgentQueryRecord record = NewRelicTraceParser.toAgentQueryRecord(
+                                span, result.getTrace(), Context.getActualAccountId(), host);
+                        PayloadRedaction.storeAgentRecord(record, response, dataActor::storeAgentQueryData);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Could not import New Relic trace for collection " + apiCollectionId, LogDb.RUNTIME);
+        } finally {
+            stripMetadataFromSample(response, NewRelicTraceParser.PAYLOAD_KEY);
+        }
+    }
+
+    private static boolean isNewRelicTraffic(Map<String, String> tagsMap) {
+        return tagsMap != null && NewRelicTraceParser.SOURCE.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE));
+    }
+
     private Map<String, ServiceGraphEdgeInfo> buildServiceGraphFromSpans(List<Span> spans, String agentId) {
         Map<String, ServiceGraphEdgeInfo> edges = new HashMap<>();
         if (spans == null || spans.isEmpty()) return edges;
@@ -1780,9 +1810,13 @@ public class HttpCallParser {
         List<CollectionTags> tagList = isOutbound
                 ? new ArrayList<>()
                 : CollectionTags.convertTagsFormat(httpResponseParam.getTags());
-        tagList = filterTagsForAccount(tagList);
+        if (!isNewRelicTraffic(tagsMap)) {
+            tagList = filterTagsForAccount(tagList);
+        }
 
-        if (useHostCondition(hostName, httpResponseParam.getSource())) {
+        if (useHostCondition(hostName, httpResponseParam.getSource())
+                || (isNewRelicTraffic(tagsMap) && HttpResponseParams.Source.MIRRORING == httpResponseParam.getSource()
+                        && RuntimeUtil.isValidHostname(hostName))) {
             hostName = hostName.toLowerCase();
             hostName = hostName.trim();
 
@@ -2141,7 +2175,10 @@ public class HttpCallParser {
                     // A prompt blocked by guardrails is ingested as 4xx, and that is exactly the
                     // traffic a trace needs to show. Record the trace before dropping the message, so
                     // API discovery keeps ignoring failed responses exactly as it did before.
-                    captureAgentTrace(httpResponseParam, parseTagsMap(httpResponseParam.getTags()));
+                    Map<String, String> rejectedTags = parseTagsMap(httpResponseParam.getTags());
+                    if (!isNewRelicTraffic(rejectedTags)) {
+                        captureAgentTrace(httpResponseParam, rejectedTags);
+                    }
 
                     if (Utils.printDebugUrlLog(httpResponseParam.getRequestParams().getURL())) {
                         Utils.printUrlDebugLog("Found debug url in filterHttpResponseParams invalid response code "
@@ -2172,8 +2209,11 @@ public class HttpCallParser {
                 continue;
             }
 
-            // Fire and forget, no-op unless AKTO_SAAS_GUARDRAIL_ENABLED is set.
-            SaasGuardrailForwarder.offer(httpResponseParam);
+            Map<String, String> tagsMap = parseTagsMap(httpResponseParam.getTags());
+            boolean newRelicTraffic = isNewRelicTraffic(tagsMap);
+            if (!newRelicTraffic) {
+                SaasGuardrailForwarder.offer(httpResponseParam);
+            }
 
             // check for garbage points here
             if(!redundantList.isEmpty()){
@@ -2240,9 +2280,8 @@ public class HttpCallParser {
                         + httpResponseParam.getRequestParams().getURL());
             }
 
-            Map<String, String> tagsMap = parseTagsMap(httpResponseParam.getTags());
-
-            if (isAtlasTraffic(tagsMap) || isArgusTraffic(tagsMap) || shouldStoreSnowflakeAgentTrace(tagsMap) || isCopilotTrafficRaw(tagsMap)) {
+            if (newRelicTraffic || isAtlasTraffic(tagsMap) || isArgusTraffic(tagsMap)
+                    || shouldStoreSnowflakeAgentTrace(tagsMap) || isCopilotTrafficRaw(tagsMap)) {
                 if (Utils.printDebugUrlLog(httpResponseParam.getRequestParams().getURL())) {
                     Utils.printUrlDebugLog("Found debug url in filterHttpResponseParams skipping advanced filters for agentic traffic "
                             + httpResponseParam.getRequestParams().getURL());
@@ -2285,8 +2324,11 @@ public class HttpCallParser {
             int apiCollectionId = createApiCollectionId(httpResponseParam, tagsMap);
             httpResponseParam.requestParams.setApiCollectionId(apiCollectionId);
 
-            // if traffic is agentic, then send the data to cyborg
-            captureAgentTrace(httpResponseParam, tagsMap);
+            if (newRelicTraffic) {
+                storeNewRelicTrace(httpResponseParam, apiCollectionId);
+            } else {
+                captureAgentTrace(httpResponseParam, tagsMap);
+            }
 
             // Parse N8N trace metadata if this is N8N traffic
             if (isN8nTraffic(tagsMap)) {
