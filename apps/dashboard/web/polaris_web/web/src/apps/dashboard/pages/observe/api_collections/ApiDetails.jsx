@@ -5,8 +5,9 @@ import GithubCell from "../../../components/tables/cells/GithubCell";
 import ApiGroups from "../../../components/shared/ApiGroups";
 import SampleDataList from "../../../components/shared/SampleDataList";
 import SampleData from "../../../components/shared/SampleData";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import api from "../api";
+import { isRBACError, loadDependencies, loadSamples } from "./apiDetailRequests";
 import ApiSchema from "./ApiSchema";
 import func from "@/util/func"
 import transform from "../transform";
@@ -27,7 +28,7 @@ import learningsApi from "../../testing/redteam_learnings/api";
 import ForbiddenRole from "../../../components/shared/ForbiddenRole";
 import SkillMarkdownViewer from "../agentic/SkillEvidenceView";
 import { parseSkillSample } from "../agentic/SkillComponentsView";
-import { usePermissions, permissions, withPermissions } from "@/util/permissions";
+import { usePermissions, withPermissions } from "@/util/permissions";
 
 import Highcharts from 'highcharts';
 import HighchartsMore from 'highcharts/highcharts-more';
@@ -73,13 +74,12 @@ function ApiDetails(props) {
     const [selectedUrl, setSelectedUrl] = useState({})
     // const [prompts, setPrompts] = useState([])
     // const [isGptScreenActive, setIsGptScreenActive] = useState(false)
-    const [loading, setLoading] = useState(false)
+    const [loadedDetail, setLoadedDetail] = useState(null)
     const [showMoreActions, setShowMoreActions] = useState(false)
     const { canCall } = usePermissions()
     const setSelectedSampleApi = PersistStore(state => state.setSelectedSampleApi)
     const allCollections = PersistStore(state => state.allCollections)
-    const [disabledTabs, setDisabledTabs] = useState([])
-    const [hasEndpointDependencies, setHasEndpointDependencies] = useState(false)
+    const [dependency, setDependency] = useState(null)
     const [description, setDescription] = useState("")
     const [headersWithData, setHeadersWithData] = useState([])
     const [isEditingDescription, setIsEditingDescription] = useState(false)
@@ -91,8 +91,9 @@ function ApiDetails(props) {
     const [startTime, setStartTime] = useState(endTs - statsOptions[7].value)
     const [hasApiStats, setHasApiStats] = useState(false);
     const [hasApiDistribution, setHasApiDistribution] = useState(false);
-    const apiStatsAvailableRef = useRef(false);
-    const apiDistributionAvailableRef = useRef(false);
+    const disabledTabs = []
+    if (!dependency) disabledTabs.push("dependency")
+    if (!hasApiStats && !hasApiDistribution) disabledTabs.push("api-call-stats")
     const [selectedTabId, setSelectedTabId] = useState('values');
     const [showForbidden, setShowForbidden] = useState(false);
     const [detectedBasePrompt, setDetectedBasePrompt] = useState(null);
@@ -111,8 +112,6 @@ function ApiDetails(props) {
         }
         return "warning"
     }
-
-    const standardHeaders = new Set(transform.getStandardHeaderList())
 
     // const getNiceBinSize = (rawSize) => {
     //     const magnitude = Math.pow(10, Math.floor(Math.log10(rawSize)));
@@ -167,28 +166,17 @@ function ApiDetails(props) {
     //     };
     // };
 
-    const updateApiCallStatsTabVisibility = () => {
-        const hasStats = apiStatsAvailableRef.current;
-        const hasDist = apiDistributionAvailableRef.current;
-        setDisabledTabs(prev => {
-            const updated = prev.filter(tab => tab !== "api-call-stats");
-            if (!hasStats && !hasDist) updated.push("api-call-stats");
-            return updated;
-        });
-    };
-
-    const fetchDistributionData = async () => {
+    const fetchDistributionData = async (isCurrent) => {
         if (!func.checkForFeatureSaas('THREAT_DETECTION')) {
-            apiDistributionAvailableRef.current = false;
             setApiCallDistribution([]);
             setHasApiDistribution(false);
-            updateApiCallStatsTabVisibility();
             return;
         }
         try {
             const { apiCollectionId, endpoint, method } = apiDetail;
             const res = await api.fetchIpLevelApiCallStats(apiCollectionId, endpoint, method, Math.floor(startTime / 60),  Math.floor(endTs / 60));
     
+            if (!isCurrent()) return
             const bucketStats = res.bucketStats || [];
     
             const sortedBuckets = bucketStats
@@ -220,33 +208,29 @@ function ApiDetails(props) {
             }];
 
             const hasData = boxPlotSeries?.[0]?.data?.length > 0;
-            apiDistributionAvailableRef.current = hasData;
             setApiCallDistribution(boxPlotSeries);
             setHasApiDistribution(hasData);
-            updateApiCallStatsTabVisibility();
 
         } catch (err) {
+            if (!isCurrent()) return
             console.error("Error fetching distribution:", err);
-            apiDistributionAvailableRef.current = false;
             setApiCallDistribution([]);
             setHasApiDistribution(false);
-            updateApiCallStatsTabVisibility(hasApiStats, false);
         }
     };
     
     
 
-    const fetchStats = async (apiCollectionId, endpoint, method) => {
+    const fetchStats = async (isCurrent) => {
         if (!func.checkForFeatureSaas('THREAT_DETECTION')) {
-            apiStatsAvailableRef.current = false;
             setApiCallStats([]);
             setHasApiStats(false);
-            updateApiCallStatsTabVisibility();
             return;
         }
         try {
-            setApiCallStats([]); // Clear state before fetching new data
+            const { apiCollectionId, endpoint, method } = apiDetail;
             const res = await api.fetchApiCallStats(apiCollectionId, endpoint, method, startTime, endTs);
+            if (!isCurrent()) return
             const transformedData = [
                 {
                     data: res.result.apiCallStats.sort((a, b) => b.ts - a.ts).map((item) => [item.ts * 60 * 1000, item.count]),
@@ -256,199 +240,70 @@ function ApiDetails(props) {
             ];
 
             const hasData = transformedData?.[0]?.data?.length > 0;
-            apiStatsAvailableRef.current = hasData;
             setApiCallStats(transformedData);
             setHasApiStats(hasData);
-            updateApiCallStatsTabVisibility(hasData, hasApiDistribution);
 
         } catch (error) {
+            if (!isCurrent()) return
             console.error("Error fetching API call stats:", error);
-            apiStatsAvailableRef.current = false;
             setApiCallStats([]);
             setHasApiStats(false);
-            updateApiCallStatsTabVisibility(false, hasApiDistribution);
         }
     };
 
-    const isRBACError = (error) => {
-        if (error?.response?.status === 403 || error?.status === 403) {
-            return true;
-        }
-        const message = error?.response?.data?.actionErrors?.[0] || error?.message;
-        if(message?.includes("does not have access") || message?.includes("not available in your plan")) {
-            return true;
-        }
-        return false;
-    }
+    useEffect(() => {
+        setLoadedDetail(null)
+        if (!showDetails) return
+        setHasApiStats(false)
+        setHasApiDistribution(false)
+        let cancelled = false
+        const isCurrent = () => !cancelled
+        const { apiCollectionId, endpoint, method, description } = apiDetail
+        setSelectedUrl({ url: endpoint, method })
+        setDescription(description ?? "")
+        setEditableDescription(description ?? "")
+        setIsEditingDescription(false)
+        setShowForbidden(false)
+        setSampleData([])
+        setDetectedBasePrompt(null)
+        setEndpointRiskScoreFactors([])
 
-    const fetchData = async () => {
-        if (showDetails) {
-            setLoading(true)
-            const { apiCollectionId, endpoint, method, description } = apiDetail
-            setSelectedUrl({ url: endpoint, method: method })
-            // Clear stale factors before the fetch so an out-of-order response cannot win.
-            setEndpointRiskScoreFactors([]);
-            const fetchKey = `${apiCollectionId}|${method}|${endpoint}`;
-            
-            // Fetch ApiInfo to get detectedBasePrompt
-            try {
-                const apiInfoResp = await api.fetchEndpoint({
-                    url: endpoint,
-                    method: method,
-                    apiCollectionId: apiCollectionId
-                });
-                const stillSelected = apiDetail?.apiCollectionId === apiCollectionId
-                    && apiDetail?.method === method
-                    && apiDetail?.endpoint === endpoint;
-                if (!stillSelected) return;
-                // Check both apiInfoResp.data and apiInfoResp.data.apiInfo (depending on response structure)
-                const detectedPrompt = apiInfoResp?.data?.detectedBasePrompt || apiInfoResp?.detectedBasePrompt;
-                if (detectedPrompt && detectedPrompt.trim().length > 0) {
-                    setDetectedBasePrompt(detectedPrompt);
-                } else {
-                    setDetectedBasePrompt(null);
-                }
-                const factors = apiInfoResp?.apiInfo?.riskScoreFactors
-                    || apiInfoResp?.riskScoreFactors
-                    || apiInfoResp?.data?.riskScoreFactors
-                    || [];
-                if (fetchKey === `${apiDetail?.apiCollectionId}|${apiDetail?.method}|${apiDetail?.endpoint}`) {
-                    setEndpointRiskScoreFactors(Array.isArray(factors) ? factors : []);
-                }
-            } catch (error) {
-                console.error("Error fetching ApiInfo:", error);
-                if (fetchKey === `${apiDetail?.apiCollectionId}|${apiDetail?.method}|${apiDetail?.endpoint}`) {
-                    setDetectedBasePrompt(null);
-                    setEndpointRiskScoreFactors([]);
-                }
-            }
-            
-            try {
-                // Check endpoint-level dependencies
-                const endpointDepCheck = await api.checkIfDependencyGraphAvailable(apiCollectionId, endpoint, method);
-                setHasEndpointDependencies(endpointDepCheck.dependencyGraphExists);
-
-                // Check collection-level swagger dependencies as fallback
-                let collectionDepExists = false;
-                if (!endpointDepCheck.dependencyGraphExists && hasAccessToDiscoveryAgent) {
-                    try {
-                        const collectionDepCheck = await api.getSwaggerDependencies(apiCollectionId);
-                        const data = Array.isArray(collectionDepCheck) ? collectionDepCheck : (collectionDepCheck?.data || collectionDepCheck?.apiDependenciesList || []);
-                        collectionDepExists = Array.isArray(data) && data.length > 0;
-                    } catch (err) {
-                        collectionDepExists = false;
-                    }
-                }
-
-                // Enable tab if either exists
-                if (!endpointDepCheck.dependencyGraphExists && !collectionDepExists) {
-                    setDisabledTabs(["dependency"])
-                } else {
-                    setDisabledTabs([])
-                }
-            } catch (error) {
-                setHasEndpointDependencies(false);
-            }
-
-            setTimeout(() => {
-                setDescription(description == null ? "" : description)
-                setEditableDescription(description == null ? "" : description)
-            }, 100)
-            headers.forEach((header) => {
-                if (header.value === "description") {
-                    header.action = permissions.canCall('api/saveEndpointDescription') ? () => setIsEditingDescription(true) : undefined
-                }
+        // Only the samples and their access checks gate the drawer.
+        loadSamples(apiDetail, isCurrent)
+            .then(messages => {
+                if (isCurrent()) setSampleData(messages)
+            })
+            .catch(error => {
+                if (!isCurrent()) return
+                if (isRBACError(error)) setShowForbidden(true)
+                else func.setToast(true, true, "Failed to load API samples.")
+            })
+            .finally(() => {
+                if (isCurrent()) setLoadedDetail(apiDetail)
             })
 
-            let commonMessages = []
-            try {
-                const res = await api.fetchSampleData(endpoint, apiCollectionId, method)
-                const firstSample = (res.sampleDataList || [])[0]?.samples?.[0]
-                const isWebSocket = func.isWebSocketApiType(apiDetail?.apiType)
-                    || func.isWebSocketApiType(func.parseWebSocketSampleMessage(firstSample)?.type)
-                try {
-                    if (isWebSocket) {
-                        let samples = (res.sampleDataList || []).flatMap((x) => x.samples || [])
-                        samples = samples.reverse()
-                        if (samples.length === 0 && res?.events != null) {
-                            samples = [JSON.stringify({
-                                type: "WEBSOCKET",
-                                path: endpoint,
-                                events: res.events,
-                            })]
-                        }
-                        commonMessages = samples.map((s) => {
-                            const parsed = func.parseWebSocketSampleMessage(s)
-                            return {
-                                message: parsed ? JSON.stringify(parsed) : s,
-                                highlightPaths: [],
-                            }
-                        })
-                    } else {
-                        const resp = await api.fetchSensitiveSampleData(endpoint, apiCollectionId, method)
-                        if (resp.sensitiveSampleData && Object.keys(resp.sensitiveSampleData).length > 0) {
-                            if (res.sampleDataList.length > 0) {
-                                commonMessages = transform.getCommonSamples(res.sampleDataList[0].samples, resp)
-                            } else {
-                                commonMessages = transform.prepareSampleData(resp, '')
-                            }
-                        } else {
-                            let sensitiveData = []
-                            try {
-                                const res3 = await api.loadSensitiveParameters(apiCollectionId, endpoint, method)
-                                sensitiveData = res3.data.endpoints;
-                            } catch (error) {
-                                if (isRBACError(error)) {
-                                    setShowForbidden(true);
-                                    setLoading(false);
-                                    return;
-                                }
-                            }
-                            let samples = res.sampleDataList.map(x => x.samples)
-                            samples = samples.reverse();
-                            samples = samples.flat()
-                            let newResp = transform.convertSampleDataToSensitiveSampleData(samples, sensitiveData)
-                            commonMessages = transform.prepareSampleData(newResp, '')
-                        }
-                    }
-                    setSampleData(commonMessages)
-                } catch (error) {
-                    if (isRBACError(error)) {
-                        setShowForbidden(true);
-                        setLoading(false);
-                        return;
-                    }
-                }
-            } catch (error) {
-                if (isRBACError(error)) {
-                    setShowForbidden(true);
-                    setLoading(false);
-                    return;
-                }
-            }
-            
-            setTimeout(() => {
-                setLoading(false)
-            }, 100)
-            // const queryPayload = dashboardFunc.getApiPrompts(apiCollectionId, endpoint, method)[0].prepareQuery();
-            // try{
-            //     if(isGptActive && window.STIGG_FEATURE_WISE_ALLOWED["AKTO_GPT_AI"] && window.STIGG_FEATURE_WISE_ALLOWED["AKTO_GPT_AI"]?.isGranted === true){
-            //         await gptApi.ask_ai(queryPayload).then((res) => {
-            //             if (res.response.responses && res.response.responses.length > 0) {
-            //                 const metaHeaderResp = res.response.responses.filter(x => !standardHeaders.has(x.split(" ")[0]))
-            //                 setHeadersWithData(metaHeaderResp)
-            //             }
-            //         }
-            //         ).catch((err) => {
-            //             console.error("Failed to fetch prompts:", err);
-            //         })
-            //     }
-            // }catch (e) {
-            // }   
-            fetchStats(apiCollectionId, endpoint, method)
-            fetchDistributionData()
-        }
-    }
+        api.fetchEndpoint({ url: endpoint, method, apiCollectionId })
+            .then(response => {
+                if (!isCurrent()) return
+                const prompt = response?.data?.detectedBasePrompt || response?.detectedBasePrompt
+                setDetectedBasePrompt(prompt?.trim() ? prompt : null)
+                const factors = response?.apiInfo?.riskScoreFactors || response?.riskScoreFactors || response?.data?.riskScoreFactors
+                setEndpointRiskScoreFactors(Array.isArray(factors) ? factors : [])
+            })
+            .catch(() => {}) // Optional metadata can fall back to the collection row.
+
+        return () => { cancelled = true }
+    }, [showDetails, apiDetail])
+
+    useEffect(() => {
+        setDependency(null)
+        if (!showDetails) return
+        let cancelled = false
+        loadDependencies(apiDetail, hasAccessToDiscoveryAgent, () => !cancelled)
+            .then(result => { if (!cancelled) setDependency(result) })
+            .catch(() => {}) // Leave the dependency tab hidden when discovery is unavailable.
+        return () => { cancelled = true }
+    }, [showDetails, apiDetail, hasAccessToDiscoveryAgent])
 
     const handleSaveDescription = async () => {
         const { apiCollectionId, endpoint, method } = apiDetail;
@@ -478,11 +333,8 @@ function ApiDetails(props) {
             setUseLocalSubCategoryData(true)
         }
 
-        fetchData();
         setHeadersWithData([])
-        // Reset detectedBasePrompt when apiDetail changes
-        setDetectedBasePrompt(null);
-    }, [apiDetail])
+    }, [apiDetail, showDetails])
 
     // The Learnings tab exists only for an AI agent whose account has red-team learnings turned on. The setting comes from
     // the server, so a failed read hides the tab like an off account.
@@ -498,13 +350,15 @@ function ApiDetails(props) {
     }, [apiDetail?.apiCollectionId, apiDetail?.endpoint, apiDetail?.method, allCollections]);
 
     useEffect(() => {
-        if(showDetails){
-            const { apiCollectionId, endpoint, method } = apiDetail;
-            fetchStats(apiCollectionId, endpoint, method);
-            fetchDistributionData();
-            setApiCallDistribution([]);
-        }
-    }, [startTime, apiDetail]);
+        if (!showDetails) return
+        let cancelled = false
+        const isCurrent = () => !cancelled
+        setApiCallStats([])
+        setApiCallDistribution([])
+        fetchStats(isCurrent)
+        fetchDistributionData(isCurrent)
+        return () => { cancelled = true }
+    }, [showDetails, startTime, apiDetail])
 
     // function displayGPT() {
     //     setIsGptScreenActive(true)
@@ -748,7 +602,7 @@ function ApiDetails(props) {
         id: 'dependency',
         content: "Dependency Graph",
         component: <Box paddingBlockStart={"2"}>
-            {hasEndpointDependencies ? (
+            {dependency === "endpoint" ? (
                 <ApiDependency
                     apiCollectionId={apiDetail['apiCollectionId']}
                     endpoint={apiDetail['endpoint']}
@@ -923,7 +777,10 @@ function ApiDetails(props) {
                         <GithubCell
                             width="32vw"
                             data={newData}
-                            headers={headers}
+                            headers={(headers || []).map(header => header.value === "description" ? {
+                                ...header,
+                                action: canCall('api/saveEndpointDescription') ? () => setIsEditingDescription(true) : undefined
+                            } : header)}
                             getStatus={statusFunc}
                         />
                     </HorizontalStack>
@@ -1032,7 +889,7 @@ function ApiDetails(props) {
                 show={showDetails}
                 setShow={setShowDetails}
                 components={components}
-                loading={loading}
+                loading={showDetails && loadedDetail !== apiDetail}
             />
             {/* <Modal large open={isGptScreenActive} onClose={() => setIsGptScreenActive(false)} title="Akto GPT">
                 <Modal.Section flush>
