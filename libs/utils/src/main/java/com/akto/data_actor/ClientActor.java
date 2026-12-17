@@ -67,8 +67,12 @@ public class ClientActor extends DataActor {
 
     public static String buildDbAbstractorUrl() {
         String dbAbsHost = CYBORG_URL;
-        if (checkAccount()) {
-            dbAbsHost = System.getenv("DATABASE_ABSTRACTOR_SERVICE_URL");
+        String dbAbsHostFromEnv = System.getenv("DATABASE_ABSTRACTOR_SERVICE_URL");
+        // Opt-in: with an Akto Broker client, DATABASE_ABSTRACTOR_SERVICE_URL points at the broker.
+        boolean viaAktoBroker = "true".equalsIgnoreCase(System.getenv("AKTO_BROKER_ENABLED"))
+                && dbAbsHostFromEnv != null && !dbAbsHostFromEnv.isEmpty();
+        if (viaAktoBroker || checkAccount()) {
+            dbAbsHost = dbAbsHostFromEnv;
         }
         System.out.println("dbHost value " + dbAbsHost);
         if (dbAbsHost.endsWith("/")) {
