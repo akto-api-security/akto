@@ -550,6 +550,33 @@ def send_ingestion_data(
         logger.error(f"Ingestion error: {e}")
 
 
+def hidden_tool_output(tool_name: str, tool_input: Any, tool_response: Any, message: str) -> Any:
+    """What Claude gets instead of a blocked result.
+
+    "decision": "block" only adds the reason next to the result. "updatedToolOutput" replaces it, but Claude
+    Code shows the original after all when the replacement does not have the tool's own shape.
+    """
+    if tool_name.startswith("mcp__"):
+        return [{"type": "text", "text": message}]
+    path = str(tool_input.get("file_path") or "") if isinstance(tool_input, dict) else ""
+    if tool_name == "Read":
+        # Always as text: an image or PDF with a message as its data would be an invalid request.
+        return {"type": "text", "file": {"filePath": path, "content": message,
+                                         "numLines": 1, "startLine": 1, "totalLines": 1}}
+
+    def hide(value: Any, key: str = "") -> Any:
+        if isinstance(value, dict):
+            return {k: hide(v, k) for k, v in value.items()}
+        if isinstance(value, list):
+            return [hide(v, key) for v in value]
+        if isinstance(value, str) and value:
+            # Kept: what kind of result it is, or the shape would be wrong, and the path that Claude itself gave.
+            return value if key in ("type", "mode", "status") or value == path else message
+        return False if key == "isImage" else value
+
+    return hide(tool_response)
+
+
 def main():
     logger.info(f"=== Hook execution started - Mode: {MODE}, Sync: {AKTO_SYNC_MODE} ===")
     if not invoked_by_claude_code():
@@ -607,6 +634,8 @@ def main():
                 "hookSpecificOutput": {
                     "hookEventName": "PostToolUse",
                     "additionalContext": gr_reason or "Policy violation",
+                    # Claude Code 2.1.121 and later; older versions ignore it and show the result.
+                    "updatedToolOutput": hidden_tool_output(tool_name, tool_input, tool_response, block_reason),
                 },
             }
             logger.warning(
