@@ -26,11 +26,14 @@ import org.junit.Test;
 import org.mockito.MockedStatic;
 
 import com.akto.ApiRequest;
+import com.akto.dao.RBACDao;
 import com.akto.dao.context.Context;
+import com.akto.dto.RBAC;
 import com.akto.dto.User;
 import com.akto.util.DashboardMode;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.utils.Token;
+import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 
@@ -44,6 +47,22 @@ public class TestWeeklyReportAction {
 
     @Test
     public void manualDownloadUsesTheCurrentLoginAndAccount() throws Exception {
+        assertSessionDownload(CONTEXT_SOURCE.AGENTIC);
+    }
+
+    @Test
+    public void apiSecurityUsesTheSamePrinterAndSession() throws Exception {
+        assertSessionDownload(CONTEXT_SOURCE.API);
+    }
+
+    @Test
+    public void apiSecurityDoesNotCreateAScheduledCategory() {
+        assertNull(WeeklyReportCategory.fromContextSource(CONTEXT_SOURCE.API));
+        assertNull(WeeklyReportCategory.fromName("API"));
+    }
+
+    private void assertSessionDownload(CONTEXT_SOURCE source) throws Exception {
+        Context.contextSource.set(source);
         User user = new User();
         user.setLogin("report-admin");
         WeeklyReportAction action = new WeeklyReportAction();
@@ -56,9 +75,11 @@ public class TestWeeklyReportAction {
         ActionContext previous = ActionContext.getContext();
         ActionContext.of().withServletRequest(request).bind();
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<RBACDao> roles = mockStatic(RBACDao.class);
              MockedStatic<Token> tokens = mockStatic(Token.class);
              MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
             mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
+            roles.when(() -> RBACDao.getCurrentRoleForUser(user.getId(), 1_000_000)).thenReturn(RBAC.Role.ADMIN);
             tokens.when(() -> Token.generateAccessToken(user.getLogin(), "true")).thenReturn("login-token");
             client.when(() -> ApiRequest.postRequest(anyMap(), anyString(), anyString())).thenAnswer(call -> {
                 payload.set(new JSONObject((String) call.getArgument(2)));
@@ -71,11 +92,11 @@ public class TestWeeklyReportAction {
         }
         JSONObject job = payload.get();
         assertEquals(action.getJobId(), job.getString("reportId"));
-        assertTrue(job.getString("reportUrl").contains("/dashboard/argus/report/weekly?category=AGENTIC&week="));
+        assertTrue(job.getString("reportUrl").contains("/dashboard/argus/report/weekly?category=" + source.name() + "&week="));
         assertEquals("login-token", job.getString("accessToken"));
         assertEquals("current-session", job.getString("jsessionId"));
         assertEquals(1_000_000, job.getInt("accountId"));
-        assertEquals("AGENTIC", job.getString("contextSource"));
+        assertEquals(source.name(), job.getString("contextSource"));
         assertFalse(job.has("reportToken"));
     }
 
@@ -136,8 +157,42 @@ public class TestWeeklyReportAction {
     }
 
     @Test
-    public void dashboardsWithoutAWeeklyReportAreRefused() {
+    public void apiSecurityRequiresItsOwnAdminRoleForSubmitAndPoll() {
         Context.contextSource.set(CONTEXT_SOURCE.API);
+        WeeklyReportAction action = new WeeklyReportAction();
+        User user = new User();
+        action.setSession(Collections.singletonMap("user", user));
+        try (MockedStatic<RBACDao> roles = mockStatic(RBACDao.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            roles.when(() -> RBACDao.getCurrentRoleForUser(user.getId(), 1_000_000)).thenReturn(RBAC.Role.MEMBER);
+            assertEquals("ERROR", action.downloadWeeklyReportPdf());
+            action.setJobId("0123456789abcdef0123abcdef123456");
+            assertEquals("ERROR", action.downloadWeeklyReportPdf());
+            client.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    public void apiAdminCanPollTheSameCompletedJob() {
+        Context.contextSource.set(CONTEXT_SOURCE.API);
+        WeeklyReportAction action = new WeeklyReportAction();
+        User user = new User();
+        action.setSession(Collections.singletonMap("user", user));
+        action.setJobId("0123456789abcdef0123abcdef123456");
+        try (MockedStatic<RBACDao> roles = mockStatic(RBACDao.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            roles.when(() -> RBACDao.getCurrentRoleForUser(user.getId(), 1_000_000)).thenReturn(RBAC.Role.ADMIN);
+            client.when(() -> ApiRequest.postRequest(anyMap(), anyString(), anyString())).thenReturn(
+                    JsonNodeFactory.instance.objectNode().put("status", "COMPLETED").put("base64PDF", "JVBERg=="));
+            assertEquals("SUCCESS", action.downloadWeeklyReportPdf());
+            assertEquals("COMPLETED", action.getStatus());
+            assertEquals("JVBERg==", action.getPdf());
+        }
+    }
+
+    @Test
+    public void dashboardsWithoutAWeeklyReportAreRefused() {
+        Context.contextSource.set(CONTEXT_SOURCE.ENDPOINT);
         WeeklyReportAction action = new WeeklyReportAction();
         assertEquals("ERROR", action.downloadWeeklyReportPdf());
     }

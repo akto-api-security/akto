@@ -197,6 +197,18 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     }
 
     @Test
+    public void argusScheduleCannotPrintApiSecurity() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        Result result = new Result();
+        String token = reportToken();
+        when(request.getRequestURI()).thenReturn(ReportRenderToken.PAGE_PATH);
+        when(request.getHeader(ReportRenderToken.HEADER)).thenReturn(token);
+        when(request.getParameter("category")).thenReturn("API");
+        new UserDetailsFilter().doFilter(request, result.response, result.chain);
+        assertBlocked(result);
+    }
+
+    @Test
     public void verifiedWeeklyPageDoesNotRedirectToLoginOnSaas() throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
         Result result = new Result();
