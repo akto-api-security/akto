@@ -13231,8 +13231,17 @@
         <action name="api/weeklyReportAccess" class="com.akto.action.WeeklyReportAction" method="weeklyReportAccess">
             <interceptor-ref name="json" />
             <interceptor-ref name="defaultStack" />
+            <interceptor-ref name="roleAccessInterceptor">
+                <param name="featureLabel">ADMIN_ACTIONS</param>
+                <param name="accessType">READ</param>
+            </interceptor-ref>
             <result name="SUCCESS" type="json">
                 <param name="includeProperties">^allowed</param>
+            </result>
+            <result name="FORBIDDEN" type="json">
+                <param name="statusCode">403</param>
+                <param name="ignoreHierarchy">false</param>
+                <param name="includeProperties">^actionErrors.*</param>
             </result>
         </action>
 
