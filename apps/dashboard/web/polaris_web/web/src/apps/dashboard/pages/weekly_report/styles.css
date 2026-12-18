@@ -24,7 +24,7 @@
     box-shadow: 0 1px 4px rgba(23, 21, 31, 0.12);
     overflow: hidden;
 }
-/* Page 2 carries two tables: tighter spacing keeps its footer where page 1's is. */
+/* Pages 2 and 3 carry more sections: tighter spacing keeps the footer where page 1's is. */
 .awr-page-dense { gap: 16px; }
 
 @media print {
@@ -131,6 +131,27 @@
 .awr-warning { background: #FEF6E4; border: 1px solid #EBC98A; border-radius: 12px; padding: 20px 22px; display: flex; gap: 16px; align-items: flex-start; }
 .awr-warning-icon { flex: none; width: 40px; height: 40px; border-radius: 10px; background: #FDEBD0; display: flex; align-items: center; justify-content: center; }
 .awr-warning-title { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: #5C2E04; }
+
+.awr-cov { display: flex; flex-direction: column; gap: 10px; }
+.awr-cov-row { display: grid; grid-template-columns: 168px minmax(0, 1fr) 148px; gap: 12px; align-items: center; }
+.awr-cov-compact .awr-cov-row { grid-template-columns: 108px minmax(0, 1fr) 92px; gap: 8px; }
+.awr-cov-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.awr-cov-compact .awr-cov-name { font-size: 12px; }
+.awr-cov-bars { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.awr-cov-track { position: relative; height: 8px; background: #EDEBF3; border-radius: 999px; }
+.awr-cov-compact .awr-cov-track { height: 7px; }
+.awr-cov-fill { display: block; height: 100%; border-radius: 999px; }
+.awr-cov-tick { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: #17151F; border-radius: 1px; }
+.awr-cov-meta { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.awr-cov-pct { font-size: 13px; font-weight: 600; min-width: 36px; text-align: right; }
+.awr-cov-pill { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 999px; white-space: nowrap; }
+.awr-cov-up { background: #E6F4F1; color: #0F766E; }
+.awr-cov-down { background: #FDE8E7; color: #A1231A; }
+.awr-cov-flat { background: #EDEEF2; color: #4A4D5A; }
+.awr-cov-legend { display: flex; gap: 14px; align-items: center; font-size: 11px; color: #5D5A6B; }
+.awr-cov-legend i { display: inline-block; width: 10px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.awr-cov-tick-swatch { width: 2px !important; height: 10px !important; background: #17151F; border-radius: 1px; }
+.awr-gap-line { margin: 0; font-size: 13px; line-height: 1.5; color: #5D5A6B; }
 
 .awr-footer { margin-top: auto; padding-top: 14px; border-top: 1px solid #E4E2EC; display: flex; justify-content: space-between; font-size: 12px; color: #5D5A6B; }
 

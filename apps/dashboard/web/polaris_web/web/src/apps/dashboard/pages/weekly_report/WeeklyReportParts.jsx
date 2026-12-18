@@ -1,7 +1,9 @@
 // Shared building blocks for product weekly reports (Argus, Atlas).
-import { SEVERITIES, fmt, fmtDate } from './shared'
+import { SEVERITIES, fmt, fmtDate, coveragePct, ptsChangeText } from './shared'
 
 const SEVERITY_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
+const REPORT_PAGES = 3
+const SERIES_FILL = ['#5B3FD6', '#C9BFF2']
 
 export function ReportHeader({ page, period, customer, big, product, title }) {
     return (
@@ -13,7 +15,7 @@ export function ReportHeader({ page, period, customer, big, product, title }) {
                     <span className="awr-divider" />
                     <span className="awr-product">{product}</span>
                 </div>
-                <span className="awr-muted awr-small">Weekly Security Report · Page {page} of 2</span>
+                <span className="awr-muted awr-small">Weekly Security Report · Page {page} of {REPORT_PAGES}</span>
             </div>
             {big ? (
                 <div className="awr-title-row">
@@ -28,7 +30,7 @@ export function ReportHeader({ page, period, customer, big, product, title }) {
                 </div>
             ) : (
                 <div className="awr-title-row awr-baseline">
-                    <h1 className="awr-h1-small">Details &amp; recommended actions</h1>
+                    <h1 className="awr-h1-small">{title}</h1>
                     <span className="awr-muted awr-13">{period}</span>
                 </div>
             )}
@@ -91,11 +93,12 @@ export function TrendChart({ buckets, weekStart, valueKey = 'blocked', ariaLabel
     )
 }
 
-export function SeverityBoxes({ open, newThisWeek, compact }) {
+export function SeverityBoxes({ open, newThisWeek, compact, row }) {
+    const fourAcross = compact || row
     return (
-        <div className={compact ? 'awr-sev-grid-4' : 'awr-sev-grid-2'}>
+        <div className={fourAcross ? 'awr-sev-grid-4' : 'awr-sev-grid-2'}>
             {SEVERITIES.map((sev) => (
-                <div key={sev} className={`awr-sev awr-sev-${sev.toLowerCase()}${compact ? ' awr-sev-compact' : ''}`}>
+                <div key={sev} className={`awr-sev awr-sev-${sev.toLowerCase()}${fourAcross ? ' awr-sev-compact' : ''}`}>
                     <span className="awr-col awr-gap-2">
                         <span className="awr-sev-label">{SEVERITY_LABEL[sev]}</span>
                         {!compact && <span className="awr-small awr-ink">{fmt(newThisWeek?.[sev])} new this week</span>}
@@ -103,6 +106,100 @@ export function SeverityBoxes({ open, newThisWeek, compact }) {
                     <span className="awr-sev-count">{fmt(open?.[sev])}</span>
                 </div>
             ))}
+        </div>
+    )
+}
+
+function seriesPct(row, series) {
+    return coveragePct(row[series.coveredKey], row.totalClauses)
+}
+
+/** Headline % and change: combined coverage when the row has it, otherwise the first series. */
+function headlinePct(row, series) {
+    if (row.covered !== undefined) return coveragePct(row.covered, row.totalClauses)
+    return seriesPct(row, series)
+}
+
+function headlineDelta(row, series) {
+    const now = headlinePct(row, series)
+    const prev = row.lastCovered !== undefined
+        ? coveragePct(row.lastCovered, row.totalClauses)
+        : coveragePct(row[series.lastKey], row.totalClauses)
+    if (now === null || prev === null) return null
+    return now - prev
+}
+
+function changeTone(diff) {
+    if (diff > 0) return 'up'
+    if (diff < 0) return 'down'
+    return 'flat'
+}
+
+function CoverageTrack({ pct, lastPct, fill }) {
+    return (
+        <div className="awr-cov-track">
+            <span className="awr-cov-fill" style={{ width: `${pct || 0}%`, background: fill }} />
+            {lastPct !== null && lastPct !== undefined && (
+                <span className="awr-cov-tick" style={{ left: `${lastPct}%` }} title={`Last week ${lastPct}%`} />
+            )}
+        </div>
+    )
+}
+
+/**
+ * Horizontal coverage bars per framework.
+ * series: [{ key, label, coveredKey, lastKey }]. Compact shows the top 4 rows as one bar each.
+ */
+export function CoverageBars({ rows, series, compact, ariaLabel }) {
+    const primary = series[0]
+    const ranked = [...(rows || [])].sort((a, b) => (headlinePct(b, primary) || 0) - (headlinePct(a, primary) || 0))
+    const shown = compact ? ranked.slice(0, 4) : ranked
+    if (shown.length === 0) return <p className="awr-p awr-muted">Compliance coverage is unavailable.</p>
+    return (
+        <div className={compact ? 'awr-cov awr-cov-compact' : 'awr-cov'} role="img" aria-label={ariaLabel}>
+            {shown.map((row) => {
+                const pct = headlinePct(row, primary)
+                const delta = headlineDelta(row, primary)
+                const covered = row.covered !== undefined ? row.covered : row[primary.coveredKey]
+                return (
+                    <div key={row.framework} className="awr-cov-row">
+                        <div className="awr-cov-name" title={row.framework}>{row.framework}</div>
+                        <div className="awr-cov-bars">
+                            {compact ? (
+                                <CoverageTrack
+                                    pct={pct}
+                                    lastPct={row.lastCovered !== undefined
+                                        ? coveragePct(row.lastCovered, row.totalClauses)
+                                        : coveragePct(row[primary.lastKey], row.totalClauses)}
+                                    fill={SERIES_FILL[0]}
+                                />
+                            ) : series.map((s, i) => (
+                                <CoverageTrack
+                                    key={s.key}
+                                    pct={seriesPct(row, s)}
+                                    lastPct={coveragePct(row[s.lastKey], row.totalClauses)}
+                                    fill={SERIES_FILL[i] || SERIES_FILL[0]}
+                                />
+                            ))}
+                        </div>
+                        <div className="awr-cov-meta">
+                            <span className="awr-cov-pct">{pct === null ? '–' : `${pct}%`}</span>
+                            {!compact && (
+                                <span className="awr-muted awr-tiny awr-nowrap">
+                                    {fmt(covered)} / {fmt(row.totalClauses)}
+                                </span>
+                            )}
+                            <span className={`awr-cov-pill awr-cov-${changeTone(delta)}`}>{ptsChangeText(delta)}</span>
+                        </div>
+                    </div>
+                )
+            })}
+            <div className="awr-cov-legend">
+                {(compact ? [primary] : series).map((s, i) => (
+                    <span key={s.key}><i style={{ background: SERIES_FILL[compact ? 0 : i] || SERIES_FILL[0] }} />{s.label}</span>
+                ))}
+                <span><i className="awr-cov-tick-swatch" />Last week</span>
+            </div>
         </div>
     )
 }

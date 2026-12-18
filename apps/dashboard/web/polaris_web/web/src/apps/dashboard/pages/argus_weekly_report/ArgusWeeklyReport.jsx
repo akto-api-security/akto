@@ -1,4 +1,4 @@
-// Argus weekly security report: two Letter-size pages, printed to PDF for the weekly email.
+// Argus weekly security report: three Letter-size pages, printed to PDF for the weekly email.
 // Print route, with no app chrome: /dashboard/argus/report/weekly?category=AGENTIC&week=YYYY-MM-DD
 // &debug=1 lists the API value behind every number; &variant=notests forces the no-tests page 1.
 // The dashboard shows the same pages in ArgusWeeklyReportView (Posture Overview > Weekly report).
@@ -7,9 +7,10 @@ import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
-import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
-import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
+import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, CoverageBars, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
+import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart, coverageTotals, uncoveredLine } from '../weekly_report/shared'
 import { fetchArgusWeeklyReport } from './argusWeeklyReportData'
+import { ARGUS_COMPLIANCE_SERIES, ARGUS_COMPLIANCE_SNAPSHOT } from './argusComplianceDummyData'
 import '../weekly_report/styles.css'
 
 // Set the category before the first request so every call runs as Argus (x-context-source: AGENTIC).
@@ -98,6 +99,16 @@ function buildActions(r) {
     if (r.redTeam.testsRun === 0) {
         actions.push({ title: 'Schedule recurring red-team tests', why: 'Run tests weekly so each report reflects your agents’ current state.' })
     }
+    const failing = r.compliance?.failing || []
+    if (failing.length > 0) {
+        const byFramework = {}
+        failing.forEach((row) => { byFramework[row.framework] = (byFramework[row.framework] || 0) + 1 })
+        const [framework, count] = Object.entries(byFramework).sort((a, b) => b[1] - a[1])[0]
+        actions.push({
+            title: `Close ${plural(failing.length, 'clause')} with failing tests`,
+            why: `${count} of them ${count === 1 ? 'is' : 'are'} in ${framework}.`,
+        })
+    }
     if ((open.HIGH || 0) > 0) {
         actions.push({ title: `Triage ${plural(open.HIGH, 'high-severity finding')}`, why: 'Assign each one an owner and a target date.' })
     }
@@ -160,8 +171,10 @@ function PageOne({ r, customer, period }) {
             </section>
             <section className="awr-two-col">
                 <div className="awr-col awr-gap-10">
-                    <h2 className="awr-h2">Open findings by severity</h2>
-                    <SeverityBoxes open={r.findings.open} newThisWeek={r.findings.newThisWeek} />
+                    <h2 className="awr-h2">Compliance coverage</h2>
+                    <CoverageBars rows={r.compliance?.frameworks} series={ARGUS_COMPLIANCE_SNAPSHOT} compact
+                        ariaLabel="Top frameworks by combined coverage" />
+                    <span className="awr-muted awr-small">Top frameworks by combined coverage. Full detail is on page 3.</span>
                 </div>
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">8-week trend</h2>
@@ -244,7 +257,11 @@ function PageOneNoTests({ r, customer, period }) {
 function PageTwo({ r, customer, period }) {
     return (
         <div className="awr-page awr-page-dense">
-            <ReportHeader page={2} period={period} customer={customer} product="Argus" />
+            <ReportHeader page={2} period={period} customer={customer} product="Argus" title="This week in detail" />
+            <section className="awr-col awr-gap-8">
+                <h2 className="awr-h2">Open findings by severity</h2>
+                <SeverityBoxes open={r.findings.open} newThisWeek={r.findings.newThisWeek} row />
+            </section>
             <section className="awr-col awr-gap-8">
                 <h2 className="awr-h2">Top open findings</h2>
                 {r.findings.top.length === 0 ? <p className="awr-p awr-muted">No open findings.</p> : (
@@ -286,6 +303,52 @@ function PageTwo({ r, customer, period }) {
                     </table>
                 )}
             </section>
+            <Footer customer={customer} />
+        </div>
+    )
+}
+
+function PageThree({ r, customer, period }) {
+    const compliance = r.compliance
+    const totals = coverageTotals(compliance?.frameworks)
+    const redTeamCovered = (compliance?.frameworks || []).reduce((n, f) => n + (f.redTeamCovered || 0), 0)
+    const guardrailCovered = (compliance?.frameworks || []).reduce((n, f) => n + (f.guardrailCovered || 0), 0)
+    const failingCount = compliance?.failing?.length || 0
+    return (
+        <div className="awr-page awr-page-dense">
+            <ReportHeader page={3} period={period} customer={customer} product="Argus" title="Compliance & next steps" />
+            {!compliance ? (
+                <p className="awr-p awr-muted">Compliance coverage is unavailable.</p>
+            ) : (
+                <>
+                    <p className="awr-p">
+                        Red-team tests covered {fmt(redTeamCovered)} of {fmt(totals.total)} clauses; guardrails enforced {fmt(guardrailCovered)}.
+                        {failingCount > 0 ? ` ${plural(failingCount, 'clause')} ${failingCount === 1 ? 'has' : 'have'} failing tests.` : ' No clauses have failing tests.'}
+                    </p>
+                    <section className="awr-col awr-gap-8">
+                        <h2 className="awr-h2">Coverage by framework</h2>
+                        <CoverageBars rows={compliance.frameworks} series={ARGUS_COMPLIANCE_SERIES}
+                            ariaLabel="Red teaming and guardrail coverage by framework" />
+                        <p className="awr-gap-line">{uncoveredLine(compliance.uncovered)}</p>
+                    </section>
+                    <section className="awr-col awr-gap-8">
+                        <h2 className="awr-h2">Clauses with failing red-team tests</h2>
+                        <table className="awr-table">
+                            <thead><tr><th>Framework</th><th>Clause</th><th className="awr-right">Open issues</th><th>Highest severity</th></tr></thead>
+                            <tbody>
+                                {compliance.failing.map((row, i) => (
+                                    <tr key={i}>
+                                        <td className="awr-nowrap">{row.framework}</td>
+                                        <td className="awr-strong-500 awr-clip" title={row.clause}>{row.clause}</td>
+                                        <td className="awr-right">{fmt(row.openIssues)}</td>
+                                        <td><span className={`awr-pill awr-sev-${(row.severity || '').toLowerCase()}`}>{SEVERITY_LABEL[row.severity] || row.severity}</span></td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </section>
+                </>
+            )}
             <section className="awr-col awr-gap-10">
                 <h2 className="awr-h2">Recommended next steps</h2>
                 <div className="awr-action-grid">
@@ -325,6 +388,7 @@ function DebugPanel({ r }) {
         ['8-week trend', r.guardrail.trend.map((b) => b.blocked).join(', '), 'fetchGuardrailActionCounts(56 days) → days[].blocked summed per week'],
         ['Top policy', r.guardrail.topPolicies.map((p) => `${p.name}: ${p.count}`).join(', '), 'fetchGuardrailTopPolicies'],
         ['Last test run', r.lastRun ? `${r.lastRun.name} @ ${r.lastRun.endTimestamp}` : '–', 'retrieveAllCollectionTests (scheduled before week end; newest that finished before it)'],
+        ['Compliance', 'dummy data', 'argusComplianceDummyData.js'],
     ]
     return (
         <div className="awr-debug">
@@ -394,6 +458,7 @@ export function ArgusWeeklyReportPages({ report, forceNoTests }) {
                 ? <PageOneNoTests r={report} customer={customer} period={period} />
                 : <PageOne r={report} customer={customer} period={period} />}
             <PageTwo r={report} customer={customer} period={period} />
+            <PageThree r={report} customer={customer} period={period} />
         </>
     )
 }

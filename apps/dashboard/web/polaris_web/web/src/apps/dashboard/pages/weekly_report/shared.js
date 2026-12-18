@@ -74,3 +74,33 @@ export function changeText(diff, suffix = 'vs last week') {
     if (diff === 0) return `No change ${suffix}`
     return `${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))} ${suffix}`
 }
+
+/** Whole-number coverage percent, or null when the framework has no clauses. */
+export function coveragePct(covered, total) {
+    if (covered === null || covered === undefined || !total) return null
+    return Math.round((covered * 100) / total)
+}
+
+/** Coverage-point change for pills: "+12 pts", "−5 pts", "No change". */
+export function ptsChangeText(diff) {
+    if (diff === null || diff === undefined) return 'No change'
+    if (diff === 0) return 'No change'
+    return `${diff > 0 ? '+' : '−'}${Math.abs(diff)} pts`
+}
+
+/** Sum covered and total clauses across frameworks. */
+export function coverageTotals(rows, coveredKey = 'covered') {
+    return (rows || []).reduce((acc, row) => ({
+        covered: acc.covered + (row[coveredKey] || 0),
+        lastCovered: acc.lastCovered + (row.lastCovered || 0),
+        total: acc.total + (row.totalClauses || 0),
+    }), { covered: 0, lastCovered: 0, total: 0 })
+}
+
+/** "Not yet covered: LLM08, LLM10, Agentic05 +4 more" */
+export function uncoveredLine(labels) {
+    if (!labels || labels.length === 0) return 'Every tracked clause was covered this week.'
+    const shown = labels.slice(0, 3)
+    const extra = labels.length - shown.length
+    return `Not yet covered: ${shown.join(', ')}${extra > 0 ? ` +${fmt(extra)} more` : ''}`
+}

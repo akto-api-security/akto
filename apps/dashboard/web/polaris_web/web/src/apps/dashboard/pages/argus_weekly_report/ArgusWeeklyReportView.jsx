@@ -1,6 +1,6 @@
 // Argus weekly report inside the dashboard: Posture Overview > Weekly report. Admins of accounts with
 // the ARGUS_WEEKLY_REPORT feature only, like the button and the email.
-// Shows the same two pages as the weekly email for last week (the last one that has ended), and downloads
+// Shows the same three pages as the weekly email for last week (the last one that has ended), and downloads
 // them as the same PDF. Only last week: the report describes the account at the end of the week, and for
 // older weeks some sections could only show today's state.
 import { useEffect, useRef, useState } from 'react'

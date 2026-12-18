@@ -5,6 +5,7 @@ import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
 import { DAY, WEEK, SEVERITIES, settle } from '../weekly_report/shared'
+import { ARGUS_COMPLIANCE_DUMMY } from './argusComplianceDummyData'
 
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
@@ -193,6 +194,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
             endTimestamp: runEnd(latestRun),
             state: latestRun.state,
         } : null,
+        compliance: ARGUS_COMPLIANCE_DUMMY,
         raw: data,
         errors,
     }
