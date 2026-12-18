@@ -309,10 +309,7 @@ function Jira() {
                     aktoStatusMappings: project?.enableBiDirIntegration
                         ? aktoStatusMappings : null,
                 },
-                statuses: project?.statuses || [],
-                priorityFieldMapping: project?.enablePriorityMapping && project?.priorityFieldMapping
-                    ? project.priorityFieldMapping
-                    : null
+                statuses: project?.statuses || []
             };
         })
         return {apiToken, userEmail, baseUrl, projectMappings, jiraType};
@@ -467,6 +464,7 @@ function Jira() {
                     });
                   }
                 });
+                actions.setExistingProjectIds(existingProjectIds.filter(id => id !== projectId));
                 actions.removeProject(index);
                 actions.setLoadingProjectIndex(null);
                 func.setToast(true, false, "Project removed successfully");
@@ -758,6 +756,7 @@ function Jira() {
                                         <AllowedAction allowed={canCallAll('api/jira/fetchAvailableFieldsForMapping', 'api/jira/savePriorityFieldMapping')}>
                                         <Button
                                             size='slim'
+                                            disabled={!project?.projectId?.trim() || !existingProjectIds.includes(project.projectId)}
                                             onClick={() => handleStartPriorityMapping(index, project)}
                                         >
                                             Edit Mapping
@@ -767,7 +766,7 @@ function Jira() {
                                         <AllowedAction allowed={canCallAll('api/jira/fetchAvailableFieldsForMapping', 'api/jira/savePriorityFieldMapping')}>
                                         <Button
                                             size='slim'
-                                            disabled={!project?.projectId?.trim()}
+                                            disabled={!project?.projectId?.trim() || !existingProjectIds.includes(project.projectId)}
                                             onClick={() => handleStartPriorityMapping(index, project)}
                                         >
                                             Configure Mapping
@@ -975,6 +974,7 @@ function Jira() {
                                                 <AllowedAction allowed={canCall('api/jira/savePriorityFieldMapping')}>
                                                 <Button
                                                     primary
+                                                    disabled={!project?.projectId?.trim() || !existingProjectIds.includes(project.projectId)}
                                                     onClick={() => handleSavePriorityMapping(index, project)}
                                                 >
                                                     Save Mapping

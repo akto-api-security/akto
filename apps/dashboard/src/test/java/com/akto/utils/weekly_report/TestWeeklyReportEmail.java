@@ -38,8 +38,25 @@ public class TestWeeklyReportEmail {
         assertTrue(html.contains("Hi Ankush,"));
         assertTrue(html.contains("Monday, Nov 23 – Sunday, Nov 29, 2026"));
         assertTrue(html.contains("https://app.akto.io/dashboard/agentic-dashboard"));
+        assertTrue(html.contains(WeeklyReportCategory.AGENTIC.getSummary()));
         assertTrue(content(mail, "text/plain").startsWith("Hi Ankush,"));
         assertFalse("no placeholder left unfilled", html.contains("${"));
+    }
+
+    @Test
+    public void atlasEmailUsesItsOwnSummaryAndDashboard() {
+        User user = new User();
+        user.setLogin("someone@example.com");
+        user.setName("Ankush");
+        WeeklyReportEmail.Report report = new WeeklyReportEmail.Report(WeeklyReportCategory.ENDPOINT, "Acme",
+                LocalDate.of(2026, 11, 23), "https://app.akto.io/dashboard/security-posture");
+        Mail mail = WeeklyReportEmail.build(report, user, "UERG");
+        assertEquals("Your Akto Atlas weekly security report: Nov 23 – Nov 29, 2026", mail.getPersonalization().get(0).getSubject());
+        String html = content(mail, "text/html");
+        assertTrue(html.contains(WeeklyReportCategory.ENDPOINT.getSummary()));
+        assertTrue(html.contains("https://app.akto.io/dashboard/security-posture"));
+        assertFalse(html.contains("${"));
+        assertEquals("Akto-Atlas-Weekly-Report-2026-11-23.pdf", mail.getAttachments().get(0).getFilename());
     }
 
     @Test

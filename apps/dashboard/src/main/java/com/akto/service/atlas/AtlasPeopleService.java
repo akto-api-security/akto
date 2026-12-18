@@ -272,6 +272,7 @@ public class AtlasPeopleService {
             row.put("violationCount", sum(violationsBySeverity));
             row.put("riskScore", riskScore);
             row.put("lastHeartbeat", lastHeartbeat);
+            row.put("firstSeen", firstSeen);
             return row;
         }
 

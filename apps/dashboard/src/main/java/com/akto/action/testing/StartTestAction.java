@@ -1,5 +1,7 @@
 package com.akto.action.testing;
 
+import static com.akto.service.TimedService.requestStep;
+
 import com.akto.action.UserAction;
 import com.akto.audit_logs_util.Audit;
 import com.akto.billing.UsageMetricUtils;
@@ -785,16 +787,16 @@ public class StartTestAction extends UserAction {
 
         Bson sort = Sorts.descending(TestingRunResultSummary.START_TIMESTAMP);
 
-        this.testingRunResultSummaries = TestingRunResultSummariesDao.instance.findAll(Filters.and(filterQ), 0,
-                limitForTestingRunResultSummary, sort);
-        this.testingRun = TestingRunDao.instance.findOne(Filters.eq("_id", testingRunId));
+        this.testingRunResultSummaries = requestStep("summaries", () -> TestingRunResultSummariesDao.instance
+                .findAll(Filters.and(filterQ), 0, limitForTestingRunResultSummary, sort));
+        this.testingRun = requestStep("testingRun", () -> TestingRunDao.instance.findOne(Filters.eq("_id", testingRunId)));
 
-        long cicdCount =  TestingRunDao.instance.count(
+        long cicdCount = requestStep("cicdCount", () -> TestingRunDao.instance.count(
             Filters.and(
                 Filters.eq(Constants.ID, testingRunId),
                 getTestingRunTypeFilter(TestingRunType.CI_CD)
             )
-        );
+        ));
 
         this.testingRunType = TestingRunType.ONE_TIME;
         if (cicdCount > 0) {
@@ -808,13 +810,13 @@ public class StartTestAction extends UserAction {
         if (this.testingRun != null && this.testingRun.getTestIdConfig() == 1) {
             WorkflowTestingEndpoints workflowTestingEndpoints = (WorkflowTestingEndpoints) testingRun
                     .getTestingEndpoints();
-            this.workflowTest = WorkflowTestsDao.instance
-                    .findOne(Filters.eq("_id", workflowTestingEndpoints.getWorkflowTest().getId()));
+            this.workflowTest = requestStep("workflow", () -> WorkflowTestsDao.instance
+                    .findOne(Filters.eq("_id", workflowTestingEndpoints.getWorkflowTest().getId())));
         }
 
-        TestingRunConfig runConfig = TestingRunConfigDao.instance.findOne(
+        TestingRunConfig runConfig = requestStep("runConfig", () -> TestingRunConfigDao.instance.findOne(
             Filters.eq("_id", this.testingRun.getTestIdConfig()), Projections.exclude("collectionWiseApiInfoKey")
-        );
+        ));
 
         this.testingRun.setTestingRunConfig(runConfig);
 
@@ -1599,7 +1601,8 @@ public class StartTestAction extends UserAction {
     public String getCurrentTestStateStatus(){
         // polling api
         try {
-            List<TestingRunResultSummary> runningTrrs = TestingRunResultSummariesDao.instance.getCurrentRunningTestsSummaries();
+            List<TestingRunResultSummary> runningTrrs = requestStep("runningSummaries",
+                    TestingRunResultSummariesDao.dashboardReads::getCurrentRunningTestsSummaries);
 
             // Keep only runs visible in the current dashboard context (API / Argus / Atlas / DAST) and to this user,
             // same filter as the testing runs list and the queued count below.
@@ -1609,8 +1612,8 @@ public class StartTestAction extends UserAction {
                     .filter(Objects::nonNull)
                     .distinct()
                     .collect(Collectors.toList());
-                Set<ObjectId> visibleTestingRunIds = TestingRunDao.instance
-                    .findAllWithRbacAndContext(Filters.in(Constants.ID, runningTestingRunIds), 0, 0, null)
+                Set<ObjectId> visibleTestingRunIds = requestStep("visibleRuns", () -> TestingRunDao.instance
+                    .findAllWithRbacAndContext(Filters.in(Constants.ID, runningTestingRunIds), 0, 0, null))
                     .stream()
                     .map(TestingRun::getId)
                     .collect(Collectors.toSet());
@@ -1628,9 +1631,9 @@ public class StartTestAction extends UserAction {
                 totalRunningTests += currentTestsStoredForSummary;
                 currentTestsRunningList.add(new StatusForIndividualTest(summary.getTestingRunId().toHexString(), totalInitiatedTests, totalRunningTests));
             }
-            int totalTestsQueued = (int) TestingRunDao.instance.countWithRbacAndContext(
+            int totalTestsQueued = requestStep("queuedCount", () -> (int) TestingRunDao.instance.countWithRbacAndContext(
                 Filters.eq(TestingRun.STATE, State.SCHEDULED)
-            );
+            ));
 
             this.currentTestsStatus = new CurrentTestsStatus(totalTestsQueued, totalRunningTests, totalInitiatedTests, currentTestsRunningList);
         } catch (Exception e) {

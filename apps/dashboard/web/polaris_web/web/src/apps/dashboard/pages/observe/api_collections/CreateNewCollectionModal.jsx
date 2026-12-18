@@ -7,6 +7,7 @@ import { produce } from "immer"
 import OperatorDropdown from "../../../components/layouts/OperatorDropdown";
 import { usePermissions, whenAllowed } from "@/util/permissions";
 import { getDashboardCategory, mapLabel } from '@/apps/main/labelHelper'
+import { MAX_COLLECTION_NAME_LENGTH } from "./Utils"
 
 function CreateNewCollectionModal(props) {
 
@@ -122,9 +123,9 @@ function CreateNewCollectionModal(props) {
                     value={newCollectionName}
                     onChange={handleNewCollectionNameChange}
                     autoComplete="off"
-                    maxLength="24"
+                    maxLength={MAX_COLLECTION_NAME_LENGTH}
                     suffix={(
-                        <Text>{newCollectionName.length}/24</Text>
+                        <Text>{newCollectionName.length}/{MAX_COLLECTION_NAME_LENGTH}</Text>
                     )}
                     autoFocus
                 />

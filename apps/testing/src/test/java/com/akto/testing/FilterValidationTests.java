@@ -9,8 +9,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.Before;
 import org.junit.Test;
 
+import com.akto.dao.context.Context;
 import com.akto.dto.ApiInfo;
 import com.akto.dto.OriginalHttpRequest;
 import com.akto.dto.OriginalHttpResponse;
@@ -23,7 +25,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 
 public class FilterValidationTests {
-    
+
+    // Filter reads the account id; without it each failure is logged and waits on Mongo.
+    @Before
+    public void setAccount() {
+        Context.accountId.set(1_000_000);
+    }
 
     @Test
     public void testHappyCase() {

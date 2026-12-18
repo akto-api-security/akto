@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.junit.AfterClass;
 import org.junit.Before;
 
 import com.akto.MongoBasedTest;
@@ -44,6 +45,11 @@ public abstract class ArgusScopeTestBase extends MongoBasedTest {
     protected static void setDashboardMode(String mode) throws Exception {
         SetupDao.instance.getMCollection().drop();
         if (mode != null) SetupDao.instance.insertOne(new Setup(mode));
+        resetDashboardModeCache();
+    }
+
+    @AfterClass
+    public static void resetDashboardModeCache() throws ReflectiveOperationException {
         java.lang.reflect.Field lastFetched = DashboardMode.class.getDeclaredField("lastSaasFetched");
         lastFetched.setAccessible(true);
         lastFetched.setInt(null, 0);

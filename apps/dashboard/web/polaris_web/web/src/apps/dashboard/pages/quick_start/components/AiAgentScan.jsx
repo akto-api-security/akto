@@ -1,10 +1,12 @@
 import { Box, Button, ButtonGroup, Checkbox, Divider, HorizontalStack, Select, Text, TextField, VerticalStack } from '@shopify/polaris';
 import { DeleteMinor } from '@shopify/polaris-icons';
-import { useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import api from '../api';
 import func from "@/util/func"
 import TestRoleDropdown from '../../../components/shared/TestRoleDropdown';
 import MiniTestingSelector from './MiniTestingSelector';
+
+const SampleDataComponent = lazy(() => import('../../../components/shared/SampleDataComponent'))
 
 const MAX_HEADERS = 5
 const AGENT_TYPES = [{ label: 'HTTP', value: 'HTTP' }, { label: 'WebSocket', value: 'WEBSOCKET' }]
@@ -13,9 +15,71 @@ const METHODS = ['POST', 'GET', 'PUT', 'PATCH', 'DELETE'].map(m => ({ label: m, 
 const toWebSocketUrl = (value) => (value || '').trim().replace(/^http(s?):\/\//i, 'ws$1://')
 const IMPORT_POLL_INTERVAL_MS = 2000
 const IMPORT_MAX_POLLS = 300
+const PREVIEW_DEBOUNCE_MS = 500
 // import errors (e.g. a refused WebSocket handshake) are long, so they stay up long enough to read
 const ERROR_TOAST_MS = 10000
 const showError = (message) => func.setToast(true, true, message, undefined, ERROR_TOAST_MS)
+
+function updateHeaderRow(setList, index, field, val) {
+    setList(prev => {
+        const updated = [...prev]
+        updated[index] = { ...updated[index], [field]: val }
+        return updated
+    })
+}
+
+function removeHeaderRow(setList, index) {
+    setList(prev => prev.filter((_, i) => i !== index))
+}
+
+function headersArrayToObject(list) {
+    const obj = {}
+    for (const h of list) {
+        if (h.key && h.key.trim()) {
+            obj[h.key.trim()] = h.value || ''
+        }
+    }
+    return Object.keys(obj).length > 0 ? obj : null
+}
+
+const HeaderRows = ({ title, rows, setRows }) => (
+    <VerticalStack gap="2">
+        <Text variant="bodyMd" fontWeight="medium">{title}</Text>
+        {rows.map((header, index) => (
+            <HorizontalStack key={index} gap="2" blockAlign="center">
+                <Box minWidth="200px">
+                    <TextField
+                        label=""
+                        labelHidden
+                        placeholder="Header key"
+                        value={header.key}
+                        onChange={(val) => updateHeaderRow(setRows, index, 'key', val)}
+                    />
+                </Box>
+                <Box minWidth="200px">
+                    <TextField
+                        label=""
+                        labelHidden
+                        placeholder="Header value"
+                        value={header.value}
+                        onChange={(val) => updateHeaderRow(setRows, index, 'value', val)}
+                    />
+                </Box>
+                <Button
+                    plain
+                    icon={DeleteMinor}
+                    onClick={() => removeHeaderRow(setRows, index)}
+                    accessibilityLabel="Remove header"
+                />
+            </HorizontalStack>
+        ))}
+        {rows.length < MAX_HEADERS && (
+            <Box>
+                <Button plain onClick={() => setRows(prev => [...prev, { key: '', value: '' }])}>+ Add header</Button>
+            </Box>
+        )}
+    </VerticalStack>
+)
 
 const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.", defaultRequestBody = { "model": "llama3.2", "prompt": "Why is the sky blue?" }, docsLink = "https://docs.akto.io/ai-security" }) => {
     const [loading, setLoading] = useState(false)
@@ -34,46 +98,90 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
     const [miniTestingName, setMiniTestingName] = useState('')
     const [agentType, setAgentType] = useState('HTTP')
     const [method, setMethod] = useState('POST')
+    const [importResult, setImportResult] = useState(null)
+    const [preview, setPreview] = useState(null)
+    const [importWithoutTest, setImportWithoutTest] = useState(false)
+    const [testedUploadId, setTestedUploadId] = useState(null)
 
     const isWebSocket = agentType === 'WEBSOCKET'
     const hasEvent = isWebSocket && useCustomRequestBody && customRequestBody.trim().length > 0
     // a WebSocket event can be sent to the connection imported earlier under the same agent name
     const canImport = (url && url.length > 0) || (hasEvent && collectionName.trim().length > 0)
 
-    function updateHeaderRow(setList, index, field, val) {
-        setList(prev => {
-            const updated = [...prev]
-            updated[index] = { ...updated[index], [field]: val }
-            return updated
-        })
-    }
+    const defaultBodyJson = JSON.stringify(defaultRequestBody)
 
-    function addHeaderRow(list, setList) {
-        if (list.length < MAX_HEADERS) {
-            setList(prev => [...prev, { key: '', value: '' }])
+    const payload = useMemo(() => {
+        // WebSocket: the body is the event, and none means import only the connection; GET has no body,
+        // only POST falls back to the default body
+        let requestBody
+        if (isWebSocket) {
+            requestBody = hasEvent ? customRequestBody : null
+        } else if (method === 'GET') {
+            requestBody = null
+        } else if (method !== 'POST') {
+            requestBody = useCustomRequestBody ? customRequestBody : null
+        } else {
+            requestBody = useCustomRequestBody ? customRequestBody : defaultBodyJson
         }
-    }
+        return {
+            url: isWebSocket && url ? toWebSocketUrl(url) : url,
+            testRoleId: useTestRole ? testRole : null,
+            requestBody: requestBody || null,
+            customHeaders: headersArrayToObject(headers),
+            collectionName: collectionName.trim() || null,
+            customResponseBody: useCustomResponse ? (customResponseBody || null) : null,
+            customResponseStatusCode: useCustomResponse && customResponseStatusCode ? parseInt(customResponseStatusCode, 10) : null,
+            customResponseHeaders: useCustomResponse ? headersArrayToObject(responseHeaders) : null,
+            miniTestingName: useMiniTesting && !useCustomResponse ? (miniTestingName || null) : null,
+            method: isWebSocket ? null : method,
+        }
+    }, [isWebSocket, hasEvent, method, useCustomRequestBody, customRequestBody, defaultBodyJson, url, useTestRole, testRole,
+        headers, collectionName, useCustomResponse, customResponseBody, customResponseStatusCode, responseHeaders,
+        useMiniTesting, miniTestingName])
 
-    function removeHeaderRow(setList, index) {
-        setList(prev => prev.filter((_, i) => i !== index))
-    }
-
-    function headersArrayToObject(list) {
-        const obj = {}
-        for (const h of list) {
-            if (h.key && h.key.trim()) {
-                obj[h.key.trim()] = h.value || ''
+    useEffect(() => {
+        if (isWebSocket || !payload.url) {
+            setPreview(null)
+            return
+        }
+        let cancelled = false
+        const timer = setTimeout(async () => {
+            try {
+                const res = await api.previewAgentImport(
+                    payload.url, payload.testRoleId, payload.requestBody, payload.customHeaders, payload.method
+                )
+                if (!cancelled) {
+                    setPreview(res.previewMessage ? { message: res.previewMessage } : null)
+                }
+            } catch (err) {
+                if (!cancelled) {
+                    setPreview(null)
+                }
             }
+        }, PREVIEW_DEBOUNCE_MS)
+        return () => {
+            cancelled = true
+            clearTimeout(timer)
         }
-        return Object.keys(obj).length > 0 ? obj : null
-    }
+    }, [isWebSocket, payload])
+
+    useEffect(() => {
+        setTestedUploadId(null)
+    }, [payload])
+
+    const testFirst = !isWebSocket && !useCustomResponse && !importWithoutTest
 
     const waitForImport = async (uploadId) => {
         for (let i = 0; i < IMPORT_MAX_POLLS; i++) {
             await new Promise(resolve => setTimeout(resolve, IMPORT_POLL_INTERVAL_MS))
             const res = await api.fetchAgentImportStatus(uploadId)
+            if (res.uploadStatus === 'SUCCEEDED' || res.uploadStatus === 'FAILED') {
+                setImportResult(res.sampleMessage
+                    ? { message: res.sampleMessage, isWebSocket: func.isWebSocketApiType(JSON.parse(res.sampleMessage).type) }
+                    : null)
+            }
             if (res.uploadStatus === 'SUCCEEDED') {
-                return true
+                return !res.warning
             }
             if (res.uploadStatus === 'FAILED') {
                 showError(res.errorMessage || "AI agent import failed.")
@@ -84,72 +192,81 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
         return false
     }
 
+    const resetForm = () => {
+        setUrl('')
+        setCollectionName('')
+        setCustomRequestBody('')
+        setUseCustomRequestBody(false)
+        setUseTestRole(false)
+        setTestRole('')
+        setHeaders([])
+        setUseCustomResponse(false)
+        setCustomResponseBody('')
+        setCustomResponseStatusCode('200')
+        setResponseHeaders([])
+        setUseMiniTesting(false)
+        setMiniTestingName('')
+        setAgentType('HTTP')
+        setMethod('POST')
+    }
+
+    const showServerError = (err) => {
+        // the request handler already toasted the server's reason for 2s; show it again for longer
+        const serverError = err?.response?.data?.actionErrors?.[0]
+        if (serverError) {
+            showError(serverError)
+        }
+    }
+
     const handleImport = async () => {
         if (!canImport) {
             showError("Please enter a valid URL.")
             return
         }
-        const urlToSend = isWebSocket && url ? toWebSocketUrl(url) : url
         if (isWebSocket && !useCustomResponse && !(useMiniTesting && miniTestingName)) {
             showError("WebSocket agents are reached via a mini-testing module, select one.")
             return
         }
 
-        // WebSocket: the body is the event, and none means import only the connection; GET has no body,
-        // only POST falls back to the default body
-        let requestBodyToSend
-        if (isWebSocket) {
-            requestBodyToSend = hasEvent ? customRequestBody : null
-        } else if (method === 'GET') {
-            requestBodyToSend = null
-        } else if (method !== 'POST') {
-            requestBodyToSend = useCustomRequestBody ? customRequestBody : null
-        } else {
-            requestBodyToSend = useCustomRequestBody ? customRequestBody : JSON.stringify(defaultRequestBody)
-        }
-
         setLoading(true)
+        setImportResult(null)
+        setTestedUploadId(null)
         try {
-            const testRoleToSend = useTestRole ? testRole : null
-            const customHeaders = headersArrayToObject(headers)
-            const collectionNameToSend = collectionName.trim() || null
-            const customResponseBodyToSend = useCustomResponse ? (customResponseBody || null) : null
-            const customResponseStatusCodeToSend = useCustomResponse && customResponseStatusCode
-                ? parseInt(customResponseStatusCode, 10)
-                : null
-            const customResponseHeadersToSend = useCustomResponse ? headersArrayToObject(responseHeaders) : null
-            const miniTestingNameToSend = useMiniTesting && !useCustomResponse ? (miniTestingName || null) : null
             const started = await api.importFromUrl(
-                urlToSend, testRoleToSend, requestBodyToSend || null, customHeaders, collectionNameToSend,
-                customResponseBodyToSend, customResponseStatusCodeToSend, customResponseHeadersToSend,
-                miniTestingNameToSend, isWebSocket ? null : method
+                payload.url, payload.testRoleId, payload.requestBody, payload.customHeaders, payload.collectionName,
+                payload.customResponseBody, payload.customResponseStatusCode, payload.customResponseHeaders,
+                payload.miniTestingName, payload.method, testFirst
             )
             const succeeded = await waitForImport(started.uploadId)
             if (!succeeded) {
                 return
             }
-            func.setToast(true, false, "AI agent imported successfully.")
-            setUrl('')
-            setCollectionName('')
-            setCustomRequestBody('')
-            setUseCustomRequestBody(false)
-            setUseTestRole(false)
-            setTestRole('')
-            setHeaders([])
-            setUseCustomResponse(false)
-            setCustomResponseBody('')
-            setCustomResponseStatusCode('200')
-            setResponseHeaders([])
-            setUseMiniTesting(false)
-            setMiniTestingName('')
-            setAgentType('HTTP')
-            setMethod('POST')
-        } catch (err) {
-            // the request handler already toasted the server's reason for 2s; show it again for longer
-            const serverError = err?.response?.data?.actionErrors?.[0]
-            if (serverError) {
-                showError(serverError)
+            if (testFirst) {
+                setTestedUploadId(started.uploadId)
+                return
             }
+            func.setToast(true, false, "AI agent imported successfully.")
+            resetForm()
+        } catch (err) {
+            showServerError(err)
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    const handleImportTested = async () => {
+        setLoading(true)
+        try {
+            const res = await api.importTestedAgent(testedUploadId, payload.collectionName)
+            if (res.warning) {
+                showError(res.warning)
+                setTestedUploadId(null)
+                return
+            }
+            func.setToast(true, false, "AI agent imported successfully.")
+            resetForm()
+        } catch (err) {
+            showServerError(err)
         } finally {
             setLoading(false)
         }
@@ -237,42 +354,7 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
                     />
                 )}
 
-                <VerticalStack gap="2">
-                    <Text variant="bodyMd" fontWeight="medium">Custom Headers</Text>
-                    {headers.map((header, index) => (
-                        <HorizontalStack key={index} gap="2" blockAlign="center">
-                            <Box minWidth="200px">
-                                <TextField
-                                    label=""
-                                    labelHidden
-                                    placeholder="Header key"
-                                    value={header.key}
-                                    onChange={(val) => updateHeaderRow(setHeaders, index, 'key', val)}
-                                />
-                            </Box>
-                            <Box minWidth="200px">
-                                <TextField
-                                    label=""
-                                    labelHidden
-                                    placeholder="Header value"
-                                    value={header.value}
-                                    onChange={(val) => updateHeaderRow(setHeaders, index, 'value', val)}
-                                />
-                            </Box>
-                            <Button
-                                plain
-                                icon={DeleteMinor}
-                                onClick={() => removeHeaderRow(setHeaders, index)}
-                                accessibilityLabel="Remove header"
-                            />
-                        </HorizontalStack>
-                    ))}
-                    {headers.length < MAX_HEADERS && (
-                        <Box>
-                            <Button plain onClick={() => addHeaderRow(headers, setHeaders)}>+ Add header</Button>
-                        </Box>
-                    )}
-                </VerticalStack>
+                <HeaderRows title="Custom Headers" rows={headers} setRows={setHeaders} />
 
                 {!useCustomResponse && (
                     <MiniTestingSelector
@@ -310,60 +392,89 @@ const AiAgentScan = ({ description = "Import your AI agents, seamlessly in AKTO.
                             helpText="This response will be saved as-is instead of calling the URL"
                         />
 
-                        <VerticalStack gap="2">
-                            <Text variant="bodyMd" fontWeight="medium">Custom Response Headers</Text>
-                            {responseHeaders.map((header, index) => (
-                                <HorizontalStack key={index} gap="2" blockAlign="center">
-                                    <Box minWidth="200px">
-                                        <TextField
-                                            label=""
-                                            labelHidden
-                                            placeholder="Header key"
-                                            value={header.key}
-                                            onChange={(val) => updateHeaderRow(setResponseHeaders, index, 'key', val)}
-                                        />
-                                    </Box>
-                                    <Box minWidth="200px">
-                                        <TextField
-                                            label=""
-                                            labelHidden
-                                            placeholder="Header value"
-                                            value={header.value}
-                                            onChange={(val) => updateHeaderRow(setResponseHeaders, index, 'value', val)}
-                                        />
-                                    </Box>
-                                    <Button
-                                        plain
-                                        icon={DeleteMinor}
-                                        onClick={() => removeHeaderRow(setResponseHeaders, index)}
-                                        accessibilityLabel="Remove header"
-                                    />
-                                </HorizontalStack>
-                            ))}
-                            {responseHeaders.length < MAX_HEADERS && (
-                                <Box>
-                                    <Button plain onClick={() => addHeaderRow(responseHeaders, setResponseHeaders)}>+ Add header</Button>
-                                </Box>
-                            )}
-                        </VerticalStack>
+                        <HeaderRows title="Custom Response Headers" rows={responseHeaders} setRows={setResponseHeaders} />
                     </VerticalStack>
+                )}
+
+                {preview?.message && (
+                    <Suspense fallback={null}>
+                        <VerticalStack gap="2">
+                            <Text variant="headingSm">Request preview</Text>
+                            <SampleDataComponent
+                                type="request"
+                                sampleData={{ message: preview.message, highlightPaths: [] }}
+                                showResponse={false}
+                                readOnly
+                                minHeight="200px"
+                            />
+                        </VerticalStack>
+                    </Suspense>
+                )}
+
+                {!isWebSocket && !useCustomResponse && (
+                    <Checkbox
+                        label="Import without previewing the response"
+                        checked={importWithoutTest}
+                        onChange={setImportWithoutTest}
+                        helpText="Import directly, without first sending the request to see the agent's response."
+                    />
                 )}
 
                 <Box paddingBlockStart={2}>
                     <ButtonGroup>
-                        <Button 
-                            onClick={handleImport} 
-                            primary 
-                            disabled={!canImport} 
-                            loading={loading}
-                        >
-                            Import
-                        </Button>
+                        {testFirst && (
+                            <Button
+                                onClick={handleImport}
+                                primary={!testedUploadId}
+                                disabled={!canImport}
+                                loading={loading && !testedUploadId}
+                            >
+                                Preview response
+                            </Button>
+                        )}
+                        {testFirst && (
+                            <Button
+                                onClick={handleImportTested}
+                                primary={!!testedUploadId}
+                                disabled={!testedUploadId}
+                                loading={loading && !!testedUploadId}
+                            >
+                                Import agent
+                            </Button>
+                        )}
+                        {!testFirst && (
+                            <Button
+                                onClick={handleImport}
+                                primary
+                                disabled={!canImport}
+                                loading={loading}
+                            >
+                                Import
+                            </Button>
+                        )}
                         <Button onClick={goToDocs}>
                             Go to docs
                         </Button>
                     </ButtonGroup>
                 </Box>
+
+                {importResult?.message && (
+                    <Suspense fallback={null}>
+                        <VerticalStack gap="2">
+                            <Text variant="headingSm">Request / Response</Text>
+                            {['request', 'response'].map((type) => (
+                                <SampleDataComponent
+                                    key={type}
+                                    type={type}
+                                    sampleData={{ message: importResult.message, highlightPaths: [] }}
+                                    isWebSocket={importResult.isWebSocket}
+                                    readOnly
+                                    minHeight="200px"
+                                />
+                            ))}
+                        </VerticalStack>
+                    </Suspense>
+                )}
             </VerticalStack>
         </div>
     )

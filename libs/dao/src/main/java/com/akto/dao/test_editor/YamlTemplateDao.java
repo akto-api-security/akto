@@ -1,5 +1,6 @@
 package com.akto.dao.test_editor;
 
+import com.mongodb.ReadPreference;
 import com.akto.dao.AccountsContextDao;
 import com.akto.dao.context.Context;
 import com.akto.dto.test_editor.Info;
@@ -21,6 +22,13 @@ import org.bson.conversions.Bson;
 public class YamlTemplateDao extends AccountsContextDao<YamlTemplate> {
 
     public static final YamlTemplateDao instance = new YamlTemplateDao();
+    public static final YamlTemplateDao dashboardReads = new YamlTemplateDao(ReadPreference.secondaryPreferred());
+
+    public YamlTemplateDao() {}
+
+    private YamlTemplateDao(ReadPreference preference) {
+        super(preference);
+    }
 
     private static final int CACHE_CHECK = 15 * 60;
     private static Map<Integer, Pair<Integer, YamlTemplate>> commonTemplateCache = new HashMap<>();

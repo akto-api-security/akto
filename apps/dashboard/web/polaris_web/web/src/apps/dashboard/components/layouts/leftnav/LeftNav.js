@@ -381,6 +381,7 @@ export default function LeftNav() {
                     }] : []),
                     ...(dashboardCategory === CATEGORY_ENDPOINT_SECURITY ? [{
                         label: "Endpoint Shield",
+                        requires: pageRequires("/dashboard/observe/endpoint-shield"),
                         onClick: () => {
                             navigate("/dashboard/observe/endpoint-shield");
                             handleSelect("dashboard_observe_endpoint_shield");

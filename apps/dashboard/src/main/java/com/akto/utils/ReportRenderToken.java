@@ -1,12 +1,14 @@
 package com.akto.utils;
 
-import com.akto.database_abstractor_authenticator.JwtAuthenticator;
+import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
+import com.akto.utils.weekly_report.WeeklyReportCategory;
 import io.jsonwebtoken.Claims;
 
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -24,13 +26,16 @@ public final class ReportRenderToken {
     public static final String AUTH_ROLE = "weekly_report";
     private static final int VALID_MINUTES = 10;
 
-    // The report page itself.
-    private static final String PAGE_PATH = "/dashboard/argus/report/weekly";
-
-    // The APIs the report page calls, matched exactly. The last four are calls the app shell makes on any
-    // page; refusing them makes the app think the session expired and leave for the login page.
+    // Calls the app shell makes on any page; refusing them makes the app think the session expired.
     // /dashboard/accessToken stays refused: it would hand out a full login token.
-    private static final Set<String> APIS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+    private static final Set<String> SHARED_APIS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "/api/getAllCollectionsBasic",
+            "/api/fetchUserPermissions",
+            "/api/fetchActiveTestRunsStatus",
+            "/api/send_event"
+    )));
+
+    private static final Set<String> AGENTIC_APIS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "/api/fetchArgusPostureSummary",
             "/api/fetchGuardrailActionCounts",
             "/api/fetchGuardrailTopPolicies",
@@ -38,14 +43,34 @@ public final class ReportRenderToken {
             "/api/fetchSeverityInfoForIssues",
             "/api/fetchAllIssues",
             "/api/retrieveAllCollectionTests",
-            "/api/fetchSubCategoriesByTestSubTypes",
-            "/api/getAllCollectionsBasic",
-            "/api/fetchUserPermissions",
-            "/api/fetchActiveTestRunsStatus",
-            "/api/send_event"
+            "/api/fetchSubCategoriesByTestSubTypes"
     )));
 
+    private static final Set<String> ENDPOINT_APIS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "/api/fetchPostureSummary",
+            "/api/fetchAtlasTools",
+            "/api/fetchAtlasDevices",
+            "/api/fetchGuardrailActionCounts",
+            "/api/fetchCountBySeverity",
+            "/api/fetchSuspectSampleData"
+    )));
+
+    private static final Map<CONTEXT_SOURCE, Set<String>> APIS_BY_SOURCE;
+
+    static {
+        Map<CONTEXT_SOURCE, Set<String>> map = new EnumMap<>(CONTEXT_SOURCE.class);
+        map.put(CONTEXT_SOURCE.AGENTIC, withShared(AGENTIC_APIS));
+        map.put(CONTEXT_SOURCE.ENDPOINT, withShared(ENDPOINT_APIS));
+        APIS_BY_SOURCE = Collections.unmodifiableMap(map);
+    }
+
     private ReportRenderToken() {}
+
+    private static Set<String> withShared(Set<String> categoryApis) {
+        Set<String> combined = new HashSet<>(SHARED_APIS);
+        combined.addAll(categoryApis);
+        return Collections.unmodifiableSet(combined);
+    }
 
     public static String create(String username, int accountId, String contextSource) throws Exception {
         Map<String, Object> claims = new HashMap<>();
@@ -53,7 +78,7 @@ public final class ReportRenderToken {
         claims.put("username", username);
         claims.put("accountId", accountId);
         claims.put("contextSource", contextSource);
-        return JwtAuthenticator.createJWT(claims, "Akto", AUTH_ROLE, Calendar.MINUTE, VALID_MINUTES);
+        return JWT.createJWT("", claims, "Akto", AUTH_ROLE, Calendar.MINUTE, VALID_MINUTES);
     }
 
     /**
@@ -61,21 +86,55 @@ public final class ReportRenderToken {
      * Throws when the signature is invalid or the token has expired.
      */
     public static Claims verify(String token) throws Exception {
-        Claims claims = JwtAuthenticator.authenticate(token).getBody();
+        Claims claims = JWT.parseSignedJwt(token, "").getBody();
         Date issuedAt = claims.getIssuedAt();
         Date expiresAt = claims.getExpiration();
         // Every token we issue expires VALID_MINUTES after issue; refuse ones that never expire or live longer
-        boolean shortLived = issuedAt != null && expiresAt != null
+        boolean shortLived = issuedAt != null && expiresAt != null && expiresAt.after(issuedAt)
                 && expiresAt.getTime() - issuedAt.getTime() <= TimeUnit.MINUTES.toMillis(VALID_MINUTES);
-        boolean wellFormed = AUTH_ROLE.equals(claims.get("auth_role"))
-                && claims.get("accountId") instanceof Integer
+        WeeklyReportCategory category = categoryFromClaim(claims.get("contextSource"));
+        boolean wellFormed = "Akto".equals(claims.getIssuer())
+                && AUTH_ROLE.equals(claims.getSubject()) && AUTH_ROLE.equals(claims.get("auth_role"))
+                && claims.get("accountId") instanceof Integer && (Integer) claims.get("accountId") > 0
                 && claims.get("username") instanceof String
-                && claims.get("contextSource") instanceof String;
+                && category != null;
         return shortLived && wellFormed ? claims : null;
     }
 
+    public static boolean isAllowedPath(String requestURI, CONTEXT_SOURCE contextSource) {
+        if (requestURI == null || contextSource == null) return false;
+        WeeklyReportCategory category = WeeklyReportCategory.fromContextSource(contextSource);
+        if (category == null) return false;
+        if (category.getReportPath().equals(requestURI)) return true;
+        Set<String> apis = APIS_BY_SOURCE.get(contextSource);
+        return apis != null && apis.contains(requestURI);
+    }
+
+    /** True when the path is a report page or an API for any weekly-report category. */
     public static boolean isAllowedPath(String requestURI) {
         if (requestURI == null) return false;
-        return PAGE_PATH.equals(requestURI) || APIS.contains(requestURI);
+        if (isReportPage(requestURI)) return true;
+        for (Set<String> apis : APIS_BY_SOURCE.values()) {
+            if (apis.contains(requestURI)) return true;
+        }
+        return false;
+    }
+
+    public static boolean isReportPage(String requestURI) {
+        if (requestURI == null) return false;
+        for (WeeklyReportCategory category : WeeklyReportCategory.values()) {
+            if (category.getReportPath().equals(requestURI)) return true;
+        }
+        return false;
+    }
+
+    public static WeeklyReportCategory categoryFromClaim(Object contextSourceClaim) {
+        if (!(contextSourceClaim instanceof String)) return null;
+        try {
+            return WeeklyReportCategory.fromContextSource(
+                    CONTEXT_SOURCE.valueOf(((String) contextSourceClaim).toUpperCase()));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 }

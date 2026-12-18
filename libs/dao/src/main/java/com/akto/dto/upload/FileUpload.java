@@ -33,6 +33,7 @@ public class FileUpload {
         POSTMAN_COLLECTION,
         SWAGGER_FILE,
         AGENT_URL,
+        AGENT_URL_TEST,
     }
 
     protected boolean ingestionComplete;
@@ -42,6 +43,10 @@ public class FileUpload {
     protected int count;
 
     private boolean markedForDeletion;
+
+    private String sampleMessage;
+
+    private String warning;
 
     public ObjectId getId() {
         return id;
@@ -99,5 +104,21 @@ public class FileUpload {
 
     public void setMarkedForDeletion(boolean markedForDeletion) {
         this.markedForDeletion = markedForDeletion;
+    }
+
+    public String getSampleMessage() {
+        return sampleMessage;
+    }
+
+    public void setSampleMessage(String sampleMessage) {
+        this.sampleMessage = sampleMessage;
+    }
+
+    public String getWarning() {
+        return warning;
+    }
+
+    public void setWarning(String warning) {
+        this.warning = warning;
     }
 }

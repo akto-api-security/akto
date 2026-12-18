@@ -72,6 +72,21 @@ async def test_parity_with_anthropic_request(fake):
     assert "temperature" not in openai_body and openai_body["reasoning_effort"] == "none"
 
 
+@pytest.mark.parametrize(
+    "model, thinking",
+    [
+        ("claude-haiku-5-5", {"type": "disabled"}),
+        ("claude-sonnet-5", {"type": "disabled"}),
+        ("claude-sonnet-5-5", {"type": "between_tools"}),
+        ("claude-opus-5-5", None),
+    ],
+)
+async def test_anthropic_turns_thinking_off_on_haiku_and_sonnet(fake, model, thinking):
+    client = fake({"content": [{"type": "text", "text": "SAFE"}]})
+    await AnthropicProvider("ak", model).complete("hi")
+    assert client.calls[0]["json"].get("thinking") == thinking
+
+
 async def test_default_base_url_is_an_openai_host(fake):
     client = fake(_openai_reply("ok"))
     await OpenAIProvider("sk", "gpt-4o-mini").complete("hi")

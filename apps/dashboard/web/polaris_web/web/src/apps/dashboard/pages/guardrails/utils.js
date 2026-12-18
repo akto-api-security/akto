@@ -119,6 +119,7 @@ export const buildGuardrailPolicyRequestObject = (guardrailData) => {
         name: data.name,
         description: data.description || '',
         blockedMessage: data.blockedMessage || '',
+        ...(data.blockedMessageByHeader ? { blockedMessageByHeader: data.blockedMessageByHeader } : {}),
         severity: data.severity || SEVERITY.MEDIUM.value,
         selectedMcpServers: data.selectedMcpServers || [],
         selectedAgentServers: data.selectedAgentServers || [],

@@ -9,6 +9,7 @@ import com.akto.dto.type.SingleTypeInfo;
 import org.bson.conversions.Bson;
 
 import com.akto.dao.context.Context;
+import com.mongodb.ReadPreference;
 import com.akto.dao.testing.TestingRunResultDao;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.AggregateIterable;
@@ -22,6 +23,12 @@ import com.mongodb.client.result.UpdateResult;
 
 public abstract class AccountsContextDaoWithRbac<T> extends MCollection<T>{
     
+    protected AccountsContextDaoWithRbac() {}
+
+    protected AccountsContextDaoWithRbac(ReadPreference readPreference) {
+        super(readPreference);
+    }
+
     @Override
     public String getDBName() {
         return Context.accountId.get()+"";

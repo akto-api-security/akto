@@ -1,14 +1,19 @@
 package com.akto.action;
 
+import com.akto.dao.AccountSettingsDao;
 import com.akto.dao.SentinelOneIntegrationDao;
 import com.akto.dao.context.Context;
 import com.akto.dao.jobs.AccountJobDao;
+import com.akto.dto.AccountSettings;
 import com.akto.dto.jobs.AccountJob;
 import com.akto.dto.jobs.JobStatus;
 import com.akto.dto.jobs.ScheduleType;
+import com.akto.dto.sentinelone_integration.SentinelOneHooksRun;
 import com.akto.dto.sentinelone_integration.SentinelOneIntegration;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.sentinelone.SentinelOneRemoteOps;
+import com.akto.utils.SentinelOneHooks;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mongodb.BasicDBObject;
@@ -29,11 +34,15 @@ import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
 import org.apache.http.util.EntityUtils;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Getter
 @Setter
@@ -75,11 +84,12 @@ public class SentinelOneIntegrationAction extends UserAction {
     private List<String> guardrailAgentIds;
     private List<Map<String, Object>> guardrailTypes;
     private Map<String, Object> guardrailExecution;
+    private SentinelOneHooksRun hooksRun;
 
     public String fetchSentinelOneIntegration() {
         sentinelOneIntegration = SentinelOneIntegrationDao.instance.findOne(
             new BasicDBObject(),
-            Projections.exclude(SentinelOneIntegration.API_TOKEN)
+            Projections.exclude(SentinelOneIntegration.API_TOKEN, SentinelOneIntegration.AKTO_API_TOKEN)
         );
         return Action.SUCCESS.toUpperCase();
     }
@@ -402,7 +412,7 @@ public class SentinelOneIntegrationAction extends UserAction {
         Map<String, Object> cursorHooks = new HashMap<>();
         cursorHooks.put("type", "cursor-hooks");
         cursorHooks.put("displayName", "Cursor IDE Hooks");
-        cursorHooks.put("description", "Install Akto guardrails hooks for Cursor IDE");
+        cursorHooks.put("description", "Cursor IDE on Windows, macOS and Linux");
         
         guardrailTypes.add(cursorHooks);
         
@@ -442,11 +452,31 @@ public class SentinelOneIntegrationAction extends UserAction {
         Map<String, Object> claudeCliHooks = new HashMap<>();
         claudeCliHooks.put("type", "claude-cli-hooks");
         claudeCliHooks.put("displayName", "Claude CLI Hooks");
-        claudeCliHooks.put("description", "Monitor and secure Claude AI CLI assistant");
+        claudeCliHooks.put("description", "Claude CLI on Windows, macOS and Linux");
         
         guardrailTypes.add(claudeCliHooks);
+
+        guardrailTypes.add(platformHooks("codex-hooks", "Codex CLI Hooks"));
+        guardrailTypes.add(platformHooks("gemini-hooks", "Gemini CLI Hooks"));
+        guardrailTypes.add(platformHooks("github-cli-hooks", "GitHub Copilot CLI Hooks"));
+        guardrailTypes.add(platformHooks("vscode-copilot-hooks", "VS Code Copilot Hooks"));
+        guardrailTypes.add(platformHooks("opencode-hooks", "OpenCode Hooks"));
+        guardrailTypes.add(platformHooks("kiro-cli-hooks", "Kiro CLI Hooks"));
+        guardrailTypes.add(platformHooks("pi-hooks", "pi Hooks"));
         
         return Action.SUCCESS.toUpperCase();
+    }
+
+    private static Map<String, Object> platformHooks(String type, String displayName) {
+        Map<String, Object> hooks = new HashMap<>();
+        hooks.put("type", type);
+        hooks.put("displayName", displayName);
+        String description = "Windows and macOS";
+        if ("vscode-copilot-hooks".equals(type)) description = "Windows only. On macOS select GitHub Copilot CLI Hooks.";
+        if ("github-cli-hooks".equals(type)) description = "Windows and macOS. Includes VS Code Copilot on macOS.";
+        if ("pi-hooks".equals(type) || "kiro-cli-hooks".equals(type)) description = "macOS only";
+        hooks.put("description", description);
+        return hooks;
     }
 
     /**
@@ -535,6 +565,8 @@ public class SentinelOneIntegrationAction extends UserAction {
                 return Action.ERROR.toUpperCase();
             }
 
+            Set<String> hooksAgentIds = startHooks(integration, guardrailTypesList, targetAgentIds);
+
             int totalSuccessCount = 0;
             int totalFailCount = 0;
             
@@ -554,6 +586,9 @@ public class SentinelOneIntegrationAction extends UserAction {
                 
                 // Determine script based on guardrail type
                 String scriptPath = getScriptPath(guardrailTypeItem);
+                if (scriptPath == null && SentinelOneHooks.TOOLS.containsKey(guardrailTypeItem)) {
+                    continue; // packaged hooks only, see startHooks
+                }
                 if (scriptPath == null) {
                     loggerMaker.error("Unknown guardrail type: " + guardrailTypeItem, LogDb.DASHBOARD);
                     continue;
@@ -564,6 +599,9 @@ public class SentinelOneIntegrationAction extends UserAction {
                 int failCount = 0;
                 
                 for (String agentId : targetAgentIds) {
+                    if (hooksAgentIds.contains(agentId) && SentinelOneHooks.TOOLS.containsKey(guardrailTypeItem)) {
+                        continue;
+                    }
                     try {
                         // Get agent details to determine OS
                         Map<String, Object> agentDetails = getAgentDetails(agentId, integration.getApiToken(), normalizedConsoleUrl);
@@ -595,6 +633,11 @@ public class SentinelOneIntegrationAction extends UserAction {
                 totalFailCount += failCount;
             }
 
+            int totalExecutions = totalSuccessCount + totalFailCount;
+            if (totalExecutions == 0 && hooksAgentIds.isEmpty()) {
+                throw new IllegalArgumentException("No selected device supports the requested hooks with the available packages");
+            }
+
             // Update status
             String finalStatus = (totalFailCount == 0) ? "completed" : "partial";
             int now = Context.now();
@@ -607,7 +650,6 @@ public class SentinelOneIntegrationAction extends UserAction {
                 )
             );
 
-            int totalExecutions = targetAgentIds.size() * guardrailTypesList.size();
             guardrailExecution = new HashMap<>();
             guardrailExecution.put("successCount", totalSuccessCount);
             guardrailExecution.put("failCount", totalFailCount);
@@ -618,9 +660,9 @@ public class SentinelOneIntegrationAction extends UserAction {
             
             return Action.SUCCESS.toUpperCase();
             
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException | IllegalStateException e) {
             loggerMaker.error("Error executing guardrails: " + e.getMessage(), LogDb.DASHBOARD);
-            addActionError("Error executing guardrails: " + e.getMessage());
+            addActionError(e instanceof IOException ? "Error executing guardrails: " + e.getMessage() : e.getMessage());
             
             SentinelOneIntegrationDao.instance.updateOne(
                 new BasicDBObject(),
@@ -629,6 +671,71 @@ public class SentinelOneIntegrationAction extends UserAction {
             
             return Action.ERROR.toUpperCase();
         }
+    }
+
+    /** Exclude devices covered by a packaged job from the legacy hook scripts. */
+    private Set<String> startHooks(SentinelOneIntegration integration, List<String> types, List<String> agentIds) throws IOException {
+        if (Collections.disjoint(types, SentinelOneHooks.TOOLS.keySet())) return Collections.emptySet();
+        try {
+            AccountSettings settings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
+            if (settings != null && Boolean.FALSE.equals(settings.getSentinelOneScannerEnabled())) return Collections.emptySet();
+        } catch (RuntimeException e) {
+            loggerMaker.error("SentinelOne hooks: settings unavailable, using packaged hooks", LogDb.DASHBOARD);
+        }
+        try {
+            hooksRun = SentinelOneHooks.start(remoteOps(integration), integration, types,
+                new HashSet<>(agentIds), false, platform -> platform.feed);
+        } catch (FileNotFoundException e) {
+            loggerMaker.error("SentinelOne hooks package is not published, using the old scripts: " + e.getMessage(), LogDb.DASHBOARD);
+        }
+        Set<String> started = new HashSet<>();
+        if (hooksRun != null) hooksRun.getDevices().forEach(device -> started.add(device.getAgentId()));
+        return started;
+    }
+
+    /** Takes Akto's hooks off the Windows and macOS devices in guardrailAgentIds, or off all of them. */
+    public String removeSentinelOneHooks() {
+        if (!"all".equals(guardrailTargetMode) && (guardrailAgentIds == null || guardrailAgentIds.isEmpty())) {
+            addActionError("Please select at least one device");
+            return Action.ERROR.toUpperCase();
+        }
+        SentinelOneIntegration integration = SentinelOneIntegrationDao.instance.findOne(new BasicDBObject());
+        if (integration == null) {
+            addActionError("SentinelOne integration not configured");
+            return Action.ERROR.toUpperCase();
+        }
+        try {
+            hooksRun = SentinelOneHooks.start(remoteOps(integration), integration, Collections.emptyList(),
+                "all".equals(guardrailTargetMode) ? null : new HashSet<>(guardrailAgentIds), true, platform -> platform.feed);
+        } catch (IOException e) {
+            loggerMaker.error("Error removing hooks: " + e.getMessage(), LogDb.DASHBOARD);
+            addActionError("Could not remove the hooks: " + e.getMessage());
+            return Action.ERROR.toUpperCase();
+        }
+        if (hooksRun == null) {
+            addActionError("No Windows or macOS devices selected");
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    /** The last hooks run, with the devices that finished since the last call. */
+    public String fetchSentinelOneHooksStatus() {
+        SentinelOneIntegration integration = SentinelOneIntegrationDao.instance.findOne(new BasicDBObject());
+        if (integration == null || integration.getHooksRun() == null) return Action.SUCCESS.toUpperCase();
+        hooksRun = integration.getHooksRun();
+        try {
+            SentinelOneHooks.refresh(remoteOps(integration), hooksRun);
+        } catch (IOException e) {
+            loggerMaker.error("Error reading the hooks status: " + e.getMessage(), LogDb.DASHBOARD);
+            addActionError("Could not read the status from SentinelOne: " + e.getMessage());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    private SentinelOneRemoteOps remoteOps(SentinelOneIntegration integration) {
+        return new SentinelOneRemoteOps(integration.getConsoleUrl(), integration.getApiToken());
     }
 
     // ── Helper methods for guardrails ─────────────────────────────────────────

@@ -203,6 +203,22 @@ const api = {
         })
     },
 
+    fetchNewRelicTraceImport() {
+        return request({ url: '/api/fetchNewRelicTraceImport', method: 'post', data: {} })
+    },
+
+    removeNewRelicTraceImport() {
+        return request({ url: '/api/removeNewRelicTraceImport', method: 'post', data: {} })
+    },
+
+    discoverNewRelicTraceAccounts(newRelicUserKey) {
+        return request({
+            url: '/api/discoverNewRelicTraceAccounts',
+            method: 'post',
+            data: { newRelicUserKey },
+        })
+    },
+
     initiateMCPScan(serverUrl, authKey, authValue, dashboardUrl, testRoleHexId, miniTestingName) {
         return request({
             url: '/api/initiateMCPScan',
@@ -224,11 +240,27 @@ const api = {
         })
     },
 
-    importFromUrl(url, testRoleId, requestBody, customHeaders, collectionName, customResponseBody, customResponseStatusCode, customResponseHeaders, miniTestingName, httpMethod) {
+    importFromUrl(url, testRoleId, requestBody, customHeaders, collectionName, customResponseBody, customResponseStatusCode, customResponseHeaders, miniTestingName, httpMethod, testOnly = false) {
         return request({
             url: '/api/importFromUrl',
             method: 'post',
-            data: {url, testRoleId, requestBody, customHeaders, collectionName, customResponseBody, customResponseStatusCode, customResponseHeaders, miniTestingName, method: httpMethod}
+            data: {url, testRoleId, requestBody, customHeaders, collectionName, customResponseBody, customResponseStatusCode, customResponseHeaders, miniTestingName, method: httpMethod, testOnly}
+        })
+    },
+
+    importTestedAgent(uploadId, collectionName) {
+        return request({
+            url: '/api/importTestedAgent',
+            method: 'post',
+            data: {uploadId, collectionName}
+        })
+    },
+
+    previewAgentImport(url, testRoleId, requestBody, customHeaders, httpMethod) {
+        return request({
+            url: '/api/previewAgentImport',
+            method: 'post',
+            data: {url, testRoleId, requestBody, customHeaders, method: httpMethod}
         })
     },
 
@@ -451,6 +483,22 @@ const api = {
             url: '/api/executeSentinelOneRemoteScript',
             method: 'post',
             data: { scriptId, executeAgentIds, executeTaskDescription, executeInputParams }
+        })
+    },
+
+    fetchSentinelOneHooksStatus() {
+        return request({
+            url: '/api/fetchSentinelOneHooksStatus',
+            method: 'post',
+            data: {}
+        })
+    },
+
+    removeSentinelOneHooks(guardrailTargetMode, guardrailAgentIds) {
+        return request({
+            url: '/api/removeSentinelOneHooks',
+            method: 'post',
+            data: { guardrailTargetMode, guardrailAgentIds }
         })
     },
 

@@ -1,6 +1,7 @@
 package com.akto.service.collections;
 
 import com.akto.dao.ApiCollectionStatsMetaDao;
+import com.mongodb.ReadPreference;
 import com.akto.dao.context.Context;
 import com.akto.dto.ApiCollectionStatsMeta;
 import com.akto.log.LoggerMaker;
@@ -134,8 +135,9 @@ public class CollectionStatsRefresher {
     }
 
     public static ApiCollectionStatsMeta loadSummary() {
-        ApiCollectionStatsMeta summary = ApiCollectionStatsMetaDao.instance.findOne(
-                Filters.eq(ApiCollectionStatsMeta.ID, SUMMARY_ID));
+        ApiCollectionStatsMeta summary = ApiCollectionStatsMetaDao.instance.getMCollection()
+                .withReadPreference(ReadPreference.secondaryPreferred())
+                .find(Filters.eq(ApiCollectionStatsMeta.ID, SUMMARY_ID)).first();
         return summary != null ? summary : new ApiCollectionStatsMeta();
     }
 

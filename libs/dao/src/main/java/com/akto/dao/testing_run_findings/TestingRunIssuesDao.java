@@ -2,6 +2,7 @@ package com.akto.dao.testing_run_findings;
 
 import java.util.*;
 
+import com.mongodb.ReadPreference;
 import com.mongodb.client.MongoCollection;
 import org.bson.Document;
 import org.bson.conversions.Bson;
@@ -46,6 +47,11 @@ import java.util.stream.Collectors;
 public class TestingRunIssuesDao extends AccountsContextDaoWithRbac<TestingRunIssues> {
 
     public static final TestingRunIssuesDao instance = new TestingRunIssuesDao();
+    public static final TestingRunIssuesDao dashboardReads = new TestingRunIssuesDao(ReadPreference.secondaryPreferred());
+
+    private TestingRunIssuesDao(ReadPreference preference) {
+        super(preference);
+    }
 
     public void createIndicesIfAbsent() {
 
@@ -145,7 +151,7 @@ public class TestingRunIssuesDao extends AccountsContextDaoWithRbac<TestingRunIs
     public Map<Integer,Map<String,Integer>> getSeveritiesMapForCollections(Bson filter, boolean expandApiGroups, BasicDBObject groupedId){
         Map<Integer,Map<String,Integer>> resultMap = new HashMap<>() ;
         List<Bson> pipeline = getPipelineForSeverityCount(filter, expandApiGroups, groupedId);
-        MongoCursor<BasicDBObject> severitiesCursor = TestingRunIssuesDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> severitiesCursor = getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         while(severitiesCursor.hasNext()) {
             try {
                 BasicDBObject basicDBObject = severitiesCursor.next();
@@ -178,7 +184,7 @@ public class TestingRunIssuesDao extends AccountsContextDaoWithRbac<TestingRunIs
         if(pipeline.isEmpty()){
             return resultMap;
         }
-        MongoCursor<BasicDBObject> severitiesCursor = TestingRunIssuesDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> severitiesCursor = this.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
 
         while(severitiesCursor.hasNext()) {
             try {

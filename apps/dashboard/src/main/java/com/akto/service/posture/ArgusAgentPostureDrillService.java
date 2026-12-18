@@ -13,6 +13,7 @@ import com.akto.dto.test_editor.Info;
 import com.akto.dto.test_run_findings.TestingRunIssues;
 import com.akto.dto.type.SingleTypeInfo;
 import com.akto.mcp.McpSchema;
+import com.akto.service.TimedService;
 import com.akto.service.insights.InsightDataBundle;
 import com.akto.service.insights.InsightResult;
 import com.akto.service.insights.InsightRoutes;
@@ -45,7 +46,19 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 // Flyout drills for the Argus posture score and the agent list, sharing one per-agent profile level.
-public class ArgusAgentPostureDrillService {
+public class ArgusAgentPostureDrillService extends TimedService {
+
+    // Like InsightDataLoader, avoid adding a MongoDB write for every measured read.
+    @Override
+    protected void logTiming(String message, RuntimeException failure) {
+        String line = "acc: " + Context.accountId.get() + ", " + message;
+        if (failure == null) {
+            logger.info(line);
+        } else {
+            logger.error(line + " failed: " + failure.getClass().getSimpleName());
+        }
+    }
+
 
     public static final String DRILL_POSTURE_SCORE = "postureScore";
     public static final String DRILL_HIGH_RISK_AGENTS = "highRiskAgents";
@@ -342,19 +355,23 @@ public class ArgusAgentPostureDrillService {
     // — fine for the flyout's drills, wrong for a direct-link detail page that must keep working
     // for every in-scope agent regardless of score or environment.
     public AgentDetailResult fetchAgentDetail(InsightDataBundle bundle, int collectionId, String finding) {
-        ApiCollection agent = ApiCollectionsDao.instance.findOne(Filters.eq(Constants.ID, collectionId));
+        return timed("fetchAgentDetail collectionId=" + collectionId, () -> buildAgentDetail(bundle, collectionId, finding));
+    }
+
+    private AgentDetailResult buildAgentDetail(InsightDataBundle bundle, int collectionId, String finding) {
+        ApiCollection agent = timed("load agent", () -> ApiCollectionsDao.instance.findOne(Filters.eq(Constants.ID, collectionId)));
         if (agent == null || agent.isDeactivated() || !ArgusPostureUtils.isAgenticInScope(agent)) return null;
 
         AgentDetailResult result = new AgentDetailResult();
-        result.setHeader(buildAgentHeader(agent, bundle));
-        result.setTools(buildAgentTools(agent));
-        result.setData(buildAgentSensitiveData(agent, bundle));
-        result.setProtection(buildAgentProtection(agent, bundle));
-        result.setRedTeam(buildAgentRedTeam(agent));
-        result.setScoreBreakdown(buildScoreBreakdown(agent.getPostureSubScores()));
-        result.setRemediation(buildRemediation(agent));
-        result.setGuardrailActivity(buildGuardrailActivity(agent, bundle));
-        result.setOpenedFromFinding(resolveAgentFinding(collectionId, finding));
+        result.setHeader(timed("buildAgentHeader", () -> buildAgentHeader(agent, bundle)));
+        result.setTools(timed("buildAgentTools", () -> buildAgentTools(agent), List::size));
+        result.setData(timed("buildAgentSensitiveData", () -> buildAgentSensitiveData(agent, bundle)));
+        result.setProtection(timed("buildAgentProtection", () -> buildAgentProtection(agent, bundle), List::size));
+        result.setRedTeam(timed("buildAgentRedTeam", () -> buildAgentRedTeam(agent)));
+        result.setScoreBreakdown(timed("buildScoreBreakdown", () -> buildScoreBreakdown(agent.getPostureSubScores()), List::size));
+        result.setRemediation(timed("buildRemediation", () -> buildRemediation(agent), List::size));
+        result.setGuardrailActivity(timed("buildGuardrailActivity", () -> buildGuardrailActivity(agent, bundle)));
+        result.setOpenedFromFinding(timed("resolveAgentFinding", () -> resolveAgentFinding(collectionId, finding)));
 
         // Same CTA set, same rule, agentProfile's own header uses — reused, not rebuilt.
         boolean noPolicy = "Not covered".equals(result.getHeader().getGuardrailCoverage());
@@ -509,17 +526,17 @@ public class ArgusAgentPostureDrillService {
         boolean scanned = scanGap == null;
         redTeam.setScanned(scanned);
 
-        long openIssues = openFindingsCount(agent.getId());
+        long openIssues = timed("count open findings", () -> openFindingsCount(agent.getId()));
         redTeam.setOpenFindings(openIssues);
         redTeam.getCtas().add(runRedTeamScanCta());
         if (!scanned) return redTeam;
 
-        List<TestingRunIssues> issues = openFindingsFor(agent.getId(), RED_TEAM_FINDINGS_CAP);
+        List<TestingRunIssues> issues = timed("load open findings", () -> openFindingsFor(agent.getId(), RED_TEAM_FINDINGS_CAP));
 
-        redTeam.setLastScannedAt(agentLastScannedAt(agent.getId(), issues));
-        redTeam.setSeverityCounts(agentSeverityCounts(agent.getId()));
+        redTeam.setLastScannedAt(timed("last scan", () -> agentLastScannedAt(agent.getId(), issues)));
+        redTeam.setSeverityCounts(timed("severity counts", () -> agentSeverityCounts(agent.getId())));
 
-        Map<String, Info> infoByType = findingInfoFor(issues);
+        Map<String, Info> infoByType = timed("finding templates", () -> findingInfoFor(issues));
         List<AgentDetailResult.RedTeamFinding> findings = new ArrayList<>();
         for (TestingRunIssues issue : issues) {
             String testSubCategory = issue.getId() == null ? null : issue.getId().getTestSubCategory();

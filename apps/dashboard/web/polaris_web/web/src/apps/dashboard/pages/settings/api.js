@@ -424,6 +424,9 @@ const settingRequests = {
         if (Object.prototype.hasOwnProperty.call(opts, 'removeAccessWithoutGroup')) {
             data.removeAccessWithoutGroup = opts.removeAccessWithoutGroup === true
         }
+        if (Object.prototype.hasOwnProperty.call(opts, 'groupsFromIdToken')) {
+            data.groupsFromIdToken = opts.groupsFromIdToken === true
+        }
         if (Object.prototype.hasOwnProperty.call(opts, 'managementApiToken')) {
             const t = opts.managementApiToken
             // Struts cannot distinguish JSON null from omitted String fields; send "" to mean "clear stored token".
@@ -809,6 +812,27 @@ const settingRequests = {
             url: '/api/testQRadarIntegration',
             method: 'post',
             data: { url, authToken }
+        })
+    },
+    fetchSentinelIntegration() {
+        return request({
+            url: '/api/fetchSentinelIntegration',
+            method: 'post',
+            data: {}
+        })
+    },
+    saveSentinelIntegration(settings) {
+        return request({
+            url: '/api/saveSentinelIntegration',
+            method: 'post',
+            data: settings
+        })
+    },
+    testSentinelIntegration(settings) {
+        return request({
+            url: '/api/testSentinelIntegration',
+            method: 'post',
+            data: settings
         })
     },
     testDatadogIntegration() {

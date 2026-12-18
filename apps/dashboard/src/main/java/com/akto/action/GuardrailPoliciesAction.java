@@ -51,6 +51,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 
 public class GuardrailPoliciesAction extends UserAction {
@@ -176,7 +177,7 @@ public class GuardrailPoliciesAction extends UserAction {
     private static final int MAX_IGNORE_PHRASES = 50;
     private static final int MIN_IGNORE_PHRASE_LENGTH = 3;
     private static final int MAX_IGNORE_PHRASE_LENGTH = 200;
-    private static final int MAX_ROGUE_AGENT_PROMPT_BYTES = 8 * 1024;
+    private static final Pattern HTTP_HEADER_NAME = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
 
     private String validateIgnorePhrases(List<GuardrailPolicies.IgnorePhrase> ignorePhrases) {
         if (ignorePhrases == null) {
@@ -205,6 +206,31 @@ public class GuardrailPoliciesAction extends UserAction {
         return null;
     }
 
+    private static String validateAndNormalizeBlockedMessages(GuardrailPolicies policy) {
+        GuardrailPolicies.BlockedMessageByHeader config = policy.getBlockedMessageByHeader();
+        if (config == null) return null;
+        List<GuardrailPolicies.BlockedMessageOverride> overrides = config.getOverrides();
+        if (overrides == null) return "Provide a list of header-based blocked messages.";
+        if (overrides.isEmpty()) return null;
+        if (StringUtils.isBlank(policy.getBlockedMessage())) return "Enter a default blocked message.";
+
+        String headerName = StringUtils.trimToEmpty(config.getHeaderName());
+        if (!HTTP_HEADER_NAME.matcher(headerName).matches()) return "Enter a valid request header name.";
+        config.setHeaderName(headerName);
+
+        Set<String> values = new HashSet<>();
+        for (GuardrailPolicies.BlockedMessageOverride override : overrides) {
+            String headerValue = override == null ? null : override.getHeaderValue();
+            if (StringUtils.isBlank(headerValue) || headerValue.indexOf('\r') >= 0 || headerValue.indexOf('\n') >= 0) {
+                return "Enter a header value on one line for each blocked message.";
+            }
+            if (StringUtils.isBlank(override.getMessage())) return "Enter a blocked message for each header value.";
+            String normalizedValue = headerValue.trim();
+            if (!values.add(normalizedValue)) return "Each header value can have only one blocked message.";
+            override.setHeaderValue(normalizedValue);
+        }
+        return null;
+    }
 
     public String createGuardrailPolicy() {
         try {
@@ -215,6 +241,12 @@ public class GuardrailPoliciesAction extends UserAction {
             if (ignorePhrasesError != null) {
                 loggerMaker.errorAndAddToDb("Invalid ignore phrases: " + ignorePhrasesError, LogDb.DASHBOARD);
                 addActionError(ignorePhrasesError);
+                return ERROR.toUpperCase();
+            }
+
+            String blockedMessageError = validateAndNormalizeBlockedMessages(policy);
+            if (blockedMessageError != null) {
+                addActionError(blockedMessageError);
                 return ERROR.toUpperCase();
             }
 
@@ -532,6 +564,14 @@ public class GuardrailPoliciesAction extends UserAction {
         }
         if (StringUtils.isNotBlank(p.getBlockedMessage())) {
             updates.add(Updates.set("blockedMessage", p.getBlockedMessage()));
+        }
+        GuardrailPolicies.BlockedMessageByHeader blockedMessageByHeader = p.getBlockedMessageByHeader();
+        if (blockedMessageByHeader != null) {
+            if (blockedMessageByHeader.getOverrides().isEmpty()) {
+                updates.add(Updates.unset("blockedMessageByHeader"));
+            } else {
+                updates.add(Updates.set("blockedMessageByHeader", blockedMessageByHeader));
+            }
         }
         if (StringUtils.isNotBlank(p.getSeverity())) {
             updates.add(Updates.set("severity", p.getSeverity()));

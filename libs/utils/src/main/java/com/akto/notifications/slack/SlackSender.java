@@ -36,7 +36,8 @@ public class SlackSender {
 
             // Handle custom webhook for USER_BLOCKED_NO_PLAN_ALERT and USER_BLOCKED_NO_SCOPE_ACCESS_ALERT
             if (useCustomWebhook && (alertType == SlackAlertType.USER_BLOCKED_NO_PLAN_ALERT ||
-                                     alertType == SlackAlertType.USER_BLOCKED_NO_SCOPE_ACCESS_ALERT)) {
+                                     alertType == SlackAlertType.USER_BLOCKED_NO_SCOPE_ACCESS_ALERT ||
+                                     alertType == SlackAlertType.USER_BLOCKED_DOMAIN_NOT_ALLOWED_ALERT)) {
                 try {
                     loggerMaker.infoAndAddToDb("Slack Alert Type: " + alertType + " Info: Fetching custom webhook URL from BLOCK_ACCESS_WEBHOOK config");
 

@@ -5,12 +5,13 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+import account_model
 import cascade_backpressure
 import metrics_push
 import providers
@@ -28,6 +29,9 @@ from settings import is_on, settings
 logger = logging.getLogger(__name__)
 
 _scan_inflight = 0
+
+# guardrails-service's database-abstractor token; its account model rechecks blocks (account_model)
+AccountToken = Annotated[str, Header(alias=account_model.ACCOUNT_TOKEN_HEADER)]
 
 
 def _startup_self_check_enabled() -> bool:
@@ -153,10 +157,10 @@ def scanners():
 
 
 @app.post("/scan")
-async def scan(body: ScanRequest):
+async def scan(body: ScanRequest, account_token: AccountToken = ""):
     _log_scan_account(body)
     started = time.perf_counter()
-    result = await scan_payload(body.model_dump(), schedule_fn=_schedule_background)
+    result = await scan_payload(body.model_dump(), schedule_fn=_schedule_background, account_token=account_token)
     total_ms = (time.perf_counter() - started) * 1000.0
     details = result.get("details") or {}
     path = _response_path(details)
@@ -172,10 +176,13 @@ async def scan(body: ScanRequest):
 
 
 @app.post("/scan/batch")
-async def scan_batch(body: list[ScanRequest]):
+async def scan_batch(body: list[ScanRequest], account_token: AccountToken = ""):
     for item in body:
         _log_scan_account(item)
-    return [await scan_payload(item.model_dump(), schedule_fn=_schedule_background) for item in body]
+    return [
+        await scan_payload(item.model_dump(), schedule_fn=_schedule_background, account_token=account_token)
+        for item in body
+    ]
 
 
 @app.post("/guardrails/llm")
@@ -215,6 +222,30 @@ async def rogue_agent(request: Request):
         raw.extend(chunk)
     status, result = await evaluate_rogue_agent(raw)
     return JSONResponse(status_code=status, content=result)
+
+@app.post("/guardrails/llm/verify")
+async def guardrails_llm_verify(body: GuardrailsLLMRequest, account_token: AccountToken = ""):
+    """Rechecks a flagged LLM-rule prompt on the token's account model: 404 if it has none, 502 if the call fails."""
+    start = time.perf_counter()
+    account = body.account_id or "-"
+    override = await account_model.lookup(account_token)
+    provider = providers.build_provider_from_config(override) if override else None
+    if provider is None:
+        raise HTTPException(status_code=404, detail="no Guardrails Validation model for this account")
+    try:
+        with providers.relaxed_limits():  # a thinking model needs more than the 256-token verdict cap
+            content = await asyncio.wait_for(provider.complete(body.prompt), account_model.RECHECK_TIMEOUT_S)
+    except Exception as exc:
+        failed_ms = (time.perf_counter() - start) * 1000
+        metrics_push.COUNTS["recheck"].increment("failed")
+        logger.warning(f"[GuardrailsLLM] verify failed: account={account} {exc!r} ms={failed_ms:.0f}")
+        raise HTTPException(status_code=502, detail=f"guardrails LLM verify failed: {exc!r}") from exc
+    elapsed_ms = (time.perf_counter() - start) * 1000
+    logger.info(
+        f"[GuardrailsLLM] route=/guardrails/llm/verify account={account} provider={provider.name} source=account "
+        f"prompt_len={len(body.prompt)} response_len={len(content)} ms={elapsed_ms:.0f}"
+    )
+    return {"content": content}
 
 
 @app.post("/ocr")

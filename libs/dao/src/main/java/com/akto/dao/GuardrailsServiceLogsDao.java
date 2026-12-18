@@ -14,6 +14,8 @@ public class GuardrailsServiceLogsDao extends AccountsContextDao<Log> {
     public static final GuardrailsServiceLogsDao instance = new GuardrailsServiceLogsDao();
 
     public void createIndicesIfAbsent() {
+        if (LogsMongo.isRouted(this)) return;
+
         boolean exists = false;
         String dbName = Context.accountId.get() + "";
         MongoDatabase db = clients[0].getDatabase(dbName);

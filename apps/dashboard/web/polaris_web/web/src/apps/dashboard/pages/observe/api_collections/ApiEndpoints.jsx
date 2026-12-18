@@ -3,6 +3,7 @@ import { Text, HorizontalStack, Button, Popover, Modal, IndexFiltersMode, Vertic
 import TitleWithInfo from "../../../components/shared/TitleWithInfo"
 import api from "../api"
 import collectionApi from "./api"
+import { MAX_COLLECTION_NAME_LENGTH } from "./Utils"
 import { useEffect, useMemo, useState, isValidElement } from "react"
 import { createPortal } from "react-dom"
 import func from "@/util/func"
@@ -2261,11 +2262,15 @@ function ApiEndpoints(props) {
                                         )}
                                         <>
                                             {isEditing ? (
-                                                <InlineEditableText textValue={editableTitle} setTextValue={handleTitleChange} handleSaveClick={handleSaveClick} setIsEditing={setIsEditing} maxLength={24} />
+                                                <InlineEditableText textValue={editableTitle} setTextValue={handleTitleChange} handleSaveClick={handleSaveClick} setIsEditing={setIsEditing} maxLength={MAX_COLLECTION_NAME_LENGTH} />
                                             ) :
                                                 <div style={{ cursor: isApiGroup && canCall('api/editCollectionName') ? 'pointer' : 'default' }} onClick={isApiGroup && canCall('api/editCollectionName') ? () => { setIsEditing(true); } : undefined}>
                                                     <TitleWithInfo
-                                                        titleComp={<TooltipText tooltip={pageTitle} text={pageTitle} textProps={{ variant: 'headingLg' }} />}
+                                                        titleComp={
+                                                            <Box maxWidth="30vw">
+                                                                <TooltipText key={pageTitle} tooltip={pageTitle} text={pageTitle} textProps={{ variant: 'headingLg' }} />
+                                                            </Box>
+                                                        }
                                                         tooltipContent={isApiGroup ? "This " + mapLabel('API group', getDashboardCategory()) + " is computed periodically" : null}
                                                     />
                                                 </div>

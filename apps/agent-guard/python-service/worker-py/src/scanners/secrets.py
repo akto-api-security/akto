@@ -11,9 +11,10 @@ files. The built-in detectors below cover the common, high-impact secret types.
 """
 
 import os
-import re
 import tempfile
 from typing import Any
+
+from .secret_context import filter_document_revision, redact_context_text, redact_json, redact_tokens, refine_hits
 
 REDACT_MASK = "******"
 
@@ -44,25 +45,9 @@ _PLUGINS = [
     {"name": "SendGridDetector"},
     {"name": "PypiTokenDetector"},
     {"name": "TelegramBotTokenDetector"},
-    {"name": "Base64HighEntropyString", "limit": 4.5},
-    {"name": "HexHighEntropyString", "limit": 3.0},
+    {"name": "Base64HighEntropyString", "limit": 5.2},
+    {"name": "HexHighEntropyString", "limit": 3.6},
 ]
-
-
-def _redact(text: str, values: list[str]) -> str:
-    """Mask each detected secret.
-
-    detect-secrets returns only the captured group for regex detectors with a
-    group (e.g. GitHubTokenDetector yields "ghp", not the full token), so we
-    mask the entire non-whitespace token containing each hit — never leave part
-    of a secret visible. Longest values first so short hits don't pre-empt them.
-    """
-    out = text
-    for v in sorted(set(values), key=len, reverse=True):
-        if not v:
-            continue
-        out = re.sub(r"\S*" + re.escape(v) + r"\S*", REDACT_MASK, out)
-    return out
 
 
 def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]:
@@ -94,15 +79,37 @@ def scan(scanner_type: str, text: str, config: dict[str, Any]) -> dict[str, Any]
     finally:
         os.remove(tmp.name)
 
-    flagged = bool(hits)
-    sanitized = _redact(text, [v for _t, _ln, v in hits]) if flagged else text
+    hits, context_hits, structured = refine_hits(text, hits)
+    hits = filter_document_revision(text, hits)
+    sanitized = text
+    # Keep both detector labels, but report a matching field and plugin only once.
+    plugin_matches = {(line, value) for _, line, value in hits}
+    findings = hits + [hit for hit in dict.fromkeys(context_hits) if (hit[1], hit[2]) not in plugin_matches]
+    flagged = bool(findings)
+    if flagged:
+        if structured:
+            sanitized = redact_json(sanitized, hits, context_hits, REDACT_MASK)
+            # A legacy detector can report a match outside a JSON string.
+            remaining = [value for _, _, value in hits if value in sanitized]
+            if remaining:
+                sanitized = redact_tokens(sanitized, remaining, REDACT_MASK)
+        else:
+            sanitized = redact_tokens(
+                redact_context_text(sanitized, context_hits, REDACT_MASK),
+                [value for _, _, value in hits],
+                REDACT_MASK,
+            )
+    types = sorted({kind for kind, _, _ in hits + context_hits})
+    details = {
+        "scanner_type": scanner_type,
+        "types": types,
+        "secrets": [{"type": t, "line": ln} for t, ln, _v in findings],
+    }
+    if flagged:
+        details["reason"] = "Potential secret detected by " + ", ".join(types) + "."
     return {
         "is_valid": not flagged,
         "risk_score": 1.0 if flagged else 0.0,
         "sanitized_text": sanitized,
-        "details": {
-            "scanner_type": scanner_type,
-            "types": sorted({t for t, _ln, _v in hits}),
-            "secrets": [{"type": t, "line": ln} for t, ln, _v in hits],
-        },
+        "details": details,
     }

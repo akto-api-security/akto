@@ -1,5 +1,7 @@
 package com.akto.action.threat_detection;
 
+import static com.akto.service.TimedService.requestStep;
+
 import com.akto.utils.ArgusCollectionScope;
 import com.akto.ProtoMessageUtils;
 import com.akto.action.threat_detection.utils.ThreatsUtils;
@@ -238,14 +240,14 @@ public class ThreatActorAction extends AbstractThreatDetectionAction {
     StringEntity requestEntity = new StringEntity(msg, ContentType.APPLICATION_JSON);
     post.setEntity(requestEntity);
 
-    try (CloseableHttpResponse resp = this.httpClient.execute(post)) {
-      String responseBody = ThreatsUtils.readResponseBody(resp.getEntity());
+    try (CloseableHttpResponse resp = requestStep("threatHeaders", () -> this.httpClient.execute(post))) {
+      String responseBody = requestStep("threatBody", () -> ThreatsUtils.readResponseBody(resp.getEntity()));
 
-      ProtoMessageUtils.<ListThreatActorResponse>toProtoMessage(
-              ListThreatActorResponse.class, responseBody)
+      requestStep("threatParse", () -> ProtoMessageUtils.<ListThreatActorResponse>toProtoMessage(
+              ListThreatActorResponse.class, responseBody))
           .ifPresent(
               m -> {
-                this.actors =
+                this.actors = requestStep("threatMap", () ->
                     m.getActorsList().stream()
                         .map(
                             smr ->
@@ -261,7 +263,7 @@ public class ThreatActorAction extends AbstractThreatDetectionAction {
                                     smr.getLatestApiHost(),
                                     smr.getLatestMetadata(),
                                     smr.getStatus()))
-                        .collect(Collectors.toList());
+                        .collect(Collectors.toList()));
 
                 this.total = m.getTotal();
               });

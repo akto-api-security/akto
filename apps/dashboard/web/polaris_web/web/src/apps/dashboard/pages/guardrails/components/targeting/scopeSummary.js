@@ -8,6 +8,18 @@ export const scopePart = (negated, arr, singular) => {
     return count > 0 ? `${count} ${singular}` : null;
 };
 
+// How many of `items` a row selects: Exclude subtracts only excluded values still in `items`.
+export const scopeCount = (negated, arr, items) => {
+    const values = arr || [];
+    const allItems = items || [];
+    if (negated) {
+        const excluded = new Set(values);
+        return allItems.filter((item) => !excluded.has(item.value)).length;
+    }
+    if (values.length === 1 && values[0] === ALL_VALUES_SENTINEL) return allItems.length;
+    return values.length;
+};
+
 // A Device Tags & Users selection as text, e.g. "2 Teams, 1 User"; '' when nothing is selected.
 export const describeUserScope = ({ targetTags, negatedTargetTags, targetDeviceIds, negatedTargetDeviceIds, targetUserNames, negatedTargetUserNames }) => {
     const userParts = [];

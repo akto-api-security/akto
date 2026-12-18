@@ -8,15 +8,23 @@ import com.akto.dto.jobs.JobStatus;
 import com.akto.dto.jobs.ScheduleType;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
 import com.opensymphony.xwork2.Action;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
+import org.bson.conversions.Bson;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static com.akto.jobs.executors.AIAgentConnectorConstants.*;
 import static com.akto.jobs.executors.AIAgentConnectorUtils.*;
@@ -30,10 +38,18 @@ import static com.akto.jobs.executors.AIAgentConnectorUtils.*;
 public class AIAgentConnectorImportAction extends UserAction {
 
     private static final LoggerMaker loggerMaker = new LoggerMaker(AIAgentConnectorImportAction.class, LogDb.DASHBOARD);
+    private static final ObjectMapper STRICT_JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     // Action parameters
     private String connectorType;
     private String dataIngestionUrl;
+    @Getter(AccessLevel.NONE)
+    private String newRelicUserKey;
+    private String newRelicAccountId;
+    private String newRelicRegion;
+    private boolean newRelicImportConfigured;
+    @Setter(AccessLevel.NONE)
+    private List<Map<String, String>> newRelicAccounts;
     private String jobId;
     private Integer recurringIntervalSeconds;
 
@@ -77,6 +93,11 @@ public class AIAgentConnectorImportAction extends UserAction {
     private String azureClientId;
     private String azureClientSecret;
     private String azureSubscriptionIds;
+
+    // Google Cloud Vertex AI-specific parameters (service-account JSON key)
+    private String gcpServiceAccountKey;
+    private String gcpProjectIds;
+    private String gcpLocations;
 
     // Vertex AI Custom Deployed Model-specific parameters
     private String vertexAIProjectId;
@@ -125,7 +146,11 @@ public class AIAgentConnectorImportAction extends UserAction {
             // Determine recurring interval (use provided value or default)
             int interval = (recurringIntervalSeconds != null && recurringIntervalSeconds > 0)
                 ? recurringIntervalSeconds
-                : (CONNECTOR_TYPE_AZURE_FOUNDRY.equals(connectorType) ? DEFAULT_AZURE_FOUNDRY_INTERVAL_SECONDS : DEFAULT_RECURRING_INTERVAL_SECONDS);
+                : defaultIntervalSeconds(connectorType);
+
+            if (CONNECTOR_TYPE_NEW_RELIC.equals(connectorType)) {
+                interval = Math.max(DEFAULT_NEW_RELIC_INTERVAL_SECONDS, interval);
+            }
 
             String jobType = getJobTypeForConnector(connectorType);
 
@@ -168,13 +193,19 @@ public class AIAgentConnectorImportAction extends UserAction {
      * Builds configuration map based on connector type.
      */
     private Map<String, String> buildConfig() {
-        if (dataIngestionUrl == null || dataIngestionUrl.isEmpty()) {
+        boolean newRelic = CONNECTOR_TYPE_NEW_RELIC.equals(connectorType);
+        String ingestionUrl = newRelic ? trimToEmpty(dataIngestionUrl) : dataIngestionUrl;
+        if (newRelic && getDataIngestionEndpoint(ingestionUrl) == null) {
+            addActionError("Enter a valid HTTP or HTTPS Data Ingestion Service URL without credentials, a query, or a fragment.");
+            return null;
+        }
+        if (ingestionUrl == null || ingestionUrl.isEmpty()) {
             loggerMaker.error("Missing required Data Ingestion Service URL", LogDb.DASHBOARD);
             return null;
         }
         
         Map<String, String> config = new HashMap<>();
-        config.put(CONFIG_DATA_INGESTION_SERVICE_URL, dataIngestionUrl);
+        config.put(CONFIG_DATA_INGESTION_SERVICE_URL, ingestionUrl);
 
         // create token here
         List<String> scopes = new ArrayList<>(List.of("GUARDRAIL"));
@@ -215,6 +246,12 @@ public class AIAgentConnectorImportAction extends UserAction {
                 config.put(CONFIG_DATAVERSE_CLIENT_SECRET, dataverseClientSecret);
                 if (dataverseBotIds != null && !dataverseBotIds.trim().isEmpty()) {
                     config.put(CONFIG_DATAVERSE_BOT_IDS, dataverseBotIds.trim());
+                }
+                break;
+
+            case CONNECTOR_TYPE_NEW_RELIC:
+                if (!applyNewRelicConfig(config)) {
+                    return null;
                 }
                 break;
 
@@ -310,6 +347,15 @@ public class AIAgentConnectorImportAction extends UserAction {
                 config.put(CONFIG_AZURE_SUBSCRIPTION_IDS, azureSubscriptionIds);
                 break;
 
+            case CONNECTOR_TYPE_GCP_VERTEX_AI:
+                boolean gcpConfigured = applyGcpVertexAiConfig(config, gcpServiceAccountKey, gcpProjectIds, gcpLocations);
+                // This action is serialised back to the browser as the response; the key must not be echoed
+                gcpServiceAccountKey = null;
+                if (!gcpConfigured) {
+                    return null;
+                }
+                break;
+
             case CONNECTOR_TYPE_VERTEX_AI_CUSTOM_DEPLOYED_MODEL:
                 if (vertexAIProjectId == null || vertexAIProjectId.isEmpty() ||
                     vertexAIBigQueryDataset == null || vertexAIBigQueryDataset.isEmpty() ||
@@ -375,8 +421,111 @@ public class AIAgentConnectorImportAction extends UserAction {
         return config;
     }
 
+    public String fetchNewRelicTraceImport() {
+        newRelicImportConfigured = AccountJobDao.instance.findOne(
+                newRelicJobsFilter(), Projections.include(AccountJob.ID)) != null;
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String removeNewRelicTraceImport() {
+        AccountJobDao.instance.deleteAll(newRelicJobsFilter());
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    private static Bson newRelicJobsFilter() {
+        return Filters.and(Filters.eq(AccountJob.JOB_TYPE, JOB_TYPE_AI_AGENT_CONNECTOR),
+                Filters.eq(AccountJob.SUB_TYPE, CONNECTOR_TYPE_NEW_RELIC));
+    }
+
+    public String discoverNewRelicTraceAccounts() {
+        try {
+            NewRelicTraceAccounts discovered = NewRelicTraceAccounts.discover(trimToEmpty(newRelicUserKey), "");
+            newRelicAccounts = discovered.accounts;
+            newRelicRegion = discovered.region;
+            return Action.SUCCESS.toUpperCase();
+        } catch (IllegalArgumentException | IOException e) {
+            addActionError("Could not find any accessible New Relic accounts. Check the User API key and its access.");
+            return Action.ERROR.toUpperCase();
+        }
+    }
+
+    private boolean applyNewRelicConfig(Map<String, String> config) {
+        String key = trimToEmpty(newRelicUserKey);
+        String selectedId = trimToEmpty(newRelicAccountId);
+        try {
+            NewRelicTraceAccounts discovered = NewRelicTraceAccounts.discover(key, trimToEmpty(newRelicRegion));
+            String accountId = discovered.accounts.size() == 1 && selectedId.isEmpty()
+                    ? discovered.accounts.get(0).get("id") : selectedId;
+            if (discovered.accounts.stream().noneMatch(account -> accountId.equals(account.get("id")))) {
+                addActionError("Select a New Relic account this User key can access.");
+                return false;
+            }
+            config.put(CONFIG_NEW_RELIC_USER_KEY, key);
+            config.put(CONFIG_NEW_RELIC_ACCOUNT_ID, accountId);
+            config.put(CONFIG_NEW_RELIC_REGION, discovered.region);
+            config.put(CONFIG_NEW_RELIC_CURSOR_MS, Long.toString(System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(6)));
+            return true;
+        } catch (IllegalArgumentException | IOException e) {
+            addActionError("Could not verify access to the selected New Relic account.");
+            return false;
+        }
+    }
+
     private static String trimToEmpty(String v) {
         return v == null ? "" : v.trim();
+    }
+
+    // Foundry and Google Cloud Vertex AI poll cloud control planes, so they default to 10 minutes; the rest to 5 seconds
+    static int defaultIntervalSeconds(String connectorType) {
+        if (CONNECTOR_TYPE_NEW_RELIC.equals(connectorType)) {
+            return DEFAULT_NEW_RELIC_INTERVAL_SECONDS;
+        }
+        if (CONNECTOR_TYPE_AZURE_FOUNDRY.equals(connectorType)) {
+            return DEFAULT_AZURE_FOUNDRY_INTERVAL_SECONDS;
+        }
+        if (CONNECTOR_TYPE_GCP_VERTEX_AI.equals(connectorType)) {
+            return DEFAULT_GCP_VERTEX_AI_INTERVAL_SECONDS;
+        }
+        return DEFAULT_RECURRING_INTERVAL_SECONDS;
+    }
+
+    /**
+     * Puts the Google Cloud Vertex AI settings in the job config; false when they are unusable (nothing is logged from the key).
+     * The service-account key is a multi-line JSON document: it is stored exactly as received (no trim, no re-serialisation),
+     * it is only checked to be a JSON object. It is a secret: AIAgentConnectorConfigMap lists it as private.
+     */
+    static boolean applyGcpVertexAiConfig(Map<String, String> config, String serviceAccountKey, String projectIds, String locations) {
+        String projects = trimToEmpty(projectIds).replaceAll("\\s*,\\s*", ",");
+        String regions = trimToEmpty(locations).replaceAll("\\s*,\\s*", ",");
+        if (!isJsonObject(serviceAccountKey)) {
+            loggerMaker.error("Missing or invalid Google Cloud Vertex AI configuration (service account key must be a JSON object)", LogDb.DASHBOARD);
+            return false;
+        }
+        if (!isGcpNameList(projects) || !isGcpNameList(regions)) {
+            loggerMaker.error("Invalid Google Cloud Vertex AI project IDs or locations", LogDb.DASHBOARD);
+            return false;
+        }
+        config.put(CONFIG_GCP_SERVICE_ACCOUNT_KEY, serviceAccountKey);
+        config.put(CONFIG_GCP_PROJECT_IDS, projects);
+        config.put(CONFIG_GCP_LOCATIONS, regions);
+        return true;
+    }
+
+    // A service-account key is one JSON object (vertex-shield itself accepts only service_account keys that use Google's token endpoint)
+    static boolean isJsonObject(String v) {
+        if (v == null || v.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            return STRICT_JSON.readTree(v).isObject();
+        } catch (Exception e) {
+            return false; // never log e: Jackson quotes a snippet of the input, which here is a secret
+        }
+    }
+
+    // Empty, or comma separated project ids / locations (e.g. "prod-433206,my-project", "us-central1,europe-west4"); they end up in API URLs
+    static boolean isGcpNameList(String v) {
+        return v != null && (v.isEmpty() || Arrays.stream(v.split(",", -1)).allMatch(t -> t.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,99}")));
     }
 
     // Azure tenant, client and subscription ids are GUIDs

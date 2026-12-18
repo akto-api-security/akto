@@ -208,7 +208,7 @@ public class InsightDataLoader {
                           CONTEXT_SOURCE contextSource, List<ApiCollection> collections) {
             long t0 = System.currentTimeMillis();
             out.activeCollections = loader.loadActiveCollections();
-            loader.logStep("activeCollections", t0, out.activeCollections.size());
+            logStep("activeCollections", t0, out.activeCollections.size());
 
             Future<Map<String, String>> deviceIdToUsernameFuture = loader.submitTimed(accountId, userId, contextSource,
                     "deviceIdToUsername", loader::loadDeviceIdToUsername, Map::size);
@@ -286,9 +286,9 @@ public class InsightDataLoader {
         }
     }
 
-    private void logStep(String label, long startMs, int rowCount) {
+    static void logStep(String label, long startMs, int rowCount) {
         logger.info("InsightDataLoader: " + label + " took " + (System.currentTimeMillis() - startMs)
-                + "ms, " + rowCount + " rows");
+                + "ms, " + (rowCount < 0 ? "unavailable" : rowCount + " rows"));
     }
 
     private Map<String, List<ApiCollection>> indexByServiceName(List<ApiCollection> collections) {

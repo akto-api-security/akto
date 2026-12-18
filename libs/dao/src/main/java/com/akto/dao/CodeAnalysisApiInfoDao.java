@@ -1,9 +1,8 @@
 package com.akto.dao;
 
-import com.akto.dto.ApiInfo;
 import com.akto.dto.CodeAnalysisApiInfo;
-import com.akto.dto.CodeAnalysisCollection;
 import com.mongodb.BasicDBObject;
+import com.mongodb.ReadPreference;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.model.Accumulators;
 import com.mongodb.client.model.Aggregates;
@@ -19,6 +18,14 @@ public class CodeAnalysisApiInfoDao extends AccountsContextDao<CodeAnalysisApiIn
     
     public static final CodeAnalysisApiInfoDao instance = new CodeAnalysisApiInfoDao();
 
+    public static final CodeAnalysisApiInfoDao dashboardReads = new CodeAnalysisApiInfoDao(ReadPreference.secondaryPreferred());
+
+    public CodeAnalysisApiInfoDao() {}
+
+    private CodeAnalysisApiInfoDao(ReadPreference preference) {
+        super(preference);
+    }
+
     public void createIndicesIfAbsent() {
         String[] fieldNames = {"_id." + CodeAnalysisApiInfo.CodeAnalysisApiInfoKey.CODE_ANALYSIS_COLLECTION_ID};
         MCollection.createIndexIfAbsent(getDBName(), getCollName(), fieldNames, true);
@@ -31,7 +38,7 @@ public class CodeAnalysisApiInfoDao extends AccountsContextDao<CodeAnalysisApiIn
         BasicDBObject groupedId = new BasicDBObject("codeAnalysisCollectionId", "$_id.codeAnalysisCollectionId");
         pipeline.add(Aggregates.group(groupedId, Accumulators.sum("count",1)));
 
-        MongoCursor<BasicDBObject> endpointsCursor = instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> endpointsCursor = getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         while(endpointsCursor.hasNext()) {
             try {
                 BasicDBObject basicDBObject = endpointsCursor.next();

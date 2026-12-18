@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
     Badge, Box, Button, Card, HorizontalGrid, HorizontalStack, Text, VerticalStack,
 } from '@shopify/polaris'
+import { NoteMajor } from '@shopify/polaris-icons'
 import { produce } from 'immer'
 import PageWithMultipleCards from '../../components/layouts/PageWithMultipleCards'
 import DateRangeFilter from '../../components/layouts/DateRangeFilter'
@@ -23,6 +24,7 @@ import settingRequests from '../settings/api'
 import func from '@/util/func'
 import values from '@/util/values'
 import SpinnerCentered from '../../components/progress/SpinnerCentered'
+import { weeklyReportAccess, PRODUCT_FEATURE } from '../weekly_report/shared'
 import {
     DUMMY_SHADOW_AI_TREND, DUMMY_DATA_LEAVING, DUMMY_ENFORCEMENT_FUNNEL,
     DUMMY_ATTACK_ATTEMPTS, DUMMY_FRAMEWORK_READINESS, DUMMY_ADOPTION_GAP, DUMMY_VENDOR_RISK_BUBBLE,
@@ -935,6 +937,11 @@ function SecurityPosture() {
                                 })}
                             />
                         }
+                        secondaryActions={weeklyReportAccess(PRODUCT_FEATURE.ATLAS).allowed ? (
+                            <Button icon={NoteMajor} onClick={() => navigate('/dashboard/security-posture/weekly-report')}>
+                                Weekly report
+                            </Button>
+                        ) : null}
                     />
                     {flyout && (
                         <InsightsFlyout

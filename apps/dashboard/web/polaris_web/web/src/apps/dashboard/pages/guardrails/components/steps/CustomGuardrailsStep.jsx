@@ -71,15 +71,18 @@ export const CustomGuardrailsConfig = {
 };
 
 /** Detection-instruction editor with compliance suggestions. */
-export function LlmPromptRuleEditor({ llmRule, setLlmRule, setLlmCompliance }) {
+export function LlmPromptRuleEditor({ llmRule, setLlmRule, llmCompliance, setLlmCompliance }) {
     const [llmRuleCompliance, setLlmRuleCompliance] = useState({ loading: false, suggested: {}, accepted: {} });
     const requestIdRef = useRef(0);
     const debounceTimerRef = useRef(null);
     const isInitialMount = useRef(true);
 
+    // Seed from saved compliance on mount so an edited policy shows its tags.
     useEffect(() => {
-        // Parent may have already saved compliance; seed local UI from that when present.
-        // Intentionally empty deps: only run once on mount.
+        if (llmCompliance && Object.keys(llmCompliance).length > 0) {
+            const accepted = Object.keys(llmCompliance).reduce((acc, framework) => { acc[framework] = true; return acc; }, {});
+            setLlmRuleCompliance({ loading: false, suggested: llmCompliance, accepted, evaluated: true });
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -330,13 +333,6 @@ const CustomGuardrailsStep = ({
         setRedactionRules
     );
 
-    // Seed LLM compliance UI when parent already has saved compliance.
-    useEffect(() => {
-        if (llmCompliance && Object.keys(llmCompliance).length > 0) {
-            // LlmPromptRuleEditor manages its own state after mount; parent map is enough for save.
-        }
-    }, [llmCompliance]);
-
     return (
         <VerticalStack gap="4">
             <Text variant="bodyMd" tone="subdued">
@@ -369,6 +365,7 @@ const CustomGuardrailsStep = ({
                             <LlmPromptRuleEditor
                                 llmRule={llmRule}
                                 setLlmRule={setLlmRule}
+                                llmCompliance={llmCompliance}
                                 setLlmCompliance={setLlmCompliance}
                             />
                         </Box>

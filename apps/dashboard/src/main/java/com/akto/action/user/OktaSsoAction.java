@@ -45,6 +45,8 @@ public class OktaSsoAction extends UserAction {
     private boolean syncGroupsToUserTags;
     // null keeps the saved value (some saves, e.g. token edits, do not send it)
     private Boolean removeAccessWithoutGroup;
+    // null keeps the saved value
+    private Boolean groupsFromIdToken;
     private List<String> oktaGroupNames;
 
     private static boolean hasStoredOktaApiToken(OktaConfig c) {
@@ -125,9 +127,9 @@ public class OktaSsoAction extends UserAction {
     public String auditOktaMapping() {
         OktaConfig existing = (OktaConfig) ConfigsDao.instance.findOne(Constants.ID, OktaConfig.getOktaId(Context.accountId.get()));
         String before = existing == null ? "none" : existing.getOktaGroupToAktoUserRoleMap() + " productWise=" + existing.getOktaGroupToAktoScopeRoleMap()
-                + " removeAccessWithoutGroup=" + existing.isRemoveAccessWithoutGroup();
+                + " removeAccessWithoutGroup=" + existing.isRemoveAccessWithoutGroup() + " groupsFromIdToken=" + existing.isGroupsFromIdToken();
         return "before=" + before + " requested=" + oktaGroupToAktoUserRoleMap + " productWise=" + oktaGroupToAktoScopeRoleMap
-                + " removeAccessWithoutGroup=" + removeAccessWithoutGroup;
+                + " removeAccessWithoutGroup=" + removeAccessWithoutGroup + " groupsFromIdToken=" + groupsFromIdToken;
     }
 
     @Audit(description = "User changed the Okta group to role mapping", resource = Resource.SSO_CONFIG, operation = Operation.UPDATE, metadataGenerators = {"auditOktaMapping"})
@@ -196,6 +198,9 @@ public class OktaSsoAction extends UserAction {
         } else if (noMapping) {
             bsonUpdates.add(Updates.set(OktaConfig.REMOVE_ACCESS_WITHOUT_GROUP, false));
         }
+        if (groupsFromIdToken != null) {
+            bsonUpdates.add(Updates.set(OktaConfig.GROUPS_FROM_ID_TOKEN, groupsFromIdToken));
+        }
         if (incomingToken != null) {
             if (incomingToken.trim().isEmpty()) {
                 bsonUpdates.add(Updates.unset(OktaConfig.MANAGEMENT_API_TOKEN));
@@ -250,6 +255,7 @@ public class OktaSsoAction extends UserAction {
             this.oktaGroupToAktoScopeRoleMap = oktaConfig.getOktaGroupToAktoScopeRoleMap();
             this.syncGroupsToUserTags = oktaConfig.isSyncGroupsToUserTags();
             this.removeAccessWithoutGroup = oktaConfig.isRemoveAccessWithoutGroup();
+            this.groupsFromIdToken = oktaConfig.isGroupsFromIdToken();
             this.managementApiToken = hasStoredOktaApiToken(oktaConfig) ? Constants.ASTERISK : null;
         } else {
             this.managementApiToken = null;
@@ -311,6 +317,13 @@ public class OktaSsoAction extends UserAction {
     }
     public void setRemoveAccessWithoutGroup(Boolean removeAccessWithoutGroup) {
         this.removeAccessWithoutGroup = removeAccessWithoutGroup;
+    }
+
+    public Boolean getGroupsFromIdToken() {
+        return groupsFromIdToken;
+    }
+    public void setGroupsFromIdToken(Boolean groupsFromIdToken) {
+        this.groupsFromIdToken = groupsFromIdToken;
     }
 
     public void setManagementApiToken(String managementApiToken) {

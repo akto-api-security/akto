@@ -77,11 +77,23 @@ public class AgentImportAction extends UserAction{
     @Getter @Setter
     private String uploadId;
 
+    @Setter
+    private boolean testOnly;
+
     @Getter
     private FileUpload.UploadStatus uploadStatus;
 
     @Getter
     private String errorMessage;
+
+    @Getter
+    private String sampleMessage;
+
+    @Getter
+    private String warning;
+
+    @Getter
+    private String previewMessage;
 
     private int apiCollectionId;
 
@@ -98,7 +110,8 @@ public class AgentImportAction extends UserAction{
         try {
             FileUploadsDao.instance.updateOne(
                 Filters.eq(Constants.ID, id),
-                Updates.combine(Updates.set("uploadStatus", status.name()), Updates.set("fatalError", error))
+                Updates.combine(Updates.set("uploadStatus", status.name()), Updates.set("fatalError", error),
+                        Updates.set("sampleMessage", sampleMessage), Updates.set("warning", warning))
             );
         } catch (Exception e) {
             loggerMaker.error("Error updating agent import upload " + id + ": " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
@@ -114,9 +127,62 @@ public class AgentImportAction extends UserAction{
             }
             uploadStatus = upload.getUploadStatus();
             errorMessage = upload.getFatalError();
+            sampleMessage = upload.getSampleMessage();
+            warning = upload.getWarning();
             return Action.SUCCESS.toUpperCase();
         } catch (Exception e) {
             addActionError("Invalid upload id");
+            return Action.ERROR.toUpperCase();
+        }
+    }
+
+    public String previewAgentImport() {
+        try {
+            if (StringUtils.isEmpty(url) || isWebSocketUrl(url)) {
+                return Action.SUCCESS.toUpperCase();
+            }
+            OriginalHttpRequest request = buildRequest();
+            Set<String> sentHeaders = new HashSet<>(request.getHeaders().keySet());
+            if (!StringUtils.isEmpty(testRoleId)) {
+                TestRoleAuthUtils.addTestRoleHeaderNames(request, testRoleId);
+            }
+            for (Map.Entry<String, List<String>> header : request.getHeaders().entrySet()) {
+                if (!sentHeaders.contains(header.getKey())) {
+                    header.setValue(Collections.singletonList(TEST_ROLE_HEADER_PLACEHOLDER));
+                }
+            }
+            request.getHeaders().remove(Constants.AKTO_IGNORE_FLAG);
+
+            previewMessage = convertToMessage(request.getUrl(), request.getHeaders(), request.getMethod(),
+                    request.getBody(), new OriginalHttpResponse("", new HashMap<>(), 0), "HTTP/1.1", null);
+            return Action.SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.error("Error previewing agent import: " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
+            return Action.SUCCESS.toUpperCase();
+        }
+    }
+
+    public String importTestedAgent() {
+        try {
+            FileUpload upload = FileUploadsDao.instance.findOne(Filters.eq(Constants.ID, new ObjectId(uploadId)));
+            if (upload == null || upload.getUploadType() != FileUpload.UploadType.AGENT_URL_TEST
+                    || upload.getUploadStatus() != FileUpload.UploadStatus.SUCCEEDED || StringUtils.isEmpty(upload.getSampleMessage())) {
+                addActionError("Preview the response first, then import the agent");
+                return Action.ERROR.toUpperCase();
+            }
+            if (!StringUtils.isEmpty(upload.getWarning())) {
+                addActionError(upload.getWarning());
+                return Action.ERROR.toUpperCase();
+            }
+            sampleMessage = upload.getSampleMessage();
+            url = BasicDBObject.parse(sampleMessage).getString("path");
+            agentCollectionId = findAgentCollectionId(importCollectionName());
+            createApiCollectionFromUrl();
+            saveToDatabase(Collections.singletonList(sampleMessage));
+            return Action.SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            loggerMaker.error("Error importing tested agent " + uploadId + ": " + e.getMessage(), LoggerMaker.LogDb.DASHBOARD);
+            addActionError("Error importing the agent: " + e.getMessage());
             return Action.ERROR.toUpperCase();
         }
     }
@@ -153,8 +219,10 @@ public class AgentImportAction extends UserAction{
 
             // a WebSocket URL without an event imports only the agent's connection
             boolean connectionOnly = isWebSocketUrl(url) && StringUtils.isEmpty(requestBody);
+            testOnly = testOnly && !isWebSocketUrl(url) && StringUtils.isEmpty(customResponseBody);
 
-            FileUpload upload = new FileUpload(FileUpload.UploadType.AGENT_URL, FileUpload.UploadStatus.IN_PROGRESS);
+            FileUpload upload = new FileUpload(testOnly ? FileUpload.UploadType.AGENT_URL_TEST : FileUpload.UploadType.AGENT_URL,
+                    FileUpload.UploadStatus.IN_PROGRESS);
             ObjectId id = FileUploadsDao.instance.insertOne(upload).getInsertedId().asObjectId().getValue();
             uploadId = id.toString();
 
@@ -279,7 +347,7 @@ public class AgentImportAction extends UserAction{
         }
     }
 
-    private void executeApiCall() throws Exception {
+    private OriginalHttpRequest buildRequest() {
         boolean webSocket = isWebSocketUrl(url);
         Map<String, List<String>> headers = new HashMap<>(connectionHeaders);
         headers.put("Content-Type", Arrays.asList("application/json"));
@@ -292,6 +360,15 @@ public class AgentImportAction extends UserAction{
                 : new OriginalHttpRequest(url, "", method, body, headers, "HTTP/1.1");
 
         addCustomHeaders(headers);
+        return request;
+    }
+
+    private void executeApiCall() throws Exception {
+        boolean webSocket = isWebSocketUrl(url);
+        OriginalHttpRequest request = buildRequest();
+        Map<String, List<String>> headers = request.getHeaders();
+        String method = request.getMethod();
+        String body = request.getBody();
 
         OriginalHttpResponse response;
         if (!StringUtils.isEmpty(customResponseBody)) {
@@ -337,6 +414,15 @@ public class AgentImportAction extends UserAction{
                     ? convertToMessage("/" + messageType(requestBody), headers, "WS", requestBody, response, WEBSOCKET_TYPE,
                             webSocketEvents(requestBody, response))
                     : convertToMessage(url, headers, method, body, response, "HTTP/1.1", null);
+            sampleMessage = message;
+            if (!webSocket && !HttpResponseParams.validHttpResponseCode(response.getStatusCode())) {
+                warning = "The agent replied with HTTP " + response.getStatusCode()
+                        + (testOnly ? ", so it can't be imported. Only 2xx replies are saved: check the URL, method, request body, headers and test role, then preview the response again."
+                                : ", so no endpoint was added. Only 2xx replies are saved: check the URL, method, request body, headers and test role.");
+            }
+            if (testOnly) {
+                return;
+            }
             createApiCollectionFromUrl();
 
             List<String> messages = new ArrayList<>();
@@ -457,6 +543,7 @@ public class AgentImportAction extends UserAction{
     }
 
     private static final String WEBSOCKET_TYPE = "WEBSOCKET";
+    private static final String TEST_ROLE_HEADER_PLACEHOLDER = "<set from test role when sent>";
     // how long a connection import waits for mini-testing to check the connection (in the background, the UI polls
     // fetchAgentImportStatus), as long as an event import waits, since mini-testing may first run the role's login
     private static final int CONNECTION_CHECK_TIMEOUT_SECONDS = 5 * 60;
@@ -479,8 +566,9 @@ public class AgentImportAction extends UserAction{
             }
         }
 
+        sampleMessage = connectionMessage(headers, handshake);
         createApiCollectionFromUrl();
-        saveToDatabase(Arrays.asList(connectionMessage(headers, handshake)));
+        saveToDatabase(Arrays.asList(sampleMessage));
     }
 
     // the agent's connection string: its handshake with the headers it was sent with, and mini-testing's 101 with the
@@ -651,7 +739,11 @@ public class AgentImportAction extends UserAction{
 
         loggerMaker.info("Saving imported data to database for collection: " + apiCollectionId, LoggerMaker.LogDb.DASHBOARD);
 
-        Utils.pushDataToKafka(apiCollectionId, topic, messages, new ArrayList<>(), true, true, true);
+        List<String> errors = new ArrayList<>();
+        Utils.pushDataToKafka(apiCollectionId, topic, messages, errors, true, true, true);
+        if (warning == null && !errors.isEmpty()) {
+            warning = "No endpoint was added: " + String.join("; ", errors);
+        }
 
         loggerMaker.info("Successfully saved imported data to database", LoggerMaker.LogDb.DASHBOARD);
     }

@@ -50,6 +50,13 @@ public class SentinelOneIntegration {
     public static final String GUARDRAIL_LAST_EXECUTION_TS = "guardrailLastExecutionTs";
     private int guardrailLastExecutionTs;
 
+    // The Akto token the hooks on the devices use. Never sent to the browser.
+    public static final String AKTO_API_TOKEN = "aktoApiToken";
+    private String aktoApiToken;
+
+    public static final String HOOKS_RUN = "hooksRun";
+    private SentinelOneHooksRun hooksRun;
+
     public SentinelOneIntegration() {}
 
     public SentinelOneIntegration(String apiToken, String consoleUrl, String dataIngestionUrl,

@@ -3,6 +3,8 @@ package endpointshield
 import (
 	"strings"
 
+	"github.com/akto-api-security/akto-endpoint-shield/agentparser"
+
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
 )
 
@@ -11,6 +13,13 @@ import (
 // agent, so the login found for (device, home, agent) owns that agent's identities there.
 
 const keychainPathPrefix = "keychain:"
+
+// isKeychainListing reports a match from a listing rule ("keychain:<service>/<account>"): it names
+// an item without its value, so it arrives with no content.
+func isKeychainListing(path string) bool {
+	service, ok := strings.CutPrefix(path, keychainPathPrefix)
+	return ok && strings.Contains(service, "/")
+}
 
 func loginKey(deviceID, home, agent string) string { return deviceID + "|" + home + "|" + agent }
 
@@ -26,27 +35,43 @@ func (s *Source) login(deviceID, home, agent string) string {
 	return s.logins[loginKey(deviceID, home, agent)]
 }
 
-// loginsFirst orders a page so login files are parsed before the credentials they own.
+// MCP server pairing: the servers in an agent's MCP config on a device and home, for the agent's
+// ServerLinker to link credentials whose store does not record their server (agents.LinkServers).
+
+func (s *Source) setServers(deviceID, home, agent string, servers []agentparser.MCPServer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.servers[loginKey(deviceID, home, agent)] = servers
+}
+
+func (s *Source) agentServers(deviceID, home, agent string) []agentparser.MCPServer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.servers[loginKey(deviceID, home, agent)]
+}
+
+// loginsFirst orders a page so agent login files and MCP configs are parsed before the credentials
+// they own or name.
 func (s *Source) loginsFirst(results []dbabstractor.FileInspectionResult) []dbabstractor.FileInspectionResult {
-	ordered := make([]dbabstractor.FileInspectionResult, 0, len(results))
-	var rest []dbabstractor.FileInspectionResult
+	var logins, configs, rest []dbabstractor.FileInspectionResult
 	for _, r := range results {
-		if t, ok := s.resultTarget(r); ok && t.Login != nil {
-			ordered = append(ordered, r)
-		} else {
+		switch {
+		case isLogin(r):
+			logins = append(logins, r)
+		case hasRole(r, agentparser.RoleMCPConfig):
+			configs = append(configs, r)
+		default:
 			rest = append(rest, r)
 		}
 	}
-	return append(ordered, rest...)
+	return append(append(logins, configs...), rest...)
 }
 
-// resultTarget is the parser for a result: from its agent and role when the shield set them, else
-// from the rule guardrails registered.
-func (s *Source) resultTarget(r dbabstractor.FileInspectionResult) (Target, bool) {
-	if r.Agent != "" {
-		return agentTarget(r)
-	}
-	return s.lookupTarget(r.RuleID)
+// isLogin reports whether an agent result is the agent's login file (all matches of a rule share its role).
+func isLogin(r dbabstractor.FileInspectionResult) bool { return hasRole(r, agentparser.RoleLogin) }
+
+func hasRole(r dbabstractor.FileInspectionResult, role agentparser.Role) bool {
+	return r.Agent != "" && len(r.Matches) > 0 && strings.EqualFold(r.Matches[0].Role, string(role))
 }
 
 // homeOf is the home of the OS user whose agent produced the result: reported by the shield, or
@@ -65,8 +90,4 @@ func homeOf(r dbabstractor.FileInspectionResult, t Target, m dbabstractor.FileIn
 func osUserOf(home string) string {
 	home = strings.TrimRight(strings.ReplaceAll(home, "\\", "/"), "/")
 	return home[strings.LastIndex(home, "/")+1:]
-}
-
-func (s *Source) logInfo(msg string, keysAndValues ...any) {
-	s.logger.Sugar().Infow(msg, keysAndValues...)
 }

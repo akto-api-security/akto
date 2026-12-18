@@ -22,6 +22,7 @@ import com.akto.util.Constants;
 import com.akto.utils.ReportRenderToken;
 import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportEmail;
+import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.akto.utils.weekly_report.WeeklyReportSlack;
 import com.akto.utils.weekly_report.WeeklyReportSlack.Outcome;
 import com.akto.utils.weekly_report.WeeklyReportTimes;
@@ -116,7 +117,7 @@ public class WeeklyReportCron {
                 String id = WeeklyReportSchedule.idFor(account.getId(), category.name());
                 if (existing.contains(id)) continue;
                 try {
-                    if (!category.isEnabledFor(account.getId())) continue;
+                    if (!category.isScheduledFor(account.getId())) continue;
                     WeeklyReportScheduleDao.instance.getMCollection().updateOne(Filters.eq(WeeklyReportSchedule.ID, id),
                             Updates.combine(
                                     Updates.setOnInsert(WeeklyReportSchedule.ACCOUNT_ID, account.getId()),
@@ -236,7 +237,7 @@ public class WeeklyReportCron {
         }
         ZoneId zone = WeeklyReportTimes.zoneOf(account.getTimezone());
         run.account(account.getName(), zone).week(WeeklyReportTimes.reportWeekStart(now, zone));
-        if (account.isInactive() || !category.isEnabledFor(accountId)) {
+        if (account.isInactive() || !category.isScheduledFor(accountId)) {
             skip(schedule, account, run, now, "Weekly report is not enabled for this account");
             return;
         }
@@ -252,22 +253,24 @@ public class WeeklyReportCron {
         WeeklyReportEmail.Report report = new WeeklyReportEmail.Report(category, account.getName(),
                 run.weekStart(), InitializerListener.getDashboardBaseUrl() + category.getDashboardPath());
         logger.infoAndAddToDb("Weekly report " + category + " for account " + accountId + ", week " + report.weekStart
-                + ": sending to " + admins.size() + " admin(s): " + describe(admins));
+                + ": sending to " + admins.size() + " admin(s)");
         int sent = 0;
+        int recipient = 0;
         String lastError = null;
         for (User admin : admins) {
+            recipient++;
             holdClaim(schedule.getId());
             try {
                 int status = sendTo(report, admin, accountId);
                 sent++;
                 run.sent(admin.getLogin());
-                logger.infoAndAddToDb("Weekly report " + category + " sent to " + describe(admin) + ", account " + accountId
+                logger.infoAndAddToDb("Weekly report " + category + " sent to recipient " + recipient + ", account " + accountId
                         + ", week " + report.weekStart + ", SendGrid status " + status);
             } catch (Exception e) {
-                lastError = e.getMessage();
-                run.failed(admin.getLogin(), e.getMessage());
-                logger.errorAndAddToDb(e, "Weekly report " + category + " NOT sent to " + describe(admin) + ", account " + accountId
-                        + ", week " + report.weekStart + ": " + e.getMessage());
+                lastError = WeeklyReportLog.failureReason(e);
+                run.failed(admin.getLogin(), lastError);
+                logger.errorAndAddToDb("Weekly report " + category + " NOT sent to recipient " + recipient + ", account " + accountId
+                        + ", week " + report.weekStart + ": " + lastError);
             }
         }
 
@@ -298,23 +301,13 @@ public class WeeklyReportCron {
         String pdf = PDFDownloadService.renderReportPdf(reportUrl(report), token, RENDER_TIMEOUT_SECONDS);
         Response response = SendgridEmail.getInstance().send(WeeklyReportEmail.build(report, admin, pdf));
         if (response == null || response.getStatusCode() / 100 != 2) {
-            throw new Exception("SendGrid did not accept the email, status "
-                    + (response == null ? "no SendGrid key" : response.getStatusCode() + " " + response.getBody()));
+            throw new WeeklyReportLog.Failure("SendGrid did not accept the email, status "
+                    + (response == null ? "no SendGrid key" : response.getStatusCode()));
         }
         return response.getStatusCode();
     }
 
     // "user 123 (name@company.com)": who a log line is about
-    private static String describe(User user) {
-        return "user " + user.getId() + " (" + user.getLogin() + ")";
-    }
-
-    private static String describe(List<User> users) {
-        List<String> names = new ArrayList<>();
-        for (User user : users) names.add(describe(user));
-        return String.join(", ", names);
-    }
-
     private static String reportUrl(WeeklyReportEmail.Report report) {
         return reportUrl(report.category, report.weekStart);
     }

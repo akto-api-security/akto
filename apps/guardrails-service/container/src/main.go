@@ -63,6 +63,14 @@ func main() {
 		os.Setenv("AKTO_API_TOKEN", cfg.DatabaseAbstractorToken)
 	}
 	mcp.SetScannerAccountID(auth.AccountIDFromServiceToken())
+	if os.Getenv("AGENT_GUARD_USE_ACCOUNT_MODEL") == "true" {
+		mcp.SetScannerAccountToken(auth.GetDatabaseAbstractorServiceToken())
+		if cfg.ValidationTimeoutMs > 0 {
+			cfg.ValidationTimeoutMs += int(mcp.AccountRecheckTimeout.Milliseconds())
+		}
+		logger.Info("AGENT_GUARD_USE_ACCOUNT_MODEL=true: agent-guard rechecks blocks on this account's Guardrails Validation model",
+			zap.Int("validation_timeout_ms", cfg.ValidationTimeoutMs))
+	}
 
 	if cfg.ThreatKafka.Enabled {
 		producer, err := kafka.NewThreatProducer(cfg, logger)

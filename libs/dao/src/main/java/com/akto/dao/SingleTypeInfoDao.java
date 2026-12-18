@@ -19,6 +19,7 @@ import com.akto.dto.type.URLMethods;
 import com.akto.util.Constants;
 import com.akto.util.Pair;
 import com.akto.dto.type.URLMethods.Method;
+import com.mongodb.ReadPreference;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.model.*;
@@ -29,6 +30,11 @@ import org.bson.types.ObjectId;
 public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo> {
 
     public static final SingleTypeInfoDao instance = new SingleTypeInfoDao();
+    public static final SingleTypeInfoDao dashboardReads = new SingleTypeInfoDao(ReadPreference.secondaryPreferred());
+
+    private SingleTypeInfoDao(ReadPreference preference) {
+        super(preference);
+    }
 
     private SingleTypeInfoDao() {}
 
@@ -637,7 +643,7 @@ public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo
         BasicDBObject groupedId = new BasicDBObject(SingleTypeInfo._API_COLLECTION_ID, "$apiCollectionId");
         Bson customFilter = Filters.in(SingleTypeInfo._API_COLLECTION_ID, collectionIds);
         List<Bson> pipeline = generateFilterForSubtypes(sensitiveParameters, groupedId, false, customFilter);
-        MongoCursor<BasicDBObject> collectionsCursor = SingleTypeInfoDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
+        MongoCursor<BasicDBObject> collectionsCursor = this.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor();
         while(collectionsCursor.hasNext()){
             try {
                 BasicDBObject basicDBObject = collectionsCursor.next();
@@ -896,11 +902,12 @@ public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo
 
     public long fetchEndpointsCount(int startTimestamp, int endTimestamp, Set<Integer> deactivatedCollections, boolean useRbacUserCollections) {
         long prep1Start = System.currentTimeMillis();
-        List <Integer> nonHostApiCollectionIds = ApiCollectionsDao.instance.fetchNonTrafficApiCollectionsIds();
+        ApiCollectionsDao collectionsDao = this == dashboardReads ? ApiCollectionsDao.dashboardReads : ApiCollectionsDao.instance;
+        List<Integer> nonHostApiCollectionIds = collectionsDao.fetchNonTrafficApiCollectionsIds();
         nonHostApiCollectionIds.addAll(deactivatedCollections);
 
         Bson hostFilterQ = SingleTypeInfoDao.filterForHostHeader(0, false);
-        List<ApiCollection> existingCollections = ApiCollectionsDao.instance.findAll(Filters.ne(ApiCollection._TYPE, ApiCollection.Type.API_GROUP.name()), Projections.include(Constants.ID));
+        List<ApiCollection> existingCollections = collectionsDao.findAll(Filters.ne(ApiCollection._TYPE, ApiCollection.Type.API_GROUP.name()), Projections.include(Constants.ID));
         List<Integer> existingCollectionIds = existingCollections.stream()
                 .map(ApiCollection::getId)
                 .collect(Collectors.toList());
@@ -935,9 +942,9 @@ public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo
 
         long totalCount = 0;
         if (useRbacUserCollections) {
-            totalCount = SingleTypeInfoDao.instance.count(filterAllWithTs);
+            totalCount = count(filterAllWithTs);
         } else {
-            totalCount = SingleTypeInfoDao.instance.getMCollection().countDocuments(filterAllWithTs);
+            totalCount = getMCollection().countDocuments(filterAllWithTs);
         }
 
         // Query 2: Count EXCLUDED collections using $in (much faster than $nin)
@@ -952,9 +959,9 @@ public class SingleTypeInfoDao extends AccountsContextDaoWithRbac<SingleTypeInfo
             );
 
             if (useRbacUserCollections) {
-                excludedCount = SingleTypeInfoDao.instance.count(filterExcludedWithTs);
+                excludedCount = count(filterExcludedWithTs);
             } else {
-                excludedCount = SingleTypeInfoDao.instance.getMCollection().countDocuments(filterExcludedWithTs);
+                excludedCount = getMCollection().countDocuments(filterExcludedWithTs);
             }
         }
 

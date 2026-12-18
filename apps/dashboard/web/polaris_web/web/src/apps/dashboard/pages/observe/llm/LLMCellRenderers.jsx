@@ -112,12 +112,12 @@ export function IdCell({ value }) {
 }
 
 // Application / service name with favicon icon.
-export function AppCell({ value }) {
+export function AppCell({ value, data }) {
     if (!value) return <Text variant="bodySm" color="subdued">{DASH}</Text>;
     return (
         <HorizontalStack gap="2" blockAlign="center" wrap={false}>
             <AssetIcon type="Application" assetTagValue={value} size={20} />
-            <Text variant="bodySm" truncate>{value}</Text>
+            <Text variant="bodySm" truncate>{data?.importedSpan?.agentName || value}</Text>
         </HorizontalStack>
     );
 }

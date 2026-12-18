@@ -311,6 +311,11 @@ public class UsageMetricUtils {
      */
     public static final String FEATURE_SECURITY_TYPE_AGENTIC = "SECURITY_TYPE_AGENTIC";
 
+    /**
+     * Stigg / billing feature key for Endpoint (Atlas) security; matches UI {@code ENDPOINT_SECURITY}.
+     */
+    public static final String FEATURE_ENDPOINT_SECURITY = "ENDPOINT_SECURITY";
+
     /** True when the org’s feature map grants {@link #FEATURE_SECURITY_TYPE_AGENTIC} (same signal as Polaris Stigg). */
     public static boolean isSecurityTypeAgenticGranted(int accountId) {
         if (accountId <= 0) {

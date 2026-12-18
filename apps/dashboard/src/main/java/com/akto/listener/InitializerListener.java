@@ -104,6 +104,7 @@ import com.akto.dto.usage.UsageMetric;
 import com.akto.log.CacheLoggerMaker;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.metrics.DashboardMongoPoolMetrics;
 import com.akto.mixpanel.AktoMixpanel;
 import com.akto.notifications.TrafficUpdates;
 import com.akto.notifications.SensitiveDataThresholdAlerts;
@@ -2541,7 +2542,8 @@ public class InitializerListener implements ServletContextListener {
                     readPreference = ReadPreference.primary();
                     writeConcern = WriteConcern.W1;
                 }
-                DaoInit.init(new ConnectionString(mongoURI), readPreference, writeConcern);
+                DaoInit.init(new ConnectionString(mongoURI), readPreference, writeConcern,
+                        new DashboardMongoPoolMetrics(InfraMetricsListener.registry));
 
                 connectedToMongo = false;
                 do {
@@ -2570,6 +2572,8 @@ public class InitializerListener implements ServletContextListener {
 
                 com.akto.otel.TraceProcessingService.Holder.setInstance(new com.akto.otel.TraceProcessingServiceImpl());
                 logger.infoAndAddToDb("TraceProcessingService initialized");
+
+                SentinelCron.schedule();
 
                 AccountTask.instance.executeTask(new Consumer<Account>() {
                     @Override

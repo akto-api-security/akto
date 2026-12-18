@@ -12,8 +12,9 @@ import PersistStore from '@/apps/main/PersistStore'
 import func from '@/util/func'
 import request from '@/util/request'
 import { ArgusWeeklyReportPages } from './ArgusWeeklyReport'
-import { fetchArgusWeeklyReport, resolveWeekStart, WEEK, weeklyReportAccess } from './argusWeeklyReportData'
-import './styles.css'
+import { fetchArgusWeeklyReport } from './argusWeeklyReportData'
+import { WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
+import '../weekly_report/styles.css'
 
 const POLL_MS = 3000
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000
@@ -48,7 +49,7 @@ async function downloadPdf(fileWeek) {
 }
 
 function ArgusWeeklyReportView() {
-    const { isAdmin, featureGranted, allowed } = weeklyReportAccess()
+    const { isAdmin, featureGranted, allowed } = weeklyReportAccess(PRODUCT_FEATURE.ARGUS)
     const weekStart = resolveWeekStart(null)
     const [report, setReport] = useState(null)
     const [error, setError] = useState(null)

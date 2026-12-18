@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <!-- Shared by the dashboard audit cron and the Sentinel settings API. -->
+    <changeSet id="010-common-create-siem-integrations" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <mongodb:collectionExists collectionName="siem_integrations"/>
+            </not>
+        </preConditions>
+        <mongodb:createCollection collectionName="siem_integrations"/>
+        <!-- Preserve existing credentials and stream settings on rollback. -->
+        <rollback/>
+    </changeSet>
+
+    <changeSet id="010-common-create-dibs" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <mongodb:collectionExists collectionName="dibs"/>
+            </not>
+        </preConditions>
+        <mongodb:createCollection collectionName="dibs"/>
+        <!-- Preserve leases that may still be held by other dashboard instances. -->
+        <rollback/>
+    </changeSet>
+
+</databaseChangeLog>

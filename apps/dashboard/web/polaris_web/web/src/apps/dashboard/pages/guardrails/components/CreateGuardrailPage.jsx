@@ -18,6 +18,7 @@ import ViolationReplayPanel from './ViolationReplayPanel';
 import { transformPolicyForBackend } from '../utils';
 import AllowedAction from "../../../components/shared/AllowedAction";
 import useGuardrailPolicyForm from './useGuardrailPolicyForm';
+import { useBodyClass } from "../../../hooks/useBodyClass";
 import "./createGuardrailPage.css";
 
 const CreateGuardrailPage = ({
@@ -38,7 +39,10 @@ const CreateGuardrailPage = ({
         isPreset,
         initialStep,
         autosave: false,
+        enableBlockedMessageByHeader: true,
     });
+
+    useBodyClass('guardrail-page-open');
 
     const {
         steps,
