@@ -448,14 +448,19 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
 
     @Test
     public void apiSecurityTokenUsesTheSharedAccessCheckAndItsOwnReadApis() throws Exception {
-        String token = ReportRenderToken.create(USER, ACCOUNT_ID, "API");
-        assertReached(request("/api/weeklyReportAccess", token));
-        assertReached(request("/api/fetchPostureSnapshot", token));
-        assertBlocked(request(ATLAS_PAGE, token));
-        assertBlocked(request(ARGUS_PAGE, token));
-        assertBlocked(request("/api/downloadWeeklyReportPdf", token));
-        grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
-                .thenReturn(FeatureAccess.noAccess);
-        assertBlocked(request("/api/fetchPostureSnapshot", token));
+        // SaaS uses LOCAL_DEPLOY with IS_SAAS=true. Local development skips Stigg.
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(true);
+            mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
+            String token = ReportRenderToken.create(USER, ACCOUNT_ID, "API");
+            assertReached(request("/api/weeklyReportAccess", token));
+            assertReached(request("/api/fetchPostureSnapshot", token));
+            assertBlocked(request(ATLAS_PAGE, token));
+            assertBlocked(request(ARGUS_PAGE, token));
+            assertBlocked(request("/api/downloadWeeklyReportPdf", token));
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertBlocked(request("/api/fetchPostureSnapshot", token));
+        }
     }
 }
