@@ -1,3 +1,4 @@
+import { useWeeklyReportAccess } from '../weekly_report/useWeeklyReportAccess'
 import { useEffect, useMemo, useReducer, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -687,6 +688,7 @@ function dateRangeFromSearchParams(searchParams) {
 }
 
 function SecurityPosture() {
+    const weeklyReportAllowed = useWeeklyReportAccess('ENDPOINT', weeklyReportAccess(PRODUCT_FEATURE.ATLAS).allowed)
     const navigate = useNavigate()
     const [searchParams, setSearchParams] = useSearchParams()
     const [currDateRange, dispatchCurrDateRange] = useReducer(
@@ -937,7 +939,7 @@ function SecurityPosture() {
                                 })}
                             />
                         }
-                        secondaryActions={weeklyReportAccess(PRODUCT_FEATURE.ATLAS).allowed ? (
+                        secondaryActions={weeklyReportAllowed ? (
                             <Button icon={NoteMajor} onClick={() => navigate('/dashboard/security-posture/weekly-report')}>
                                 Weekly report
                             </Button>

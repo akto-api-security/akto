@@ -9,7 +9,7 @@ import org.bson.codecs.pojo.annotations.BsonId;
  * When an account gets its weekly report email for one product (category), and how the last run went.
  * One document per account and category, in the common database, so a single query finds every due report.
  * The job creates it for each account that has the report; there is no UI. Akto can change one account's
- * send time here (dayOfWeek/hour) or stop it (enabled: false); the job moves the next run within the hour.
+ * send time here (dayOfWeek/hour) or stop it (enabled: false); the job picks up changes during reconciliation.
  */
 @Getter
 @Setter
@@ -58,6 +58,21 @@ public class WeeklyReportSchedule {
     private String lastError;
     public static final String LAST_RECIPIENT_COUNT = "lastRecipientCount";
     private int lastRecipientCount;
+
+    // Test claims and history must never affect the six-day production delivery guard.
+    private TestRun test;
+
+    @Getter
+    @Setter
+    public static class TestRun {
+        private int nextRunAt;
+        private int lastRunAt;
+        private Status lastStatus;
+        private int failedAttempts;
+        private int lastRecipientCount;
+        private String lastError;
+        private String scheduleKey;
+    }
 
     public static final String CREATED_AT = "createdAt";
     private int createdAt;

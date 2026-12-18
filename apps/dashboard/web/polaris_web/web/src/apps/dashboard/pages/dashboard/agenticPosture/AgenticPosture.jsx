@@ -1,3 +1,4 @@
+import { useWeeklyReportAccess } from '../../weekly_report/useWeeklyReportAccess'
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Box, Button, HorizontalGrid, HorizontalStack, Text, VerticalStack } from '@shopify/polaris'
@@ -73,6 +74,7 @@ function dateRangeFromSearchParams(searchParams) {
 }
 
 function AgenticPosture() {
+    const weeklyReportAllowed = useWeeklyReportAccess('AGENTIC', weeklyReportAccess(PRODUCT_FEATURE.ARGUS).allowed)
     const navigate = useNavigate()
     const { canCall, canOpen } = usePermissions()
     const [searchParams, setSearchParams] = useSearchParams()
@@ -422,7 +424,7 @@ function AgenticPosture() {
                     components={[<Box key="body">{pageBody}</Box>]}
                     secondaryActions={
                         <HorizontalStack gap="2">
-                            {weeklyReportAccess(PRODUCT_FEATURE.ARGUS).allowed && (
+                            {weeklyReportAllowed && (
                                 <Button icon={NoteMajor} onClick={() => navigate('/dashboard/agentic-posture/weekly-report')}>Weekly report</Button>
                             )}
                             <AllowedAction allowed={canCall('api/triggerArgusPostureRegenerate')}><Button icon={RefreshMajor} onClick={regenerate} loading={regenerating} disabled={regenerating}>Regenerate</Button></AllowedAction>

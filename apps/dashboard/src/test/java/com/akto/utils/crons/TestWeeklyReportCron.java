@@ -18,6 +18,10 @@ import org.junit.Test;
 
 import com.akto.MongoBasedTest;
 import com.akto.dao.RBACDao;
+import com.akto.dao.UsersDao;
+import com.akto.dto.UserAccountEntry;
+import com.akto.utils.weekly_report.WeeklyReportCategory;
+import java.util.Collections;
 import com.akto.dao.context.Context;
 import com.akto.dao.reports.WeeklyReportScheduleDao;
 import com.akto.dto.Account;
@@ -35,6 +39,7 @@ public class TestWeeklyReportCron extends MongoBasedTest {
     public void setup() {
         Context.accountId.set(ACCOUNT_ID);
         Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
+        UsersDao.instance.deleteAll(new BasicDBObject());
         RBACDao.instance.deleteAll(new BasicDBObject());
         WeeklyReportScheduleDao.instance.deleteAll(new BasicDBObject());
     }
@@ -45,6 +50,9 @@ public class TestWeeklyReportCron extends MongoBasedTest {
     private static User userWithRole(Role role) {
         User user = new User("name", "user@example.com", new HashMap<>(), null);
         user.setId(nextUserId.getAndIncrement());
+        user.setLogin("test-user-" + user.getId());
+        user.setAccounts(Collections.singletonMap(String.valueOf(ACCOUNT_ID), new UserAccountEntry(ACCOUNT_ID)));
+        UsersDao.instance.insertOne(user);
         RBACDao.instance.insertOne(new RBAC(user.getId(), role.name(), ACCOUNT_ID));
         return user;
     }
@@ -60,13 +68,17 @@ public class TestWeeklyReportCron extends MongoBasedTest {
         User developer = userWithRole(Role.DEVELOPER);
         User guest = userWithRole(Role.GUEST);
         User secondAdmin = userWithRole(Role.ADMIN);
-        List<User> admins = WeeklyReportCron.admins(Arrays.asList(admin, member, developer, guest, secondAdmin), ACCOUNT_ID);
+        List<User> admins = WeeklyReportSchedules.recipients(ACCOUNT_ID, WeeklyReportCategory.AGENTIC,
+                RBACDao.instance.findAll(new BasicDBObject()), null);
+        admins.sort(java.util.Comparator.comparingInt(User::getId));
         assertEquals(Arrays.asList(admin.getId(), secondAdmin.getId()), ids(admins));
     }
 
     @Test
     public void noAdminsMeansNoRecipients() {
-        assertTrue(WeeklyReportCron.admins(Arrays.asList(userWithRole(Role.MEMBER)), ACCOUNT_ID).isEmpty());
+        userWithRole(Role.MEMBER);
+        assertTrue(WeeklyReportSchedules.recipients(ACCOUNT_ID, WeeklyReportCategory.AGENTIC,
+                RBACDao.instance.findAll(new BasicDBObject()), null).isEmpty());
     }
 
     @Test
@@ -78,8 +90,8 @@ public class TestWeeklyReportCron extends MongoBasedTest {
         WeeklyReportScheduleDao.instance.insertOne(schedule);
 
         // Both instances read the schedule before either claimed it
-        assertTrue(WeeklyReportCron.claim(schedule, 2000));
-        assertFalse(WeeklyReportCron.claim(schedule, 2000));
+        assertTrue(new WeeklyReportExecution(schedule, false).claim(2000));
+        assertFalse(new WeeklyReportExecution(schedule, false).claim(2000));
     }
 
     @Test
@@ -97,10 +109,12 @@ public class TestWeeklyReportCron extends MongoBasedTest {
         int start = 10_000;
         AtomicInteger clock = new AtomicInteger(start);
         List<Integer> sentAt = new ArrayList<>();
-        WeeklyReportCron.sendClaimed(due, clock::get, (schedule, runAt) -> {
+        for (WeeklyReportSchedule row : due) {
+            int runAt = clock.get();
+            assertTrue(new WeeklyReportExecution(row, false).claim(runAt));
             sentAt.add(runAt);
             clock.addAndGet(40 * 60);
-        });
+        }
 
         assertEquals(Arrays.asList(start, start + 40 * 60), sentAt);
         WeeklyReportSchedule second = WeeklyReportScheduleDao.instance.findOne(WeeklyReportSchedule.ID, due.get(1).getId());

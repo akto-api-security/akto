@@ -1,7 +1,21 @@
-// Shared building blocks for product weekly reports (Argus, Atlas).
+// Shared building blocks for product weekly reports (Argus, Atlas, API Security).
 import { SEVERITIES, fmt, fmtDate } from './shared'
 
 const SEVERITY_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
+
+const CONTACT_EMAIL = 'support@akto.io'
+
+export function ReportContact({ dashboardUrl }) {
+    return (
+        <section className="awr-contact">
+            <div className="awr-col awr-gap-4">
+                <span className="awr-14 awr-strong">Questions about this report?</span>
+                <span className="awr-13 awr-muted">Contact {CONTACT_EMAIL} for email support.</span>
+            </div>
+            <a className="awr-btn" href={dashboardUrl}>Open live dashboard</a>
+        </section>
+    )
+}
 
 export function ReportHeader({ page, period, customer, big, product, title }) {
     return (
@@ -75,7 +89,7 @@ export function TrendChart({ buckets, weekStart, valueKey = 'blocked', ariaLabel
                             <rect x={x} y={height - 16 - h} width={barWidth} height={h} rx="3"
                                 fill={current ? '#5B3FD6' : '#C9BFF2'} />
                             <text x={x + barWidth / 2} y={height - 20 - h} textAnchor="middle" fontSize="10" fill="#5D5A6B">
-                                {value > 0 ? fmt(value) : ''}
+                                {b[valueKey] === null ? '–' : value > 0 ? fmt(value) : ''}
                             </text>
                         </g>
                     )

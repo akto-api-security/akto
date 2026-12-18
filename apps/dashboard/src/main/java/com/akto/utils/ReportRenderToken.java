@@ -31,6 +31,7 @@ public final class ReportRenderToken {
     private static final Set<String> SHARED_APIS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "/api/getAllCollectionsBasic",
             "/api/fetchUserPermissions",
+            "/api/weeklyReportAccess",
             "/api/fetchActiveTestRunsStatus",
             "/api/send_event"
     )));
@@ -55,12 +56,27 @@ public final class ReportRenderToken {
             "/api/fetchSuspectSampleData"
     )));
 
+    private static final Set<String> API_SECURITY_APIS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "/api/fetchPostureSnapshot",
+            "/api/fetchEndpointsCount",
+            "/api/loadRecentEndpoints",
+            "/api/fetchRecentParams",
+            "/api/getSingleEndpoint",
+            "/api/fetchSensitiveParamsForEndpoints",
+            "/api/fetchCategoryWiseScores",
+            "/api/fetchSeverityInfoForIssues",
+            "/api/fetchAllIssues",
+            "/api/fetchSubCategoriesByTestSubTypes",
+            "/api/retrieveAllCollectionTests"
+    )));
+
     private static final Map<CONTEXT_SOURCE, Set<String>> APIS_BY_SOURCE;
 
     static {
         Map<CONTEXT_SOURCE, Set<String>> map = new EnumMap<>(CONTEXT_SOURCE.class);
         map.put(CONTEXT_SOURCE.AGENTIC, withShared(AGENTIC_APIS));
         map.put(CONTEXT_SOURCE.ENDPOINT, withShared(ENDPOINT_APIS));
+        map.put(CONTEXT_SOURCE.API, withShared(API_SECURITY_APIS));
         APIS_BY_SOURCE = Collections.unmodifiableMap(map);
     }
 
@@ -120,12 +136,15 @@ public final class ReportRenderToken {
         return false;
     }
 
-    public static boolean isReportPage(String requestURI) {
-        if (requestURI == null) return false;
+    public static WeeklyReportCategory pageCategory(String uri) {
         for (WeeklyReportCategory category : WeeklyReportCategory.values()) {
-            if (category.getReportPath().equals(requestURI)) return true;
+            if (category.getReportPath().equals(uri)) return category;
         }
-        return false;
+        return null;
+    }
+
+    public static boolean isReportPage(String requestURI) {
+        return pageCategory(requestURI) != null;
     }
 
     public static WeeklyReportCategory categoryFromClaim(Object contextSourceClaim) {
