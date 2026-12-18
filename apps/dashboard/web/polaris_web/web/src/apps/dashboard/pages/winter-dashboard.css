@@ -83,7 +83,10 @@
         width: min(76vw, clamp(260px, 41vw, 660px));
         aspect-ratio: 660 / 238;
         background: url('./winter-village.png') no-repeat right bottom / contain;
-        mask-image: linear-gradient(#000 93%, transparent);
+        mask-image:
+            linear-gradient(to right, transparent, #000 19%),
+            linear-gradient(#000 80%, transparent 99%);
+        mask-composite: intersect;
         opacity: .68;
         pointer-events: none;
     }
