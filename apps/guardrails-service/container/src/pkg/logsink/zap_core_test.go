@@ -49,3 +49,30 @@ func TestFormatDBLogMessageTimestampSeconds(t *testing.T) {
 		t.Fatalf("log text must include nanoseconds, got %s", ent.Time.Format(logTimeLayout))
 	}
 }
+
+func TestSplitPayloadFields(t *testing.T) {
+	fields := map[string]interface{}{
+		"requestID":             "request-1",
+		"payloadBytes":          200,
+		"allowed":               false,
+		"payloadBare":           "request content",
+		"payloadToValidate":     "response content",
+		"fullProcessResultJSON": "nested validation output",
+		"blockedResponse":       map[string]string{"reason": "user content"},
+		"raw_response":          "scanner response content",
+	}
+	metadata, payload := splitPayloadFields(fields)
+	for _, key := range []string{"requestID", "payloadBytes", "allowed"} {
+		if _, ok := metadata[key]; !ok {
+			t.Errorf("missing metadata field %q", key)
+		}
+	}
+	for _, key := range []string{"payloadBare", "payloadToValidate", "fullProcessResultJSON", "blockedResponse", "raw_response"} {
+		if _, ok := payload[key]; !ok {
+			t.Errorf("missing payload field %q", key)
+		}
+		if _, ok := metadata[key]; ok {
+			t.Errorf("payload field %q leaked into metadata", key)
+		}
+	}
+}

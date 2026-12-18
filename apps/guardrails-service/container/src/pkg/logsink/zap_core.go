@@ -49,10 +49,12 @@ func (c *dbCore) Write(ent zapcore.Entry, fields []zapcore.Field) error {
 		fieldMap = enc.Fields
 	}
 
+	metadata, payload := splitPayloadFields(fieldMap)
 	c.sink.Enqueue(Entry{
-		Message:   formatDBLogMessage(ent, ent.Message, fieldMap),
+		Message:   formatDBLogMessage(ent, ent.Message, metadata),
 		Key:       levelToKey(ent.Level),
 		Timestamp: int(ent.Time.Unix()),
+		payload:   formatLogFields(payload),
 	})
 	return nil
 }
@@ -70,6 +72,30 @@ func formatDBLogMessage(ent zapcore.Entry, message string, fields map[string]int
 		}
 	}
 	return timeStr + " " + line
+}
+
+var logFieldKeyNormalizer = strings.NewReplacer("_", "", "-", "")
+
+func splitPayloadFields(fields map[string]interface{}) (map[string]interface{}, map[string]interface{}) {
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	metadata := make(map[string]interface{}, len(fields))
+	payload := make(map[string]interface{})
+	for key, value := range fields {
+		switch logFieldKeyNormalizer.Replace(strings.ToLower(key)) {
+		case "payload", "payloadbare", "payloadtovalidate", "evalpayload", "modifiedpayload", "preredactionpayload",
+			"requestpayload", "responsepayload", "body", "requestbody", "responsebody", "requestheaders", "responseheaders",
+			"headers", "responsepreview", "rawresponsepreview", "blockedresponse", "result", "prompt", "content",
+			"input", "output", "arguments", "reason", "blockreason", "requestreason", "responsereason",
+			"fullprocessresultjson", "processresultjson", "bodypreview", "rawrequest", "rawresponse", "rawpayload",
+			"error", "errorverbose", "panic":
+			payload[key] = value
+		default:
+			metadata[key] = value
+		}
+	}
+	return metadata, payload
 }
 
 func formatLogFields(fields map[string]interface{}) string {

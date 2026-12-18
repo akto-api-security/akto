@@ -41,17 +41,16 @@ func HasServiceToken() bool {
 }
 
 // InsertGuardrailsServiceLog persists a log entry via database-abstractor.
-func (c *LogClient) InsertGuardrailsServiceLog(key, message string, timestamp int) error {
+func (c *LogClient) InsertGuardrailsServiceLog(key, message string, timestamp int, metadataCodePoints int) error {
 	url := c.baseURL + "/insertGuardrailsServiceLog"
 
-	body := map[string]any{
-		"log": map[string]any{
-			"key":       key,
-			"log":       message,
-			"timestamp": timestamp,
-		},
+	log := map[string]any{
+		"key":                key,
+		"log":                message,
+		"timestamp":          timestamp,
+		"metadataCodePoints": metadataCodePoints,
 	}
-	jsonBody, err := json.Marshal(body)
+	jsonBody, err := json.Marshal(map[string]any{"log": log})
 	if err != nil {
 		return fmt.Errorf("failed to marshal log body: %w", err)
 	}

@@ -199,6 +199,11 @@ public class AccountSettings {
 
     @Getter
     @Setter
+    private boolean redactGuardrailsLogPayloads;
+    public static final String REDACT_GUARDRAILS_LOG_PAYLOADS = "redactGuardrailsLogPayloads";
+
+    @Getter
+    @Setter
     private List<String> filterLogPolicy;
     public static final String FILTER_LOG_POLICY = "filterLogPolicy";
 

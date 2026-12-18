@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
 )
@@ -23,6 +24,7 @@ type Entry struct {
 	Message   string
 	Key       string
 	Timestamp int
+	payload   string
 }
 
 // AsyncSink forwards logs to database-abstractor via a fixed worker pool.
@@ -161,5 +163,10 @@ func (s *AsyncSink) flush(entry Entry) {
 	if s.client == nil {
 		return
 	}
-	_ = s.client.InsertGuardrailsServiceLog(entry.Key, entry.Message, entry.Timestamp)
+	message := entry.Message
+	metadataCodePoints := utf8.RuneCountInString(message)
+	if entry.payload != "" {
+		message += " " + entry.payload
+	}
+	_ = s.client.InsertGuardrailsServiceLog(entry.Key, message, entry.Timestamp, metadataCodePoints)
 }
