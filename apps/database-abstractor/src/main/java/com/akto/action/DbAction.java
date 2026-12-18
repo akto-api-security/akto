@@ -84,6 +84,7 @@ import com.akto.dto.ApiSequences;
 import com.akto.dto.SequenceCount;
 import com.akto.dto.DeviceDomainConfig;
 import com.akto.log.LoggerMaker;
+import com.akto.logpipeline.GuardrailsLogPublisher;
 import com.akto.logpipeline.LogPipeline;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.notifications.slack.APITestStatusAlert;
@@ -4871,7 +4872,7 @@ public class DbAction extends ActionSupport {
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 long writeStart = System.nanoTime();
                 Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
-                LogPipeline.publishLog(LogPipeline.GUARDRAILS_SERVICE_LOG, Context.accountId.get(), dbLog, false);
+                GuardrailsLogPublisher.offer(Context.accountId.get(), dbLog, log.get("metadataCodePoints"));
                 logWrite(LogPipeline.GUARDRAILS_SERVICE_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
             }
         } catch (Exception e) {
