@@ -5,6 +5,8 @@ import homeFunctions from "./home/module";
 import { useEffect, useState } from "react";
 import { Frame, Toast, VerticalStack, Banner, Button, Text } from "@shopify/polaris";
 import "./dashboard.css"
+import "./winter-dashboard.css"
+import WinterBackdrop from "./WinterBackdrop"
 import func from "@/util/func"
 import transform from "./testing/transform";
 import PersistStore from "../../main/PersistStore";
@@ -23,7 +25,6 @@ import { isAgenticSecurityCategory } from "../../main/labelHelper";
 
 // A toast with a button stays up longer so there is time to use it.
 const TOAST_WITH_ACTION_MS = 10000;
-
 
 function Dashboard() {
 
@@ -213,6 +214,10 @@ function Dashboard() {
     const shouldShowWelcomeBackModal = window.IS_SAAS === "true" && window?.USER_NAME?.length > 0 && (window?.USER_FULL_NAME?.length === 0 || (window?.USER_ROLE === 'ADMIN' && window?.ORGANIZATION_NAME?.length === 0))
 
     const isAskAiRoute = location.pathname.includes('/ask-ai')
+    const today = new Date()
+    const month = today.getMonth()
+    const day = today.getDate()
+    const isHolidaySeason = (month === 11 && day >= 15) || (month === 0 && day <= 2)
     // Onboarding flow disabled - kept false so the no-access banner logic below is unchanged.
     // const isOnboardingRoute = location.pathname.includes('/onboarding')
     const isOnboardingRoute = false
@@ -220,7 +225,7 @@ function Dashboard() {
     const isMcpOAuthRoute = location.pathname.includes('/mcp-oauth')
 
     return (
-        <div className={`dashboard ${isAskAiRoute ? 'ask-ai-route' : ''}`}>
+        <div className={`dashboard ${isAskAiRoute ? 'ask-ai-route' : ''} ${isHolidaySeason ? 'dashboard--winter' : ''}`}>
         {showNoAccessAlert && !isOnboardingRoute && (
             <div style={{
                 position: "fixed",
@@ -259,6 +264,7 @@ function Dashboard() {
             </div>
         )}
         <Frame>
+            {isHolidaySeason && <WinterBackdrop />}
             <Outlet />
             {shouldShowWelcomeBackModal && <WelcomeBackDetailsModal isAdmin={window.USER_ROLE === 'ADMIN'} />}
             {toastMarkup}

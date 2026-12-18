@@ -1,0 +1,116 @@
+.winter-backdrop,
+.winter-scene {
+    display: none;
+}
+
+@media screen {
+    .dashboard--winter .Polaris-TopBar::before {
+        content: '';
+        position: absolute;
+        inset: 0 0 auto;
+        height: 12px;
+        pointer-events: none;
+        background: url('./winter-lights.png') repeat-x center top / 480px 24px;
+    }
+
+    /* Let the strand dip into the gaps on either side of search when space permits. */
+    @media (min-width: 104em) {
+        .dashboard--winter .Polaris-TopBar:not(:has(.Polaris-TopBar__SecondaryMenu .Polaris-VerticalStack))::before {
+            height: 32px;
+            background-image: url('./winter-lights-wide.png');
+            background-size: 100% 64px;
+        }
+    }
+
+    /* The second row has brighter bulbs for the purple header. */
+    .dashboard--winter:has(.agentic-security-nav) .Polaris-TopBar::before {
+        background-position: center bottom;
+    }
+
+    .dashboard--winter .topbar .logo,
+    .dashboard--winter .Polaris-TopBar__LogoLink {
+        position: relative;
+    }
+
+    .dashboard--winter .topbar .logo::after,
+    .dashboard--winter .Polaris-TopBar__LogoLink::after {
+        content: '';
+        position: absolute;
+        left: 4px;
+        top: calc(50% - 20px);
+        width: 24px;
+        height: 18px;
+        pointer-events: none;
+        background: url('./winter-hat.png') center / contain no-repeat;
+    }
+
+    .dashboard--winter:has(.agentic-security-nav) :is(.topbar .logo, .Polaris-TopBar__LogoLink)::after {
+        left: 3px;
+        top: calc(50% - 18px);
+        width: 21px;
+        height: 16px;
+    }
+
+    .dashboard--winter .Polaris-Frame,
+    .dashboard.dashboard--winter .Polaris-Frame__Main {
+        background-color: transparent !important;
+    }
+
+    .dashboard--winter .winter-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+        background: linear-gradient(180deg, #fff 10%, #fcfaff 68%, #f2ebfa 100%);
+    }
+
+    .winter-backdrop__snow {
+        display: block;
+        position: absolute;
+        inset: auto 0 0;
+        width: 100%;
+        height: 100%;
+        opacity: .9;
+        mask-image: linear-gradient(transparent 4%, #000 50%);
+    }
+
+    .dashboard--winter:not(.ask-ai-route) .winter-backdrop::before {
+        content: '';
+        position: absolute;
+        bottom: 0;
+        right: 0;
+        width: min(100vw, clamp(362px, 57vw, 920px));
+        aspect-ratio: 920 / 140;
+        background: url('./winter-drift.png') no-repeat right bottom / contain;
+        mask-image: linear-gradient(to right, transparent, #000 16%, #000 28%, transparent 48%);
+    }
+
+    .dashboard--winter:not(.ask-ai-route) .winter-scene {
+        display: block;
+        position: absolute;
+        right: 8px;
+        bottom: 4px;
+        width: min(76vw, clamp(260px, 41vw, 660px));
+        aspect-ratio: 660 / 238;
+        background: url('./winter-village.png') no-repeat right bottom / contain;
+        mask-image:
+            linear-gradient(to right, transparent, #000 19%),
+            linear-gradient(#000 80%, transparent 99%);
+        mask-composite: intersect;
+        opacity: .68;
+        pointer-events: none;
+    }
+
+    .dashboard.dashboard--winter .Polaris-Navigation {
+        --winter-sidebar-art-width: 156px;
+        background-image: url('./winter-parcels.png'), url('./winter-sidebar-snow.png') !important;
+        background-repeat: no-repeat !important;
+        background-position: right 10px bottom 6px, center bottom !important;
+        background-size: var(--winter-sidebar-art-width) auto, 100% min(42vh, 360px) !important;
+    }
+
+    .dashboard.dashboard--winter:has(.call-banner) .Polaris-Navigation {
+        --winter-sidebar-art-width: min(14vh, 146px);
+    }
+}
