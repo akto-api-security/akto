@@ -154,7 +154,7 @@ final class LogPipelineProducer {
         }
     }
 
-    void onDropped(String topic, String type, int accountId) {
+    private void onDropped(String topic, String type, int accountId) {
         dropped.incrementAndGet();
         count("log_pipeline_dropped_total", topic, type, accountId);
     }

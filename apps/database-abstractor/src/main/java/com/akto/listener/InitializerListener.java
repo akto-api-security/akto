@@ -20,7 +20,6 @@ import com.akto.dao.context.Context;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.data_actor.DbLayer;
 import com.akto.log.LoggerMaker;
-import com.akto.logpipeline.GuardrailsLogPublisher;
 import com.akto.logpipeline.LogPipeline;
 import com.akto.logpipeline.LogPipelineConfig;
 import com.akto.logpipeline.LogPipelineConsumerMain;
@@ -59,7 +58,6 @@ public class InitializerListener implements ServletContextListener {
         DictionaryFilter.readDictionaryBinary();
 
         if (LogPipeline.isEnabled()) {
-            GuardrailsLogPublisher.start();
             // log pipeline on (LOG_KAFKA_BROKER_URL set): metrics_data goes via Kafka -> logs DB for every account.
             // A thread with no account cannot be routed and is stored as before.
             DbLayer.metricsStoreOverride = m -> {
@@ -234,9 +232,7 @@ public class InitializerListener implements ServletContextListener {
 
     @Override
     public void contextDestroyed(javax.servlet.ServletContextEvent sce) {
-        if (!LogPipelineConfig.CONSUMER_MODE && LogPipeline.isEnabled()) {
-            GuardrailsLogPublisher.shutdown();
-        }
+        // override
     }
 
 }
