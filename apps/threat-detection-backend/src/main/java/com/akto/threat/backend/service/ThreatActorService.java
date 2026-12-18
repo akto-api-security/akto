@@ -1059,44 +1059,27 @@ public class ThreatActorService {
 
   public FetchMaliciousEventsResponse fetchAggregateMaliciousRequests(
       String accountId, FetchMaliciousEventsRequest request) {
-
-    long t0 = System.currentTimeMillis();
-    loggerMaker.warnAndAddToDb("fetchAggregateMaliciousRequests START ts=" + t0 + " refId=" + request.getRefId() + " eventType=" + request.getEventType(), LoggerMaker.LogDb.THREAT_DETECTION);
-
-    List<FetchMaliciousEventsResponse.MaliciousPayloadsResponse> maliciousPayloadsResponse = new ArrayList<>();
-    String refId = request.getRefId();
-    Bson filters = Filters.eq("refId", refId);
-    FindIterable<MaliciousEventDto> respList;
-
-    if (request.getEventIdsCount() > 0) {
-        // A grouped activity row: its events, newest first, as the attempts to page through.
-        respList = maliciousEventDao.getCollection(accountId).find(Filters.in("_id", request.getEventIdsList()))
-            .sort(Sorts.descending("detectedAt")).limit(MAX_GROUP_ATTEMPTS);
-        maliciousPayloadsResponse.addAll(this.fetchMaliciousPayloadsResponse(respList));
-    } else if (request.getEventType().equalsIgnoreCase(MaliciousEventDto.EventType.AGGREGATED.name())) {
-        loggerMaker.warnAndAddToDb("fetchAggregateMaliciousRequests BEFORE_FIND (AGGREGATED) elapsed=" + (System.currentTimeMillis() - t0) + "ms", LoggerMaker.LogDb.THREAT_DETECTION);
-        Bson matchConditions = Filters.and(
-            Filters.eq("actor", request.getActor()),
-            Filters.eq("filterId", request.getFilterId())
-        );
-        matchConditions = Filters.or(
-            matchConditions,
-            filters
-        );
-        respList = maliciousEventDao.getCollection(accountId).find(matchConditions).sort(Sorts.descending("detectedAt")).limit(10);
-        loggerMaker.warnAndAddToDb("fetchAggregateMaliciousRequests AFTER_FIND (AGGREGATED) elapsed=" + (System.currentTimeMillis() - t0) + "ms", LoggerMaker.LogDb.THREAT_DETECTION);
-        maliciousPayloadsResponse.addAll(this.fetchMaliciousPayloadsResponse(respList));
-        loggerMaker.warnAndAddToDb("fetchAggregateMaliciousRequests AFTER_PAYLOAD_RESPONSE (AGGREGATED) elapsed=" + (System.currentTimeMillis() - t0) + "ms", LoggerMaker.LogDb.THREAT_DETECTION);
-        // TODO: Handle case where aggregate was satisfied only once.
-    } else {
-        loggerMaker.warnAndAddToDb("fetchAggregateMaliciousRequests BEFORE_FIND (SINGLE) elapsed=" + (System.currentTimeMillis() - t0) + "ms", LoggerMaker.LogDb.THREAT_DETECTION);
-        respList = maliciousEventDao.getCollection(accountId).find(filters);
-        loggerMaker.warnAndAddToDb("fetchAggregateMaliciousRequests AFTER_FIND (SINGLE) elapsed=" + (System.currentTimeMillis() - t0) + "ms", LoggerMaker.LogDb.THREAT_DETECTION);
-        maliciousPayloadsResponse = this.fetchMaliciousPayloadsResponse(respList);
-        loggerMaker.warnAndAddToDb("fetchAggregateMaliciousRequests AFTER_PAYLOAD_RESPONSE (SINGLE) elapsed=" + (System.currentTimeMillis() - t0) + "ms", LoggerMaker.LogDb.THREAT_DETECTION);
+    Document scope = ThreatUtils.buildSimpleContextFilterNew(request.getContextSource(), accountId);
+    if (request.hasHostScope()) {
+      ThreatUtils.andHostScope(scope, ThreatUtils.hostScopeMatch(request.getHostScope()));
     }
-    loggerMaker.warnAndAddToDb("fetchAggregateMaliciousRequests END totalElapsed=" + (System.currentTimeMillis() - t0) + "ms", LoggerMaker.LogDb.THREAT_DETECTION);
-    return FetchMaliciousEventsResponse.newBuilder().addAllMaliciousPayloadsResponse(maliciousPayloadsResponse).build();
+
+    Bson selection = Filters.eq("refId", request.getRefId());
+    int limit = 0;
+    if (request.getEventIdsCount() > 0) {
+      selection = Filters.in("_id", request.getEventIdsList());
+      limit = MAX_GROUP_ATTEMPTS;
+    } else if (MaliciousEventDto.EventType.AGGREGATED.name().equalsIgnoreCase(request.getEventType())) {
+      selection = Filters.or(selection, Filters.and(
+          Filters.eq("actor", request.getActor()), Filters.eq("filterId", request.getFilterId())));
+      limit = 10;
+    }
+
+    FindIterable<MaliciousEventDto> events = maliciousEventDao.getCollection(accountId)
+        .find(Filters.and(scope, selection));
+    if (limit > 0) events = events.sort(Sorts.descending("detectedAt")).limit(limit);
+    return FetchMaliciousEventsResponse.newBuilder()
+        .addAllMaliciousPayloadsResponse(fetchMaliciousPayloadsResponse(events)).build();
   }
 
   public ThreatActorByCountryResponse getThreatActorByCountry(

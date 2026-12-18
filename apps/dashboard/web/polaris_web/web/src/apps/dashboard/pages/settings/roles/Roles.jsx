@@ -33,7 +33,7 @@ export function RoleStartingPoint({ id, label, baseRole, overrides, onChange, di
         <VerticalStack gap="2">
             <Dropdown id={id} label={label} menuItems={startingOptions} initial={limited ? PAGES_ONLY : baseRole}
                 selected={choose} disabled={disabled}
-                helpText={limited ? "Read-only access in Argus and Atlas. Includes sensitive prompts, responses and event details. Select at least one page."
+                helpText={limited ? "Select at least one page. Viewers can reveal sensitive prompts, responses and event details. Collection limits apply only in Argus. Atlas shows all data on the selected pages."
                     : copying ? "Collections, rules and permission changes are copied too." : "Start with a built-in role or limit access to selected pages."} />
             {limited && viewerPages.map(({ feature, label }) => (
                 <Checkbox key={feature} label={label} checked={overrides[feature] === 'READ'}

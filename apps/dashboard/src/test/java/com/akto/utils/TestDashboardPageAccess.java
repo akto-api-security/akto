@@ -5,7 +5,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.anyBoolean;
+import static org.mockito.Mockito.anyInt;
+import static org.mockito.Mockito.anyLong;
 import static org.mockito.Mockito.anyString;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -44,6 +49,8 @@ import com.akto.dto.RBAC.Role;
 import com.akto.dto.rbac.RbacEnums.Feature;
 import com.akto.dto.rbac.RbacEnums.ReadWriteAccess;
 import com.akto.usage.UsageMetricCalculator;
+import com.akto.utils.search.SearchClient;
+import com.akto.utils.search.SearchClientFactory;
 import com.akto.util.DashboardMode;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 
@@ -141,7 +148,7 @@ public class TestDashboardPageAccess extends MongoBasedTest {
         when(invocation.getInvocationContext()).thenReturn(ActionContext.getContext().withSession(action.getSession()));
         when(invocation.getProxy()).thenReturn(proxy);
         when(invocation.getAction()).thenReturn(action);
-        when(invocation.invoke()).thenReturn("SUCCESS");
+        when(invocation.invoke()).thenAnswer(call -> action.fetchTraceDetail());
         when(proxy.getActionName()).thenReturn("api/fetchLLMTraceDetail");
         when(proxy.getConfig()).thenReturn(config);
         when(config.getClassName()).thenReturn(LLMObservabilityAction.class.getName());
@@ -149,7 +156,41 @@ public class TestDashboardPageAccess extends MongoBasedTest {
         RoleAccessInterceptor interceptor = new RoleAccessInterceptor();
         interceptor.setFeatureLabel("ADMIN_ACTIONS");
         interceptor.setAccessType("READ_WRITE");
-        assertEquals("SUCCESS", interceptor.intercept(invocation));
+        try (MockedStatic<SearchClientFactory> factory = mockStatic(SearchClientFactory.class)) {
+            SearchClient client = mock(SearchClient.class);
+            factory.when(SearchClientFactory::instance).thenReturn(client);
+            when(client.isConfigured()).thenReturn(true);
+            when(client.searchPrompts(anyInt(), anyLong(), anyLong(), anyInt(), anyInt(), any(), anyBoolean(),
+                    any(), any(), any(), any(), anyBoolean())).thenAnswer(call -> {
+                Map<String, Object> row = new HashMap<>();
+                row.put("traceId", "viewer-test");
+                if (call.<Boolean>getArgument(11)) {
+                    row.put("queryPayload", "sensitive prompt");
+                    row.put("responsePayload", "sensitive response");
+                }
+                return new SearchClient.SearchResult(Collections.singletonList(row), 1);
+            });
+            when(client.fetchTraceDetail(ACCOUNT_ID, "viewer-test", false)).thenReturn(
+                    Collections.singletonList(Map.of("queryPayload", "sensitive prompt", "responsePayload", "sensitive response")));
+            assertEquals("SUCCESS", action.searchPrompts());
+            assertEquals(Collections.singletonMap("traceId", "viewer-test"), action.getPrompts().get(0));
+            when(client.fetchSessions(anyInt(), anyLong(), anyLong(), any(), any(), any(), anyInt(), any(), anyBoolean()))
+                    .thenReturn(new SearchClient.SessionsResult(Collections.emptyList(), null, 0));
+            when(client.fetchSessionsAndTraces(anyInt(), anyLong(), anyLong(), any(), any(), any(), anyInt(), anyInt(), anyBoolean()))
+                    .thenReturn(new SearchClient.UnifiedResult(Collections.emptyList(), 0));
+            when(client.fetchArgusStats(anyInt(), anyLong(), anyLong(), any(), any(), anyBoolean()))
+                    .thenReturn(mock(SearchClient.ArgusStats.class));
+            action.fetchSessions();
+            action.fetchSessionsAndTraces();
+            action.fetchArgusStats();
+            verify(client).fetchSessions(anyInt(), anyLong(), anyLong(), any(), any(), any(), anyInt(), any(), eq(false));
+            verify(client).fetchSessionsAndTraces(anyInt(), anyLong(), anyLong(), any(), any(), any(), anyInt(), anyInt(), eq(false));
+            verify(client).fetchArgusStats(anyInt(), anyLong(), anyLong(), any(), any(), eq(false));
+            assertNull(ApiAuditLogsDao.instance.findOne(Filters.eq("metadata.traceId", "viewer-test")));
+            assertEquals("SUCCESS", interceptor.intercept(invocation));
+            assertEquals("sensitive prompt", action.getSpans().get(0).get("queryPayload"));
+            assertEquals("sensitive response", action.getSpans().get(0).get("responsePayload"));
+        }
         ApiAuditLogs record = ApiAuditLogsDao.instance.findOne(Filters.eq("metadata.traceId", "viewer-test"));
         assertEquals(Resource.TRACES_CONTENT, record.getResource());
         assertEquals(Operation.READ, record.getOperation());

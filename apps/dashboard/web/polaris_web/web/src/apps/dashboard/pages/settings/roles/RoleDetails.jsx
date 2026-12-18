@@ -264,9 +264,10 @@ function RoleDetails() {
         ].filter(Boolean).join(' and ')}.`
 
     const collectionsCard = (
-        <LegacyCard title="Collections" key="collections">
+        <LegacyCard title={limitedPages ? "Argus collections" : "Collections"} key="collections">
             <LegacyCard.Section>
                 <Banner status={draftLimited ? "info" : undefined}>
+                    {limitedPages && <Text as="p">These limits apply only in Argus. In Atlas, viewers can see all data on the selected pages.</Text>}
                     <Text as="p">{collectionsText}{draftLimited ? " Remove all chosen collections and rules to give access to all collections." : ""}</Text>
                 </Banner>
             </LegacyCard.Section>

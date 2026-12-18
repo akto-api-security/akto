@@ -23,7 +23,7 @@ import SessionFlyout from "./SessionFlyout";
 import ArgusTraceFlyout from "./ArgusTraceFlyout";
 import usePromptRevealGate from "./usePromptRevealGate";
 import { usePermissions } from "@/util/permissions";
-import { canViewTraceContent, NO_ACCESS_MESSAGE } from "./LLMCellRenderers";
+import { canViewTraceContent } from "./LLMCellRenderers";
 import { fetchGuardrailPolicyNamesCached } from "../../guardrails/topicGuardrailUtils";
 import { CATEGORY_ENDPOINT_SECURITY, CATEGORY_AGENTIC_SECURITY } from "../../../../main/labelHelper";
 
@@ -91,22 +91,26 @@ export default function LLMObservability() {
         requestReveal(() => setSelectedTrace({ traceId: initialTraceId }));
     }, [initialTraceId, setDashboardCategory, isEndpointTraceLink, requestReveal, pages]);
 
-    // An endpoint trace link names only the trace, so its session is looked up first and the session
-    // flyout opens on that trace. Check access before looking up the session.
+    // Resolving an Atlas deep link reads the trace payload too, so ask before the lookup.
     useEffect(() => {
-        if (!initialTraceId || !isEndpointTraceLink) return undefined;
+        if (!initialTraceId || !isEndpointTraceLink) return;
         if (!pages) setDashboardCategory(CATEGORY_ENDPOINT_SECURITY);
-        if (!contentAllowed) { func.setToast(true, true, NO_ACCESS_MESSAGE); return undefined; }
         let cancelled = false;
-        api.fetchTraceDetail(initialTraceId).then(spans => {
-            if (cancelled) return;
-            const span = (spans || []).find(s => s.sessionIdentifier);
-            if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
-            const session = { sessionIdentifier: span.sessionIdentifier, userName: span.userName, serviceId: span.serviceId, deviceId: span.deviceId };
-            requestReveal(() => { setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier }); setSelectedSession(session); });
-        }).catch(() => { if (!cancelled) func.setToast(true, true, "Could not load this trace."); });
+        requestReveal(async () => {
+            try {
+                const spans = await api.fetchTraceDetail(initialTraceId);
+                if (cancelled) return;
+                const span = (spans || []).find(s => s.sessionIdentifier);
+                if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
+                const { sessionIdentifier, userName, serviceId, deviceId } = span;
+                setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier });
+                setSelectedSession({ sessionIdentifier, userName, serviceId, deviceId });
+            } catch {
+                if (!cancelled) func.setToast(true, true, "Could not load this trace.");
+            }
+        });
         return () => { cancelled = true; };
-    }, [initialTraceId, isEndpointTraceLink, contentAllowed, setDashboardCategory, requestReveal, pages]);
+    }, [initialTraceId, isEndpointTraceLink, setDashboardCategory, requestReveal, pages]);
 
     useEffect(() => {
         if (canCall("api/fetchGuardrailPolicies")) fetchGuardrailPolicyNamesCached();

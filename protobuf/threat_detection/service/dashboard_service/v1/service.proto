@@ -215,6 +215,9 @@ message FetchMaliciousEventsRequest {
   string actor = 3;
   string filter_id = 4;
   repeated string event_ids = 5;  // the events of a grouped activity row, shown as its attempts
+  // Set by the dashboard from the authenticated user's product and collection scope.
+  string context_source = 6;
+  optional HostScope host_scope = 7;
 }
 
 message FetchMaliciousEventsResponse {

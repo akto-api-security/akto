@@ -119,7 +119,7 @@ public class LLMObservabilityAction extends UserAction {
                 buildMultiFilters(true), resolveContextAtlasFilter(),
                 // The search client allows deeper pages for the unified view's internal merge;
                 // this public endpoint keeps the 100-row ceiling it always had.
-                Math.min(sessionsLimit, 100), sessionsAfterKey, canViewTraceContent());
+                Math.min(sessionsLimit, 100), sessionsAfterKey, isUserRoleAdmin());
 
             sessions      = result.sessions;
             nextAfterKey  = result.nextAfterKey;
@@ -198,7 +198,7 @@ public class LLMObservabilityAction extends UserAction {
             // Argus view always reports non-Atlas (agent) traffic so the total here matches
             // what the Argus paginated table reports; "false" also covers docs that predate
             // this field and were never Atlas-tagged.
-            SearchClient.ArgusStats stats = client.fetchArgusStats(accountId, startMs(), endMs(), ownAgentFilters, Boolean.FALSE, canViewTraceContent());
+            SearchClient.ArgusStats stats = client.fetchArgusStats(accountId, startMs(), endMs(), ownAgentFilters, Boolean.FALSE, isUserRoleAdmin());
 
             aggTotalSpans   = stats.totalSpans;
             aggInputTokens  = stats.inputTokens;
@@ -347,7 +347,7 @@ public class LLMObservabilityAction extends UserAction {
             SearchClient.UnifiedResult result = client.fetchSessionsAndTraces(
                 Context.accountId.get(), startMs(), endMs(), searchString,
                 buildMultiFilters(true), resolveContextAtlasFilter(),
-                skip, Math.min(limit, 100), canViewTraceContent());
+                skip, Math.min(limit, 100), isUserRoleAdmin());
 
             unifiedRows  = result.rows;
             unifiedTotal = result.total;
@@ -370,7 +370,7 @@ public class LLMObservabilityAction extends UserAction {
             SearchClient.SearchResult result = client.searchPrompts(
                 accountId, startMs(), endMs(), skip, Math.min(limit, 100),
                 sortKey, sortOrder == -1, searchAfterJson,
-                buildMultiFilters(true), resolveContextAtlasFilter(), searchString, canViewTraceContent());
+                buildMultiFilters(true), resolveContextAtlasFilter(), searchString, isUserRoleAdmin());
 
             prompts = result.hits;
             total   = result.total;
@@ -381,14 +381,9 @@ public class LLMObservabilityAction extends UserAction {
         return SUCCESS.toUpperCase();
     }
 
+    // Selected-page viewers can reveal content through the audited detail actions only.
     private boolean isUserRoleAdmin() {
         return RBACDao.getCurrentRoleForUser(getSUser().getId(), Context.accountId.get()) == Role.ADMIN;
-    }
-
-    private boolean canViewTraceContent() {
-        Set<String> allowed = DashboardPageAccess.allowedActions(ServletActionContext.getRequest());
-        return allowed == null ? isUserRoleAdmin()
-                : allowed.contains("api/fetchLLMTraceDetail");
     }
 
     // ── Shared helpers ────────────────────────────────────────────────────────

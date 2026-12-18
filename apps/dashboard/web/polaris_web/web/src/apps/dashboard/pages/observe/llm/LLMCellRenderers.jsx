@@ -54,12 +54,11 @@ export function ModelIcon({ model, size = 16 }) {
 
 // ── cells ─────────────────────────────────────────────────────────────────────
 
-// Prompt preview for users with content access. everyone else identifies the row by its id - the `idField`
-// field, or `idOf(data)` for a table whose rows are not all keyed by the same field.
+// Viewers identify rows by ID until they confirm the audited content reveal.
 export function PreviewCell({ data, idField, idOf }) {
     if (!data) return null;
+    const id = idOf ? idOf(data) : data[idField];
     if (!canViewTraceContent()) {
-        const id = idOf ? idOf(data) : data[idField];
         return (
             <HorizontalStack gap="2" blockAlign="center" wrap={false}>
                 <Icon source={LockMinor} color="subdued" />
@@ -67,7 +66,7 @@ export function PreviewCell({ data, idField, idOf }) {
             </HorizontalStack>
         );
     }
-    const name = data._promptText ? truncate(data._promptText, 90) : DASH;
+    const name = data._promptText ? truncate(data._promptText, 90) : id || DASH;
     return <Text variant="bodySm" color="interactive" truncate>{name}</Text>;
 }
 
