@@ -4,7 +4,6 @@ import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.SampleDataDao;
 import com.akto.dao.context.Context;
 import com.akto.data_actor.DbLayer;
-import com.akto.dto.Account;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.traffic.CollectionTags;
 import com.akto.dto.traffic.SampleData;
@@ -30,7 +29,6 @@ import java.util.Iterator;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 public class TagMismatchCron {
@@ -79,20 +77,10 @@ public class TagMismatchCron {
     }
 
     public void runCron() {
-        scheduler.scheduleAtFixedRate(new Runnable() {
-            public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account t) {
-                        if(!TAGS_MISMATCH_ACCOUNT_IDS.contains(t.getId())){
-                            return;
-                        }
-                        evaluateTagsMismatch(t.getId());
-                    }
-                }, "evaluateTagsMismatch");
-            }
-        }, 0, 1, TimeUnit.HOURS);
-
+        scheduler.scheduleAtFixedRate(
+                () -> AccountTask.instance.executeTaskForAccountIds(
+                        TAGS_MISMATCH_ACCOUNT_IDS, account -> evaluateTagsMismatch(account.getId()), "evaluateTagsMismatch"),
+                0, 1, TimeUnit.HOURS);
     }
 
         /**

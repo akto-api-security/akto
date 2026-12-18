@@ -4,9 +4,9 @@ import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.merging.MergeAuditLogDao;
 import com.akto.dto.merging.MergeAuditLog;
 import com.akto.dao.ApiInfoDao;
+import com.akto.dao.MCollection;
 import com.akto.dao.filter.MergedUrlsDao;
 import com.akto.dto.filter.MergedUrls;
-import com.akto.dto.traffic.CollectionTags;
 import com.akto.log.LoggerMaker;
 import com.akto.util.filter.DictionaryFilter;
 import com.akto.dao.SampleDataDao;
@@ -18,8 +18,10 @@ import com.akto.dto.traffic.SampleData;
 import com.akto.dto.type.*;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.types.CappedSet;
+import com.mongodb.MongoBulkWriteException;
+import com.mongodb.bulk.BulkWriteResult;
 import com.mongodb.client.model.*;
-import java.util.stream.Collectors;
+import com.mongodb.client.result.InsertManyResult;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.bson.conversions.Bson;
@@ -65,7 +67,6 @@ public class MergingLogic {
     private static void loadMergedUrls() {
         try {
             mergedUrls = MergedUrlsDao.instance.getMergedUrls();
-            loggerMaker.infoAndAddToDb("Loaded " + mergedUrls.size() + " demerged URLs", LogDb.DB_ABS);
         } catch (Exception e) {
             loggerMaker.warnAndAddToDb("Error loading merged URLs: " + e.getMessage(), LogDb.DB_ABS);
             mergedUrls = new HashSet<>();
@@ -87,47 +88,16 @@ public class MergingLogic {
         return false;
     }
 
-    public static void mergeUrlsAndSave(int apiCollectionId, boolean mergeUrlsBasic, boolean allowMergingOnVersions) {
+    /** Returns the number of confirmed document changes, including audit inserts. */
+    public static int mergeUrlsAndSave(int apiCollectionId, boolean mergeUrlsBasic, boolean allowMergingOnVersions) {
         // Load demerged URLs to prevent re-merging them
         loadMergedUrls();
 
         ApiMergerResult result = tryMergeURLsInCollection(apiCollectionId, mergeUrlsBasic, allowMergingOnVersions);
 
-        String deletedStaticUrlsString = "";
-        int counter = 0;
-        if (result.deleteStaticUrls != null) {
-            for (String dUrl: result.deleteStaticUrls) {
-                if (counter >= 50) break;
-                if (dUrl == null) continue;
-                deletedStaticUrlsString += dUrl + ", ";
-                counter++;
-            }
-        }
-        loggerMaker.infoAndAddToDb("build deletedStaticUrlsString for collection " + apiCollectionId);
-        loggerMaker.debugInfoAddToDb("deleteStaticUrls: " + deletedStaticUrlsString);
-
-        loggerMaker.debugInfoAddToDb("merged URLs: ");
-        if (result.templateToStaticURLs != null) {
-            for (URLTemplate urlTemplate: result.templateToStaticURLs.keySet()) {
-                String tempUrl = urlTemplate.getTemplateString() + " : ";
-                counter = 0;
-                if (result.templateToStaticURLs == null) continue;
-                for (String url: result.templateToStaticURLs.get(urlTemplate)) {
-                    if (counter >= 5) break;
-                    if (url == null) continue;
-                    tempUrl += url + ", ";
-                    counter++;
-                }
-
-                loggerMaker.debugInfoAddToDb( tempUrl);
-            }
-        }
-
-
         // Optimized account: write audit logs and skip actual deletions
         if (isOptimizedMergingAccount()) {
-            saveAuditLogs(result, apiCollectionId);
-            return;
+            return saveAuditLogs(result, apiCollectionId);
         }
 
         ArrayList<WriteModel<SingleTypeInfo>> bulkUpdatesForSti = new ArrayList<>();
@@ -178,7 +148,6 @@ public class MergingLogic {
                                 stiId, new HashSet<>(), new HashSet<>(), 0, Context.now(), 0, CappedSet.create(i+""),
                                 SingleTypeInfo.Domain.ENUM, SingleTypeInfo.ACCEPTED_MIN_VALUE, SingleTypeInfo.ACCEPTED_MAX_VALUE);
 
-
                         // SingleTypeInfoDao.instance.insertOne(sti);
                         bulkUpdatesForSti.add(new InsertOneModel<>(sti));
                     }
@@ -191,14 +160,12 @@ public class MergingLogic {
 
                     bulkUpdatesForSti.add(new UpdateManyModel<>(filterQ, Updates.combine(updates), new UpdateOptions()));
 
-
                     SampleData sd = SampleDataDao.instance.findOne(filterQSampleData);
                     if (sd != null) {
                         sd.getId().url = newTemplateUrl;
                         // SampleDataDao.instance.insertOne(sd);
                         bulkUpdatesForSampleData.add(new InsertOneModel<>(sd));
                     }
-
 
                     ApiInfo apiInfo = ApiInfoDao.instance.findOne(filterQSampleData);
                     if (apiInfo != null) {
@@ -252,43 +219,39 @@ public class MergingLogic {
             // SampleDataDao.instance.deleteAll(filterQSampleData);
         }
 
-        if (bulkUpdatesForSti.size() > 0) {
-            try {
-                SingleTypeInfoDao.instance.getMCollection().bulkWrite(bulkUpdatesForSti, new BulkWriteOptions().ordered(false));
-            } catch (Exception e) {
-                loggerMaker.warnAndAddToDb("STI bulkWrite error: " + e.getMessage());
-            }
-        }
+        int writes = writeBatch(SingleTypeInfoDao.instance, bulkUpdatesForSti, "STI");
+        writes += writeBatch(SampleDataDao.instance, bulkUpdatesForSampleData, "SampleData");
+        writes += writeBatch(ApiInfoDao.instance, bulkUpdatesForApiInfo, "ApiInfo");
+        return writes;
+    }
 
-        if (bulkUpdatesForSampleData.size() > 0) {
-            try {
-                SampleDataDao.instance.getMCollection().bulkWrite(bulkUpdatesForSampleData, new BulkWriteOptions().ordered(false));
-            } catch (Exception e) {
-                loggerMaker.warnAndAddToDb("SampleData bulkWrite error: " + e.getMessage());
-            }
+    static <T> int writeBatch(MCollection<T> dao, List<WriteModel<T>> batch, String name) {
+        if (batch.isEmpty()) return 0;
+        try {
+            return countChanges(dao.getMCollection().bulkWrite(batch, new BulkWriteOptions().ordered(false)));
+        } catch (Exception e) {
+            loggerMaker.warnAndAddToDb(name + " bulkWrite error: " + e.getMessage());
+            return partialChanges(e);
         }
+    }
 
-        if (bulkUpdatesForApiInfo.size() > 0) {
-            try {
-                ApiInfoDao.instance.getMCollection().bulkWrite(bulkUpdatesForApiInfo, new BulkWriteOptions().ordered(false));
-            } catch (Exception e) {
-                loggerMaker.warnAndAddToDb("ApiInfo bulkWrite error: " + e.getMessage());
-            }
-        }
+    private static int countChanges(BulkWriteResult result) {
+        if (!result.wasAcknowledged()) return 0;
+        return result.getInsertedCount() + result.getModifiedCount() + result.getDeletedCount();
+    }
+
+    private static int partialChanges(Exception e) {
+        if (!(e instanceof MongoBulkWriteException)) return 0;
+        MongoBulkWriteException failure = (MongoBulkWriteException) e;
+        return failure.getWriteConcernError() == null ? countChanges(failure.getWriteResult()) : 0;
     }
 
     public static ApiMergerResult tryMergeURLsInCollection(int apiCollectionId, boolean mergeUrlsBasic, boolean allowMergingOnVersions) {
         ApiCollection apiCollection = ApiCollectionsDao.instance.getMeta(apiCollectionId);
 
         if (apiCollection != null && !CollectionUtils.isEmpty(apiCollection.getTagsList())) {
-            loggerMaker.infoAndAddToDb(
-                "Found tags for API collection " + apiCollectionId + ": " + apiCollection.getTagsList().stream().map(
-                    CollectionTags::getKeyName).collect(Collectors.joining(",")), LogDb.DB_ABS);
             if (apiCollection.getTagsList().stream()
                 .anyMatch(t -> AKTO_MCP_SERVER_TAG.equals(t.getKeyName()))) {
-                loggerMaker.infoAndAddToDb(
-                    "Skipping merging for API collection " + apiCollectionId + " as it is an MCP server",
-                    LogDb.DB_ABS);
                 return new ApiMergerResult(new HashMap<>());
             }
         }
@@ -297,9 +260,6 @@ public class MergingLogic {
 
         // Check once at collection level whether STRING merging is allowed
         boolean allowStringMerging = !mergeUrlsBasic && (!ApiCollectionsDao.shouldSkipMerging(apiCollection) || !(Context.accountId.get() == 1758525547));
-
-        loggerMaker.infoAndAddToDb("allowStringMerging value for collection " + apiCollectionId + " is " + allowStringMerging
-                + " optimized=" + optimized, LogDb.DB_ABS);
 
         Bson filterQ = null;
         if (optimized) {
@@ -326,12 +286,9 @@ public class MergingLogic {
         ApiMergerResult finalResult = new ApiMergerResult(new HashMap<>());
         do {
             singleTypeInfos = SingleTypeInfoDao.instance.findAll(filterQ, offset, limit, null, Projections.exclude("values"));
-            loggerMaker.infoAndAddToDb("sti count " + singleTypeInfos.size() + " for collection " + apiCollectionId, LogDb.DB_ABS);
-            System.out.println(singleTypeInfos.size());
 
             Map<String, Set<String>> staticUrlToSti = new HashMap<>();
             Set<String> templateUrlSet = new HashSet<>();
-            Set<String> skippedTrpcUrls = new HashSet<>();
             List<String> templateUrls = new ArrayList<>();
             for(SingleTypeInfo sti: singleTypeInfos) {
                 if (sti.getMethod() == null || sti.getUrl() == null || sti.getUrl().isEmpty()) {
@@ -349,7 +306,6 @@ public class MergingLogic {
                 // tRPC endpoints never take part in merging. This is the single place static urls enter the merge, so
                 // neither the static-to-static nor the template-to-static (absorption) paths ever see them.
                 if (isTrpcEndpoint(sti.getUrl())) {
-                    skippedTrpcUrls.add(key);
                     continue;
                 }
 
@@ -367,10 +323,6 @@ public class MergingLogic {
                     }
                     set.add(sti.getResponseCode() + " " + sti.getParam());
                 }
-            }
-
-            if (!skippedTrpcUrls.isEmpty()) {
-                loggerMaker.infoAndAddToDb("Skipped merging for " + skippedTrpcUrls.size() + " tRPC endpoints in collection " + apiCollectionId, LogDb.DB_ABS);
             }
 
             for (String s: templateUrlSet) {
@@ -394,9 +346,6 @@ public class MergingLogic {
                         staticUrlToSti.keySet(), allowStringMerging, allowMergingOnVersions, apiCollectionId);
                 finalResult.templateToStaticURLs.putAll(staticResult.templateToStaticURLs);
 
-                loggerMaker.infoAndAddToDb("optimized merging: template-to-static=" + finalResult.deleteStaticUrls.size()
-                        + " new-templates=" + staticResult.templateToStaticURLs.size()
-                        + " for collection " + apiCollectionId, LogDb.DB_ABS);
             } else {
                 // Original: brute force template-to-static + static-to-static
                 Iterator<String> iterator = staticUrlToSti.keySet().iterator();
@@ -458,7 +407,6 @@ public class MergingLogic {
                 sizeToUrlToSti.remove(1);
                 sizeToUrlToSti.remove(0);
 
-
                 for(int size: sizeToUrlToSti.keySet()) {
                     ApiMergerResult result = tryMergingWithKnownStrictURLs(sizeToUrlToSti.get(size), !mergeUrlsBasic, allowMergingOnVersions, allowStringMerging, apiCollectionId);
                     finalResult.templateToStaticURLs.putAll(result.templateToStaticURLs);
@@ -468,8 +416,6 @@ public class MergingLogic {
             offset += limit;
             if (isOptimizedMergingAccount()) break;
         } while (!singleTypeInfos.isEmpty());
-
-        loggerMaker.infoAndAddToDb("done with tryMergeUrlsInCollection for collection" + apiCollectionId, LogDb.DB_ABS);
 
         return finalResult;
     }
@@ -629,8 +575,6 @@ public class MergingLogic {
 
                 // Skip merging if this URL was previously demerged
                 if (isDemergedUrl(mergedTemplate, apiCollectionId)) {
-                    loggerMaker.infoAndAddToDb("Skipping merge for demerged URL: " + mergedTemplate.getTemplateString() +
-                        " " + mergedTemplate.getMethod() + " in collection " + apiCollectionId, LogDb.DB_ABS);
                     continue;
                 }
 
@@ -824,7 +768,6 @@ public class MergingLogic {
         }
         return false;
     }
-
 
     public static URLTemplate tryMergeUrls(URLStatic dbUrl, URLStatic newUrl, boolean allowMergingOnVersions, boolean allowStringMerging) {
         if (dbUrl.getMethod() != newUrl.getMethod()) {
@@ -1106,8 +1049,6 @@ public class MergingLogic {
     private static Set<String> loadAuditedUrls(int apiCollectionId) {
         try {
             Set<String> audited = MergeAuditLogDao.instance.getAuditedStaticUrls(apiCollectionId);
-            loggerMaker.infoAndAddToDb("Loaded " + audited.size() + " already-audited URLs for collection "
-                    + apiCollectionId, LogDb.DB_ABS);
             return audited;
         } catch (Exception e) {
             loggerMaker.warnAndAddToDb("Error loading audited URLs: " + e.getMessage(), LogDb.DB_ABS);
@@ -1115,7 +1056,7 @@ public class MergingLogic {
         }
     }
 
-    private static void saveAuditLogs(ApiMergerResult result, int apiCollectionId) {
+    static int saveAuditLogs(ApiMergerResult result, int apiCollectionId) {
         int now = Context.now();
         List<MergeAuditLog> logs = new ArrayList<>();
 
@@ -1139,14 +1080,13 @@ public class MergingLogic {
                     new ArrayList<>(entry.getValue()), now));
         }
 
-        if (!logs.isEmpty()) {
-            try {
-                MergeAuditLogDao.instance.insertMany(logs);
-                loggerMaker.infoAndAddToDb("Saved " + logs.size() + " merge audit logs for collection "
-                        + apiCollectionId, LogDb.DB_ABS);
-            } catch (Exception e) {
-                loggerMaker.warnAndAddToDb("Error saving merge audit logs: " + e.getMessage(), LogDb.DB_ABS);
-            }
+        if (logs.isEmpty()) return 0;
+        try {
+            InsertManyResult inserted = MergeAuditLogDao.instance.insertMany(logs);
+            return inserted.wasAcknowledged() ? inserted.getInsertedIds().size() : 0;
+        } catch (Exception e) {
+            loggerMaker.warnAndAddToDb("Error saving merge audit logs: " + e.getMessage(), LogDb.DB_ABS);
+            return partialChanges(e);
         }
     }
 

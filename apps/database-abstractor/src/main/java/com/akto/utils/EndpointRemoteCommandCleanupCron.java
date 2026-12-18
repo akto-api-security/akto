@@ -84,6 +84,10 @@ public class EndpointRemoteCommandCleanupCron {
         List<EndpointRemoteCommand> toExpire = EndpointRemoteCommandDao.instance.findAll(
                 Filters.eq(EndpointRemoteCommand.STATUS, EndpointRemoteCommand.Status.ACTIVE.name()));
 
+        // Skip the per-account log write for an empty poll. Steps B and C still
+        // need to check executions even when no commands are active.
+        if (toExpire.isEmpty()) return;
+
         loggerMaker.infoAndAddToDb(
                 "stepA: now=" + now + " activeCommandCount=" + toExpire.size(), LogDb.CYBORG);
 
