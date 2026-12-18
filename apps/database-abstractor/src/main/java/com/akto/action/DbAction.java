@@ -84,7 +84,6 @@ import com.akto.dto.ApiSequences;
 import com.akto.dto.SequenceCount;
 import com.akto.dto.DeviceDomainConfig;
 import com.akto.log.LoggerMaker;
-import com.akto.logpipeline.GuardrailsLogRedactor;
 import com.akto.logpipeline.LogPipeline;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.notifications.slack.APITestStatusAlert;
@@ -4871,10 +4870,8 @@ public class DbAction extends ActionSupport {
             // pipeline get these logs, written by the log consumer into the logs Mongo.
             if (LogPipeline.isEnabledForCurrentAccount()) {
                 long writeStart = System.nanoTime();
-                int accountId = Context.accountId.get();
-                String message = GuardrailsLogRedactor.redact(accountId, log.getString("log"), log.get("metadataCodePoints"));
-                Log dbLog = new Log(message, log.getString("key"), log.getInt("timestamp"));
-                LogPipeline.publishLog(LogPipeline.GUARDRAILS_SERVICE_LOG, accountId, dbLog, false);
+                Log dbLog = new Log(log.getString("log"), log.getString("key"), log.getInt("timestamp"));
+                LogPipeline.publishLog(LogPipeline.GUARDRAILS_SERVICE_LOG, Context.accountId.get(), dbLog, false);
                 logWrite(LogPipeline.GUARDRAILS_SERVICE_LOG, KafkaFlowMetrics.PATH_LOG_PIPELINE, writeStart);
             }
         } catch (Exception e) {
