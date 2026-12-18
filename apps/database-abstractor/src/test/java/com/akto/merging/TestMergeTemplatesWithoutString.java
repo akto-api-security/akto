@@ -12,11 +12,15 @@ import com.akto.types.CappedSet;
 import com.akto.utils.MongoBasedTest;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.InsertOneModel;
+import com.mongodb.client.model.UpdateOneModel;
+import com.mongodb.client.model.Updates;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -94,6 +98,24 @@ public class TestMergeTemplatesWithoutString extends MongoBasedTest {
     }
 
     @Test
+    public void countsPartialInsertButIgnoresUnchangedUpdate() {
+        SingleTypeInfo record = sti("/test", "host", true, -1, false);
+        assertEquals(1, MergingLogic.writeBatch(SingleTypeInfoDao.instance, Arrays.asList(
+                new InsertOneModel<>(record), new InsertOneModel<>(record)), "STI"));
+        assertEquals(1, SingleTypeInfoDao.instance.getMCollection().countDocuments(Filters.eq("url", "/test")));
+        assertEquals(0, MergingLogic.writeBatch(SingleTypeInfoDao.instance, Arrays.asList(
+                new UpdateOneModel<>(Filters.eq("url", "/test"), Updates.set("url", "/test"))), "STI"));
+    }
+
+    @Test
+    public void countsOnlyInsertedAuditRecords() {
+        MergingLogic.ApiMergerResult result = new MergingLogic.ApiMergerResult(new HashMap<>());
+        assertEquals(0, MergingLogic.saveAuditLogs(result, COLLECTION_ID));
+        result.existingTemplateMatches.put("GET /users/INTEGER", set("/users/123"));
+        assertEquals(1, MergingLogic.saveAuditLogs(result, COLLECTION_ID));
+    }
+
+    @Test
     public void tryMergeUrls_mergesTheStaticSegmentOfIntegerTemplates() {
         URLTemplate merged = tryMerge(PREFIX + "BW48", PREFIX + "BRDS");
 
@@ -133,7 +155,7 @@ public class TestMergeTemplatesWithoutString extends MongoBasedTest {
         assertEquals(CODES.size(), result.templateToStaticURLs.get(template).size());
         assertEquals(set(), result.deleteStaticUrls);
 
-        MergingLogic.mergeUrlsAndSave(COLLECTION_ID, false, false);
+        assertTrue(MergingLogic.mergeUrlsAndSave(COLLECTION_ID, false, false) > 0);
 
         assertEquals(set(PREFIX + "STRING"), urlsInDb());
         // url-param STIs: the renamed INTEGER one plus one for the new STRING position
@@ -148,7 +170,7 @@ public class TestMergeTemplatesWithoutString extends MongoBasedTest {
         Context.accountId.set(ACCOUNT_ID);
         for (String code : CODES) insertEndpoint(PREFIX + code);
 
-        MergingLogic.mergeUrlsAndSave(COLLECTION_ID, false, false);
+        assertEquals(0, MergingLogic.mergeUrlsAndSave(COLLECTION_ID, false, false));
 
         assertEquals(codeUrls(), urlsInDb());
     }

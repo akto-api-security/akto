@@ -3,8 +3,6 @@ package com.akto.merging;
 import com.akto.dto.type.SingleTypeInfo;
 import com.akto.dto.type.URLMethods;
 import com.akto.dto.type.URLTemplate;
-import com.akto.log.LoggerMaker;
-import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.filter.DictionaryFilter;
 import org.apache.commons.lang3.math.NumberUtils;
 
@@ -29,7 +27,6 @@ import static com.akto.runtime.RuntimeUtil.isValidVersionToken;
  */
 class OptimizedMerger {
 
-    private static final LoggerMaker loggerMaker = new LoggerMaker(OptimizedMerger.class, LogDb.DB_ABS);
     private static final Pattern UUID_PATTERN = patternToSubType.get(SingleTypeInfo.UUID);
 
     // ---- Token classification ----
@@ -211,9 +208,6 @@ class OptimizedMerger {
             }
             runTier2(remaining, result, consumed, apiCollectionId);
         }
-
-        loggerMaker.infoAndAddToDb("OptimizedMerger: " + result.size() + " new templates, "
-                + consumed.size() + " URLs consumed for collection " + apiCollectionId, LogDb.DB_ABS);
 
         return new MergingLogic.ApiMergerResult(result);
     }

@@ -21,8 +21,6 @@ public class MergeAuditDeletion {
     private static final int BATCH_SIZE = 1000;
 
     public static void runDeletion(int accountId) {
-        loggerMaker.infoAndAddToDb("Starting merge audit deletion for account " + accountId);
-
         Bson incompleteFilter = Filters.or(
                 Filters.ne(MergeAuditLog.STI_DELETED, true),
                 Filters.ne(MergeAuditLog.API_INFO_DELETED, true),
@@ -30,7 +28,6 @@ public class MergeAuditDeletion {
         );
 
         List<MergeAuditLog> batch = new ArrayList<>();
-        int totalProcessed = 0;
 
         try (MongoCursor<MergeAuditLog> cursor = MergeAuditLogDao.instance.getMCollection()
                 .find(incompleteFilter).cursor()) {
@@ -39,21 +36,18 @@ public class MergeAuditDeletion {
                 batch.add(cursor.next());
 
                 if (batch.size() >= BATCH_SIZE) {
-                    totalProcessed += processBatch(batch);
+                    processBatch(batch);
                     batch.clear();
                 }
             }
 
             if (!batch.isEmpty()) {
-                totalProcessed += processBatch(batch);
+                processBatch(batch);
             }
         }
-
-        loggerMaker.infoAndAddToDb("Merge audit deletion complete for account " + accountId
-                + ", processed " + totalProcessed + " docs");
     }
 
-    private static int processBatch(List<MergeAuditLog> batch) {
+    private static void processBatch(List<MergeAuditLog> batch) {
         // Group URLs by (apiCollectionId, method) for efficient $in deletes
         Map<String, GroupedUrls> groups = new HashMap<>();
         List<ObjectId> allDocIds = new ArrayList<>(batch.size());
@@ -79,8 +73,6 @@ public class MergeAuditDeletion {
 
         // One updateMany per entity type for the entire batch
         bulkMarkDeleted(allDocIds, stiOk, apiInfoOk, sampleDataOk);
-
-        return batch.size();
     }
 
     private enum EntityType { STI, API_INFO, SAMPLE_DATA }
@@ -116,8 +108,10 @@ public class MergeAuditDeletion {
                     default:
                         continue;
                 }
-                loggerMaker.infoAndAddToDb(type + " deleted " + result.getDeletedCount()
-                        + " for col=" + group.apiCollectionId + " method=" + group.method);
+                if (result.wasAcknowledged() && result.getDeletedCount() > 0) {
+                    loggerMaker.infoAndAddToDb(type + " deleted " + result.getDeletedCount()
+                            + " for col=" + group.apiCollectionId + " method=" + group.method);
+                }
             } catch (Exception e) {
                 allOk = false;
                 loggerMaker.errorAndAddToDb("Error deleting " + type + " for col=" + group.apiCollectionId

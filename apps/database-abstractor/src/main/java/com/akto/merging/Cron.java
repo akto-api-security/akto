@@ -31,11 +31,9 @@ public class Cron {
             public void run() {
                 if (isHybridSaas) {
                     // Run optimized account first to avoid being blocked by other accounts
-                    loggerMaker.warnAndAddToDb("Priority merging: starting for account " + PRIORITY_ACCOUNT_ID, LoggerMaker.LogDb.CYBORG);
                     Context.accountId.set(PRIORITY_ACCOUNT_ID);
                     try {
                         triggerMerging(PRIORITY_ACCOUNT_ID);
-                        loggerMaker.warnAndAddToDb("Priority merging: completed for account " + PRIORITY_ACCOUNT_ID, LoggerMaker.LogDb.CYBORG);
                     } catch (Exception e) {
                         loggerMaker.errorAndAddToDb("Error in priority merging for account " + PRIORITY_ACCOUNT_ID + ": " + e.getMessage(), LoggerMaker.LogDb.CYBORG);
                     }
@@ -46,11 +44,9 @@ public class Cron {
                         }
                     }, "mergingCron");
                 } else {
-                    loggerMaker.warnAndAddToDb("Priority merging else block: starting for account " + PRIORITY_ACCOUNT_ID, LoggerMaker.LogDb.CYBORG);
                     Context.accountId.set(PRIORITY_ACCOUNT_ID);
                     try {
                         triggerMerging(PRIORITY_ACCOUNT_ID);
-                        loggerMaker.warnAndAddToDb("Priority merging: completed for account " + PRIORITY_ACCOUNT_ID, LoggerMaker.LogDb.CYBORG);
                     } catch (Exception e) {
                         loggerMaker.errorAndAddToDb("Error in priority merging for account " + PRIORITY_ACCOUNT_ID + ": " + e.getMessage(), LoggerMaker.LogDb.CYBORG);
                     }
@@ -79,24 +75,20 @@ public class Cron {
 
     public void triggerMerging(int accountId) {
         if (!Lock.acquireLock(accountId)) {
-            loggerMaker.infoAndAddToDb("Unable to acquire lock, merging process ignored for account " + accountId);
             return;
         }
-        loggerMaker.infoAndAddToDb("Acquired lock, starting merging process for account " + accountId);
         List<Integer> apiCollectionIds = DbLayer.fetchApiCollectionIds();
         AccountSettings accountSettings = DbLayer.fetchAccountSettings(accountId);
         Boolean doBodyMatch = accountSettings != null && accountSettings.getBodyMatchEnabled();
         try {
             for (int apiCollectionId : apiCollectionIds) {
                 int start = Context.now();
-                loggerMaker.infoAndAddToDb("Started merging API collection " + apiCollectionId +
-                        " accountId " + accountId);
-
                 try {
-                    MergingLogic.mergeUrlsAndSave(apiCollectionId, !doBodyMatch, accountSettings.isAllowMergingOnVersions());
-                    loggerMaker.infoAndAddToDb("Finished merging API collection " +
-                            apiCollectionId + " accountId " + accountId + " in " + (Context.now() - start)
-                            + " seconds");
+                    int writes = MergingLogic.mergeUrlsAndSave(apiCollectionId, !doBodyMatch, accountSettings.isAllowMergingOnVersions());
+                    if (writes > 0) {
+                        loggerMaker.infoAndAddToDb("Merge writes for API collection " + apiCollectionId
+                                + " accountId " + accountId + ": " + writes + " in " + (Context.now() - start) + " seconds");
+                    }
                 } catch (Exception e) {
                     loggerMaker.errorAndAddToDb("Error merging Api collection" + apiCollectionId +
                             " accountId " + accountId + e.getMessage(), LoggerMaker.LogDb.CYBORG);
