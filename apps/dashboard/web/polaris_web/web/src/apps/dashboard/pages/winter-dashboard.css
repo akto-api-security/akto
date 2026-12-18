@@ -75,6 +75,17 @@
         mask-image: linear-gradient(transparent 4%, #000 50%);
     }
 
+    .dashboard--winter:not(.ask-ai-route) .winter-backdrop::before {
+        content: '';
+        position: absolute;
+        bottom: 0;
+        right: 0;
+        width: min(100vw, clamp(362px, 57vw, 920px));
+        aspect-ratio: 920 / 140;
+        background: url('./winter-drift.png') no-repeat right bottom / contain;
+        mask-image: linear-gradient(to right, transparent, #000 16%, #000 28%, transparent 48%);
+    }
+
     .dashboard--winter:not(.ask-ai-route) .winter-scene {
         display: block;
         position: absolute;
