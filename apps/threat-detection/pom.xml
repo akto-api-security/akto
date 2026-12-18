@@ -14,6 +14,11 @@
     <artifactId>threat-detection</artifactId>
     <packaging>jar</packaging>
 
+    <properties>
+        <jackson.version>2.18.12</jackson.version>
+        <log4j.version>2.25.5</log4j.version>
+    </properties>
+
     <repositories>
         <repository>
             <id>confluent</id>
@@ -31,7 +36,7 @@
             <dependency>
                 <groupId>io.netty</groupId>
                 <artifactId>netty-bom</artifactId>
-                <version>4.1.136.Final</version>
+                <version>4.1.142.Final</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -42,9 +47,9 @@
                 <version>3.9.2</version>
             </dependency>
             <dependency>
-                <groupId>org.lz4</groupId>
+                <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
-                <version>1.8.1</version>
+                <version>1.12.1</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -74,6 +79,17 @@
             <groupId>com.akto.libs.utils</groupId>
             <artifactId>utils</artifactId>
             <version>${project.version}</version>
+            <!-- The threat worker does not use the PDF libraries from utils. -->
+            <exclusions>
+                <exclusion>
+                    <groupId>org.apache.pdfbox</groupId>
+                    <artifactId>pdfbox</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>com.itextpdf</groupId>
+                    <artifactId>itextpdf</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>com.akto.apps.mini-runtime</groupId>
@@ -162,18 +178,18 @@
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
-            <version>2.18.9</version>
+            <version>${jackson.version}</version>
             <scope>compile</scope>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-core</artifactId>
-            <version>2.18.9</version>
+            <version>${jackson.version}</version>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-annotations</artifactId>
-            <version>2.18.9</version>
+            <version>${jackson.version}</version>
         </dependency>
 
         <dependency>
@@ -197,13 +213,13 @@
         <dependency>
             <groupId>org.apache.logging.log4j</groupId>
             <artifactId>log4j-core</artifactId>
-            <version>2.24.2</version>
+            <version>${log4j.version}</version>
         </dependency>
 
         <dependency>
             <groupId>org.apache.logging.log4j</groupId>
             <artifactId>log4j-api</artifactId>
-            <version>2.24.2</version>
+            <version>${log4j.version}</version>
         </dependency>
 
         <dependency>
