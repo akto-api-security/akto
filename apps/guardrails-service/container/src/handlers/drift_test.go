@@ -169,10 +169,10 @@ func TestInlineShadowStateFailureAndUnverifiedTenant(t *testing.T) {
 	}
 }
 
-type toolGateFunc func(context.Context, int, string, drift.TraceEvent, time.Time) drift.GateResult
+type toolGateFunc func(context.Context, int, string, drift.TraceEvent, []string, time.Time) drift.GateResult
 
-func (f toolGateFunc) Evaluate(ctx context.Context, account int, session string, event drift.TraceEvent, receivedAt time.Time) drift.GateResult {
-	return f(ctx, account, session, event, receivedAt)
+func (f toolGateFunc) Evaluate(ctx context.Context, account int, session string, event drift.TraceEvent, instructions []string, receivedAt time.Time) drift.GateResult {
+	return f(ctx, account, session, event, instructions, receivedAt)
 }
 
 func TestShadowGateRunsOnlyForNewToolProposals(t *testing.T) {
@@ -181,15 +181,20 @@ func TestShadowGateRunsOnlyForNewToolProposals(t *testing.T) {
 	status := drift.UpdateApplied
 	policy := "policy_disabled"
 	handler := &ValidationHandler{
-		logger:           zap.New(core),
-		rogueAgentPolicy: func(int, string, string, bool) string { return policy },
+		logger: zap.New(core),
+		rogueAgentPolicy: func(int, string, string, bool) (string, []string) {
+			return policy, []string{"Flag credential reads."}
+		},
 		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
 			return status, nil
 		}),
-		intentGate: toolGateFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, _ time.Time) drift.GateResult {
+		intentGate: toolGateFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, instructions []string, _ time.Time) drift.GateResult {
 			gateCalls++
 			if account != 42 || session != "s" || event.ToolUseID != "tool" {
 				t.Fatal("incorrect gate correlation")
+			}
+			if len(instructions) != 1 || instructions[0] != "Flag credential reads." {
+				t.Fatalf("unexpected gate instructions: %v", instructions)
 			}
 			return drift.GateResult{Decision: "review", Reason: "credential_path", TaskStatus: "ready", JudgeSubmission: "submitted"}
 		}),
@@ -216,10 +221,10 @@ func TestShadowGateRunsOnlyForNewToolProposals(t *testing.T) {
 	}
 }
 
-type traceAuditFunc func(int, string, drift.TraceEvent) string
+type traceAuditFunc func(int, string, drift.TraceEvent, []string) string
 
-func (f traceAuditFunc) Submit(account int, session string, event drift.TraceEvent) string {
-	return f(account, session, event)
+func (f traceAuditFunc) Submit(account int, session string, event drift.TraceEvent, instructions []string) string {
+	return f(account, session, event, instructions)
 }
 
 func TestShadowAuditRunsOnlyForStoredBoundaries(t *testing.T) {
@@ -227,14 +232,22 @@ func TestShadowAuditRunsOnlyForStoredBoundaries(t *testing.T) {
 	status := drift.UpdateApplied
 	var boundaries []drift.EventKind
 	handler := &ValidationHandler{
-		logger:           zap.New(core),
-		rogueAgentPolicy: func(int, string, string, bool) string { return "enabled" },
+		logger: zap.New(core),
+		rogueAgentPolicy: func(_ int, _, _ string, boundary bool) (string, []string) {
+			if boundary {
+				return "enabled", []string{"Flag credential reads."}
+			}
+			return "enabled", []string{"Check Jira writes.", "Flag credential reads."}
+		},
 		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
 			return status, nil
 		}),
-		traceAuditor: traceAuditFunc(func(account int, session string, event drift.TraceEvent) string {
+		traceAuditor: traceAuditFunc(func(account int, session string, event drift.TraceEvent, instructions []string) string {
 			if account != 42 || session != "s" || event.PromptID != "p" {
 				t.Fatalf("unexpected audit scope: %d %s %+v", account, session, event)
+			}
+			if len(instructions) != 1 || instructions[0] != "Flag credential reads." {
+				t.Fatalf("audit used proposal policy instructions: %v", instructions)
 			}
 			boundaries = append(boundaries, event.Kind)
 			return "submitted"

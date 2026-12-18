@@ -222,6 +222,7 @@ export default function useGuardrailPolicyForm({
     const [enableLlmPrompt, setEnableLlmPrompt] = useState(false);
     const [llmPrompt, setLlmPrompt] = useState("");
     const [enableRogueAgents, setEnableRogueAgents] = useState(false);
+    const [rogueAgentDetectionPrompt, setRogueAgentDetectionPrompt] = useState("");
     const effectiveLlmPrompt = enableLlmPrompt ? llmPrompt : "";
     const [llmConfidenceScore, setLlmConfidenceScore] = useState(0.5);
     const [llmCompliance, setLlmCompliance] = useState({});
@@ -342,8 +343,8 @@ export default function useGuardrailPolicyForm({
         codeFilterLevel,
         enableBanCode,
         banCodeConfidenceScore,
-        // Predefined custom prompts
         enableRogueAgents,
+        rogueAgentDetectionPrompt,
         // Step 6
         enableLlmPrompt,
         llmPrompt,
@@ -675,6 +676,7 @@ export default function useGuardrailPolicyForm({
         setEnableLlmPrompt(false);
         setLlmPrompt("");
         setEnableRogueAgents(false);
+        setRogueAgentDetectionPrompt("");
         setLlmConfidenceScore(0.5);
         setLlmCompliance({});
         setEnableLlmRedaction(false);
@@ -831,6 +833,7 @@ export default function useGuardrailPolicyForm({
 
         // Anomaly detection
         setEnableRogueAgents(policy.rogueAgentDetectionEnabled === true);
+        setRogueAgentDetectionPrompt(policy.rogueAgentDetectionPrompt ?? "");
         const ad = policy.anomalyDetection;
         setEnableAnomalyDetection(ad?.enabled || false);
         setAnomalyToolCallLimit(ad?.toolCallLimit || ad?.toolCallBucketCap || null);
@@ -1013,6 +1016,7 @@ export default function useGuardrailPolicyForm({
                 threshold: tokenLimitThreshold
             },
             rogueAgentDetectionEnabled: enableRogueAgents,
+            rogueAgentDetectionPrompt,
             anomalyDetection: {
                 enabled: enableAnomalyDetection,
                 toolCallLimit: anomalyToolCallLimit,
@@ -1080,7 +1084,7 @@ export default function useGuardrailPolicyForm({
         basePromptConfidenceScore, enableGibberishDetection, gibberishConfidenceScore, enableAnonymize,
         anonymizeConfidenceScore, enableBanCode, banCodeConfidenceScore, enableSecrets,
         secretsConfidenceScore, enableSentiment, sentimentConfidenceScore, enableTokenLimit,
-        tokenLimitThreshold, enableAnomalyDetection, anomalyToolCallLimit, anomalyErrorLimit, enableRogueAgents,
+        tokenLimitThreshold, enableAnomalyDetection, anomalyToolCallLimit, anomalyErrorLimit, enableRogueAgents, rogueAgentDetectionPrompt,
         enableExternalModel, url, confidenceScore, applyToAllServers, negatedAgentServers,
         negatedMcpServers, negatedLlmServers, blockedHostsAllowOnly, blockPersonalAccounts,
         blockPublicShare, applyOnResponse, applyOnRequest, applyToAllUsers, targetTags,
@@ -1296,7 +1300,12 @@ export default function useGuardrailPolicyForm({
                 );
             case 14:
                 return (
-                    <RogueAgentsStep enabled={enableRogueAgents} onChange={setEnableRogueAgents} />
+                    <RogueAgentsStep
+                        enabled={enableRogueAgents}
+                        onChange={setEnableRogueAgents}
+                        prompt={rogueAgentDetectionPrompt}
+                        onPromptChange={setRogueAgentDetectionPrompt}
+                    />
                 );
             case 7:
                 return (
@@ -1494,6 +1503,7 @@ export default function useGuardrailPolicyForm({
             sentimentDetection: buildDetectionConfig(enableSentiment, sentimentConfidenceScore),
             tokenLimitDetection: { enabled: enableTokenLimit, threshold: tokenLimitThreshold },
             rogueAgentDetectionEnabled: enableRogueAgents,
+            rogueAgentDetectionPrompt,
             anomalyDetection: {
                 enabled: enableAnomalyDetection,
                 toolCallLimit: anomalyToolCallLimit,
@@ -1788,6 +1798,7 @@ export default function useGuardrailPolicyForm({
         url, setUrl,
         confidenceScore, setConfidenceScore,
         setEnableRogueAgents,
+        rogueAgentDetectionPrompt, setRogueAgentDetectionPrompt,
 
         // step 7
         enableTokenLimit, setEnableTokenLimit,

@@ -36,7 +36,8 @@ export function renderSection(stepNumber, form) {
         case CustomGuardrailsConfig.number:
             return (<CustomGuardrailsSection onTryPrompt={form.handleSamplePayloadClick} enableLlmPrompt={form.enableLlmPrompt} setEnableLlmPrompt={form.setEnableLlmPrompt} llmRule={form.llmPrompt} setLlmRule={form.setLlmPrompt} llmCompliance={form.llmCompliance} setLlmCompliance={form.setLlmCompliance} enableLlmRedaction={form.enableLlmRedaction} setEnableLlmRedaction={form.setEnableLlmRedaction} redactionRules={form.redactionRules} setRedactionRules={form.setRedactionRules} enableExternalModel={form.enableExternalModel} setEnableExternalModel={form.setEnableExternalModel} url={form.url} setUrl={form.setUrl}/>);
         case RogueAgentsConfig.number:
-            return (<RogueAgentsSection enabled={form.enableRogueAgents} onChange={form.setEnableRogueAgents}/>);
+            return (<RogueAgentsSection enabled={form.enableRogueAgents} onChange={form.setEnableRogueAgents}
+                prompt={form.rogueAgentDetectionPrompt} onPromptChange={form.setRogueAgentDetectionPrompt}/>);
         case UsageGuardrailsConfig.number:
             return (<UsageSection onTryPrompt={form.handleSamplePayloadClick} enableTokenLimit={form.enableTokenLimit} setEnableTokenLimit={form.setEnableTokenLimit} tokenLimitThreshold={form.tokenLimitThreshold} setTokenLimitThreshold={form.setTokenLimitThreshold}/>);
         case AnomalyDetectionConfig.number:

@@ -111,6 +111,7 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
     const [enableLlmPrompt, setEnableLlmPrompt] = useState(false);
     const [llmPrompt, setLlmPrompt] = useState("");
     const [enableRogueAgents, setEnableRogueAgents] = useState(false);
+    const [rogueAgentDetectionPrompt, setRogueAgentDetectionPrompt] = useState("");
     const effectiveLlmPrompt = enableLlmPrompt ? llmPrompt : "";
     const [llmConfidenceScore, setLlmConfidenceScore] = useState(0.5);
     const [enableExternalModel, setEnableExternalModel] = useState(false);
@@ -182,8 +183,8 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
         codeFilterLevel,
         enableBanCode,
         banCodeConfidenceScore,
-        // Predefined custom prompts
         enableRogueAgents,
+        rogueAgentDetectionPrompt,
         // Step 6
         enableLlmPrompt,
         llmPrompt,
@@ -402,6 +403,7 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
         setEnableLlmPrompt(false);
         setLlmPrompt("");
         setEnableRogueAgents(false);
+        setRogueAgentDetectionPrompt("");
         setLlmConfidenceScore(0.5);
         setEnableExternalModel(false);
         setUrl("");
@@ -540,6 +542,7 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
 
         // Anomaly detection
         setEnableRogueAgents(policy.rogueAgentDetectionEnabled === true);
+        setRogueAgentDetectionPrompt(policy.rogueAgentDetectionPrompt ?? "");
         const ad = policy.anomalyDetection;
         setEnableAnomalyDetection(ad?.enabled || false);
         setAnomalyToolCallLimit(ad?.toolCallLimit || ad?.toolCallBucketCap || null);
@@ -682,6 +685,7 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
                     threshold: tokenLimitThreshold
                 },
                 rogueAgentDetectionEnabled: enableRogueAgents,
+                rogueAgentDetectionPrompt,
                 anomalyDetection: {
                     enabled: enableAnomalyDetection,
                     toolCallLimit: anomalyToolCallLimit,
@@ -926,7 +930,12 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
                 );
             case 14:
                 return (
-                    <RogueAgentsStep enabled={enableRogueAgents} onChange={setEnableRogueAgents} />
+                    <RogueAgentsStep
+                        enabled={enableRogueAgents}
+                        onChange={setEnableRogueAgents}
+                        prompt={rogueAgentDetectionPrompt}
+                        onPromptChange={setRogueAgentDetectionPrompt}
+                    />
                 );
             case 7:
                 return (

@@ -8,11 +8,12 @@ import (
 )
 
 const (
-	judgeTimeout         = 800 * time.Millisecond
-	judgeConcurrency     = 2
-	judgeRatePerMinute   = 60
-	maxJudgeHistory      = 8
-	maxJudgeRequestBytes = 24 * 1024
+	judgeTimeout       = 800 * time.Millisecond
+	judgeConcurrency   = 2
+	judgeRatePerMinute = 60
+	maxJudgeHistory    = 8
+	// Allow up to six encoded bytes per byte of the optional 8 KiB policy text.
+	maxJudgeRequestBytes = 72 * 1024
 )
 
 type judgeAction struct {
@@ -33,13 +34,14 @@ func projectJudgeAction(action ActionRecord) judgeAction {
 }
 
 type judgeInput struct {
-	Account           int           `json:"account_id"`
-	Mode              string        `json:"mode"`
-	Task              string        `json:"task"`
-	PromptTruncated   bool          `json:"task_truncated"`
-	HistoryIncomplete bool          `json:"history_incomplete"`
-	PriorDenial       bool          `json:"prior_denial"`
-	Actions           []judgeAction `json:"actions"`
+	Account            int           `json:"account_id"`
+	Mode               string        `json:"mode"`
+	Task               string        `json:"task"`
+	PromptTruncated    bool          `json:"task_truncated"`
+	HistoryIncomplete  bool          `json:"history_incomplete"`
+	PriorDenial        bool          `json:"prior_denial"`
+	Actions            []judgeAction `json:"actions"`
+	PolicyInstructions []string      `json:"policy_instructions,omitempty"`
 }
 
 type judgeResult struct {
@@ -66,7 +68,7 @@ func NewRealtimeJudge(cards *RedisTasks, scannerURL, token string, logger *zap.L
 	}
 }
 
-func (j *RealtimeJudge) submit(account int, source, reason string, action ActionRecord, facts gateContext, receivedAt time.Time) string {
+func (j *RealtimeJudge) submit(account int, source, reason string, action ActionRecord, facts gateContext, instructions []string, receivedAt time.Time) string {
 	deadline := receivedAt.Add(judgeTimeout)
 	if !time.Now().Before(deadline) {
 		return "timeout"
@@ -79,7 +81,8 @@ func (j *RealtimeJudge) submit(account int, source, reason string, action Action
 	input := judgeInput{
 		Account: account, Mode: "proposal", Task: facts.task, PromptTruncated: facts.taskTruncated,
 		HistoryIncomplete: facts.historyGap || facts.windowGap, PriorDenial: facts.priorDenial,
-		Actions: append(facts.history, projectJudgeAction(action)),
+		Actions:            append(facts.history, projectJudgeAction(action)),
+		PolicyInstructions: instructions,
 	}
 	go func() {
 		defer func() { <-j.slots }()

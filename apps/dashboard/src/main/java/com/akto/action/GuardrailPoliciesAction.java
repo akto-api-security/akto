@@ -176,6 +176,7 @@ public class GuardrailPoliciesAction extends UserAction {
     private static final int MAX_IGNORE_PHRASES = 50;
     private static final int MIN_IGNORE_PHRASE_LENGTH = 3;
     private static final int MAX_IGNORE_PHRASE_LENGTH = 200;
+    private static final int MAX_ROGUE_AGENT_PROMPT_BYTES = 8 * 1024;
 
     private String validateIgnorePhrases(List<GuardrailPolicies.IgnorePhrase> ignorePhrases) {
         if (ignorePhrases == null) {
@@ -203,6 +204,7 @@ public class GuardrailPoliciesAction extends UserAction {
         }
         return null;
     }
+
 
     public String createGuardrailPolicy() {
         try {
@@ -437,6 +439,12 @@ public class GuardrailPoliciesAction extends UserAction {
                 if (policy.getCreatedTimestamp() == 0) {
                     policy.setCreatedTimestamp(existing.getCreatedTimestamp());
                 }
+                if (policy.getRogueAgentDetectionPrompt() == null) {
+                    // An older draft client can omit the field while a newer client is editing it.
+                    filter = Filters.and(filter,
+                        Filters.eq("rogueAgentDetectionPrompt", existing.getRogueAgentDetectionPrompt()));
+                    policy.setRogueAgentDetectionPrompt(existing.getRogueAgentDetectionPrompt());
+                }
                 policy.setUpdatedTimestamp(currentTime);
                 policy.setUpdatedBy(user.getLogin());
             } else {
@@ -464,7 +472,7 @@ public class GuardrailPoliciesAction extends UserAction {
                     new ReplaceOptions().upsert(false)
                 );
                 if (replaceResult.getMatchedCount() == 0) {
-                    addActionError("Draft not found");
+                    addActionError("Draft was changed or removed. Reload it before saving.");
                     return ERROR.toUpperCase();
                 }
             } else {
@@ -581,6 +589,9 @@ public class GuardrailPoliciesAction extends UserAction {
         }
         if (p.getRogueAgentDetectionEnabled() != null) {
             updates.add(Updates.set("rogueAgentDetectionEnabled", p.getRogueAgentDetectionEnabled()));
+        }
+        if (p.getRogueAgentDetectionPrompt() != null) {
+            updates.add(Updates.set("rogueAgentDetectionPrompt", p.getRogueAgentDetectionPrompt()));
         }
         if (p.getSelectedMcpServers() != null) {
             updates.add(Updates.set("selectedMcpServers", p.getSelectedMcpServers()));

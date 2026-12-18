@@ -1,33 +1,45 @@
 package validator
 
 import (
+	"sort"
+
 	"github.com/akto-api-security/akto-endpoint-shield/mcp/types"
 	"github.com/akto-api-security/guardrails-service/models"
 )
 
-// RogueAgentsEnabled uses the same scoped policy snapshot as validation. The
+const maxRogueAgentInstructionBytes = 8 * 1024
+
+type rogueAgentPolicy struct {
+	types.Policy
+	prompt string
+}
+
+// RogueAgentInstructions uses the same scoped policy snapshot as validation. The
 // policy refresher loads that snapshot under the deployment's account.
-func (s *Service) RogueAgentsEnabled(requestHeaders, tag string, traceBoundary bool) string {
+func (s *Service) RogueAgentInstructions(requestHeaders, tag string, traceBoundary bool) (string, []string) {
 	s.cache.mu.RLock()
 	policies, loaded := s.cache.rogueAgentPolicies, !s.cache.lastFetched.IsZero()
 	s.cache.mu.RUnlock()
 	if !loaded {
-		return "policy_unavailable"
+		return "policy_unavailable", nil
 	}
-	var candidates []types.Policy
+	var candidates []rogueAgentPolicy
 	for _, policy := range policies {
 		if policy.ContextSource == "" || policy.ContextSource == string(types.ContextSourceAgentic) {
 			candidates = append(candidates, policy)
 		}
 	}
 	if len(candidates) == 0 {
-		return "policy_disabled"
+		return "policy_disabled", nil
 	}
 	valCtx := s.validationContextFromParams(&models.ValidateRequestParams{
 		ContextSource: string(types.ContextSourceAgentic), RequestHeaders: requestHeaders, Tag: tag,
-	}, "", "", "", "RogueAgentsEnabled", nil, nil)
-	resolved := candidates[:0]
+	}, "", "", "", "RogueAgentInstructions", nil, nil)
 	identityRequired := false
+	matched := false
+	totalBytes := 0
+	var instructions []string
+	seen := make(map[string]struct{})
 	for _, policy := range candidates {
 		if !policy.ApplyToAllServers && (traceBoundary || valCtx.McpServerName == "") {
 			continue
@@ -38,13 +50,26 @@ func (s *Service) RogueAgentsEnabled(requestHeaders, tag string, traceBoundary b
 			identityRequired = true
 			continue
 		}
-		resolved = append(resolved, policy)
+		if len(s.applicablePolicies([]types.Policy{policy.Policy}, valCtx)) == 0 {
+			continue
+		}
+		matched = true
+		if _, duplicate := seen[policy.prompt]; policy.prompt == "" || duplicate {
+			continue
+		}
+		totalBytes += len(policy.prompt)
+		if totalBytes > maxRogueAgentInstructionBytes {
+			return "policy_instructions_too_large", nil
+		}
+		seen[policy.prompt] = struct{}{}
+		instructions = append(instructions, policy.prompt)
 	}
-	if len(s.applicablePolicies(resolved, valCtx)) > 0 {
-		return "enabled"
+	if matched {
+		sort.Strings(instructions)
+		return "enabled", instructions
 	}
 	if identityRequired {
-		return "policy_identity_unavailable"
+		return "policy_identity_unavailable", nil
 	}
-	return "policy_out_of_scope"
+	return "policy_out_of_scope", nil
 }

@@ -40,7 +40,7 @@ func NewIntentGate(tasks *RedisTasks, judge *RealtimeJudge) *IntentGate {
 	return &IntentGate{reader: tasks, judge: judge}
 }
 
-func (g *IntentGate) Evaluate(ctx context.Context, account int, sessionID string, event TraceEvent, receivedAt time.Time) GateResult {
+func (g *IntentGate) Evaluate(ctx context.Context, account int, sessionID string, event TraceEvent, instructions []string, receivedAt time.Time) GateResult {
 	if event.Kind != ToolProposed || stateKey(account, event.Source, sessionID) == "" ||
 		identifier(event.PromptID) == "" || identifier(event.ToolUseID) == "" || event.EventTimeMS <= 0 {
 		return GateResult{Decision: "unavailable", Reason: "uncorrelated_call", TaskStatus: "not_checked"}
@@ -78,5 +78,5 @@ func (g *IntentGate) Evaluate(ctx context.Context, account int, sessionID string
 		reason = "operation_unverified"
 	}
 	return GateResult{Decision: "review", Reason: reason, TaskStatus: facts.taskStatus,
-		JudgeSubmission: g.judge.submit(account, event.Source, reason, action, facts, receivedAt)}
+		JudgeSubmission: g.judge.submit(account, event.Source, reason, action, facts, instructions, receivedAt)}
 }

@@ -92,6 +92,9 @@ func TestAuditRequiresClaimAndUsesSharedJudge(t *testing.T) {
 		if input.Account != 42 || input.Mode != "trace" || input.Task != "Fetch Jira tickets" {
 			t.Fatalf("unexpected input: %+v", input)
 		}
+		if len(input.PolicyInstructions) != 1 || input.PolicyInstructions[0] != "Flag credential reads." {
+			t.Fatalf("unexpected trace instructions: %q", input.PolicyInstructions)
+		}
 		return judgeResult{"drift", "completed"}
 	}}
 	for _, tc := range []struct{ status, claim, outcome string }{
@@ -101,7 +104,7 @@ func TestAuditRequiresClaimAndUsesSharedJudge(t *testing.T) {
 		{"ready", "claimed", "completed"},
 	} {
 		a.store = fakeAuditStore{tc.status, tc.claim}
-		if got := a.evaluate(context.Background(), 42, "key", auditBoundary{}); got.Outcome != tc.outcome {
+		if got := a.evaluate(context.Background(), 42, "key", auditBoundary{}, []string{"Flag credential reads."}); got.Outcome != tc.outcome {
 			t.Errorf("got %+v, want %s", got, tc.outcome)
 		}
 	}

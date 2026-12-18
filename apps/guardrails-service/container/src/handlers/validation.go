@@ -56,7 +56,7 @@ type ValidationHandler struct {
 	taskCapture       *drift.TaskCapture
 	intentGate        toolGate
 	traceAuditor      traceAuditor
-	rogueAgentPolicy  func(int, string, string, bool) string
+	rogueAgentPolicy  func(int, string, string, bool) (string, []string)
 	policyFingerprint policyFingerprint
 	// validateFileChunk checks one chunk of a file's text (validator.Service.ValidateRequest).
 	validateFileChunk fileRequestValidator
@@ -89,11 +89,11 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 		h.traceAuditor = auditor
 	}
 	if validatorService != nil {
-		h.rogueAgentPolicy = func(account int, headers, tag string, boundary bool) string {
+		h.rogueAgentPolicy = func(account int, headers, tag string, boundary bool) (string, []string) {
 			if account <= 0 || strconv.Itoa(account) != auth.AccountIDFromServiceToken() {
-				return "policy_account_unavailable"
+				return "policy_account_unavailable", nil
 			}
-			return validatorService.RogueAgentsEnabled(headers, tag, boundary)
+			return validatorService.RogueAgentInstructions(headers, tag, boundary)
 		}
 		h.policyGate = validatorService.HasApplicablePolicies
 		h.policyFingerprint = validatorService.ApplicablePoliciesFingerprint

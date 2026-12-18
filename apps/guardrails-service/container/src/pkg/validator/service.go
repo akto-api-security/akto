@@ -55,7 +55,7 @@ type policyCache struct {
 	// anomalyByPolicy maps policy ID (== policy name) to its anomaly config.
 	// Only policies with anomaly detection enabled appear here.
 	anomalyByPolicy    map[string]*anomalyCfg
-	rogueAgentPolicies []types.Policy
+	rogueAgentPolicies []rogueAgentPolicy
 	// rejectedLLMSites holds browser LLM sites marked Rejected in Audit Data, with who each block applies to.
 	rejectedLLMSites map[string]auditScope
 	// rejectedAIAgents maps names of AI agents marked Rejected in Audit Data to their row and scope.
@@ -1961,7 +1961,7 @@ func (s *Service) checkErrorAnomaly(ctx context.Context, params *models.Validate
 }
 
 // fetchAndParsePolicies fetches policies from database abstractor and parses them
-func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.AuditPolicy, map[string]*regexp.Regexp, bool, []mcp.BlockedHostRule, map[string]*ignorePhraseMatcher, map[string]*anomalyCfg, []types.Policy, auditDecisions, error) {
+func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.AuditPolicy, map[string]*regexp.Regexp, bool, []mcp.BlockedHostRule, map[string]*ignorePhraseMatcher, map[string]*anomalyCfg, []rogueAgentPolicy, auditDecisions, error) {
 	var rawGuardrailPolicies, rawAuditPolicies []byte
 
 	g := new(errgroup.Group)
@@ -1990,14 +1990,14 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 	var response struct {
 		GuardrailPolicies []struct {
 			mcp.GuardrailsPolicy
-			RogueAgentDetectionEnabled bool `json:"rogueAgentDetectionEnabled"`
+			RogueAgentDetectionEnabled bool   `json:"rogueAgentDetectionEnabled"`
+			RogueAgentDetectionPrompt  string `json:"rogueAgentDetectionPrompt"`
 		} `json:"guardrailPolicies"`
 	}
 	if err := json.Unmarshal(rawGuardrailPolicies, &response); err != nil {
 		s.logger.Error("Failed to parse guardrail policies",
 			zap.Error(err),
-			zap.Int("size", len(rawGuardrailPolicies)),
-			zap.String("rawResponsePreview", string(rawGuardrailPolicies[:min(len(rawGuardrailPolicies), 500)])))
+			zap.Int("size", len(rawGuardrailPolicies)))
 		return nil, nil, nil, false, nil, nil, nil, nil, auditDecisions{}, fmt.Errorf("failed to parse guardrail policies: %w", err)
 	}
 
@@ -2006,13 +2006,13 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 
 	// Convert GuardrailsPolicy to Policy using library function
 	var policies []types.Policy
-	var rogueAgents []types.Policy
+	var rogueAgents []rogueAgentPolicy
 	for _, gp := range response.GuardrailPolicies {
 		if gp.Active { // Only include active policies
 			policy := mcp.ConvertGuardrailsToPolicy(&gp.GuardrailsPolicy)
 			policies = append(policies, policy)
 			if gp.RogueAgentDetectionEnabled {
-				rogueAgents = append(rogueAgents, policy)
+				rogueAgents = append(rogueAgents, rogueAgentPolicy{Policy: policy, prompt: strings.TrimSpace(gp.RogueAgentDetectionPrompt)})
 			}
 		}
 	}

@@ -64,7 +64,7 @@ func NewTraceAuditor(cards *RedisTasks, scannerURL, token string, logger *zap.Lo
 	}
 }
 
-func (a *TraceAuditor) Submit(account int, sessionID string, event TraceEvent) string {
+func (a *TraceAuditor) Submit(account int, sessionID string, event TraceEvent, instructions []string) string {
 	key := stateKey(account, event.Source, sessionID)
 	if key == "" || identifier(event.PromptID) == "" || event.EventTimeMS <= 0 ||
 		(event.Kind != TraceStopped && event.Kind != PromptSubmitted) {
@@ -89,7 +89,7 @@ func (a *TraceAuditor) Submit(account int, sessionID string, event TraceEvent) s
 		result := unavailableJudge("timeout")
 		select {
 		case <-timer.C:
-			result = a.evaluate(ctx, account, key, boundary)
+			result = a.evaluate(ctx, account, key, boundary, instructions)
 		case <-ctx.Done():
 		}
 		log.Info("drift_audit_completed", zap.String("verdict", result.Verdict), zap.String("outcome", result.Outcome),
@@ -98,7 +98,7 @@ func (a *TraceAuditor) Submit(account int, sessionID string, event TraceEvent) s
 	return "submitted"
 }
 
-func (a *TraceAuditor) evaluate(ctx context.Context, account int, key string, boundary auditBoundary) judgeResult {
+func (a *TraceAuditor) evaluate(ctx context.Context, account int, key string, boundary auditBoundary, instructions []string) judgeResult {
 	if ctx.Err() != nil {
 		return unavailableJudge(driftJobFailure(ctx, "unavailable"))
 	}
@@ -110,6 +110,7 @@ func (a *TraceAuditor) evaluate(ctx context.Context, account int, key string, bo
 		return unavailableJudge(driftJobFailure(ctx, status))
 	}
 	input.Account = account
+	input.PolicyInstructions = instructions
 	result := a.model(ctx, input)
 	if ctx.Err() != nil {
 		return unavailableJudge(driftJobFailure(ctx, "unavailable"))

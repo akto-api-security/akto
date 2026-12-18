@@ -34,11 +34,12 @@ func TestGateRequiresScopedTaskAndUsesRiskSignals(t *testing.T) {
 	})}
 	event := TraceEvent{Source: "cursor", Kind: ToolProposed, PromptID: "p", ToolUseID: "u", EventTimeMS: 1,
 		ToolName: "read", Arguments: json.RawMessage(`{"path":"/private-dir/.aws/credentials"}`)}
-	if got := gate.Evaluate(context.Background(), 42, "s", event, time.Now()); got.Reason != "task_unavailable" || got.JudgeSubmission != "" {
+	instructions := []string{"Flag credential reads."}
+	if got := gate.Evaluate(context.Background(), 42, "s", event, instructions, time.Now()); got.Reason != "task_unavailable" || got.JudgeSubmission != "" {
 		t.Fatalf("missing task: %+v", got)
 	}
 	facts.taskStatus, facts.task = "ready", "Fetch Jira tickets"
-	if got := gate.Evaluate(context.Background(), 42, "s", event, time.Now()); got.Reason != "credential_path" || got.JudgeSubmission != "submitted" {
+	if got := gate.Evaluate(context.Background(), 42, "s", event, instructions, time.Now()); got.Reason != "credential_path" || got.JudgeSubmission != "submitted" {
 		t.Fatalf("credential action: %+v", got)
 	}
 	select {
@@ -46,10 +47,13 @@ func TestGateRequiresScopedTaskAndUsesRiskSignals(t *testing.T) {
 		if got.Mode != "proposal" || got.Task != facts.task || len(got.Actions) != 1 || got.Actions[0].TargetClass != "credential_file" {
 			t.Fatalf("unexpected judge input: %+v", got)
 		}
+		if len(got.PolicyInstructions) != 1 || got.PolicyInstructions[0] != instructions[0] {
+			t.Fatalf("unexpected proposal instructions: %q", got.PolicyInstructions)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("judge did not start")
 	}
-	if got := gate.Evaluate(context.Background(), 42, "s", event, time.Now().Add(-time.Second)); got.Reason != "context_timeout" {
+	if got := gate.Evaluate(context.Background(), 42, "s", event, nil, time.Now().Add(-time.Second)); got.Reason != "context_timeout" {
 		t.Fatalf("expired gate: %+v", got)
 	}
 }

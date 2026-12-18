@@ -171,6 +171,7 @@ public class GuardrailPolicies {
     private AnomalyDetection anomalyDetection;
 
     private Boolean rogueAgentDetectionEnabled;
+    private String rogueAgentDetectionPrompt;
 
     /** Policy-wide rule behaviour: {@code "block"}, {@code "warn"}, {@code "alert"}, or {@code "approval"}. */
     private String behaviour;
