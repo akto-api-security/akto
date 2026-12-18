@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import GithubServerTable from "../../../components/tables/GithubServerTable";
 import api from "../api";
@@ -7,7 +7,7 @@ import GetPrettifyEndpoint from "../../observe/GetPrettifyEndpoint";
 import PersistStore from "../../../../main/PersistStore";
 import func from "../../../../../util/func";
 import { Badge, IndexFiltersMode, Avatar, Box, Button, ChoiceList, HorizontalStack, Modal, Tag, Text, TextField, VerticalStack } from "@shopify/polaris";
-import { ActivityGroupBadges, ActivityGroupingToggle, expandToGroupEvents, showsActivityGrouping } from "../utils/activityGroups";
+import { ActivityGroupBadges, ActivityGroupingToggle, expandToGroupEvents } from "../utils/activityGroups";
 import SessionStore from "../../../../main/SessionStore";
 import { formatActorId, extractRuleViolated, extractBehaviour, isBackfillRefId, getBehaviourTone, resolveComplianceClauseMap, mergePolicyComplianceMap, parseStoredRiskScore, parseStoredReason, truncateToWords, truncateToChars } from "../utils/formatUtils";
 import threatDetectionRequests from "../api";
@@ -965,7 +965,6 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   };
 
   const limit = 50;
-  const EXPORT_LIMIT = 2000;
   // Snapshot of the exact request params the visible table last fetched with (all filters +
   // current tab/status), so Export can reuse them instead of dumping unfiltered data.
   const lastFetchParamsRef = useRef(null);
@@ -1328,55 +1327,59 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
     return { value: ret, total: total };
   }
 
-  // Re-fetches with the same filters/tab currently applied to the visible table (just skip=0 and a
-  // higher limit), so Export matches what's on screen instead of dumping every event.
-  async function runExport(exportLimit = EXPORT_LIMIT) {
+  function runExport() {
     const p = lastFetchParamsRef.current;
-    if (!p) return { maliciousEvents: [], total: 0, tab: currentTab };
-    const res = await api.fetchSuspectSampleData(
-      0,
-      p.sourceIpsFilter,
-      p.apiCollectionIdsFilter,
-      p.matchingUrlFilter,
-      p.typeFilter,
-      p.sort,
-      traceIdFilter ? undefined : startTimestamp,
-      traceIdFilter ? undefined : endTimestamp,
-      p.latestAttack,
-      exportLimit,
-      p.effectiveStatus,
-      p.successfulBool,
-      label,
-      p.hostFilter,
-      p.latestApiOrigRegex,
-      undefined,
-      undefined,
-      p.severityFilter,
-      p.skillEvaluationMode,
-      p.configEvaluationMode,
-      p.riskScoreFilterType,
-      p.riskScoreFilterValue,
-      undefined,
-      showsActivityGrouping(), // export every event, not one row per grouped activity
-      p.caseFilters
-    );
-    let events = res?.maliciousEvents || [];
-    // "Needs Approval" is a client-side view over ACTIVE events (see fetchData above) — apply the
-    // same post-filter so export matches what's actually visible on that tab.
-    if (p.isNeedsApproval) {
-      events = events.filter((x) =>
-        String(extractBehaviour(x?.metadata)).toLowerCase() === 'approval' &&
-        !isServerApproved(guardrailApprovedByPolicy, x.filterId, x.host)
-      );
-    }
-    return { maliciousEvents: events, total: events.length, tab: currentTab };
+    if (!p) throw new Error("Wait for the activity table to load before exporting.");
+    const snapshotEnd = Math.floor(Date.now() / 1000);
+    const approvedByPolicy = guardrailApprovedByPolicy;
+    return {
+      tab: currentTab,
+      fetchPage: async (skip, pageSize, signal) => {
+        const res = await api.fetchSuspectSampleData(
+          skip,
+          p.sourceIpsFilter,
+          p.apiCollectionIdsFilter,
+          p.matchingUrlFilter,
+          p.typeFilter,
+          { detectedAt: 1 },
+          traceIdFilter ? undefined : startTimestamp,
+          traceIdFilter ? snapshotEnd : Math.min(endTimestamp || snapshotEnd, snapshotEnd),
+          p.latestAttack,
+          pageSize,
+          p.effectiveStatus,
+          p.successfulBool,
+          label,
+          p.hostFilter,
+          p.latestApiOrigRegex,
+          undefined,
+          undefined,
+          p.severityFilter,
+          p.skillEvaluationMode,
+          p.configEvaluationMode,
+          p.riskScoreFilterType,
+          p.riskScoreFilterValue,
+          undefined,
+          true,
+          { ...p.caseFilters, ...(p.isNeedsApproval ? { behaviours: ["approval"] } : {}), signal }
+        );
+        if (!Array.isArray(res?.maliciousEvents)) throw new Error("Invalid export response");
+        let events = res.maliciousEvents;
+        if (p.isNeedsApproval) {
+          events = events.filter(x =>
+            String(extractBehaviour(x?.metadata)).toLowerCase() === 'approval' &&
+            !isServerApproved(approvedByPolicy, x.filterId, x.host)
+          );
+        }
+        return { events, scannedCount: res.maliciousEvents.length, total: res.total };
+      },
+    };
   }
 
   useEffect(() => {
     if (!onRegisterExport) return undefined;
     onRegisterExport(runExport);
     return undefined;
-  }, [onRegisterExport, startTimestamp, endTimestamp, label, guardrailApprovedByPolicy]);
+  }, [onRegisterExport, startTimestamp, endTimestamp, label, guardrailApprovedByPolicy, currentTab, traceIdFilter]);
 
   async function fillFilters() {
     const res = await api.fetchFiltersThreatTable(startTimestamp, endTimestamp);

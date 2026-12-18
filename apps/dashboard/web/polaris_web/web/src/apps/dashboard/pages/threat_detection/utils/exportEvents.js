@@ -6,14 +6,13 @@ import { isAgenticSecurityCategory, isEndpointSecurityCategory } from "@/apps/ma
 
 // Shared by GuardrailDetection.jsx, ThreatDetectionPage.jsx and ViolationsPage.jsx (old + new
 // layout) so the JSON shape/redaction stays in one place instead of three copies.
-export function downloadMaliciousEventsAsJson(events, fileName) {
-    const isAgenticOrAtlas = isAgenticSecurityCategory() || isEndpointSecurityCategory();
-    const jsonData = (events || []).map(ev => ({
+function jsonRows(events, isAgenticOrAtlas) {
+    return (events || []).map(ev => ({
         _id: ev.id,
         actor: ev.actor,
         category: ev.category,
         country: ev.country,
-        detectedAt: { $numberLong: String(ev.timestamp) || String(ev.detectedAt) },
+        detectedAt: { $numberLong: String(ev.timestamp ?? ev.detectedAt ?? 0) },
         eventType: ev.eventType,
         filterId: ev.filterId,
         latestApiCollectionId: ev.apiCollectionId || ev.latestApiCollectionId,
@@ -40,10 +39,6 @@ export function downloadMaliciousEventsAsJson(events, fileName) {
                 : ev.payload ?? ev.latestApiOrig,
         metadata: ev.metadata,
     }));
-
-    const blob = new Blob([JSON.stringify(jsonData, null, 2)], { type: "application/json;charset=UTF-8" });
-    saveAs(blob, fileName);
-    func.setToast(true, false, "JSON exported successfully");
 }
 
 const BASE_CSV_HEADERS = [
@@ -70,15 +65,17 @@ const AGENTIC_ATLAS_CSV_HEADERS = [
 ];
 const TRAILING_CSV_HEADERS = [{ text: "Detected At", value: "detectedAt" }];
 
-// fileName without extension — exportTableAsCSV appends ".csv".
-export function downloadMaliciousEventsAsCsv(events, fileName) {
+function csvHeaders() {
     const isAgenticOrAtlas = isAgenticSecurityCategory() || isEndpointSecurityCategory();
-    const headers = [
+    return [
         ...BASE_CSV_HEADERS,
         ...(isAgenticOrAtlas ? AGENTIC_ATLAS_CSV_HEADERS : API_SECURITY_CSV_HEADERS),
         ...TRAILING_CSV_HEADERS,
     ];
-    const rows = (events || []).map(ev => ({
+}
+
+function csvRows(events) {
+    return (events || []).map(ev => ({
         _id: ev.id,
         severity: ev.severity,
         status: ev.status,
@@ -97,5 +94,30 @@ export function downloadMaliciousEventsAsCsv(events, fileName) {
         ruleViolated: extractRuleViolated(ev.metadata) || "",
         detectedAt: func.prettifyEpoch(ev.timestamp || ev.detectedAt || 0),
     }));
-    func.exportTableAsCSV(headers, rows, fileName);
+}
+
+export function createEventSerializer(format) {
+    const headers = csvHeaders();
+    const isAgenticOrAtlas = isAgenticSecurityCategory() || isEndpointSecurityCategory();
+    let written = false;
+    return {
+        start: format === "csv" ? `\uFEFF${headers.map(h => func.csvCell(h.text)).join(",")}\r\n` : "[",
+        page(events) {
+            if (!events.length) return "";
+            if (format === "csv") {
+                return csvRows(events).map(row => headers.map(h => func.csvCell(func.extractCsvText(row[h.value]))).join(",")).join("\r\n") + "\r\n";
+            }
+            const chunk = jsonRows(events, isAgenticOrAtlas).map(row => JSON.stringify(row)).join(",\n");
+            const prefix = written ? ",\n" : "";
+            written = true;
+            return prefix + chunk;
+        },
+        end: format === "csv" ? "" : "]",
+    };
+}
+
+export function downloadMaliciousEventsAsCsv(events, fileName) {
+    const serializer = createEventSerializer("csv");
+    saveAs(new Blob([serializer.start, serializer.page(events || []), serializer.end], { type: "text/csv;charset=UTF-8" }), `${fileName}.csv`);
+    func.setToast(true, false, "CSV exported successfully");
 }

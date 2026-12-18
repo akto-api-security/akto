@@ -17,7 +17,7 @@ import { LABELS } from "../threat_detection/constants";
 import SusDataTable from "../threat_detection/components/SusDataTable";
 import NormalSampleDetails from "../threat_detection/components/NormalSampleDetails";
 import { extractBehaviour } from "../threat_detection/utils/formatUtils";
-import { downloadMaliciousEventsAsJson, downloadMaliciousEventsAsCsv } from "../threat_detection/utils/exportEvents";
+import useEventExport from "../threat_detection/utils/useEventExport";
 
 // Apply ?category= before the first render — same as GuardrailPolicies.jsx. A link opened in a new
 // tab has no PersistStore session, so without this the page would load the wrong category.
@@ -57,7 +57,8 @@ function GuardrailDetection() {
     const [currentHumanResponse, setCurrentHumanResponse] = useState(null)
     const [triggerTableRefresh, setTriggerTableRefresh] = useState(0)
     const applyPayloadSearchRef = useRef(() => {});
-    const applyExportRef = useRef(async () => ({ maliciousEvents: [] }));
+    const applyExportRef = useRef(null);
+    const { startExport, cancelExport, exporting, exportLabel } = useEventExport();
 
     const threatFiltersMap = SessionStore((state) => state.threatFiltersMap);
 
@@ -139,23 +140,25 @@ function GuardrailDetection() {
 
     // Both reuse the exact filters/tab/search currently applied on the table (registered by
     // SusDataTable via onRegisterExport), instead of dumping every event regardless of filters.
-    const exportJson = async () => {
-        const res = await applyExportRef.current();
-        downloadMaliciousEventsAsJson(res?.maliciousEvents, `guardrail_events_${res?.tab || 'active'}.json`);
-    }
-
-    const exportCsv = async () => {
-        const res = await applyExportRef.current();
-        downloadMaliciousEventsAsCsv(res?.maliciousEvents, `guardrail_events_${res?.tab || 'active'}`);
-    }
+    const exportActivity = (format) => {
+        setMoreActions(false);
+        try {
+            const request = applyExportRef.current?.();
+            if (!request) throw new Error("Wait for the activity table to load before exporting.");
+            startExport(format, request.fetchPage, `guardrail_events_${request.tab || 'active'}`);
+        } catch (error) {
+            func.setToast(true, true, error.message);
+        }
+    };
 
     const secondaryActionsComp = (
         <HorizontalStack gap={2}>
+            {exporting && <Button onClick={cancelExport}>Cancel export</Button>}
             <Popover
                 active={moreActions}
                 activator={(
-                    <Button onClick={() => setMoreActions(!moreActions)} disclosure removeUnderline>
-                        More Actions
+                    <Button onClick={() => setMoreActions(!moreActions)} disclosure removeUnderline loading={exporting}>
+                        {exportLabel}
                     </Button>
                 )}
                 autofocusTarget="first-node"
@@ -170,12 +173,14 @@ function GuardrailDetection() {
                                     items: [
                                         {
                                             content: 'Export as JSON',
-                                            onAction: () => exportJson(),
+                                            onAction: () => exportActivity('json'),
+                                            disabled: exporting,
                                             prefix: <Box><Icon source={FileMinor} /></Box>
                                         },
                                         {
                                             content: 'Export as CSV',
-                                            onAction: () => exportCsv(),
+                                            onAction: () => exportActivity('csv'),
+                                            disabled: exporting,
                                             prefix: <Box><Icon source={FileMinor} /></Box>
                                         }
                                     ]
