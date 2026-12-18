@@ -1,12 +1,19 @@
 package com.akto.utils.blob;
 
+import com.azure.core.util.BinaryData;
+import com.azure.core.util.Context;
 import com.azure.storage.blob.BlobClient;
 import com.azure.storage.blob.BlobContainerClient;
 import com.azure.storage.blob.BlobServiceClient;
 import com.azure.storage.blob.BlobServiceClientBuilder;
+import com.azure.storage.blob.models.BlobErrorCode;
+import com.azure.storage.blob.models.BlobRequestConditions;
+import com.azure.storage.blob.models.BlobStorageException;
+import com.azure.storage.blob.options.BlobParallelUploadOptions;
 import com.azure.storage.blob.sas.BlobSasPermission;
 import com.azure.storage.blob.sas.BlobServiceSasSignatureValues;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 
 /**
@@ -67,6 +74,22 @@ public class AzureBlobClient {
 
     public boolean exists(String blobName) {
         return container.getBlobClient(blobName).exists();
+    }
+
+    /** Content-addressed skill bodies may be shared by many installations in one account. */
+    public void uploadIfAbsent(String blobName, byte[] data) {
+        BlobClient blob = container.getBlobClient(blobName);
+        Duration timeout = Duration.ofSeconds(5);
+        if (blob.existsWithResponse(timeout, Context.NONE).getValue()) return;
+        BlobParallelUploadOptions options = new BlobParallelUploadOptions(BinaryData.fromBytes(data))
+                .setRequestConditions(new BlobRequestConditions().setIfNoneMatch("*"));
+        try {
+            blob.uploadWithResponse(options, timeout, Context.NONE);
+        } catch (BlobStorageException e) {
+            // Another request may have created this same blob after the existence check.
+            if (!BlobErrorCode.BLOB_ALREADY_EXISTS.equals(e.getErrorCode())
+                    && !BlobErrorCode.CONDITION_NOT_MET.equals(e.getErrorCode())) throw e;
+        }
     }
 
     /**

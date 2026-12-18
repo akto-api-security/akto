@@ -141,9 +141,9 @@ public class SkillPublisher {
     }
 
     public static void ingestSkill(SkillRef skill, List<String> tagLabels, List<Map<String, Object>> annotations,
-            Map<String, Object> verdict) {
+            Map<String, Object> verdict, SkillVersionService.Version version) {
         String url = ingestionUrl(skill.accountId);
-        String body = buildIngestBody(skill, tagLabels, annotations, verdict, System.currentTimeMillis() / 1000).toString();
+        String body = buildIngestBody(skill, tagLabels, annotations, verdict, version, System.currentTimeMillis() / 1000).toString();
         try {
             // The ingestion service takes the raw token, unlike the threat backend.
             post(url, body, skill.authToken);
@@ -166,7 +166,7 @@ public class SkillPublisher {
      * the same payload, so the dashboard reads both the same way.
      */
     static JSONObject buildIngestBody(SkillRef skill, List<String> tagLabels, List<Map<String, Object>> annotations,
-            Map<String, Object> verdict, long now) {
+            Map<String, Object> verdict, SkillVersionService.Version version, long now) {
         JSONObject requestPayload = new JSONObject();
         requestPayload.put("skill_name", skill.skillName);
         requestPayload.put("skill_description", skill.skillDescription);
@@ -175,6 +175,11 @@ public class SkillPublisher {
         requestPayload.put("file_path", skill.filePath);
         requestPayload.put("skill_annotations", new JSONArray(annotations));
         requestPayload.put("skill_verdict", new JSONObject(verdict));
+        if (version != null) {
+            requestPayload.put("skill_installation_id", version.installationId());
+            requestPayload.put("skill_version", version.version());
+            requestPayload.put("skill_package_hash", version.contentHash());
+        }
 
         JSONObject requestHeaders = new JSONObject();
         requestHeaders.put("content-type", "application/json");
