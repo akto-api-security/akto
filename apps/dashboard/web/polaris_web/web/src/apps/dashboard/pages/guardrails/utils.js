@@ -149,6 +149,10 @@ export const buildGuardrailPolicyRequestObject = (guardrailData) => {
         ...(data.secretsDetection ? { secretsDetection: data.secretsDetection } : {}),
         ...(data.sentimentDetection ? { sentimentDetection: data.sentimentDetection } : {}),
         ...(data.tokenLimitDetection ? { tokenLimitDetection: data.tokenLimitDetection } : {}),
+        ...(typeof data.rogueAgentDetectionEnabled === 'boolean'
+            ? { rogueAgentDetectionEnabled: data.rogueAgentDetectionEnabled } : {}),
+        ...(typeof data.rogueAgentDetectionPrompt === 'string'
+            ? { rogueAgentDetectionPrompt: data.rogueAgentDetectionPrompt } : {}),
         ...(data.anomalyDetection ? { anomalyDetection: data.anomalyDetection } : {}),
         applyToAllServers: data.applyToAllServers ?? true,
         targetTags: data.targetTags || {

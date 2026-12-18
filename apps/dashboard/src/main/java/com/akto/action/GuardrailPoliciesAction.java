@@ -471,6 +471,12 @@ public class GuardrailPoliciesAction extends UserAction {
                 if (policy.getCreatedTimestamp() == 0) {
                     policy.setCreatedTimestamp(existing.getCreatedTimestamp());
                 }
+                if (policy.getRogueAgentDetectionPrompt() == null) {
+                    // An older draft client can omit the field while a newer client is editing it.
+                    filter = Filters.and(filter,
+                        Filters.eq("rogueAgentDetectionPrompt", existing.getRogueAgentDetectionPrompt()));
+                    policy.setRogueAgentDetectionPrompt(existing.getRogueAgentDetectionPrompt());
+                }
                 policy.setUpdatedTimestamp(currentTime);
                 policy.setUpdatedBy(user.getLogin());
             } else {
@@ -498,7 +504,7 @@ public class GuardrailPoliciesAction extends UserAction {
                     new ReplaceOptions().upsert(false)
                 );
                 if (replaceResult.getMatchedCount() == 0) {
-                    addActionError("Draft not found");
+                    addActionError("Draft was changed or removed. Reload it before saving.");
                     return ERROR.toUpperCase();
                 }
             } else {
@@ -620,6 +626,12 @@ public class GuardrailPoliciesAction extends UserAction {
         }
         if (p.getAnomalyDetection() != null) {
             updates.add(Updates.set("anomalyDetection", p.getAnomalyDetection()));
+        }
+        if (p.getRogueAgentDetectionEnabled() != null) {
+            updates.add(Updates.set("rogueAgentDetectionEnabled", p.getRogueAgentDetectionEnabled()));
+        }
+        if (p.getRogueAgentDetectionPrompt() != null) {
+            updates.add(Updates.set("rogueAgentDetectionPrompt", p.getRogueAgentDetectionPrompt()));
         }
         if (p.getSelectedMcpServers() != null) {
             updates.add(Updates.set("selectedMcpServers", p.getSelectedMcpServers()));

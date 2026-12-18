@@ -9,6 +9,9 @@ from workers import Response, waitUntil
 
 from account_model import ACCOUNT_TOKEN_HEADER
 from ocr import handle_ocr
+from rogue_agent import MAX_BODY_BYTES as MAX_ROGUE_AGENT_BODY_BYTES
+from rogue_agent import authorized as rogue_agent_authorized
+from rogue_agent import evaluate_rogue_agent
 from scan_diag import quiet_http_client_logs
 from scan_handler import scan_payload, scanners_metadata
 from settings import settings
@@ -72,6 +75,19 @@ async def on_fetch(request, env, ctx):
 
     if path == "/ocr" and request.method == "POST":
         status, result = await handle_ocr(request.headers.get("content-length"), request.text)
+        return _json(result, status=status)
+
+    if path == "/guardrails/rogue-agent" and request.method == "POST":
+        if not rogue_agent_authorized(
+            request.headers.get("authorization") or "", getattr(env, "INTENT_DRIFT_WORKER_TOKEN", None) or ""
+        ):
+            return _json({"verdict": "unavailable", "outcome": "unauthorized"}, status=401)
+        length = request.headers.get("content-length")
+        if length is None or not length.isascii() or not length.isdecimal() or len(length) > 8:
+            return _json({"verdict": "unavailable", "outcome": "invalid_content_length"}, status=411)
+        if int(length) > MAX_ROGUE_AGENT_BODY_BYTES:
+            return _json({"verdict": "unavailable", "outcome": "payload_too_large"}, status=413)
+        status, result = await evaluate_rogue_agent((await request.text()).encode("utf-8"))
         return _json(result, status=status)
 
     return _json({"error": "not found", "path": path}, status=404)

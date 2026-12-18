@@ -11,6 +11,7 @@ import (
 	"github.com/akto-api-security/guardrails-service/models"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
 	"github.com/akto-api-security/guardrails-service/pkg/config"
+	"github.com/akto-api-security/guardrails-service/pkg/drift"
 	"github.com/akto-api-security/guardrails-service/pkg/filecache"
 	"github.com/akto-api-security/guardrails-service/pkg/fileprocessor"
 	"github.com/akto-api-security/guardrails-service/pkg/metrics"
@@ -27,14 +28,17 @@ import (
 // policy fetch already runs under. The body field is untrusted, so cache
 // partitioning, metrics, and logging must key off a deployment-owned identity;
 // the body value survives only when neither source is available (local/dev).
-func applyAuthenticatedAccount(c *gin.Context, params *models.ValidateRequestParams) {
+// The return value contains only an authenticated or deployment-owned account.
+func applyAuthenticatedAccount(c *gin.Context, params *models.ValidateRequestParams) string {
 	if acct, ok := auth.AccountIDFromContext(c); ok {
 		params.AktoAccountID = strconv.Itoa(acct)
-		return
+		return params.AktoAccountID
 	}
-	if acct := auth.AccountIDFromServiceToken(); acct != "" {
+	acct := auth.AccountIDFromServiceToken()
+	if acct != "" {
 		params.AktoAccountID = acct
 	}
+	return acct
 }
 
 // ValidationHandler handles validation requests
@@ -48,6 +52,11 @@ type ValidationHandler struct {
 	// fileCache remembers inspected, allowed files; nil turns it off. policyFingerprint scopes
 	// its entries to the policies that apply, so a policy change misses the cache.
 	fileCache         filecache.Store
+	driftStore        traceStateRecorder
+	taskCapture       *drift.TaskCapture
+	intentGate        toolGate
+	traceAuditor      traceAuditor
+	rogueAgentPolicy  func(int, string, string, bool) (string, []string)
 	policyFingerprint policyFingerprint
 	// validateFileChunk checks one chunk of a file's text (validator.Service.ValidateRequest).
 	validateFileChunk fileRequestValidator
@@ -60,7 +69,7 @@ type policyGate func(contextSource, requestHeaders, tag string) (bool, error)
 type policyFingerprint func(contextSource, requestHeaders, tag string) (string, error)
 
 // NewValidationHandler creates a new validation handler
-func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store) *ValidationHandler {
+func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store, driftStore *drift.StateStore, taskCapture *drift.TaskCapture, intentGate *drift.IntentGate, auditor *drift.TraceAuditor) *ValidationHandler {
 	h := &ValidationHandler{
 		validatorService: validatorService,
 		logger:           logger,
@@ -68,8 +77,24 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 		fileRegistry:     fileRegistry,
 		metrics:          acc,
 		fileCache:        fileCache,
+		taskCapture:      taskCapture,
+	}
+	if driftStore != nil {
+		h.driftStore = driftStore
+	}
+	if intentGate != nil {
+		h.intentGate = intentGate
+	}
+	if auditor != nil {
+		h.traceAuditor = auditor
 	}
 	if validatorService != nil {
+		h.rogueAgentPolicy = func(account int, headers, tag string, boundary bool) (string, []string) {
+			if account <= 0 || strconv.Itoa(account) != auth.AccountIDFromServiceToken() {
+				return "policy_account_unavailable", nil
+			}
+			return validatorService.RogueAgentInstructions(headers, tag, boundary)
+		}
 		h.policyGate = validatorService.HasApplicablePolicies
 		h.policyFingerprint = validatorService.ApplicablePoliciesFingerprint
 		h.validateFileChunk = validatorService.ValidateRequest
@@ -165,12 +190,15 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 		return
 	}
 
-	applyAuthenticatedAccount(c, &req)
+	account := applyAuthenticatedAccount(c, &req)
 
 	if req.ActivityID != "" {
 		h.checkHumanApprovalStatus(c, req.ActivityID)
 		return
 	}
+
+	verifiedAccount, _ := auth.AccountIDFromContext(c)
+	h.observeEndpointHook(c.Request.Context(), account, verifiedAccount, &req, "", false)
 
 	if req.RequestPayload == "" {
 		h.logger.Error("ValidateRequest - missing requestPayload",
@@ -431,7 +459,7 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 		return
 	}
 
-	applyAuthenticatedAccount(c, &req)
+	account := applyAuthenticatedAccount(c, &req)
 
 	if req.ActivityID != "" {
 		h.checkHumanApprovalStatus(c, req.ActivityID)
@@ -443,6 +471,8 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 	if responseBody == "" {
 		responseBody = req.LegacyPayload
 	}
+	verifiedAccount, _ := auth.AccountIDFromContext(c)
+	h.observeEndpointHook(c.Request.Context(), account, verifiedAccount, &req, responseBody, true)
 	if responseBody == "" {
 		h.logger.Error("ValidateResponse - missing response body",
 			zap.Int64("latencyMs", time.Since(start).Milliseconds()))

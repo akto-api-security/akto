@@ -30,10 +30,16 @@ public class Gateway {
     public static final String REQUEST_GUARDRAILS_RESULT = "requestGuardrailsResult";
     private static Gateway instance;
     private final GuardrailsClient guardrailsClient;
+    private final EndpointObservationForwarder endpointObserver;
     private DataPublisher dataPublisher;
 
     private Gateway() {
-        this.guardrailsClient = new GuardrailsClient();
+        this(new GuardrailsClient(), EndpointObservationForwarder.fromEnvironment());
+    }
+
+    Gateway(GuardrailsClient guardrailsClient, EndpointObservationForwarder endpointObserver) {
+        this.guardrailsClient = guardrailsClient;
+        this.endpointObserver = endpointObserver;
     }
 
     public static synchronized Gateway getInstance() {
@@ -103,6 +109,9 @@ public class Gateway {
             if ("true".equalsIgnoreCase(ingestData)) {
                 long kafkaStart = System.currentTimeMillis();
                 ingestData(requestData);
+                if (endpointObserver != null && !runRequestGuardrails && !runResponseGuardrails) {
+                    endpointObserver.forward(requestData, Context.accountId.get());
+                }
                 loggerMaker.infoAndAddToDb("Ingestion publish step completed - path: {}, latencyMs: {}",
                     requestData.get("path"), System.currentTimeMillis() - kafkaStart);
             }
