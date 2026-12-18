@@ -39,7 +39,7 @@ public class TestWeeklyReportLog {
     @Test
     public void olderPrinterAndUntrustedInputsAreSafe() {
         HttpServletRequest request = mock(HttpServletRequest.class);
-        when(request.getRequestURI()).thenReturn(ReportRenderToken.PAGE_PATH);
+        when(request.getRequestURI()).thenReturn(WeeklyReportCategory.AGENTIC.getReportPath());
         when(request.getHeader("access-token")).thenReturn("sensitive");
         assertTrue(WeeklyReportLog.authMessage(request, "SESSION_NOT_FOUND", 302).contains("traceId=unknown mode=MANUAL"));
         when(request.getHeader(ReportRenderToken.HEADER)).thenReturn("sensitive");

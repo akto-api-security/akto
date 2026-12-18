@@ -74,7 +74,7 @@ public final class WeeklyReportLog {
         boolean scheduled = token != null && !token.isEmpty();
         String trace = request.getHeader(TRACE_HEADER);
         boolean hasTrace = trace != null && TRACE.matcher(trace).matches();
-        boolean page = ReportRenderToken.PAGE_PATH.equals(path);
+        boolean page = ReportRenderToken.isReportPage(path);
         // Older printers send no trace. Only the dedicated page identifies their manual requests.
         if (!scheduled && !page && !(ReportRenderToken.isAllowedPath(path)
                 && (hasTrace || request.getHeader("x-akto-report-account") != null))) return null;

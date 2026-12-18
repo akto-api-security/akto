@@ -117,7 +117,7 @@ public class WeeklyReportCron {
                 String id = WeeklyReportSchedule.idFor(account.getId(), category.name());
                 if (existing.contains(id)) continue;
                 try {
-                    if (!category.isEnabledFor(account.getId())) continue;
+                    if (!category.isScheduledFor(account.getId())) continue;
                     WeeklyReportScheduleDao.instance.getMCollection().updateOne(Filters.eq(WeeklyReportSchedule.ID, id),
                             Updates.combine(
                                     Updates.setOnInsert(WeeklyReportSchedule.ACCOUNT_ID, account.getId()),
@@ -237,7 +237,7 @@ public class WeeklyReportCron {
         }
         ZoneId zone = WeeklyReportTimes.zoneOf(account.getTimezone());
         run.account(account.getName(), zone).week(WeeklyReportTimes.reportWeekStart(now, zone));
-        if (account.isInactive() || !category.isEnabledFor(accountId)) {
+        if (account.isInactive() || !category.isScheduledFor(accountId)) {
             skip(schedule, account, run, now, "Weekly report is not enabled for this account");
             return;
         }

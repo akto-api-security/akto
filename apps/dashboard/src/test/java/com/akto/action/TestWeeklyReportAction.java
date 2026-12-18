@@ -26,8 +26,10 @@ import org.junit.Test;
 import org.mockito.MockedStatic;
 
 import com.akto.ApiRequest;
+import com.akto.billing.UsageMetricUtils;
 import com.akto.dao.context.Context;
 import com.akto.dto.User;
+import com.akto.dto.billing.FeatureAccess;
 import com.akto.util.DashboardMode;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.utils.Token;
@@ -56,9 +58,13 @@ public class TestWeeklyReportAction {
         ActionContext previous = ActionContext.getContext();
         ActionContext.of().withServletRequest(request).bind();
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
              MockedStatic<Token> tokens = mockStatic(Token.class);
              MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
             mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.fullAccess);
             tokens.when(() -> Token.generateAccessToken(user.getLogin(), "true")).thenReturn("login-token");
             client.when(() -> ApiRequest.postRequest(anyMap(), anyString(), anyString())).thenAnswer(call -> {
                 payload.set(new JSONObject((String) call.getArgument(2)));
@@ -140,5 +146,103 @@ public class TestWeeklyReportAction {
         Context.contextSource.set(CONTEXT_SOURCE.API);
         WeeklyReportAction action = new WeeklyReportAction();
         assertEquals("ERROR", action.downloadWeeklyReportPdf());
+    }
+
+    @Test
+    public void entitlementDenialBlocksManualDownload() {
+        Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
+        WeeklyReportAction action = new WeeklyReportAction();
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+        }
+    }
+
+    @Test
+    public void entitlementDenialBlocksPollingAnExistingJob() {
+        Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
+        WeeklyReportAction action = new WeeklyReportAction();
+        action.setJobId("0123456789abcdef0123abcdef123456");
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+            client.verifyNoInteractions();
+            assertNull(action.getPdf());
+        }
+    }
+
+    @Test
+    public void saasDoesNotBypassWhenWeeklyReportFlagIsOffOnStart() {
+        Context.contextSource.set(CONTEXT_SOURCE.ENDPOINT);
+        WeeklyReportAction action = new WeeklyReportAction();
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(true);
+            mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+        }
+    }
+
+    @Test
+    public void saasDoesNotBypassWhenWeeklyReportFlagIsOffOnPoll() {
+        Context.contextSource.set(CONTEXT_SOURCE.ENDPOINT);
+        WeeklyReportAction action = new WeeklyReportAction();
+        action.setJobId("0123456789abcdef0123abcdef123456");
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(true);
+            mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+            client.verifyNoInteractions();
+            assertNull(action.getPdf());
+        }
+    }
+
+    @Test
+    public void atlasManualDownloadUsesAtlasReportUrl() throws Exception {
+        Context.contextSource.set(CONTEXT_SOURCE.ENDPOINT);
+        User user = new User();
+        user.setLogin("report-admin");
+        WeeklyReportAction action = new WeeklyReportAction();
+        action.setSession(Collections.singletonMap("user", user));
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpSession session = mock(HttpSession.class);
+        when(request.getSession()).thenReturn(session);
+        when(session.getId()).thenReturn("current-session");
+        AtomicReference<JSONObject> payload = new AtomicReference<>();
+        ActionContext previous = ActionContext.getContext();
+        ActionContext.of().withServletRequest(request).bind();
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
+             MockedStatic<Token> tokens = mockStatic(Token.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.fullAccess);
+            tokens.when(() -> Token.generateAccessToken(user.getLogin(), "true")).thenReturn("login-token");
+            client.when(() -> ApiRequest.postRequest(anyMap(), anyString(), anyString())).thenAnswer(call -> {
+                payload.set(new JSONObject((String) call.getArgument(2)));
+                return JsonNodeFactory.instance.objectNode().put("status", "IN_PROGRESS");
+            });
+            assertEquals("SUCCESS", action.downloadWeeklyReportPdf());
+        } finally {
+            if (previous == null) ActionContext.clear();
+            else previous.bind();
+        }
+        assertTrue(payload.get().getString("reportUrl").contains("/dashboard/atlas/report/weekly?category=ENDPOINT&week="));
+        assertEquals("ENDPOINT", payload.get().getString("contextSource"));
     }
 }

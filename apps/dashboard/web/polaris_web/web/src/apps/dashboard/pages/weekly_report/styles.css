@@ -113,9 +113,15 @@
 .awr-pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 
 .awr-action-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.awr-action { border: 1px solid #E4E2EC; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.awr-action { border: 1px solid #E4E2EC; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
 .awr-action-num { font-size: 12px; font-weight: 700; color: #5B3FD6; }
 .awr-action-title { font-size: 14px; font-weight: 600; line-height: 1.35; }
+.awr-action .awr-lh {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+}
 
 .awr-contact { background: #F6F4FB; border-radius: 12px; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; gap: 24px; }
 .awr-btn { flex: none; padding: 10px 16px; border-radius: 8px; background: #5B3FD6; color: #FFFFFF !important; font-size: 13px; font-weight: 600; text-decoration: none; }
