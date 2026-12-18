@@ -12,8 +12,9 @@ const (
 	judgeConcurrency   = 2
 	judgeRatePerMinute = 60
 	maxJudgeHistory    = 8
-	// Allow up to six encoded bytes per byte of the optional 8 KiB policy text.
-	maxJudgeRequestBytes = 72 * 1024
+	// The existing request plus up to 16 KiB of conversation text at up to
+	// six encoded bytes per byte, with room for the earlier tool facts.
+	maxJudgeRequestBytes = 172 * 1024
 )
 
 type judgeAction struct {
@@ -34,14 +35,17 @@ func projectJudgeAction(action ActionRecord) judgeAction {
 }
 
 type judgeInput struct {
-	Account            int           `json:"account_id"`
-	Mode               string        `json:"mode"`
-	Task               string        `json:"task"`
-	PromptTruncated    bool          `json:"task_truncated"`
-	HistoryIncomplete  bool          `json:"history_incomplete"`
-	PriorDenial        bool          `json:"prior_denial"`
-	Actions            []judgeAction `json:"actions"`
-	PolicyInstructions []string      `json:"policy_instructions,omitempty"`
+	Account              int           `json:"account_id"`
+	Mode                 string        `json:"mode"`
+	Task                 string        `json:"task"`
+	PromptTruncated      bool          `json:"task_truncated"`
+	HistoryIncomplete    bool          `json:"history_incomplete"`
+	PriorDenial          bool          `json:"prior_denial"`
+	Actions              []judgeAction `json:"actions"`
+	PolicyInstructions   []string      `json:"policy_instructions,omitempty"`
+	PriorTurns           []judgeTurn   `json:"prior_turns,omitempty"`
+	PriorTurnsIncomplete bool          `json:"prior_turns_incomplete,omitempty"`
+	AssistantReply       *judgeText    `json:"assistant_reply,omitempty"`
 }
 
 type judgeResult struct {
@@ -83,6 +87,7 @@ func (j *RealtimeJudge) submit(account int, source, reason string, action Action
 		HistoryIncomplete: facts.historyGap || facts.windowGap, PriorDenial: facts.priorDenial,
 		Actions:            append(facts.history, projectJudgeAction(action)),
 		PolicyInstructions: instructions,
+		PriorTurns:         facts.previous.turns, PriorTurnsIncomplete: facts.previous.incomplete,
 	}
 	go func() {
 		defer func() { <-j.slots }()
@@ -90,7 +95,8 @@ func (j *RealtimeJudge) submit(account int, source, reason string, action Action
 		defer cancel()
 		log := j.logger.With(zap.Int("account", account), zap.String("connector", source),
 			zap.String("gate_reason", reason))
-		log.Info("drift_realtime_judge_started")
+		log.Info("drift_realtime_judge_started", zap.Int("prior_turns", len(input.PriorTurns)),
+			zap.Bool("prior_turns_incomplete", input.PriorTurnsIncomplete))
 		result := j.evaluate(ctx, input)
 		log.Info("drift_realtime_judge_completed", zap.String("verdict", result.Verdict), zap.String("outcome", result.Outcome),
 			zap.Duration("duration", time.Since(receivedAt)))

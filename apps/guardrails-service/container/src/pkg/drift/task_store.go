@@ -43,9 +43,12 @@ if ttl < 1 then return 0 end
 if redis.call('STRLEN', KEYS[1]) > tonumber(ARGV[4]) then return redis.error_reply('DRIFT_STATE_TOO_LARGE') end
 local state = cjson.decode(redis.call('GET', KEYS[1]))
 local field = ARGV[1] .. ':' .. ARGV[2]
+local reply = ARGV[6] == 'reply'
 local active, anchored = {}, {}
 for _, trace in ipairs(state.traces) do
-    if trace.anchorAtMs then table.insert(anchored, trace) end
+    if trace.anchorAtMs and (not reply or (trace.stoppedAtMs and trace.stoppedAtMs >= trace.anchorAtMs)) then
+        table.insert(anchored, trace)
+    end
 end
 table.sort(anchored, function(a, b)
     if a.anchorAtMs == b.anchorAtMs then return a.promptId < b.promptId end
@@ -53,7 +56,8 @@ table.sort(anchored, function(a, b)
 end)
 for i = 1, math.min(#anchored, tonumber(ARGV[5])) do
     local trace = anchored[i]
-    active[trace.promptId .. ':' .. string.format('%.0f', trace.anchorAtMs)] = true
+    local at = reply and trace.stoppedAtMs or trace.anchorAtMs
+    active[trace.promptId .. ':' .. string.format('%.0f', at)] = true
 end
 if not active[field] then return 0 end
 if redis.call('HLEN', KEYS[2]) > tonumber(ARGV[5]) then return redis.error_reply('DRIFT_TASK_TOO_LARGE') end
@@ -73,6 +77,13 @@ func (s *RedisTasks) admitTask(ctx context.Context, account int) (bool, error) {
 	return result == 1, err
 }
 
+func (s *RedisTasks) admitReply(ctx context.Context, account int) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, stateTimeout)
+	defer cancel()
+	result, err := admitDriftJob.Run(ctx, s.client, []string{"guardrails:drift:reply-rate:v1:" + strconv.Itoa(account)}, taskRatePerMinute).Int()
+	return result == 1, err
+}
+
 func (s *RedisTasks) admitJudge(ctx context.Context, account int) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, stateTimeout)
 	defer cancel()
@@ -82,8 +93,9 @@ func (s *RedisTasks) admitJudge(ctx context.Context, account int) (bool, error) 
 
 func (s *RedisTasks) save(ctx context.Context, account int, sessionID string, event TraceEvent, task string, truncated bool) (string, error) {
 	key := stateKey(account, event.Source, sessionID)
+	_, _, limit := captureText(event)
 	if key == "" || identifier(event.PromptID) == "" || event.EventTimeMS <= 0 ||
-		strings.TrimSpace(task) == "" || len(task) > maxAnchorBytes || !utf8.ValidString(task) {
+		strings.TrimSpace(task) == "" || len(task) > limit || !utf8.ValidString(task) {
 		return "", errors.New("invalid redacted task publication")
 	}
 	envelope, err := json.Marshal(struct {
@@ -95,8 +107,12 @@ func (s *RedisTasks) save(ctx context.Context, account int, sessionID string, ev
 	}
 	ctx, cancel := context.WithTimeout(ctx, stateTimeout)
 	defer cancel()
-	result, err := saveTask.Run(ctx, s.client, []string{key, turnTaskKey(key)},
-		event.PromptID, event.EventTimeMS, envelope, maxSessionStateBytes, maxStoredTasks).Int()
+	textKey, kind := turnTaskKey(key), "task"
+	if event.Kind == TraceStopped {
+		textKey, kind = turnReplyKey(key), "reply"
+	}
+	result, err := saveTask.Run(ctx, s.client, []string{key, textKey},
+		event.PromptID, event.EventTimeMS, envelope, maxSessionStateBytes, maxStoredTasks, kind).Int()
 	if err != nil {
 		return "", err
 	}
@@ -116,9 +132,13 @@ func turnTaskKey(sessionKey string) string {
 	return "guardrails:drift:task:v1:{" + sessionKey + "}"
 }
 
+func turnReplyKey(sessionKey string) string {
+	return "guardrails:drift:reply:v1:{" + sessionKey + "}"
+}
+
 // Read the trace and its anchor-specific task in a single Redis invocation.
 // The proposed call can arrive while a different trace is receiving updates.
-var loadGateContext = redis.NewScript(`
+var loadGateContext = redis.NewScript(previousTurnsLua + `
 if redis.call('STRLEN', KEYS[1]) > tonumber(ARGV[3]) then return redis.error_reply('DRIFT_STATE_TOO_LARGE') end
 local snapshot = redis.call('GET', KEYS[1])
 if not snapshot then return {'trace_unavailable', '', 0, 0, '[]', 0} end
@@ -155,7 +175,8 @@ for _, trace in ipairs(state.traces) do
         if redis.call('HSTRLEN', KEYS[2], field) > tonumber(ARGV[4]) then return redis.error_reply('DRIFT_TASK_TOO_LARGE') end
         local task = redis.call('HGET', KEYS[2], field)
         if not task then return {'task_unavailable', '', denial, historyGap, '[]', 0} end
-        return {'ready', task, denial, historyGap, #history > 0 and cjson.encode(history) or '[]', windowGap}
+        local previous = previousTurns(state, trace.anchorAtMs, tonumber(ARGV[4]))
+        return {'ready', task, denial, historyGap, #history > 0 and cjson.encode(history) or '[]', windowGap, cjson.encode(previous)}
     end
 end
 return {'trace_unavailable', '', 0, 0, '[]', 0}
@@ -163,7 +184,7 @@ return {'trace_unavailable', '', 0, 0, '[]', 0}
 
 func (s *RedisTasks) readGateContext(ctx context.Context, account int, sessionID string, event TraceEvent) (gateContext, error) {
 	key := stateKey(account, event.Source, sessionID)
-	data, err := loadGateContext.Run(ctx, s.client, []string{key, turnTaskKey(key)},
+	data, err := loadGateContext.Run(ctx, s.client, []string{key, turnTaskKey(key), turnReplyKey(key)},
 		event.PromptID, event.EventTimeMS, maxSessionStateBytes, maxTaskEnvelopeBytes, maxJudgeHistory, event.ToolUseID).Slice()
 	if err != nil {
 		return gateContext{}, err
@@ -172,7 +193,7 @@ func (s *RedisTasks) readGateContext(ctx context.Context, account int, sessionID
 }
 
 func decodeGateContext(data []any) (gateContext, error) {
-	if len(data) != 6 {
+	if len(data) != 6 && len(data) != 7 {
 		return gateContext{}, ErrStateCorrupt
 	}
 	status, statusOK := data[0].(string)
@@ -190,6 +211,9 @@ func decodeGateContext(data []any) (gateContext, error) {
 	case "trace_unavailable", "anchor_unavailable", "task_unavailable":
 		return facts, nil
 	case "ready":
+		if len(data) != 7 {
+			return gateContext{}, ErrStateCorrupt
+		}
 		task, truncated, err := decodeStoredTask(raw)
 		if err != nil {
 			return gateContext{}, err
@@ -200,6 +224,11 @@ func decodeGateContext(data []any) (gateContext, error) {
 			return gateContext{}, ErrStateCorrupt
 		}
 		facts.windowGap = windowGap == 1
+		rawPrevious, ok := data[6].(string)
+		if !ok {
+			return gateContext{}, ErrStateCorrupt
+		}
+		facts.previous = decodePreviousTurns(rawPrevious)
 		return facts, nil
 	default:
 		return gateContext{}, ErrStateCorrupt

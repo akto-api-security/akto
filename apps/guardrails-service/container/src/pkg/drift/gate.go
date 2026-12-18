@@ -20,6 +20,7 @@ type gateContext struct {
 	historyGap    bool
 	history       []judgeAction
 	windowGap     bool
+	previous      turnHistory
 }
 
 type gateContextReader interface {

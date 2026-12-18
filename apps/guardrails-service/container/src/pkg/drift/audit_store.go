@@ -107,6 +107,8 @@ func (s redisAuditStore) load(ctx context.Context, key string, boundary auditBou
 	if err != nil {
 		return judgeInput{}, "", "invalid_task"
 	}
+	history := s.readHistory(ctx, key, trace, boundary)
+	input.PriorTurns, input.PriorTurnsIncomplete, input.AssistantReply = history.turns, history.incomplete, history.reply
 	return input, field, "ready"
 }
 

@@ -13,8 +13,9 @@ const (
 	TraceStopped    EventKind = "trace_stopped"
 )
 
-// TraceEvent carries transient adapter input. PromptID and ToolUseID are source
-// correlation IDs scoped by the authenticated account and session.
+// TraceEvent carries transient adapter input. PromptID is the normalized turn ID
+// (source prompt ID when present, otherwise the Akto message ID). Turn and
+// tool-use IDs are scoped by the authenticated account, connector and session.
 type TraceEvent struct {
 	Source          string
 	Kind            EventKind
@@ -25,6 +26,8 @@ type TraceEvent struct {
 	EventTimeMS     int64
 	Prompt          string
 	PromptTruncated bool
+	Reply           string
+	ReplyTruncated  bool
 	ToolName        string
 	IsMCP           bool
 	MCPServer       string

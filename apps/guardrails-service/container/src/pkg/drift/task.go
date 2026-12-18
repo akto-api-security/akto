@@ -14,14 +14,16 @@ const taskCaptureTimeout = 8 * time.Second
 
 type taskCaptureStore interface {
 	admitTask(context.Context, int) (bool, error)
+	admitReply(context.Context, int) (bool, error)
 	save(context.Context, int, string, TraceEvent, string, bool) (string, error)
 }
 
 type TaskCapture struct {
-	store  taskCaptureStore
-	slots  chan struct{}
-	logger *zap.Logger
-	redact func(context.Context, string) mcp.DisplayRedaction
+	store      taskCaptureStore
+	slots      chan struct{}
+	replySlots chan struct{}
+	logger     *zap.Logger
+	redact     func(context.Context, string) mcp.DisplayRedaction
 }
 
 func NewTaskCapture(store *RedisTasks, logger *zap.Logger) *TaskCapture {
@@ -29,7 +31,7 @@ func NewTaskCapture(store *RedisTasks, logger *zap.Logger) *TaskCapture {
 		return nil
 	}
 	return &TaskCapture{
-		store: store, slots: make(chan struct{}, 2), logger: logger,
+		store: store, slots: make(chan struct{}, 2), replySlots: make(chan struct{}, 2), logger: logger,
 		redact: strictTaskRedactor(mcp.NewScannerClient().ScanSingle, mcp.RedactForDisplay),
 	}
 }
@@ -55,52 +57,70 @@ func strictTaskRedactor(
 	}
 }
 
-// Submit captures only a new verified user turn. The hook does not await redaction.
+// Submit captures a correlated prompt or stop reply off the hook path.
 func (c *TaskCapture) Submit(account int, sessionID string, event TraceEvent) string {
 	if c == nil {
 		return "disabled"
 	}
-	if event.Kind != PromptSubmitted || stateKey(account, event.Source, sessionID) == "" ||
-		identifier(event.PromptID) == "" || event.EventTimeMS <= 0 ||
-		strings.TrimSpace(event.Prompt) == "" || len(event.Prompt) > maxAnchorBytes {
+	if (event.Kind != PromptSubmitted && event.Kind != TraceStopped) || stateKey(account, event.Source, sessionID) == "" ||
+		identifier(event.PromptID) == "" || event.EventTimeMS <= 0 {
 		return "invalid_anchor"
 	}
+	text, _, limit := captureText(event)
+	if strings.TrimSpace(text) == "" || len(text) > limit {
+		return "text_unavailable"
+	}
+	slots := c.slots
+	if event.Kind == TraceStopped {
+		slots = c.replySlots
+	}
 	select {
-	case c.slots <- struct{}{}:
+	case slots <- struct{}{}:
 	default:
 		return "busy"
 	}
 	go func() {
-		defer func() { <-c.slots }()
+		defer func() { <-slots }()
 		ctx, cancel := context.WithTimeout(context.Background(), taskCaptureTimeout)
 		defer cancel()
 		start := time.Now()
-		c.logger.Info("drift_task_capture_started", zap.Int("account", account), zap.String("connector", event.Source))
+		log := c.logger.With(zap.Int("account", account), zap.String("connector", event.Source), zap.String("kind", string(event.Kind)))
+		log.Info("drift_task_capture_started")
 		outcome := c.capture(ctx, account, sessionID, event)
-		c.logger.Info("drift_task_capture_completed", zap.Int("account", account), zap.String("connector", event.Source),
-			zap.String("outcome", outcome), zap.Duration("duration", time.Since(start)))
+		log.Info("drift_task_capture_completed", zap.String("outcome", outcome), zap.Duration("duration", time.Since(start)))
 	}()
 	return "submitted"
 }
 
 func (c *TaskCapture) capture(ctx context.Context, account int, sessionID string, event TraceEvent) string {
-	allowed, err := c.store.admitTask(ctx, account)
+	admit := c.store.admitTask
+	if event.Kind == TraceStopped {
+		admit = c.store.admitReply
+	}
+	allowed, err := admit(ctx, account)
 	if err != nil || ctx.Err() != nil {
 		return driftJobFailure(ctx, "rate_store_error")
 	}
 	if !allowed {
 		return "rate_limited"
 	}
-	task := c.redact(ctx, event.Prompt)
-	if ctx.Err() != nil || task.Basic || strings.TrimSpace(task.Text) == "" || len(task.Text) > 4*maxAnchorBytes {
+	text, truncated, limit := captureText(event)
+	task := c.redact(ctx, text)
+	if ctx.Err() != nil || task.Basic || strings.TrimSpace(task.Text) == "" || len(task.Text) > 4*limit {
 		return driftJobFailure(ctx, "task_redaction_unavailable")
 	}
-	truncated := event.PromptTruncated || len(task.Text) > maxAnchorBytes
-	status, err := c.store.save(ctx, account, sessionID, event, clipUTF8(task.Text, maxAnchorBytes), truncated)
+	status, err := c.store.save(ctx, account, sessionID, event, clipUTF8(task.Text, limit), truncated || len(task.Text) > limit)
 	if err != nil || ctx.Err() != nil {
 		return driftJobFailure(ctx, "task_store_error")
 	}
 	return status
+}
+
+func captureText(event TraceEvent) (string, bool, int) {
+	if event.Kind == TraceStopped {
+		return event.Reply, event.ReplyTruncated, maxReplyBytes
+	}
+	return event.Prompt, event.PromptTruncated, maxAnchorBytes
 }
 
 func driftJobFailure(ctx context.Context, fallback string) string {

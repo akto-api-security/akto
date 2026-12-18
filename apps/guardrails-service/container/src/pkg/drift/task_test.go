@@ -49,10 +49,27 @@ type taskStoreStub struct {
 	truncated bool
 }
 
-func (s *taskStoreStub) admitTask(context.Context, int) (bool, error) { return true, nil }
+func (s *taskStoreStub) admitTask(context.Context, int) (bool, error)  { return true, nil }
+func (s *taskStoreStub) admitReply(context.Context, int) (bool, error) { return true, nil }
 func (s *taskStoreStub) save(_ context.Context, _ int, _ string, _ TraceEvent, task string, truncated bool) (string, error) {
 	s.task, s.truncated = task, truncated
 	return "stored", nil
+}
+
+func TestCapturePublishesRedactedReplyWithinReplyBudget(t *testing.T) {
+	store := &taskStoreStub{}
+	text := strings.Repeat("x", maxReplyBytes-1) + "é"
+	capture := TaskCapture{store: store, redact: func(_ context.Context, raw string) mcp.DisplayRedaction {
+		if raw != "private reply" {
+			t.Fatalf("redaction received %q", raw)
+		}
+		return mcp.DisplayRedaction{Text: text}
+	}}
+	event := TraceEvent{Kind: TraceStopped, Reply: "private reply", Prompt: "unused"}
+	if status := capture.capture(context.Background(), 42, "s", event); status != "stored" ||
+		len(store.task) != maxReplyBytes-1 || !store.truncated {
+		t.Fatalf("unexpected reply result: %s len=%d truncated=%t", status, len(store.task), store.truncated)
+	}
 }
 func TestCapturePersistsOnlyBoundedRedactedTask(t *testing.T) {
 	store := &taskStoreStub{}

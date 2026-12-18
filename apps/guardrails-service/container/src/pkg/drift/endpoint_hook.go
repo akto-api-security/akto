@@ -12,6 +12,7 @@ const (
 	maxHookHeaderBytes  = 16 * 1024
 	maxHookPayloadBytes = 64 * 1024
 	maxAnchorBytes      = 5 * 1024
+	maxReplyBytes       = 2 * 1024
 )
 
 var (
@@ -153,6 +154,9 @@ func parseEndpointEvent(tag, headersJSON, request, response, timestamp string, d
 	event.Source = headers.source
 	event.PromptID = identifier(headers.prompt)
 	event.MessageID = identifier(headers.message)
+	if event.PromptID == "" {
+		event.PromptID = event.MessageID
+	}
 	event.ToolUseID = identifier(headers.tool)
 	event.MCPServer = headers.server
 	if ms, parseErr := strconv.ParseInt(timestamp, 10, 64); parseErr == nil && ms > 0 {
@@ -166,7 +170,23 @@ func parseEndpointEvent(tag, headersJSON, request, response, timestamp string, d
 	if event.Kind == ToolCompleted {
 		event.Result = decodeHookResult(response)
 	}
+	if event.Kind == TraceStopped {
+		event.Reply, event.ReplyTruncated = decodeAssistantReply(response)
+	}
 	return identifier(headers.session), event, nil
+}
+
+func decodeAssistantReply(response string) (string, bool) {
+	if len(response) > maxHookPayloadBytes {
+		return "", false
+	}
+	var payload struct {
+		Body string `json:"body"`
+	}
+	if json.Unmarshal([]byte(response), &payload) != nil || strings.TrimSpace(payload.Body) == "" {
+		return "", false
+	}
+	return clipUTF8(payload.Body, maxReplyBytes), len(payload.Body) > maxReplyBytes
 }
 
 type hookRequest struct {

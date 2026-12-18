@@ -126,7 +126,7 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account stri
 	}
 	if stateStatus == string(drift.UpdateApplied) && h.rogueAgentPolicy != nil {
 		boundary := event.Kind == drift.PromptSubmitted || event.Kind == drift.TraceStopped
-		configured := (event.Kind == drift.PromptSubmitted && h.taskCapture != nil) ||
+		configured := (boundary && h.taskCapture != nil) ||
 			(event.Kind == drift.ToolProposed && h.intentGate != nil) ||
 			(boundary && h.traceAuditor != nil)
 		if configured {
@@ -136,6 +136,9 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account stri
 				if event.Kind == drift.PromptSubmitted && h.taskCapture != nil {
 					fields = append(fields, zap.Bool("prompt_truncated", event.PromptTruncated),
 						zap.String("task_capture_submission", h.taskCapture.Submit(verifiedAccount, sessionID, event)))
+				}
+				if event.Kind == drift.TraceStopped && h.taskCapture != nil {
+					fields = append(fields, zap.String("reply_capture_submission", h.taskCapture.Submit(verifiedAccount, sessionID, event)))
 				}
 				if event.Kind == drift.ToolProposed && h.intentGate != nil {
 					gate := h.intentGate.Evaluate(ctx, verifiedAccount, sessionID, event, instructions, start)

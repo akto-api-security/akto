@@ -132,10 +132,33 @@ func TestParseEndpointConnectorEnvelopes(t *testing.T) {
 			if err != nil || event.Kind != tt.kind || event.Source != tt.source || event.ToolName != tt.tool || event.IsMCP != tt.mcp {
 				t.Fatalf("unexpected event: %+v, err=%v", event, err)
 			}
-			if event.Kind != "" && (event.MessageID != "s:2" || event.PromptID != "") {
+			if event.Kind != "" && (event.MessageID != "s:2" || event.PromptID != "s:2") {
 				t.Fatalf("correlation roles lost: message ID = %q, prompt ID = %q", event.MessageID, event.PromptID)
 			}
 		})
+	}
+}
+
+func TestEndpointHookUsesPromptIDAcrossDifferentMessageIDs(t *testing.T) {
+	var state SessionState
+	for i, hook := range []string{"UserPromptSubmit", "PreToolUse", "PostToolUse"} {
+		headers := fmt.Sprintf(`{"x-codex-hook":%q,"x-akto-installer-akto_session_id":"s",
+			"x-akto-installer-prompt_id":"p","x-akto-installer-akto_message_id":"s:%d",
+			"x-akto-installer-tool_use_id":"t"}`, hook, i)
+		request := `{"toolName":"Read","body":{"file_path":"notes.md"}}`
+		if i == 0 {
+			request = `{"body":"Read notes"}`
+		}
+		_, event, err := ParseEndpointObservation("", headers, request, "", fmt.Sprint(100+i))
+		if err != nil || event.PromptID != "p" || event.MessageID != fmt.Sprintf("s:%d", i) {
+			t.Fatalf("%s produced wrong IDs: %+v, err=%v", hook, event, err)
+		}
+		if status := state.Apply(event); status != UpdateApplied {
+			t.Fatalf("%s failed to attach to the turn: %s", hook, status)
+		}
+	}
+	if len(state.Traces) != 1 || len(state.Traces[0].Actions) != 2 {
+		t.Fatalf("message generations split a user turn: %+v", state.Traces)
 	}
 }
 
@@ -169,5 +192,19 @@ func TestParseEndpointLifecycle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStopReplyUsesTextBodyWithoutBlockingIntake(t *testing.T) {
+	headers := `{"x-cursor-hook":"afterAgentResponse","x-akto-installer-akto_session_id":"s",
+		"x-akto-installer-prompt_id":"p"}`
+	reply := strings.Repeat("a", maxReplyBytes-1) + "é"
+	_, event, err := ParseEndpointObservation("", headers, "", fmt.Sprintf(`{"body":%q}`, reply), "100")
+	if err != nil || event.Kind != TraceStopped || event.Reply != reply[:maxReplyBytes-1] || !event.ReplyTruncated {
+		t.Fatalf("wrong stop text: len=%d truncated=%t err=%v", len(event.Reply), event.ReplyTruncated, err)
+	}
+	_, event, err = ParseEndpointObservation("", headers, "", `{"body":{"result":"not a reply"}}`, "100")
+	if err != nil || event.Kind != TraceStopped || event.Reply != "" {
+		t.Fatalf("metadata-only stop lost its boundary: %+v, %v", event, err)
 	}
 }

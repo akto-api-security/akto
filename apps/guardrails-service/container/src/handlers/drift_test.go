@@ -68,7 +68,7 @@ func TestEndpointObservationReceiver(t *testing.T) {
 		logger: zap.New(core),
 		driftStore: recordTraceFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, _ time.Time) (drift.UpdateStatus, error) {
 			count++
-			if account != 42 || session != "s" || event.Kind != drift.ToolFailed {
+			if account != 42 || session != "s" || event.PromptID != "s:2" || event.Kind != drift.ToolFailed {
 				t.Fatalf("unexpected persistence scope: %d, %q, %+v", account, session, event)
 			}
 			return drift.UpdateApplied, nil
@@ -94,7 +94,7 @@ func TestEndpointObservationReceiver(t *testing.T) {
 	body, err := json.Marshal(map[string]string{
 		"akto_account_id": "untrusted",
 		"tag":             `{"ai-agent":"cursor","hook":"PostToolUseFailure"}`,
-		"requestHeaders":  `{"x-akto-installer-akto_session_id":"s","x-akto-installer-prompt_id":"p","x-akto-installer-tool_use_id":"t"}`,
+		"requestHeaders":  `{"x-akto-installer-akto_session_id":"s","x-akto-installer-akto_message_id":"s:2","x-akto-installer-tool_use_id":"t"}`,
 		"requestPayload":  `{"body":{"tool_name":"exec_command","error":"AccessDenied private-error"}}`,
 	})
 	if err != nil {

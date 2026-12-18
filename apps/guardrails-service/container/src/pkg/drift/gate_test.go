@@ -39,6 +39,7 @@ func TestGateRequiresScopedTaskAndUsesRiskSignals(t *testing.T) {
 		t.Fatalf("missing task: %+v", got)
 	}
 	facts.taskStatus, facts.task = "ready", "Fetch Jira tickets"
+	facts.previous.turns = []judgeTurn{{Prompt: &judgeText{Text: "Only fetch Payments tickets"}}}
 	if got := gate.Evaluate(context.Background(), 42, "s", event, instructions, time.Now()); got.Reason != "credential_path" || got.JudgeSubmission != "submitted" {
 		t.Fatalf("credential action: %+v", got)
 	}
@@ -49,6 +50,9 @@ func TestGateRequiresScopedTaskAndUsesRiskSignals(t *testing.T) {
 		}
 		if len(got.PolicyInstructions) != 1 || got.PolicyInstructions[0] != instructions[0] {
 			t.Fatalf("unexpected proposal instructions: %q", got.PolicyInstructions)
+		}
+		if len(got.PriorTurns) != 1 || got.PriorTurns[0].Prompt.Text != "Only fetch Payments tickets" {
+			t.Fatalf("prior turn missing from proposal input: %+v", got.PriorTurns)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("judge did not start")
