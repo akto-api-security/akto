@@ -2,12 +2,13 @@
 // Print route, with no app chrome: /dashboard/argus/report/weekly?category=AGENTIC&week=YYYY-MM-DD
 // &debug=1 lists the API value behind every number; &variant=notests forces the no-tests page 1.
 // The dashboard shows the same pages in ArgusWeeklyReportView (Posture Overview > Weekly report).
+import { useReportReady, useWeeklyReportAccess } from '../weekly_report/useWeeklyReportAccess'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
-import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
+import { ReportContact, ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
 import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
 import { fetchArgusWeeklyReport } from './argusWeeklyReportData'
 import '../weekly_report/styles.css'
@@ -19,7 +20,6 @@ if (categoryOverride) {
     PersistStore.getState().setDashboardCategory(categoryOverride)
 }
 
-const CONTACT_EMAIL = 'support@akto.io'
 const STATUS_LABEL = { OPEN: 'Open', FIXED: 'Fixed', IGNORED: 'Ignored' }
 
 function agentName(apiCollectionId) {
@@ -298,13 +298,7 @@ function PageTwo({ r, customer, period }) {
                     ))}
                 </div>
             </section>
-            <section className="awr-contact">
-                <div className="awr-col awr-gap-4">
-                    <span className="awr-14 awr-strong">Questions about this report?</span>
-                    <span className="awr-13 awr-muted">Contact {CONTACT_EMAIL} for email support.</span>
-                </div>
-                <a className="awr-btn" href={`${window.location.origin}/dashboard/observe/agent-discovery`}>Open live dashboard</a>
-            </section>
+            <ReportContact dashboardUrl={`${window.location.origin}/dashboard/observe/agent-discovery`} />
             <Footer customer={customer} />
         </div>
     )
@@ -355,11 +349,13 @@ const ArgusWeeklyReport = () => {
     const forceNoTests = searchParams.get('variant') === 'notests'
     const [report, setReport] = useState(null)
     const [error, setError] = useState(null)
-    const { allowed } = weeklyReportAccess(PRODUCT_FEATURE.ARGUS)
+    const { allowed: eligible } = weeklyReportAccess(PRODUCT_FEATURE.ARGUS)
     PersistStore((state) => state.collectionsMap)
 
+    const allowed = useWeeklyReportAccess('AGENTIC', eligible)
     useEffect(() => {
         if (!allowed) return undefined
+        setError(null)
         let cancelled = false
         setReport(null)
         fetchArgusWeeklyReport(weekStart)
@@ -368,10 +364,8 @@ const ArgusWeeklyReport = () => {
         return () => { cancelled = true }
     }, [weekStart, allowed])
 
-    useEffect(() => {
-        if (allowed && (report || error)) window.__AKTO_REPORT_READY = true
-    }, [allowed, report, error])
-
+    useReportReady(allowed, report, weekStart, error)
+    if (allowed === undefined) return null
     if (!allowed) return <div className="awr-scroll"><p className="awr-p awr-muted">The weekly report is available to admins of accounts that have it enabled.</p></div>
     if (error) return <div className="awr-scroll"><p className="awr-p">Could not build the report: {error}</p></div>
     if (!report) return <div className="awr-scroll"><p className="awr-p awr-muted awr-loading">Loading report…</p></div>

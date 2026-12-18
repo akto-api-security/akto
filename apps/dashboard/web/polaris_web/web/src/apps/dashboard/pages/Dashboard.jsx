@@ -139,7 +139,7 @@ function Dashboard() {
             fetchMetadata();
         }
         // Weekly report print routes use a report token that only allows the report's own APIs
-        if(!location.pathname.includes('/argus/report/') && !location.pathname.includes('/atlas/report/') && Object.keys(threatFiltersMap).length === 0 && window?.STIGG_FEATURE_WISE_ALLOWED?.THREAT_DETECTION?.isGranted){
+        if(!location.pathname.includes('/argus/report/') && !location.pathname.includes('/atlas/report/') && !location.pathname.includes('/api-security/report/') && Object.keys(threatFiltersMap).length === 0 && window?.STIGG_FEATURE_WISE_ALLOWED?.THREAT_DETECTION?.isGranted){
             fetchFilterYamlTemplates()
         }
         if(window.Beamer){
