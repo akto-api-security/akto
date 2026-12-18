@@ -15,7 +15,7 @@
     <packaging>jar</packaging>
 
     <properties>
-        <jackson.version>2.18.12</jackson.version>
+        <jackson.version>2.21.10</jackson.version>
         <log4j.version>2.25.5</log4j.version>
     </properties>
 
@@ -32,6 +32,19 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- Align the transitive Jackson modules with the worker's JSON parser. -->
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.sun.xml.fastinfoset</groupId>
+                <artifactId>FastInfoset</artifactId>
+                <version>2.1.2</version>
+            </dependency>
             <!-- Pin all transitive io.netty:* to a single patched version (multiple High). -->
             <dependency>
                 <groupId>io.netty</groupId>
@@ -74,6 +87,13 @@
             <groupId>com.akto.libs.dao</groupId>
             <artifactId>dao</artifactId>
             <version>${project.version}</version>
+            <!-- Keep Swagger models for data types. This worker does not generate OpenAPI examples. -->
+            <exclusions>
+                <exclusion>
+                    <groupId>io.swagger</groupId>
+                    <artifactId>swagger-inflector</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>com.akto.libs.utils</groupId>
@@ -172,9 +192,7 @@
             </exclusions>
         </dependency>
 
-        <!-- Override the inherited jackson 2.16.1 (root pom) with a patched version. All three
-             must move together - databind's bytecode calls core/annotations APIs tied to its
-             own release, so a mismatched trio risks NoSuchMethodError at runtime. -->
+        <!-- The parent declares explicit versions for these three dependencies. -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
@@ -189,7 +207,8 @@
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-annotations</artifactId>
-            <version>${jackson.version}</version>
+            <!-- Jackson annotations uses a major.minor version starting with 2.20. -->
+            <version>2.21</version>
         </dependency>
 
         <dependency>
