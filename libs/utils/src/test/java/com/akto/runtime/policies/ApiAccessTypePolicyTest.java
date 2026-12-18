@@ -1,10 +1,10 @@
 package com.akto.runtime.policies;
 
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class ApiAccessTypePolicyTest {
 
@@ -105,9 +105,9 @@ public class ApiAccessTypePolicyTest {
         // The key is that the method doesn't throw exceptions
         if (result1) {
             // IPv6 is supported, verify CIDR matching works
-            assertTrue("IPv6 is supported, so 2001:db8::1 should be in 2001:db8::/32", result1);
-            assertFalse("IPv6 is supported, so 2001:db9::1 should not be in 2001:db8::/32", result2);
-            assertTrue("IPv6 is supported, so ::1 should be in ::1/128", result3);
+            assertTrue(result1, "IPv6 is supported, so 2001:db8::1 should be in 2001:db8::/32");
+            assertFalse(result2, "IPv6 is supported, so 2001:db9::1 should not be in 2001:db8::/32");
+            assertTrue(result3, "IPv6 is supported, so ::1 should be in ::1/128");
         }
         // If IPv6 is not supported, all results will be false, which is acceptable
     }
@@ -225,7 +225,7 @@ public class ApiAccessTypePolicyTest {
             assertFalse(policy.ipInCidr(null));
         } catch (Exception e) {
             // If null causes an exception, that's also acceptable behavior
-            assertTrue("Null handling may throw exception", true);
+            assertTrue(true, "Null handling may throw exception");
         }
     }
 }

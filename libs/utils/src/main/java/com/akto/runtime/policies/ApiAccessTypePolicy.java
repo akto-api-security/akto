@@ -7,6 +7,7 @@ import com.akto.dto.runtime_filters.RuntimeFilter;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.http_util.CoreHTTPClient;
+import org.apache.commons.validator.routines.InetAddressValidator;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -150,17 +151,26 @@ public class ApiAccessTypePolicy {
     public boolean ipInCidr(String ip) {
 
         // todo: add standard private IP list
-        List<String> checkList = new ArrayList<>();
-        if (privateCidrList != null && !privateCidrList.isEmpty()) {
-            checkList.addAll(privateCidrList);
+        if (privateCidrList == null || privateCidrList.isEmpty()) {
+            return false;
         }
 
-        for (String cidr : checkList) {
+        // Only plain IPv4/IPv6 addresses. IPAddressString also accepts shorthand such as
+        // "192.168.1" (read as 192.168.0.1), which is not a real client IP.
+        if (ip == null || !InetAddressValidator.getInstance().isValid(ip.trim())) {
+            return false;
+        }
+
+        // The IP is private if any of the ranges contains it, so check every range,
+        // not just the first one.
+        for (String cidr : privateCidrList) {
             try {
                 /*
                  * matches ipv4 and ipv6 CIDR and subnet ranges.
                  */
-                return CoreHTTPClient.ipContains(cidr, ip);
+                if (CoreHTTPClient.ipContains(cidr, ip.trim())) {
+                    return true;
+                }
             } catch (Exception e) {
                 logger.error("Error checking IP in CIDR range: " + e.getMessage());
             }
