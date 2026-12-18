@@ -61,6 +61,7 @@ func TestSplitPayloadFields(t *testing.T) {
 		"fullProcessResultJSON": "nested validation output",
 		"blockedResponse":       map[string]string{"reason": "user content"},
 		"raw_response":          "scanner response content",
+		"error_body":            "scanner response error",
 		"originalPayload":       "original prompt content",
 		"cleanedPayload":        "normalized prompt content",
 		"message":               "ordinary diagnostic text",
@@ -72,7 +73,7 @@ func TestSplitPayloadFields(t *testing.T) {
 			t.Errorf("missing metadata field %q", key)
 		}
 	}
-	for _, key := range []string{"payloadBare", "payloadToValidate", "fullProcessResultJSON", "blockedResponse", "raw_response", "originalPayload", "cleanedPayload"} {
+	for _, key := range []string{"payloadBare", "payloadToValidate", "fullProcessResultJSON", "blockedResponse", "raw_response", "error_body", "originalPayload", "cleanedPayload"} {
 		if _, ok := payload[key]; !ok {
 			t.Errorf("missing payload field %q", key)
 		}

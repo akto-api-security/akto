@@ -1,30 +1,34 @@
 package logsink
 
 import (
+	"context"
 	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
+	"github.com/akto-api-security/akto-endpoint-shield/mcp"
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
 )
 
 const (
-	defaultQueueSize = 4096
-	defaultWorkers   = 4
-	maxWorkers       = 16
-	maxLogsPerMinute = 5000
-	oneMinuteSeconds = 60
+	defaultQueueSize  = 4096
+	defaultWorkers    = 4
+	maxWorkers        = 16
+	maxLogsPerMinute  = 5000
+	oneMinuteSeconds  = 60
+	maxRedactionBytes = 16 * 1024
+	omittedPayload    = "[Log payload omitted: redaction unavailable]"
 )
 
 // Entry is a single log line to persist via database-abstractor.
 type Entry struct {
-	Message   string
-	Key       string
-	Timestamp int
-	payload   string
+	Message             string
+	Key                 string
+	Timestamp           int
+	payload             string
+	anonymizeDiagnostic bool
 }
 
 // AsyncSink forwards logs to database-abstractor via a fixed worker pool.
@@ -164,9 +168,26 @@ func (s *AsyncSink) flush(entry Entry) {
 		return
 	}
 	message := entry.Message
-	metadataCodePoints := utf8.RuneCountInString(message)
 	if entry.payload != "" {
-		message += " " + entry.payload
+		message += " " + s.payloadForStorage(entry)
 	}
-	_ = s.client.InsertGuardrailsServiceLog(entry.Key, message, entry.Timestamp, metadataCodePoints)
+	_ = s.client.InsertGuardrailsServiceLog(entry.Key, message, entry.Timestamp)
+}
+
+func (s *AsyncSink) payloadForStorage(entry Entry) string {
+	enabled, err := s.client.RedactGuardrailsLogPayloads()
+	if err != nil {
+		return omittedPayload
+	}
+	if !enabled {
+		return entry.payload
+	}
+	if entry.anonymizeDiagnostic || len(entry.payload) > maxRedactionBytes {
+		return omittedPayload
+	}
+	redacted := mcp.RedactForDisplay(context.Background(), entry.payload)
+	if redacted.Basic || redacted.Text == "" {
+		return omittedPayload
+	}
+	return redacted.Text
 }

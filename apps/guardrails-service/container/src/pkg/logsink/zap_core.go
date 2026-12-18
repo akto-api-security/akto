@@ -51,11 +51,13 @@ func (c *dbCore) Write(ent zapcore.Entry, fields []zapcore.Field) error {
 	}
 
 	metadata, payload := splitPayloadFields(ent.Message, fieldMap)
+	scanner, _ := fieldMap["scanner"].(string)
 	c.sink.Enqueue(Entry{
-		Message:   formatDBLogMessage(ent, ent.Message, metadata),
-		Key:       levelToKey(ent.Level),
-		Timestamp: int(ent.Time.Unix()),
-		payload:   formatLogFields(payload),
+		Message:             formatDBLogMessage(ent, ent.Message, metadata),
+		Key:                 levelToKey(ent.Level),
+		Timestamp:           int(ent.Time.Unix()),
+		payload:             formatLogFields(payload),
+		anonymizeDiagnostic: scanner == "Anonymize" || strings.HasPrefix(ent.Message, "[Anonymize]"),
 	})
 	return nil
 }
@@ -97,7 +99,7 @@ func splitPayloadFields(event string, fields map[string]interface{}) (map[string
 			"headers", "responsepreview", "rawresponsepreview", "blockedresponse", "result", "prompt", "content",
 			"input", "output", "arguments", "reason", "blockreason", "requestreason", "responsereason",
 			"fullprocessresultjson", "processresultjson", "bodypreview", "rawrequest", "rawresponse", "rawpayload",
-			"error", "errorverbose", "panic":
+			"error", "errorbody", "errorverbose", "panic":
 			payload[key] = value
 		default:
 			metadata[key] = value
