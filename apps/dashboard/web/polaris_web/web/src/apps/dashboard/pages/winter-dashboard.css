@@ -10,14 +10,16 @@
         inset: 0 0 auto;
         height: 12px;
         pointer-events: none;
-        background: url('./winter-lights.png') repeat-x center top / 480px 24px;
+        /* webpackIgnore: true */
+        background: url('/public/winter-lights.png') repeat-x center top / 480px 24px;
     }
 
     /* Let the strand dip into the gaps on either side of search when space permits. */
     @media (min-width: 104em) {
         .dashboard--winter .Polaris-TopBar:not(:has(.Polaris-TopBar__SecondaryMenu .Polaris-VerticalStack))::before {
             height: 32px;
-            background-image: url('./winter-lights-wide.png');
+            /* webpackIgnore: true */
+            background-image: url('/public/winter-lights-wide.png');
             background-size: 100% 64px;
         }
     }
@@ -41,7 +43,8 @@
         width: 24px;
         height: 18px;
         pointer-events: none;
-        background: url('./winter-hat.png') center / contain no-repeat;
+        /* webpackIgnore: true */
+        background: url('/public/winter-hat.png') center / contain no-repeat;
     }
 
     .dashboard--winter:has(.agentic-security-nav) :is(.topbar .logo, .Polaris-TopBar__LogoLink)::after {
@@ -82,7 +85,8 @@
         right: 0;
         width: min(100vw, clamp(362px, 57vw, 920px));
         aspect-ratio: 920 / 140;
-        background: url('./winter-drift.png') no-repeat right bottom / contain;
+        /* webpackIgnore: true */
+        background: url('/public/winter-drift.png') no-repeat right bottom / contain;
         mask-image: linear-gradient(to right, transparent, #000 16%, #000 28%, transparent 48%);
     }
 
@@ -93,7 +97,8 @@
         bottom: 4px;
         width: min(76vw, clamp(260px, 41vw, 660px));
         aspect-ratio: 660 / 238;
-        background: url('./winter-village.png') no-repeat right bottom / contain;
+        /* webpackIgnore: true */
+        background: url('/public/winter-village.png') no-repeat right bottom / contain;
         mask-image:
             linear-gradient(to right, transparent, #000 19%),
             linear-gradient(#000 80%, transparent 99%);
@@ -104,7 +109,8 @@
 
     .dashboard.dashboard--winter .Polaris-Navigation {
         --winter-sidebar-art-width: 156px;
-        background-image: url('./winter-parcels.png'), url('./winter-sidebar-snow.png') !important;
+        /* webpackIgnore: true */
+        background-image: url('/public/winter-parcels.png'), url('/public/winter-sidebar-snow.png') !important;
         background-repeat: no-repeat !important;
         background-position: right 10px bottom 6px, center bottom !important;
         background-size: var(--winter-sidebar-art-width) auto, 100% min(42vh, 360px) !important;
