@@ -2268,13 +2268,8 @@ func (s *Service) BackpressureSnapshot() mcp.ScanBackpressureSnapshot {
 	return mcp.GetScanBackpressureSnapshot()
 }
 
-// withValidationDeadline caps the synchronous validate path with a single
-// absolute deadline (config.ValidationTimeoutMs). It cascades to every parallel
-// policy goroutine, async scanner wait, and /scan call at once — because
-// executeAsyncTasks honors a parent deadline and context.WithTimeout takes the
-// earlier of parent/child — so the whole request fails open before the caller's
-// client timeout fires. The returned cancel must always be called. Returns the
-// ctx unchanged (with a no-op cancel) when disabled (<=0).
+// withValidationDeadline caps scanning and any subsequent block-message
+// localization. When disabled (<=0), the caller's context still applies.
 func (s *Service) withValidationDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
 	if s.config == nil || s.config.ValidationTimeoutMs <= 0 {
 		return ctx, func() {}
@@ -2516,7 +2511,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	if policyName, blocked := s.resolvePersonalAccountBlock(enforcing, valCtx.Tag, valCtx.FullRequest, params.Path, sessionID); blocked {
 		result := s.reportAndBlockPersonalAccount(ctx, params, payloadBare, sessionID, requestID, policyName, behaviourForPolicy(policies, policyName), severityForPolicy(policies, policyName))
 		result, activityID := s.pendingIfHumanApproval(ctx, result, policies, valCtx, params, payloadBare, sessionID)
-		s.applyBlockedMessage(ctx, result, enforcing, valCtx, payloadBare, false)
+		s.applyBlockedMessageWithBudget(ctx, result, enforcing, valCtx, payloadBare, false)
 		return result, activityID, nil
 	}
 
@@ -2524,7 +2519,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	if policyName, blocked := s.resolvePublicShareBlock(enforcing, params.Path, params.Method, payloadBare, sessionID); blocked {
 		result := s.reportAndBlockPublicShare(params, payloadBare, sessionID, requestID, policyName, behaviourForPolicy(policies, policyName), severityForPolicy(policies, policyName))
 		result, activityID := s.pendingIfHumanApproval(ctx, result, policies, valCtx, params, payloadBare, sessionID)
-		s.applyBlockedMessage(ctx, result, enforcing, valCtx, payloadBare, false)
+		s.applyBlockedMessageWithBudget(ctx, result, enforcing, valCtx, payloadBare, false)
 		return result, activityID, nil
 	}
 
@@ -2532,7 +2527,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	// policies scoped to this server are considered.
 	if blockResult := s.checkBlockedHost(params, valCtx, payloadBare, sessionID, requestID, enforcing); blockResult != nil {
 		blockResult, activityID := s.pendingIfHumanApproval(ctx, blockResult, policies, valCtx, params, payloadBare, sessionID)
-		s.applyBlockedMessage(ctx, blockResult, enforcing, valCtx, payloadBare, false)
+		s.applyBlockedMessageWithBudget(ctx, blockResult, enforcing, valCtx, payloadBare, false)
 		return blockResult, activityID, nil
 	}
 
@@ -2549,7 +2544,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	// Anomaly detection: check each filtered policy's anomaly config.
 	// Tool calls and errors are recorded per-policy so scoped limits are respected.
 	if blockResult := s.checkToolCallAnomaly(ctx, params, sessionID, policies, contextSource); blockResult != nil {
-		s.applyBlockedMessage(ctx, blockResult, policies, valCtx, payloadBare, false)
+		s.applyBlockedMessageWithBudget(ctx, blockResult, policies, valCtx, payloadBare, false)
 		return blockResult, "", nil
 	}
 
@@ -2680,7 +2675,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	// pending approval, which owns its own response. See upgradeBrowserAttachmentVerdict.
 	if activityID == "" {
 		s.upgradeBrowserAttachmentVerdict(result, params, sessionID)
-		s.applyBlockedMessage(ctx, result, policies, valCtx, payloadBare, false)
+		s.applyBlockedMessage(procCtx, result, policies, valCtx, payloadBare, false)
 	}
 	if activityID == "" && session.ShouldGenerateRequestSummary(result) {
 		if text := session.RequestSummaryInput(payload, finalPayload, result); text != "" {
@@ -2838,7 +2833,7 @@ func (s *Service) ValidateResponse(ctx context.Context, params *models.ValidateR
 	// Anomaly detection: record error if tool call returned error status (4xx/5xx).
 	// Uses the same filtered policies from the request path.
 	if blockResult := s.checkErrorAnomaly(ctx, params, sessionID, policies, contextSource); blockResult != nil {
-		s.applyBlockedMessage(ctx, blockResult, policies, valCtx, responseBodyBare, true)
+		s.applyBlockedMessage(procCtx, blockResult, policies, valCtx, responseBodyBare, true)
 		return blockResult, "", nil
 	}
 
@@ -2865,7 +2860,7 @@ func (s *Service) ValidateResponse(ctx context.Context, params *models.ValidateR
 		zap.Int64("totalLatencyMs", time.Since(start).Milliseconds()))
 
 	result, activityID := s.pendingIfHumanApproval(ctx, result, policies, valCtx, params, responseBodyBare, sessionID)
-	s.applyBlockedMessage(ctx, result, policies, valCtx, responseBodyBare, true)
+	s.applyBlockedMessage(procCtx, result, policies, valCtx, responseBodyBare, true)
 	return result, activityID, nil
 }
 
@@ -3193,7 +3188,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 						Reason:       blockReason,
 					},
 				}
-				s.applyBlockedMessage(ctx, reqResult, enforcing, valCtx, reqPayload, false)
+				s.applyBlockedMessageWithBudget(ctx, reqResult, enforcing, valCtx, reqPayload, false)
 				result.RequestAllowed = false
 				result.RequestReason = reqResult.Reason
 				result.RequestBehaviour = behaviour
@@ -3219,7 +3214,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 						Reason:       blockReason,
 					},
 				}
-				s.applyBlockedMessage(ctx, reqResult, enforcing, valCtx, reqPayload, false)
+				s.applyBlockedMessageWithBudget(ctx, reqResult, enforcing, valCtx, reqPayload, false)
 				result.RequestAllowed = false
 				result.RequestReason = reqResult.Reason
 				result.RequestBehaviour = behaviour
@@ -3250,7 +3245,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 					Metadata:        processResult.Metadata,
 					Behaviour:       processResult.Behaviour,
 				}
-				s.applyBlockedMessage(ctx, reqResult, itemPolicies, valCtx, reqPayload, false)
+				s.applyBlockedMessageWithBudget(ctx, reqResult, itemPolicies, valCtx, reqPayload, false)
 				result.RequestAllowed = reqResult.Allowed
 				result.RequestModified = reqResult.Modified
 				result.RequestModifiedPayload = reqResult.ModifiedPayload
@@ -3275,7 +3270,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 					Metadata:        processResult.Metadata,
 					Behaviour:       processResult.Behaviour,
 				}
-				s.applyBlockedMessage(ctx, respResult, itemPolicies, valCtx, respPayload, true)
+				s.applyBlockedMessageWithBudget(ctx, respResult, itemPolicies, valCtx, respPayload, true)
 				result.ResponseAllowed = respResult.Allowed
 				result.ResponseModified = respResult.Modified
 				result.ResponseModifiedPayload = respResult.ModifiedPayload

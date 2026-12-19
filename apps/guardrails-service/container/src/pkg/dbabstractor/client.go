@@ -241,6 +241,10 @@ func (c *Client) FetchApiCollections() ([]byte, error) {
 
 // SendRequest sends a generic request to database-abstractor service
 func (c *Client) SendRequest(method, endpoint string, body interface{}) ([]byte, error) {
+	return c.sendRequest(context.Background(), method, endpoint, body)
+}
+
+func (c *Client) sendRequest(ctx context.Context, method, endpoint string, body any) ([]byte, error) {
 	url := c.baseURL + endpoint
 
 	var reqBody io.Reader
@@ -252,7 +256,7 @@ func (c *Client) SendRequest(method, endpoint string, body interface{}) ([]byte,
 		reqBody = bytes.NewBuffer(jsonData)
 	}
 
-	req, err := http.NewRequest(method, url, reqBody)
+	req, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -355,8 +359,8 @@ func (c *Client) FetchMcpAllowedHostList() ([]byte, error) {
 	return body, nil
 }
 
-func (c *Client) FetchTranslation(_ context.Context, key localization.Key) (string, error) {
-	data, err := c.SendRequest(http.MethodPost, "/fetchGuardrailTranslation", key)
+func (c *Client) FetchTranslation(ctx context.Context, key localization.Key) (string, error) {
+	data, err := c.sendRequest(ctx, http.MethodPost, "/fetchGuardrailTranslation", key)
 	if err != nil {
 		return "", err
 	}
@@ -369,8 +373,8 @@ func (c *Client) FetchTranslation(_ context.Context, key localization.Key) (stri
 	return result.TranslatedMessage, nil
 }
 
-func (c *Client) SaveTranslation(_ context.Context, key localization.Key, message string) error {
-	_, err := c.SendRequest(http.MethodPost, "/saveGuardrailTranslation", struct {
+func (c *Client) SaveTranslation(ctx context.Context, key localization.Key, message string) error {
+	_, err := c.sendRequest(ctx, http.MethodPost, "/saveGuardrailTranslation", struct {
 		localization.Key
 		TranslatedMessage string `json:"translatedMessage"`
 	}{key, message})

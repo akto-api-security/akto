@@ -34,6 +34,13 @@ func toolRequest(path, raw string) bool {
 	return json.Unmarshal([]byte(raw), &tool) == nil && (tool.Method == "tools/call" || tool.ToolName != "")
 }
 
+// Start a localization deadline for paths without a scanner deadline.
+func (s *Service) applyBlockedMessageWithBudget(ctx context.Context, result *mcp.ValidationResult, policies []types.Policy, vc *mcp.ValidationContext, payload string, response bool) {
+	ctx, cancel := s.withValidationDeadline(ctx)
+	defer cancel()
+	s.applyBlockedMessage(ctx, result, policies, vc, payload, response)
+}
+
 func (s *Service) applyBlockedMessage(ctx context.Context, result *mcp.ValidationResult, policies []types.Policy, vc *mcp.ValidationContext, payload string, response bool) {
 	if s.messages == nil || result.Allowed || mcp.ParseBehaviour(result.Behaviour) != mcp.BehaviourBlock {
 		return
@@ -53,7 +60,7 @@ func messageText(raw string, response bool) string {
 	}
 	type message struct {
 		Role    string
-		Content string
+		Content any
 	}
 	type envelope struct {
 		Text, Prompt, Body, Response string
@@ -81,13 +88,15 @@ func messageText(raw string, response bool) string {
 	}
 	if response {
 		if len(body.Choices) > 0 {
-			return body.Choices[0].Message.Content
+			text, _ := coerceValueToString(body.Choices[0].Message.Content)
+			return text
 		}
 		return body.Response
 	}
 	for i := len(body.Messages) - 1; i >= 0; i-- {
 		if body.Messages[i].Role == "user" {
-			return body.Messages[i].Content
+			text, _ := coerceValueToString(body.Messages[i].Content)
+			return text
 		}
 	}
 	if body.Prompt != "" {
