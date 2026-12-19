@@ -201,14 +201,23 @@ public class AccountTask {
 
 
 
+    private static final Bson ACTIVE_FILTER = Filters.or(
+            Filters.exists(Account.INACTIVE_STR, false),
+            Filters.eq(Account.INACTIVE_STR, false)
+    );
+
     public void executeTask(Consumer<Account> consumeAccount, String taskName) {
+        runForAccounts(ACTIVE_FILTER, consumeAccount, taskName);
+    }
 
-        Bson activeFilter = Filters.or(
-                Filters.exists(Account.INACTIVE_STR, false),
-                Filters.eq(Account.INACTIVE_STR, false)
-        );
+    public void executeTaskForAccountIds(Set<Integer> ids, Consumer<Account> consumeAccount, String taskName) {
+        if (!ids.isEmpty()) {
+            runForAccounts(Filters.and(ACTIVE_FILTER, Filters.in(Constants.ID, ids)), consumeAccount, taskName);
+        }
+    }
 
-        List<Account> activeAccounts = AccountsDao.instance.findAll(activeFilter);
+    void runForAccounts(Bson filter, Consumer<Account> consumeAccount, String taskName) {
+        List<Account> activeAccounts = AccountsDao.instance.findAll(filter);
         for(Account account: activeAccounts) {
             if (inactiveAccountsSet.contains(account.getId())) {
                 continue;

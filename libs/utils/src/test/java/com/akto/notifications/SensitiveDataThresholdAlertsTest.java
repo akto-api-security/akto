@@ -1,6 +1,7 @@
 package com.akto.notifications;
 
 import com.akto.dao.SensitiveDataCountDao;
+import com.akto.dto.notifications.CustomWebhook;
 import com.akto.dto.notifications.SensitiveDataAlertRule;
 import com.akto.dto.traffic.SensitiveDataCount;
 import com.akto.notifications.SensitiveDataThresholdAlerts.Breach;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class SensitiveDataThresholdAlertsTest {
@@ -57,6 +59,20 @@ public class SensitiveDataThresholdAlertsTest {
      * The worked example from the requirement: profile-service fans out to three services, and the one
      * alert for the sender carries the same traffic the three receiver alerts do.
      */
+    @Test
+    public void sharedSnapshotOnlyEvaluatesActiveThresholdSubscriptions() {
+        CustomWebhook hook = new CustomWebhook();
+        hook.setActiveStatus(CustomWebhook.ActiveStatus.ACTIVE);
+        assertFalse(SensitiveDataThresholdAlerts.isActiveThresholdWebhook(hook));
+        hook.setSelectedWebhookOptions(Collections.singletonList(CustomWebhook.WebhookOptions.NEW_ENDPOINT));
+        assertFalse(SensitiveDataThresholdAlerts.isActiveThresholdWebhook(hook));
+        hook.setSelectedWebhookOptions(Arrays.asList(CustomWebhook.WebhookOptions.NEW_ENDPOINT,
+                CustomWebhook.WebhookOptions.SENSITIVE_DATA_THRESHOLD_ALERTS));
+        assertTrue(SensitiveDataThresholdAlerts.isActiveThresholdWebhook(hook));
+        hook.setActiveStatus(CustomWebhook.ActiveStatus.INACTIVE);
+        assertFalse(SensitiveDataThresholdAlerts.isActiveThresholdWebhook(hook));
+    }
+
     @Test
     public void reproducesTheFanOutExample() {
         FakeEdges edges = new FakeEdges()
