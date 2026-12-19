@@ -66,7 +66,8 @@ public class AgentBaseRiskScoreCron {
                 loggerMaker.debugAndAddToDb("Agent base risk score cron dibs not acquired, thus skipping cron");
                 return;
             }
-            AccountTask.instance.executeTask(this::processAccount, "agent-base-risk-score-cron");
+            AccountTask.instance.executeTaskForAccountIds(ALLOWED_ACCOUNT_IDS, this::processAccount,
+                "agent-base-risk-score-cron");
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in agent base risk score cron: " + e.getMessage());
         }
