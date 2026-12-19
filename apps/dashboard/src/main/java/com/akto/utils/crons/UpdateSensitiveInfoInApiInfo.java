@@ -36,13 +36,13 @@ public class UpdateSensitiveInfoInApiInfo {
                         int account = t.getId();
                         if (DormantAccountFilter.isDormant(account, accountsWithRecentUserLogin)) {
                             dormantAccounts.incrementAndGet();
-                            loggerMaker.debugAndAddToDb("Skipping sensitive info mapping for dormant account: " + account, LogDb.DASHBOARD);
+                            loggerMaker.info("acc: {}, Skipping sensitive info mapping for dormant account: {}", account, account);
                             return;
                         }
                         processedAccounts.incrementAndGet();
-                        loggerMaker.warnAndAddToDb("Cron for mapping sensitive info picked up by " + account, LogDb.DASHBOARD);
+                        loggerMaker.info("acc: {}, Cron for mapping sensitive info picked up by {}", account, account);
                         AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
-                        loggerMaker.debugAndAddToDb("Cron for mapping sensitive info picked up by " + accountSettings.getId(), LogDb.DASHBOARD);
+                        loggerMaker.info("acc: {}, Cron for mapping sensitive info picked up by {}", account, accountSettings.getId());
                         LastCronRunInfo lastRunTimerInfo = accountSettings.getLastUpdatedCronInfo();
                         RiskScoreOfCollections updateRiskScore = new RiskScoreOfCollections();
                         try {
