@@ -485,13 +485,17 @@ public class SkillValidationEngineTest {
         Result result = evaluate("sudo apt-get install jq\n", null,
                 reply(notMalicious(), 1.2, Collections.singletonList(tag("AST06.c1", true, "sudo apt-get install jq"))));
         JSONObject batch = SkillPublisher.buildIngestBody(skillRef("claude"), result.tagLabels(), result.annotations(),
-                result.verdict(), 1700000000L).getJSONArray("batchData").getJSONObject(0);
+                result.verdict(), new SkillVersionService.Version("installation", 0, "hash"), 1700000000L)
+                .getJSONArray("batchData").getJSONObject(0);
         assertEquals("/skills/pdf-tools", batch.getString("path"));
         JSONObject headers = new JSONObject(batch.getString("requestHeaders"));
         assertEquals("dev-mac.ai-agent.claude", headers.getString("host"));
         assertEquals("Over Privileged Skill", headers.getString("skill-tags"));
         JSONObject payload = new JSONObject(batch.getString("requestPayload"));
         assertEquals("# PDF\nrun it", payload.getString("skill_content"));
+        assertEquals(0, payload.getInt("skill_version"));
+        assertEquals("installation", payload.getString("skill_installation_id"));
+        assertEquals("hash", payload.getString("skill_package_hash"));
         JSONArray annotations = payload.getJSONArray("skill_annotations");
         assertEquals("AST06.c1", annotations.getJSONObject(0).getString("criterion"));
         assertEquals(0, annotations.getJSONObject(0).getInt("start"));
@@ -506,7 +510,8 @@ public class SkillValidationEngineTest {
     @Test
     public void ingestBody_cleanSkillHasNoSkillTagsHeader_andOrphanHasNoAgentTag() {
         JSONObject batch = SkillPublisher.buildIngestBody(skillRef(""), new ArrayList<>(), new ArrayList<>(),
-                new LinkedHashMap<>(), 1L).getJSONArray("batchData").getJSONObject(0);
+                new LinkedHashMap<>(), null, 1L).getJSONArray("batchData").getJSONObject(0);
+        assertFalse(new JSONObject(batch.getString("requestPayload")).has("skill_version"));
         assertFalse(new JSONObject(batch.getString("requestHeaders")).has("skill-tags"));
         assertFalse(new JSONObject(batch.getString("tag")).has("ai-agent"));
     }

@@ -6,7 +6,9 @@ import com.akto.action.skill_validation_v3.SkillReferencedFile;
 import com.akto.action.skill_validation_v3.SkillThreatReporterV3;
 import com.akto.action.skill_validation_v3.SkillValidationEngine;
 import com.akto.action.skill_validation_v3.SkillValidationEngine.Result;
+import com.akto.action.skill_validation_v3.SkillVersionService;
 import com.akto.dao.context.Context;
+import com.akto.data_actor.DbLayer;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.opensymphony.xwork2.Action;
@@ -33,7 +35,7 @@ public class SkillValidationV2Action extends ActionSupport {
 
     private static final LoggerMaker logger = new LoggerMaker(SkillValidationV2Action.class, LogDb.DB_ABS);
 
-    static final String NO_FILES = "(none — the skill runs no other files, or none were collected)";
+    public static final String NO_FILES = "(none — the skill runs no other files, or none were collected)";
 
     // Input fields, the agent's ValidateSkillRequest
     private String skillName;
@@ -41,6 +43,7 @@ public class SkillValidationV2Action extends ActionSupport {
     private String skillContent;
     // the scripts the skill runs, secrets redacted; validated with it, never ingested
     private List<SkillReferencedFile> referencedFiles;
+    private Boolean referencedFilesComplete;
     private String agentName;
     // the recognised agent for the collection's mcp-client / ai-agent tags; empty for orphan skills
     private String aiAgent;
@@ -55,10 +58,33 @@ public class SkillValidationV2Action extends ActionSupport {
     // null (an older agent) counts as true
     private Boolean reportThreat;
 
+    // Set for a skill from a device without the agent (SentinelOne): remembered once the skill was checked
+    private String skillKey;
+
+    // findUncheckedSkills: the scan's keys in, the unchecked ones out
+    private List<String> skillKeys;
+
     // Output field
     private Map<String, Object> validationResult;
 
+    static final int CHECKED_SKILL_TTL_SECONDS = 30 * 24 * 60 * 60;
+    static final int MAX_SKILL_KEYS = 10_000;
+
+    /** Which skills of a device scan Akto has not checked yet; the caller then asks the device for their texts. */
+    public String findUncheckedSkills() {
+        if (skillKeys == null || skillKeys.size() > MAX_SKILL_KEYS) {
+            addActionError("skillKeys is required, with at most " + MAX_SKILL_KEYS + " keys");
+            return Action.ERROR.toUpperCase();
+        }
+        skillKeys = DbLayer.findUncheckedSkills(skillKeys);
+        return Action.SUCCESS.toUpperCase();
+    }
+
     public String validateAndReportSkillV2() {
+        logger.info(String.format("[SkillValidationV2] Received skill from gateway skill=%s agent=%s collection=%s referencedFiles=%d",
+                skillName, agentName, collectionName, referencedFiles == null ? 0 : referencedFiles.size())
+                .replaceAll("\\p{Cntrl}", "_"));
+
         if (skillName == null || skillName.isEmpty()) {
             addActionError("skillName is required");
             return Action.ERROR.toUpperCase();
@@ -81,6 +107,8 @@ public class SkillValidationV2Action extends ActionSupport {
                 authToken);
         if (!collectionName.isEmpty()) SkillPublisher.ensureAgentCollection(skill, agentLogins);
 
+        SkillVersionService.Version version = SkillVersionService.instance.record(skill, referencedFiles, referencedFilesComplete);
+
         Result result;
         try {
             result = SkillValidationEngine.validate(new SkillValidationEngine.Request(skillName, skillDescription,
@@ -92,6 +120,7 @@ public class SkillValidationV2Action extends ActionSupport {
         }
 
         result.recordAudit(agentName);
+        if (skillKey != null && !skillKey.isEmpty()) DbLayer.markSkillChecked(skillKey, CHECKED_SKILL_TTL_SECONDS);
 
         List<String> tagLabels = result.tagLabels();
         List<Map<String, Object>> annotations = result.annotations();
@@ -108,7 +137,7 @@ public class SkillValidationV2Action extends ActionSupport {
                     skillDescription, skillContent, agentName, collectionName, authToken);
             new Thread(() -> {
                 Context.accountId.set(accountId);
-                SkillPublisher.ingestSkill(skill, tagLabels, annotations, verdict);
+                SkillPublisher.ingestSkill(skill, tagLabels, annotations, verdict, version);
                 if (threat != null) SkillThreatReporterV3.reportThreat(threatRef, threat);
             }, "skill-publisher").start();
         }
@@ -126,6 +155,11 @@ public class SkillValidationV2Action extends ActionSupport {
         validationResult.put("annotations", annotations);
         validationResult.put("verdict", verdict);
         validationResult.put("riskScore", result.riskScore);
+        if (version != null) {
+            validationResult.put("skillInstallationId", version.installationId());
+            validationResult.put("skillVersion", version.version());
+            validationResult.put("skillPackageHash", version.contentHash());
+        }
         return Action.SUCCESS.toUpperCase();
     }
 }

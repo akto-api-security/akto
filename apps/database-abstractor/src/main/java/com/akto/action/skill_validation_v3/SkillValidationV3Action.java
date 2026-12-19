@@ -53,7 +53,7 @@ public class SkillValidationV3Action extends ActionSupport {
 
         Result result;
         try {
-            result = SkillValidationEngine.validate(new SkillValidationEngine.Request(skillName, skillDescription,
+            result = SkillValidationEngine.revalidate(new SkillValidationEngine.Request(skillName, skillDescription,
                     skillContent, filePath, null, NO_FILES, null, "[SkillValidationV3] collection=" + collectionName));
         } catch (SkillValidationEngine.ValidationException e) {
             addActionError(e.getMessage());
