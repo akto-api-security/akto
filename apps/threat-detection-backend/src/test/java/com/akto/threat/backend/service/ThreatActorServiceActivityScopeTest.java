@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 class ThreatActorServiceActivityScopeTest {
     private static final String ACCOUNT = String.valueOf(MongoBasedTest.ACCOUNT_ID);
     private ThreatActorService service;
+    private MongoCollection<Document> events;
 
     private static Document attempt(String id, String product, String host, long ts) {
         return new Document("_id", id).append("contextSource", product).append("host", host)
@@ -44,7 +45,7 @@ class ThreatActorServiceActivityScopeTest {
 
     @BeforeEach
     public void seed() {
-        MongoCollection<Document> events = MCollection.clients[0].getDatabase(ACCOUNT).getCollection("activity_scope");
+        events = MCollection.clients[0].getDatabase(ACCOUNT).getCollection("activity_scope");
         events.drop();
         events.insertMany(Arrays.asList(
             attempt("a1", "AGENTIC", "one.example", 1),
@@ -74,6 +75,21 @@ class ThreatActorServiceActivityScopeTest {
         assertEquals(Arrays.asList("a2", "a1"), ids(request));
         assertEquals(Arrays.asList("a2", "a1"), ids(request.setRefId("ref-b")));
         assertEquals(Arrays.asList("atlas"), ids(request.clearHostScope().setContextSource("ENDPOINT")));
+    }
+
+    @Test
+    public void mixedHostScopeAppliesBeforeTheAggregateLimit() {
+        events.insertMany(Arrays.asList(
+            attempt("loose", "AGENTIC", "dev.middle.svc", 5),
+            attempt("config", "AGENTIC", "laptop.CLAUDE-settings", 6),
+            attempt("other", "AGENTIC", "other.middle.svc", 7)));
+        for (int i = 0; i < 10; i++) {
+            events.insertOne(attempt("excluded" + i, "AGENTIC", "other.example", 10 + i));
+        }
+        FetchMaliciousEventsRequest.Builder request = scoped().setEventType("AGGREGATED")
+            .setActor("shared").setFilterId("policy").setRefId("ref-other");
+        request.getHostScopeBuilder().addLooseHostKeys("dev svc").addClaudeDeviceIds("laptop");
+        assertEquals(Arrays.asList("config", "loose", "a2", "a1"), ids(request));
     }
 
     @Test

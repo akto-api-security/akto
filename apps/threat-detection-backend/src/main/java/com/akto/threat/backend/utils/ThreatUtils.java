@@ -126,6 +126,14 @@ public class ThreatUtils {
     return match != null ? match : new Document("host", new Document("$in", Collections.emptyList()));
   }
 
+  /** Activity detail lookups can match exact names and the list's device patterns in one predicate. */
+  public static Document activityDetailHostScope(HostScope scope) {
+    List<Object> hosts = new ArrayList<>(scope.getHostsList());
+    looseHostKeyConditions(scope.getLooseHostKeysList()).forEach(d -> hosts.add(d.get("host", Pattern.class)));
+    claudeConfigDeviceConditions(scope.getClaudeDeviceIdsList()).forEach(d -> hosts.add(d.get("host", Pattern.class)));
+    return new Document("host", new Document("$in", hosts));
+  }
+
   /** Adds the host scope to a $match document, alongside any $and it already has. */
   public static void andHostScope(Document match, Document hostScopeMatch) {
     if (hostScopeMatch == null) {

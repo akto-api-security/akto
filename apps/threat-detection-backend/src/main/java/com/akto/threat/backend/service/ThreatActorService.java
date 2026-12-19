@@ -1061,7 +1061,7 @@ public class ThreatActorService {
       String accountId, FetchMaliciousEventsRequest request) {
     Document scope = ThreatUtils.buildSimpleContextFilterNew(request.getContextSource(), accountId);
     if (request.hasHostScope()) {
-      ThreatUtils.andHostScope(scope, ThreatUtils.hostScopeMatch(request.getHostScope()));
+      ThreatUtils.andHostScope(scope, ThreatUtils.activityDetailHostScope(request.getHostScope()));
     }
 
     Bson selection = Filters.eq("refId", request.getRefId());
