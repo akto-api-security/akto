@@ -44,6 +44,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.ToDoubleFunction;
 
 import static com.akto.task.Cluster.callDibs;
@@ -100,21 +101,22 @@ public class AgenticPostureScoreCron {
                 return;
             }
             loggerMaker.infoAndAddToDb("Agentic posture score cron: dibs acquired, starting account iteration");
-            AccountTask.instance.executeTask(this::processAccount, "agentic-posture-score-cron");
-            loggerMaker.infoAndAddToDb("Agentic posture score cron: run finished in "
+            Consumer<String> logProgress = message -> loggerMaker.info("acc: {}, {}", Context.accountId.get(), message);
+            AccountTask.instance.executeTask(account -> processAccount(account, logProgress), "agentic-posture-score-cron");
+            logProgress.accept("Agentic posture score cron: run finished in "
                     + (System.currentTimeMillis() - startMillis) + " ms");
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in agentic posture score cron: " + e.getMessage());
         }
     }
 
-    private void processAccount(Account account) {
+    private void processAccount(Account account, Consumer<String> logProgress) {
         int accountId = account.getId();
         long startMillis = System.currentTimeMillis();
         try {
-            loggerMaker.infoAndAddToDb("Agentic posture score cron: processing accountId=" + accountId);
+            logProgress.accept("Agentic posture score cron: processing accountId=" + accountId);
             if (!UsageMetricUtils.isSecurityTypeAgenticGranted(accountId)) {
-                loggerMaker.infoAndAddToDb("Agentic posture score cron: skipping accountId=" + accountId
+                logProgress.accept("Agentic posture score cron: skipping accountId=" + accountId
                         + " (SECURITY_TYPE_AGENTIC not granted)");
                 return;
             }
@@ -124,10 +126,10 @@ public class AgenticPostureScoreCron {
             Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
 
             List<ApiCollection> agentCollections = findAgentCollections();
-            loggerMaker.infoAndAddToDb("Agentic posture score cron: found " + agentCollections.size()
+            logProgress.accept("Agentic posture score cron: found " + agentCollections.size()
                     + " agent collections for accountId=" + accountId);
             if (agentCollections.isEmpty()) {
-                loggerMaker.infoAndAddToDb("Agentic posture score cron: skipping accountId=" + accountId
+                logProgress.accept("Agentic posture score cron: skipping accountId=" + accountId
                         + " (no agent collections)");
                 return;
             }
@@ -144,7 +146,7 @@ public class AgenticPostureScoreCron {
             // Only picks the wording of the "not scanned" gap message.
             boolean anyRedTeamScanEverRun = TestingRunDao.instance.findOne(
                     Filters.eq(TestingRun.DASHBOARD_CONTEXT, CONTEXT_SOURCE.AGENTIC)) != null;
-            loggerMaker.infoAndAddToDb("Agentic posture score cron: accountId=" + accountId
+            logProgress.accept("Agentic posture score cron: accountId=" + accountId
                     + " guardrailPolicies=" + policies.size()
                     + " collectionsWithRedTeamIssues=" + redTeamSeverities.size()
                     + " anyRedTeamScanEverRun=" + anyRedTeamScanEverRun);
@@ -157,7 +159,7 @@ public class AgenticPostureScoreCron {
                 if (a == null || a.getId() == null) continue;
                 apiInfosByCollection.computeIfAbsent(a.getId().getApiCollectionId(), k -> new ArrayList<>()).add(a);
             }
-            loggerMaker.infoAndAddToDb("Agentic posture score cron: accountId=" + accountId
+            logProgress.accept("Agentic posture score cron: accountId=" + accountId
                     + " fetched " + apiInfos.size() + " apiInfos across " + apiInfosByCollection.size() + " collections");
             int now = Context.now();
             // Attributed to agents by host, then actor (see HostCollectionResolver.resolveEvent).
@@ -167,7 +169,7 @@ public class AgenticPostureScoreCron {
             Map<Integer, Map<String, Integer>> maliciousSeverities = resolver.severityByCollection(hostCounts);
             // Agents with a PII or custom LLM (DLP) rule violation (see InsightUtil.isSensitiveDataEvent).
             Set<Integer> agentsWithSensitiveData = resolver.countByCollection(hostCounts, InsightUtil::sensitiveDataLabel).keySet();
-            loggerMaker.infoAndAddToDb("Agentic posture score cron: accountId=" + accountId
+            logProgress.accept("Agentic posture score cron: accountId=" + accountId
                     + " maliciousEvents=" + (hostCounts == null ? "null" : hostCounts.size())
                     + " collectionsWithMaliciousEvents=" + maliciousSeverities.size()
                     + " collectionsWithSensitiveData=" + agentsWithSensitiveData.size());
@@ -225,17 +227,17 @@ public class AgenticPostureScoreCron {
 
             if (!updates.isEmpty()) {
                 ApiCollectionsDao.instance.bulkWrite(updates, new BulkWriteOptions().ordered(false));
-                loggerMaker.infoAndAddToDb("Agentic posture score cron scored " + updates.size()
+                logProgress.accept("Agentic posture score cron scored " + updates.size()
                         + " agent collections for accountId=" + accountId);
             } else {
-                loggerMaker.infoAndAddToDb("Agentic posture score cron: no collection updates to write for accountId=" + accountId);
+                logProgress.accept("Agentic posture score cron: no collection updates to write for accountId=" + accountId);
             }
 
             double accountScore = worstSliceMean(composites);
             AgenticPostureScoreHistoryDao.instance.insertOne(
                     new AgenticPostureScoreHistory(accountScore, agentCollections.size(),
                             agentsWithNoSignal, now));
-            loggerMaker.infoAndAddToDb("Agentic posture score cron: completed accountId=" + accountId
+            logProgress.accept("Agentic posture score cron: completed accountId=" + accountId
                     + " accountScore=" + accountScore + " agents=" + agentCollections.size()
                     + " agentsWithNoSignal=" + agentsWithNoSignal
                     + " in " + (System.currentTimeMillis() - startMillis) + " ms");
@@ -404,6 +406,6 @@ public class AgenticPostureScoreCron {
             return;
         }
         loggerMaker.infoAndAddToDb("Agentic posture score cron: forceRunForAccount accountId=" + accountId);
-        processAccount(account);
+        processAccount(account, loggerMaker::infoAndAddToDb);
     }
 }
