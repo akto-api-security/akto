@@ -39,29 +39,29 @@ public class TrafficUpdates {
 
     public void populate(List<String> deactivatedHosts) {
 
-        loggerMaker.infoAndAddToDb("Starting populateTrafficDetails for " + AlertType.OUTGOING_REQUESTS_MIRRORING, LoggerMaker.LogDb.DASHBOARD);
+        loggerMaker.info("acc: {}, Starting populateTrafficDetails for {}", Context.accountId.get(), AlertType.OUTGOING_REQUESTS_MIRRORING);
         populateTrafficDetails(AlertType.OUTGOING_REQUESTS_MIRRORING, deactivatedHosts);
-        loggerMaker.infoAndAddToDb("Finished populateTrafficDetails for " + AlertType.OUTGOING_REQUESTS_MIRRORING, LoggerMaker.LogDb.DASHBOARD);
+        loggerMaker.info("acc: {}, Finished populateTrafficDetails for {}", Context.accountId.get(), AlertType.OUTGOING_REQUESTS_MIRRORING);
 
-        loggerMaker.infoAndAddToDb("Starting populateTrafficDetails for " + AlertType.FILTERED_REQUESTS_RUNTIME, LoggerMaker.LogDb.DASHBOARD);
+        loggerMaker.info("acc: {}, Starting populateTrafficDetails for {}", Context.accountId.get(), AlertType.FILTERED_REQUESTS_RUNTIME);
         populateTrafficDetails(AlertType.FILTERED_REQUESTS_RUNTIME, deactivatedHosts);
-        loggerMaker.infoAndAddToDb("Finished populateTrafficDetails for " + AlertType.FILTERED_REQUESTS_RUNTIME, LoggerMaker.LogDb.DASHBOARD);
+        loggerMaker.info("acc: {}, Finished populateTrafficDetails for {}", Context.accountId.get(), AlertType.FILTERED_REQUESTS_RUNTIME);
     }
 
     public Map<AlertType, AlertResult> createAlerts(int thresholdSeconds, List<String> deactivatedHosts) {
         Bson filter = deactivatedHosts != null && !deactivatedHosts.isEmpty() ? Filters.nin(TrafficMetricsAlert.HOST, deactivatedHosts) : Filters.empty();
         List<TrafficMetricsAlert> trafficMetricsAlertList = TrafficMetricsAlertsDao.instance.findAll(filter);
         List<TrafficMetricsAlert> filteredTrafficMetricsAlertsList = filterTrafficMetricsAlertsList(trafficMetricsAlertList);
-        loggerMaker.infoAndAddToDb("filteredTrafficMetricsAlertsList: " + filteredTrafficMetricsAlertsList.size(), LoggerMaker.LogDb.DASHBOARD);
+        loggerMaker.info("acc: {}, filteredTrafficMetricsAlertsList: {}", Context.accountId.get(), filteredTrafficMetricsAlertsList.size());
 
         Map<AlertType, AlertResult> alertMap = new HashMap<>();
-        loggerMaker.infoAndAddToDb("Creating alerts for " + AlertType.FILTERED_REQUESTS_RUNTIME, LoggerMaker.LogDb.DASHBOARD);
+        loggerMaker.info("acc: {}, Creating alerts for {}", Context.accountId.get(), AlertType.FILTERED_REQUESTS_RUNTIME);
 
         for (AlertType alertType : AlertType.values()) {
-            loggerMaker.infoAndAddToDb("Starting createAlerts for " + alertType, LoggerMaker.LogDb.DASHBOARD);
+            loggerMaker.info("acc: {}, Starting createAlerts for {}", Context.accountId.get(), alertType);
             AlertResult alertResult = createAlert(thresholdSeconds, alertType, filteredTrafficMetricsAlertsList);
             alertMap.put(alertType, alertResult);
-            loggerMaker.infoAndAddToDb("Finished createAlerts for " + alertType, LoggerMaker.LogDb.DASHBOARD);
+            loggerMaker.info("acc: {}, Finished createAlerts for {}", Context.accountId.get(), alertType);
         }
         return alertMap;
     }
@@ -310,17 +310,17 @@ public class TrafficUpdates {
 
     public void sendSlackAlerts(String webhookUrl, String metricsUrl, int thresholdSeconds, Map<AlertType, AlertResult> alertMap) {
         for (AlertType alertType : alertMap.keySet()) {
-            loggerMaker.infoAndAddToDb("Starting sendSlackAlerts for " + alertType, LoggerMaker.LogDb.DASHBOARD);
+            loggerMaker.info("acc: {}, Starting sendSlackAlerts for {}", Context.accountId.get(), alertType);
             actuallySendSlackAlerts(alertType, webhookUrl, metricsUrl, alertMap.get(alertType));
-            loggerMaker.infoAndAddToDb("Finished sendSlackAlerts for " + alertType, LoggerMaker.LogDb.DASHBOARD);
+            loggerMaker.info("acc: {}, Finished sendSlackAlerts for {}", Context.accountId.get(), alertType);
         }
     }
 
     public void sendTeamsAlerts(CustomWebhook webhook, String metricsUrl, int thresholdSeconds, Map<AlertType, AlertResult> alertMap) {
         for (AlertType alertType : alertMap.keySet()) {
-            loggerMaker.infoAndAddToDb("Starting sendTeamsAlerts for " + alertType, LoggerMaker.LogDb.DASHBOARD);
+            loggerMaker.info("acc: {}, Starting sendTeamsAlerts for {}", Context.accountId.get(), alertType);
             TrafficUpdatesTeams.createAndSendTeamsTrafficAlerts(alertType, webhook, metricsUrl, alertMap.get(alertType));
-            loggerMaker.infoAndAddToDb("Finished sendTeamsAlerts for " + alertType, LoggerMaker.LogDb.DASHBOARD);
+            loggerMaker.info("acc: {}, Finished sendTeamsAlerts for {}", Context.accountId.get(), alertType);
         }
     }
 
