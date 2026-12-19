@@ -13,6 +13,7 @@ import com.akto.DaoInit;
 import com.akto.dao.AccountsDao;
 import com.akto.dao.BrowserExtensionConfigCommonDao;
 import com.akto.dao.DashboardLogsDao;
+import com.akto.dao.GuardrailTranslationDao;
 import com.akto.dao.SkillValidationCacheDao;
 import com.akto.dao.TestingRunWebhookDao;
 import com.akto.dao.context.Context;
@@ -25,6 +26,7 @@ import com.akto.logpipeline.LogPipelineConsumerMain;
 import com.akto.merging.Cron;
 import com.akto.metrics.AllMetrics;
 import com.akto.metrics.CyborgMetricsConfig;
+import com.akto.util.AccountTask;
 import com.akto.util.filter.DictionaryFilter;
 import com.akto.utils.KafkaUtils;
 import com.akto.utils.EndpointRemoteCommandCleanupCron;
@@ -112,6 +114,13 @@ public class InitializerListener implements ServletContextListener {
                             ModuleInfoDao.instance.createIndicesIfAbsent();
                             BrowserExtensionConfigCommonDao.instance.createIndicesIfAbsent();
                             SkillValidationCacheDao.instance.createIndicesIfAbsent();
+                            try {
+                                AccountTask.instance.executeTask(
+                                        account -> GuardrailTranslationDao.instance.createIndicesIfAbsent(),
+                                        "guardrailTranslationIndexes");
+                            } finally {
+                                Context.accountId.remove();
+                            }
                             calledOnce = true;
                         }
                         checkMongoConnection();

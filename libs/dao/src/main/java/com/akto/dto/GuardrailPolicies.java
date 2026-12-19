@@ -34,7 +34,6 @@ public class GuardrailPolicies {
     private String name;
     private String description;
     private String blockedMessage;
-    private BlockedMessageByHeader blockedMessageByHeader;
     private String severity;
     private int createdTimestamp;
     private int updatedTimestamp;
@@ -306,22 +305,6 @@ public class GuardrailPolicies {
         this.url = url;
         this.confidenceScore = confidenceScore;
         this.active = active;
-    }
-
-    @Getter
-    @Setter
-    @NoArgsConstructor
-    public static class BlockedMessageByHeader {
-        private String headerName;
-        private List<BlockedMessageOverride> overrides;
-    }
-
-    @Getter
-    @Setter
-    @NoArgsConstructor
-    public static class BlockedMessageOverride {
-        private String headerValue;
-        private String message;
     }
 
     @Getter

@@ -495,6 +495,7 @@ public class DaoInit {
         CodeAnalysisCollectionDao.instance.createIndicesIfAbsent();
         CodeAnalysisApiInfoDao.instance.createIndicesIfAbsent();
         SessionDocumentDao.instance.createIndicesIfAbsent();
+        GuardrailTranslationDao.instance.createIndicesIfAbsent();
         RBACDao.instance.createIndicesIfAbsent();
         RuntimeMetricsDao.instance.createIndicesIfAbsent();
         JobsDao.instance.createIndicesIfAbsent();
