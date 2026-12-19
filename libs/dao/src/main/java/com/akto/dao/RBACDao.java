@@ -103,6 +103,10 @@ public class RBACDao extends CommonContextDao<RBAC> {
             return baseRoleAccess;
         }
 
+        if (CustomRole.hasPageRestrictions(customRole.getPermissionOverrides())) {
+            return feature.isViewerPage() && customRole.overrideFor(feature) == ReadWriteAccess.READ
+                    ? ReadWriteAccess.READ : ReadWriteAccess.NO_ACCESS;
+        }
         ReadWriteAccess override = customRole.overrideFor(feature);
         if (override == null && feature == Feature.THREAT_SETTINGS) {
             // threat settings follow threat protection unless changed on their own

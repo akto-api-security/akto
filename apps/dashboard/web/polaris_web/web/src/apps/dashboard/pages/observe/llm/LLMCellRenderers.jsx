@@ -2,6 +2,7 @@ import React from "react";
 import { Badge, HorizontalStack, Icon, Text, Link, Tooltip } from "@shopify/polaris";
 import { LockMinor } from "@shopify/polaris-icons";
 import func from "@/util/func";
+import PermissionStore from "@/util/permissions";
 import { formatDurationMs, latencyColor, truncate } from "./constants";
 import { traceSummaryState } from "./utils";
 import { OsIcon } from "../agentic/DeviceEndpoints";
@@ -14,7 +15,12 @@ const DASH = "-";
 
 export const NO_ACCESS_MESSAGE = "Please contact your administrator to get access.";
 
-export const lockedRowStyle = () => (func.isUserAdmin()
+export const canViewTraceContent = () => {
+    const { allowed } = PermissionStore.getState();
+    return allowed ? allowed.has("api/fetchLLMTraceDetail") : func.isUserAdmin();
+};
+
+export const lockedRowStyle = () => (canViewTraceContent()
     ? { cursor: "pointer" }
     : { cursor: "default", color: "var(--p-color-text-subdued, #6D7175)" });
 
@@ -48,12 +54,11 @@ export function ModelIcon({ model, size = 16 }) {
 
 // ── cells ─────────────────────────────────────────────────────────────────────
 
-// Prompt preview for admins; everyone else identifies the row by its id - the `idField`
-// field, or `idOf(data)` for a table whose rows are not all keyed by the same field.
+// Viewers identify rows by ID until they confirm the audited content reveal.
 export function PreviewCell({ data, idField, idOf }) {
     if (!data) return null;
-    if (!func.isUserAdmin()) {
-        const id = idOf ? idOf(data) : data[idField];
+    const id = idOf ? idOf(data) : data[idField];
+    if (!canViewTraceContent()) {
         return (
             <HorizontalStack gap="2" blockAlign="center" wrap={false}>
                 <Icon source={LockMinor} color="subdued" />
@@ -61,7 +66,7 @@ export function PreviewCell({ data, idField, idOf }) {
             </HorizontalStack>
         );
     }
-    const name = data._promptText ? truncate(data._promptText, 90) : DASH;
+    const name = data._promptText ? truncate(data._promptText, 90) : id || DASH;
     return <Text variant="bodySm" color="interactive" truncate>{name}</Text>;
 }
 

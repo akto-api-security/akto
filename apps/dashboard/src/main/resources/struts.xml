@@ -473,7 +473,7 @@
                 <param name="includeProperties">^actionErrors.*</param>
             </result>
             <result name="SUCCESS" type="json">
-                <param name="includeProperties">^featureAccess.*, ^deniedActions.*</param>
+                <param name="includeProperties">^featureAccess.*, ^deniedActions.*, ^allowedActions.*</param>
             </result>
             <result name="ERROR" type="json">
                 <param name="statusCode">422</param>

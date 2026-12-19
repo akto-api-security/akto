@@ -1,4 +1,4 @@
-import { Outlet, useLocation, useNavigate} from "react-router-dom"
+import { Navigate, Outlet, useLocation, useNavigate} from "react-router-dom"
 import { history } from "@/util/history";
 import Store from "../store";
 import homeFunctions from "./home/module";
@@ -20,8 +20,9 @@ import useTable from "../components/tables/TableContext";
 import threatDetectionRequests from "./threat_detection/api";
 import SessionStore from "../../main/SessionStore";
 import { updateThreatFiltersStore } from "./threat_detection/utils/threatFilters";
-import { loadPermissions } from "@/util/permissions";
-import { isAgenticSecurityCategory } from "../../main/labelHelper";
+import SpinnerCentered from "../components/progress/SpinnerCentered";
+import { loadPermissions, usePermissions } from "@/util/permissions";
+import { categoryToShortName, hasScopeAccess, isAgenticSecurityCategory, shortNameToCategory } from "../../main/labelHelper";
 
 // A toast with a button stays up longer so there is time to use it.
 const TOAST_WITH_ACTION_MS = 10000;
@@ -29,6 +30,7 @@ const TOAST_WITH_ACTION_MS = 10000;
 function Dashboard() {
 
     const location = useLocation();
+    const { loaded, pages, canOpen } = usePermissions();
     history.location = location
     history.navigate = useNavigate();
     const setAllCollections = PersistStore(state => state.setAllCollections)
@@ -90,7 +92,14 @@ function Dashboard() {
     // Onboarding flow disabled - alert monitoring used to be skipped on /onboarding
     // because its APIs could 403 during setup. Nothing routes there any more.
     useEffect(() => {
-        // what this user can do here, so pages hide or disable what they can't use
+        // Permissions are product-specific. A fresh session can still default to API Security
+        // when the only assigned product is Argus or Atlas. Select it before the first request.
+        const mapping = window.SCOPE_ROLE_MAPPING
+        const { dashboardCategory, setDashboardCategory } = PersistStore.getState()
+        if (!loaded && mapping && !hasScopeAccess(mapping, categoryToShortName[dashboardCategory])) {
+            const first = Object.keys(mapping).find(scope => shortNameToCategory[scope] && hasScopeAccess(mapping, scope))
+            if (first) setDashboardCategory(shortNameToCategory[first])
+        }
         loadPermissions()
         selectItems([])
         // if (location.pathname.includes('/onboarding')) {
@@ -108,6 +117,7 @@ function Dashboard() {
     }, [location.pathname]);
 
     useEffect(() => {
+        if (!loaded || pages) return;
         if(trafficAlerts == null && window.USER_NAME.length > 0 && window.USER_NAME.includes('akto.io')){
             homeRequests.getTrafficAlerts().then((resp) => {
                 setDisplayItems(dashboardFunc.sortAndFilterAlerts(resp))
@@ -118,9 +128,11 @@ function Dashboard() {
                 return dashboardFunc.sortAndFilterAlerts(trafficAlerts)
             })
         }
-    },[trafficAlerts?.length])
+    },[trafficAlerts?.length, loaded, pages])
 
     useEffect(() => {
+        if (!loaded) return;
+        if (pages) return localStorePersistSync(LocalStore);
         // Agentic Assets (legacy) doesn't read allCollections/collectionsMap/hostNameMap/
         // tagCollectionsMap at all (it fetches its own slim, paginated data) — same reasoning as
         // the pre-existing Inventory exclusion below. Landing here first (direct URL/refresh) would
@@ -172,7 +184,7 @@ function Dashboard() {
         return () => {
             cleanUpLocalStorePersistSync();
         };
-    }, [])
+    }, [loaded, pages])
 
     const toastConfig = Store(state => state.toastConfig)
     const setToastConfig = Store(state => state.setToastConfig)
@@ -224,6 +236,16 @@ function Dashboard() {
     // Standalone consent screen: no support widgets
     const isMcpOAuthRoute = location.pathname.includes('/mcp-oauth')
 
+    if (!loaded) return <SpinnerCentered />;
+    if (pages && !canOpen(location.pathname)) {
+        const activityLink = ["/dashboard/protection/threat-activity", "/dashboard/guardrails/activity"].includes(location.pathname);
+        const activity = activityLink && pages.find(page => page.feature === "GUARDRAIL_ACTIVITY_PAGE");
+        if (activity) return <Navigate replace to={activity.path + location.search} />;
+        if (pages.length) return <Navigate replace to={pages[0].path} />;
+        // Keep the product switcher available when no selected page is available here.
+        if (location.pathname !== "/dashboard/home") return <Navigate replace to="/dashboard/home" />;
+    }
+
     return (
         <div className={`dashboard ${isAskAiRoute ? 'ask-ai-route' : ''} ${isHolidaySeason ? 'dashboard--winter' : ''}`}>
         {showNoAccessAlert && !isOnboardingRoute && (
@@ -266,7 +288,7 @@ function Dashboard() {
         <Frame>
             {isHolidaySeason && <WinterBackdrop />}
             <Outlet />
-            {shouldShowWelcomeBackModal && <WelcomeBackDetailsModal isAdmin={window.USER_ROLE === 'ADMIN'} />}
+            {!pages && shouldShowWelcomeBackModal && <WelcomeBackDetailsModal isAdmin={window.USER_ROLE === 'ADMIN'} />}
             {toastMarkup}
             {ConfirmationModalMarkup}
             {displayItems.length > 0 ? <div className="alerts-banner">

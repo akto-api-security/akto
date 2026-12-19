@@ -72,6 +72,11 @@ public class CustomRole {
     @Setter
     private List<String> assignableRoles;
 
+    public static boolean hasPageRestrictions(Map<String, String> overrides) {
+        return overrides != null && (overrides.containsKey(Feature.TRACES_PAGE.name())
+                || overrides.containsKey(Feature.GUARDRAIL_ACTIVITY_PAGE.name()));
+    }
+
     /** Features whose access is fixed by the role itself and can never be overridden. */
     public static boolean isOverridable(Feature feature) {
         return feature != Feature.ADMIN_ACTIONS && feature != Feature.USER_ACTIONS;
