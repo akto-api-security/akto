@@ -358,14 +358,14 @@ public class InitializerListener implements ServletContextListener {
                             }
 
                             // look back period 6 days
-                            logger.debugAndAddToDb("starting traffic alert scheduler", LoggerMaker.LogDb.DASHBOARD);
+                            logger.info("acc: {}, starting traffic alert scheduler", t.getId());
                             TrafficUpdates trafficUpdates = new TrafficUpdates(60*60*24*6);
                             trafficUpdates.populate(deactivatedHosts);
 
                             boolean slackWebhookFound = true;
                             List<SlackWebhook> listWebhooks = SlackWebhooksDao.instance.findAll(new BasicDBObject());
                             if (listWebhooks == null || listWebhooks.isEmpty()) {
-                                logger.debugAndAddToDb("No slack webhooks found", LogDb.DASHBOARD);
+                                logger.info("acc: {}, No slack webhooks found", t.getId());
                                 slackWebhookFound = false;
                             }
 
@@ -379,7 +379,7 @@ public class InitializerListener implements ServletContextListener {
                                                     CustomWebhook.WebhookOptions.TRAFFIC_ALERTS.name())));
 
                             if (teamsWebhooks == null || teamsWebhooks.isEmpty()) {
-                                logger.debugAndAddToDb("No teams webhooks found", LogDb.DASHBOARD);
+                                logger.info("acc: {}, No teams webhooks found", t.getId());
                                 teamsWebhooksFound = false;
                             }
 
@@ -394,15 +394,14 @@ public class InitializerListener implements ServletContextListener {
                                 thresholdSeconds = accountSettings.getTrafficAlertThresholdSeconds();
                             }
 
-                            logger.debugAndAddToDb("threshold seconds: " + thresholdSeconds, LoggerMaker.LogDb.DASHBOARD);
+                            logger.info("acc: {}, threshold seconds: {}", t.getId(), thresholdSeconds);
 
                             if (thresholdSeconds > 0) {
                                 Map<AlertType, AlertResult> alertMap = trafficUpdates.createAlerts(thresholdSeconds, deactivatedHosts);
                                 if (slackWebhookFound && listWebhooks != null && !listWebhooks.isEmpty()
                                         && !TRAFFIC_ALERT_SLACK_EXCLUDED_ACCOUNTS.contains(t.getId())) {
                                     SlackWebhook webhook = listWebhooks.get(0);
-                                    logger.debugAndAddToDb("Slack Webhook found: " + webhook.getWebhook(),
-                                            LogDb.DASHBOARD);
+                                    logger.info("acc: {}, Slack webhook configured", t.getId());
                                     trafficUpdates.sendSlackAlerts(webhook.getWebhook(),
                                             getMetricsUrl(webhook.getDashboardUrl()), thresholdSeconds,
                                             alertMap);
@@ -1064,7 +1063,7 @@ public class InitializerListener implements ServletContextListener {
                                     continue;
                                 }
 
-                                logger.debugAndAddToDb(slackWebhook.toString(), LogDb.DASHBOARD);
+                                logger.info("acc: {}, preparing daily Slack notifications", t.getId());
                                 TestSummaryGenerator testSummaryGenerator = new TestSummaryGenerator(Context.accountId.get());
                                 String testSummaryPayload = testSummaryGenerator.toJson(slackWebhook.getDashboardUrl());
 
@@ -1081,24 +1080,15 @@ public class InitializerListener implements ServletContextListener {
 
                                 String webhookUrl = slackWebhook.getWebhook();
                                 String payload = dailyUpdate.toJSON();
-                                logger.debugAndAddToDb(payload, LogDb.DASHBOARD);
                                 try {
                                     URI uri = URI.create(webhookUrl);
                                     if (!HostDNSLookup.isRequestValid(uri.getHost())) {
                                         throw new IllegalArgumentException("SSRF attack attempt");
                                     }
-                                    logger.debugAndAddToDb("Payload for changes:" + payload, LogDb.DASHBOARD);
-                                    WebhookResponse response = slack.send(webhookUrl, payload);
-                                    logger.debugAndAddToDb("Changes webhook response: " + response.getBody(), LogDb.DASHBOARD);
-
-                                    // slack testing notification
-                                    logger.debugAndAddToDb("Payload for test summary:" + testSummaryPayload, LogDb.DASHBOARD);
-                                    response = slack.send(webhookUrl, testSummaryPayload);
-                                    logger.debugAndAddToDb("Test summary webhook response: " + response.getBody(), LogDb.DASHBOARD);
-
+                                    logDailyWebhookResponse("Changes", slack.send(webhookUrl, payload));
+                                    logDailyWebhookResponse("Test summary", slack.send(webhookUrl, testSummaryPayload));
                                 } catch (Exception e) {
-                                    e.printStackTrace();
-                                    logger.errorAndAddToDb(e, "Error while sending slack alert: " + e.getMessage(), LogDb.DASHBOARD);
+                                    logger.errorAndAddToDb(e, "Error while sending Slack alert: " + e.getClass().getSimpleName(), LogDb.DASHBOARD);
                                 }
                             }
                         }
@@ -1109,6 +1099,16 @@ public class InitializerListener implements ServletContextListener {
             }
         }, 0, 4, TimeUnit.HOURS);
 
+    }
+
+    private static void logDailyWebhookResponse(String notification, WebhookResponse response) {
+        Integer status = response.getCode();
+        String message = notification + " webhook HTTP status: " + status;
+        if (status != null && status >= 200 && status < 300) {
+            logger.info("acc: {}, {}", Context.accountId.get(), message);
+        } else {
+            logger.debugAndAddToDb(message, LogDb.DASHBOARD);
+        }
     }
 
     public static void webhookSenderUtil(CustomWebhook webhook) {
@@ -2894,8 +2894,7 @@ public class InitializerListener implements ServletContextListener {
         try {
             createIndices.run();
             succeeded.incrementAndGet();
-            logger.infoAndAddToDb(String.format("[indexSync] account=%d OK durationMs=%d",
-                    accountId, System.currentTimeMillis() - startMs), LogDb.DASHBOARD);
+            logger.info("[indexSync] account={} OK durationMs={}", accountId, System.currentTimeMillis() - startMs);
         } catch (Exception e) {
             failed.incrementAndGet();
             logger.errorAndAddToDb(e, String.format("[indexSync] account=%d FAILED durationMs=%d error=%s",
@@ -4100,11 +4099,11 @@ public class InitializerListener implements ServletContextListener {
                             return;
                         }
 
-                        logger.infoAndAddToDb("Updating Test Editor Templates for accountId: " + account.getId(), LogDb.DASHBOARD);
+                        logger.info("Updating Test Editor Templates for accountId: {}", account.getId());
                         processTemplateFilesZip(testingTemplates, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
                         if (!DashboardMode.isMetered()) return;
 
-                        logger.infoAndAddToDb("Updating Pro and Standard Templates for accountId: " + account.getId(), LogDb.DASHBOARD);
+                        logger.info("Updating Pro and Standard Templates for accountId: {}", account.getId());
                         
                         AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
 
@@ -4119,13 +4118,13 @@ public class InitializerListener implements ServletContextListener {
                         }
 
                         if (accountSettings.getComplianceInfosUpdatedTs() > 0) {                            
-                            logger.infoAndAddToDb("Updating Compliances for accountId: " + account.getId(), LogDb.DASHBOARD);
+                            logger.info("Updating Compliances for accountId: {}", account.getId());
                             addComplianceFromCommonToAccount(complianceCommonMap);
                             replaceComplianceFromCommonToAccount(complianceCommonMap);    
                         }
 
                         if (accountSettings.getThreatPolicies() != null && !accountSettings.getThreatPolicies().isEmpty()) {
-                            logger.infoAndAddToDb("Updating Threat Policies for accountId: " + account.getId(), LogDb.DASHBOARD);
+                            logger.info("Updating Threat Policies for accountId: {}", account.getId());
                             processThreatFilterTemplateFilesZip(testingTemplates, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
                         }
                          
@@ -4228,6 +4227,14 @@ public class InitializerListener implements ServletContextListener {
         return mapIdToComplianceInDb;        
     }
 
+    private static void logComplianceUpdate(UpdateResult result, String message) {
+        if (result != null && result.wasAcknowledged() && result.getModifiedCount() == 0 && result.getUpsertedId() == null) {
+            logger.info("acc: {}, {}", Context.accountId.get(), message);
+        } else {
+            logger.debugAndAddToDb(message);
+        }
+    }
+
     public static void replaceComplianceFromCommonToAccount(Map<String, ComplianceInfo> mapIdToComplianceInCommon) {
         try {
             String ic = "info.compliance.";
@@ -4245,7 +4252,7 @@ public class InitializerListener implements ServletContextListener {
                     Updates.set(ic+ComplianceInfo.MAP_COMPLIANCE_TO_LIST_CLAUSES, complianceInfoInCommon.getMapComplianceToListClauses())
                 );                 
                 UpdateResult updateResult = YamlTemplateDao.instance.updateMany(filters, updates);
-                logger.debugAndAddToDb("replaceComplianceFromCommonToAccount: " + Context.accountId.get() + " : " +fileSourceId+" "+ updateResult);
+                logComplianceUpdate(updateResult, "replaceComplianceFromCommonToAccount: " + Context.accountId.get() + " : " +fileSourceId+" "+ updateResult);
             }
         } catch (Exception e) {
             logger.errorAndAddToDb("Error in replaceComplianceFromCommonToAccount: " + Context.accountId.get() + " : " + e.getMessage());
@@ -4272,7 +4279,7 @@ public class InitializerListener implements ServletContextListener {
 
                 ComplianceMapping complianceMapping = ComplianceMapping.createFromInfo(complianceInfoInCommon);    
                 UpdateResult updateResult = YamlTemplateDao.instance.updateMany(filters, Updates.set("info.compliance", complianceMapping));
-                logger.debugAndAddToDb("addComplianceFromCommonToAccount for test id: " + Context.accountId.get() + " : " + compId + " " + updateResult);
+                logComplianceUpdate(updateResult, "addComplianceFromCommonToAccount for test id: " + Context.accountId.get() + " : " + compId + " " + updateResult);
             }            
 
 
@@ -4292,7 +4299,7 @@ public class InitializerListener implements ServletContextListener {
 
                 ComplianceMapping complianceMapping = ComplianceMapping.createFromInfo(complianceInfoInCommon);    
                 UpdateResult updateResult = YamlTemplateDao.instance.updateMany(filters, Updates.set("info.compliance", complianceMapping));
-                logger.debugAndAddToDb("addComplianceFromCommonToAccount for category: " + Context.accountId.get() + " : " + compId + " "  + updateResult);
+                logComplianceUpdate(updateResult, "addComplianceFromCommonToAccount for category: " + Context.accountId.get() + " : " + compId + " "  + updateResult);
             }            
         } catch (Exception e) {
             logger.errorAndAddToDb("Error in addComplianceFromCommonToAccount: " + Context.accountId.get() + " : " + e.getMessage());

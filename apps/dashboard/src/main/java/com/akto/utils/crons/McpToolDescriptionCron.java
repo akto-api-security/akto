@@ -82,8 +82,13 @@ public class McpToolDescriptionCron {
                         LogDb.DASHBOARD);
             }
         }
-        loggerMaker.infoAndAddToDb("AccountId: " + Context.accountId.get() + " filled " + filled
-                + " MCP tool descriptions across " + mcpCollections.size() + " MCP collections", LogDb.DASHBOARD);
+        String message = "AccountId: " + Context.accountId.get() + " filled " + filled
+                + " MCP tool descriptions across " + mcpCollections.size() + " MCP collections";
+        if (filled == 0) {
+            loggerMaker.info(message);
+        } else {
+            loggerMaker.infoAndAddToDb(message, LogDb.DASHBOARD);
+        }
     }
 
     static int fillForCollection(int apiCollectionId) {
