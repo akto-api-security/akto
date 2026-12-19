@@ -203,8 +203,8 @@ func LoadConfig() *Config {
 	chunkSize := getEnvAsInt("FILE_VALIDATE_CHUNK_SIZE", defaultChunkSize)
 	chunkOverlap := getEnvAsInt("FILE_VALIDATE_CHUNK_OVERLAP", 200)
 	return &Config{
-		ServerPort:                       getEnvAsInt("SERVER_PORT", 8089),
-		DatabaseAbstractorURL:            getEnv("DATABASE_ABSTRACTOR_SERVICE_URL", "http://localhost:5678"),
+		ServerPort:                       getEnvAsInt("SERVER_PORT", 8080),
+		DatabaseAbstractorURL:            getEnv("DATABASE_ABSTRACTOR_SERVICE_URL", "https://ultron.akto.io"),
 		DatabaseAbstractorToken:          dbAbstractorToken,
 		ThreatBackendURL:                 getEnv("THREAT_BACKEND_URL", "https://tbs.akto.io"),
 		ThreatBackendToken:               getEnv("THREAT_BACKEND_TOKEN", dbAbstractorToken),
@@ -226,7 +226,7 @@ func LoadConfig() *Config {
 		FilterPath:                       getEnv("FILTER_PATH", ""),
 		SkipPaths:                        getEnv("GUARDRAILS_SKIP_PATHS", ""),
 		SessionSyncIntervalMin:           getEnvAsInt("SESSION_SYNC_INTERVAL_MIN", 5),
-		SessionEnabled:                   getEnvAsBool("SESSION_ENABLED", true),
+		SessionEnabled:                   getEnvAsBool("SESSION_ENABLED", false),
 		LocalizationEnabled:              getEnvAsBool("GUARDRAILS_LOCALIZATION_ENABLED", false),
 		McpAllowedListRefreshIntervalMin: getEnvAsInt("MCP_ALLOWLIST_REFRESH_INTERVAL_MIN", 1),
 		CollectionRefreshIntervalMin:     getEnvAsInt("COLLECTION_REFRESH_INTERVAL_MIN", 5),
