@@ -68,7 +68,7 @@ public class UserAnalysisCron {
                     @Override
                     public void accept(Account account) {
                         try {
-                            loggerMaker.infoAndAddToDb("Starting user analysis cron for account " + account.getId());
+                            loggerMaker.info("acc: {}, Starting user analysis cron for account {}", account.getId(), account.getId());
                             processAccount(account.getId());
                         } catch (Exception e) {
                             loggerMaker.error("UserAnalysisCron: failure for account "
@@ -273,7 +273,7 @@ public class UserAnalysisCron {
 
         // Step 5: Bulk write topics back to ES
         if (!topicUpdates.isEmpty()) {
-            loggerMaker.infoAndAddToDb("Bulk updates for topics: " + topicUpdates.size());
+            loggerMaker.info("acc: {}, Bulk updates for topics: {}", accountId, topicUpdates.size());
             try {
                 ElasticSearchClient.instance().bulkUpdateTopics(topicUpdates);
             } catch (Exception e) {
@@ -321,7 +321,9 @@ public class UserAnalysisCron {
                 TraceSummaryDao.instance::bulkUpsert, System::currentTimeMillis,
                 TraceSummaryGenerator.MAX_TRACES_PER_CALL);
             TraceSummaryStage.Result traceRes = traceStage.run(grouped.work, deadline);
-            loggerMaker.infoAndAddToDb("UserAnalysisCron.traceSummary accountId=" + accountId
+            logSummary(traceRes.firstError != null || traceRes.priorLookupFailed || traceRes.writeFailed > 0
+                || traceRes.llmFailed > 0 || traceRes.unusableAnswer > 0,
+                "UserAnalysisCron.traceSummary accountId=" + accountId
                 + " noTraceId=" + grouped.withoutTraceId + " overCap=" + grouped.overCap + " "
                 + traceRes.toLogString() + " durationMs=" + (System.currentTimeMillis() - start));
 
@@ -330,12 +332,22 @@ public class UserAnalysisCron {
             UserSummaryStage userStage = new UserSummaryStage(
                 UserAnalysisDataDao.instance::findAiSummaries, summarizer::rollup);
             UserSummaryStage.Result userRes = userStage.run(traceRes.summaries, deadline);
-            loggerMaker.infoAndAddToDb("UserAnalysisCron.userSummary accountId=" + accountId + " "
+            logSummary(userRes.firstError != null || userRes.existingLookupFailed || userRes.llmFailed > 0
+                || userRes.noCitations > 0,
+                "UserAnalysisCron.userSummary accountId=" + accountId + " "
                 + userRes.toLogString() + " durationMs=" + (System.currentTimeMillis() - userStart));
             return userRes.updates;
         } catch (Exception e) {
             loggerMaker.error("UserAnalysisCron: summary stages failed for accountId " + accountId + ": " + e.getMessage());
             return new HashMap<>();
+        }
+    }
+
+    private static void logSummary(boolean hasIssues, String message) {
+        if (hasIssues) {
+            loggerMaker.infoAndAddToDb(message);
+        } else {
+            loggerMaker.info("acc: {}, {}", Context.accountId.get(), message);
         }
     }
 

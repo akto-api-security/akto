@@ -28,11 +28,11 @@ public class ModuleInfoCleanupJob {
             public void accept(Account account) {
                 int accountId = Context.accountId.get();
                 try {
-                    loggerMaker.warnAndAddToDb("Module info expiresAt TTL index start for account " + accountId);
+                    loggerMaker.info("acc: {}, Module info expiresAt TTL index start for account {}", accountId, accountId);
                     ModuleInfoDao.instance.createTtlIndexIfAbsent();
-                    loggerMaker.warnAndAddToDb("Module info expiresAt TTL index ensured for account " + accountId);
+                    loggerMaker.info("acc: {}, Module info expiresAt TTL index ensured for account {}", accountId, accountId);
                     ModuleInfoDao.instance.createModuleTypeNameIndexIfAbsent();
-                    loggerMaker.warnAndAddToDb("Module info moduleType+name index ensured for account " + accountId);
+                    loggerMaker.info("acc: {}, Module info moduleType+name index ensured for account {}", accountId, accountId);
                 } catch (Exception e) {
                     loggerMaker.errorAndAddToDb(e, "Error creating module info indexes for account " + accountId
                             + ": " + e.getMessage());

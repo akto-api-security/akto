@@ -4009,11 +4009,11 @@ public class InitializerListener implements ServletContextListener {
                 Map<String, byte[]> allYamlTemplates = TestTemplateUtils.getZipFromMultipleRepoAndBranch(getAktoTestLibraryReposForZipFetch());
                 AccountTask.instance.executeTask((account) -> {
                     try {
-                        logger.infoAndAddToDb("Updating Test Editor Templates for accountId: " + account.getId(), LogDb.DASHBOARD);
+                        logger.info("acc: {}, Updating Test Editor Templates for accountId: {}", account.getId(), account.getId());
                         processTemplateFilesZip(testingTemplates, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
                         if (!DashboardMode.isMetered()) return;
 
-                        logger.infoAndAddToDb("Updating Pro and Standard Templates for accountId: " + account.getId(), LogDb.DASHBOARD);
+                        logger.info("acc: {}, Updating Pro and Standard Templates for accountId: {}", account.getId(), account.getId());
 
                         AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
 
@@ -4028,18 +4028,18 @@ public class InitializerListener implements ServletContextListener {
                         }
 
                         if (accountSettings.getComplianceInfosUpdatedTs() > 0) {
-                            logger.infoAndAddToDb("Updating Compliances for accountId: " + account.getId(), LogDb.DASHBOARD);
+                            logger.info("acc: {}, Updating Compliances for accountId: {}", account.getId(), account.getId());
                             addComplianceFromCommonToAccount(complianceCommonMap);
                             replaceComplianceFromCommonToAccount(complianceCommonMap);
                         }
 
                         if (accountSettings.getThreatPolicies() != null && !accountSettings.getThreatPolicies().isEmpty()) {
-                            logger.infoAndAddToDb("Updating Threat Policies for accountId: " + account.getId(), LogDb.DASHBOARD);
+                            logger.info("acc: {}, Updating Threat Policies for accountId: {}", account.getId(), account.getId());
                             processThreatFilterTemplateFilesZip(testingTemplates, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
                         }
 
                         if (threatComplianceCommonMap != null && !threatComplianceCommonMap.isEmpty()) {
-                            logger.infoAndAddToDb("Updating Threat Compliances for accountId: " + account.getId(), LogDb.DASHBOARD);
+                            logger.info("acc: {}, Updating Threat Compliances for accountId: {}", account.getId(), account.getId());
                             addThreatComplianceToFilterYamlTemplates(threatComplianceCommonMap);
                             replaceThreatComplianceInFilterYamlTemplates(threatComplianceCommonMap);
                         }
@@ -4143,6 +4143,14 @@ public class InitializerListener implements ServletContextListener {
         return mapIdToComplianceInDb;
     }
 
+    private static void logComplianceUpdate(UpdateResult result, String message) {
+        if (result != null && result.wasAcknowledged() && result.getModifiedCount() == 0 && result.getUpsertedId() == null) {
+            logger.info("acc: {}, {}", Context.accountId.get(), message);
+        } else {
+            logger.debugAndAddToDb(message);
+        }
+    }
+
     public static void replaceComplianceFromCommonToAccount(Map<String, ComplianceInfo> mapIdToComplianceInCommon) {
         try {
             String ic = "info.compliance.";
@@ -4160,7 +4168,7 @@ public class InitializerListener implements ServletContextListener {
                     Updates.set(ic+ComplianceInfo.MAP_COMPLIANCE_TO_LIST_CLAUSES, complianceInfoInCommon.getMapComplianceToListClauses())
                 );
                 UpdateResult updateResult = YamlTemplateDao.instance.updateMany(filters, updates);
-                logger.debugAndAddToDb("replaceComplianceFromCommonToAccount: " + Context.accountId.get() + " : " +fileSourceId+" "+ updateResult);
+                logComplianceUpdate(updateResult, "replaceComplianceFromCommonToAccount: " + Context.accountId.get() + " : " +fileSourceId+" "+ updateResult);
             }
         } catch (Exception e) {
             logger.errorAndAddToDb("Error in replaceComplianceFromCommonToAccount: " + Context.accountId.get() + " : " + e.getMessage());
@@ -4187,7 +4195,7 @@ public class InitializerListener implements ServletContextListener {
 
                 ComplianceMapping complianceMapping = ComplianceMapping.createFromInfo(complianceInfoInCommon);
                 UpdateResult updateResult = YamlTemplateDao.instance.updateMany(filters, Updates.set("info.compliance", complianceMapping));
-                logger.debugAndAddToDb("addComplianceFromCommonToAccount for test id: " + Context.accountId.get() + " : " + compId + " " + updateResult);
+                logComplianceUpdate(updateResult, "addComplianceFromCommonToAccount for test id: " + Context.accountId.get() + " : " + compId + " " + updateResult);
             }
 
 
@@ -4207,7 +4215,7 @@ public class InitializerListener implements ServletContextListener {
 
                 ComplianceMapping complianceMapping = ComplianceMapping.createFromInfo(complianceInfoInCommon);
                 UpdateResult updateResult = YamlTemplateDao.instance.updateMany(filters, Updates.set("info.compliance", complianceMapping));
-                logger.debugAndAddToDb("addComplianceFromCommonToAccount for category: " + Context.accountId.get() + " : " + compId + " "  + updateResult);
+                logComplianceUpdate(updateResult, "addComplianceFromCommonToAccount for category: " + Context.accountId.get() + " : " + compId + " "  + updateResult);
             }
         } catch (Exception e) {
             logger.errorAndAddToDb("Error in addComplianceFromCommonToAccount: " + Context.accountId.get() + " : " + e.getMessage());
@@ -4228,7 +4236,7 @@ public class InitializerListener implements ServletContextListener {
 
                 ComplianceMapping complianceMapping = ComplianceMapping.createFromThreatInfo(threatComplianceInfoInCommon);
                 UpdateResult updateResult = FilterYamlTemplateDao.instance.updateMany(filters, Updates.set("info.compliance", complianceMapping));
-                logger.debugAndAddToDb("addThreatComplianceToFilterYamlTemplates for filter id: " + Context.accountId.get() + " : " + compId + " " + updateResult);
+                logComplianceUpdate(updateResult, "addThreatComplianceToFilterYamlTemplates for filter id: " + Context.accountId.get() + " : " + compId + " " + updateResult);
             }
         } catch (Exception e) {
             logger.errorAndAddToDb("Error in addThreatComplianceToFilterYamlTemplates: " + Context.accountId.get() + " : " + e.getMessage());
@@ -4252,7 +4260,7 @@ public class InitializerListener implements ServletContextListener {
                     Updates.set(ic + ThreatComplianceInfo.MAP_COMPLIANCE_TO_LIST_CLAUSES, threatComplianceInfoInCommon.getMapComplianceToListClauses())
                 );
                 UpdateResult updateResult = FilterYamlTemplateDao.instance.updateMany(filters, updates);
-                logger.debugAndAddToDb("replaceThreatComplianceInFilterYamlTemplates: " + Context.accountId.get() + " : " + fileSourceId + " " + updateResult);
+                logComplianceUpdate(updateResult, "replaceThreatComplianceInFilterYamlTemplates: " + Context.accountId.get() + " : " + fileSourceId + " " + updateResult);
             }
         } catch (Exception e) {
             logger.errorAndAddToDb("Error in replaceThreatComplianceInFilterYamlTemplates: " + Context.accountId.get() + " : " + e.getMessage());
