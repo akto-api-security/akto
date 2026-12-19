@@ -1063,7 +1063,7 @@ public class InitializerListener implements ServletContextListener {
                                     continue;
                                 }
 
-                                logger.debugAndAddToDb(slackWebhook.toString(), LogDb.DASHBOARD);
+                                logger.info("acc: {}, preparing daily Slack notifications", t.getId());
                                 TestSummaryGenerator testSummaryGenerator = new TestSummaryGenerator(Context.accountId.get());
                                 String testSummaryPayload = testSummaryGenerator.toJson(slackWebhook.getDashboardUrl());
 
@@ -1080,24 +1080,15 @@ public class InitializerListener implements ServletContextListener {
 
                                 String webhookUrl = slackWebhook.getWebhook();
                                 String payload = dailyUpdate.toJSON();
-                                logger.debugAndAddToDb(payload, LogDb.DASHBOARD);
                                 try {
                                     URI uri = URI.create(webhookUrl);
                                     if (!HostDNSLookup.isRequestValid(uri.getHost())) {
                                         throw new IllegalArgumentException("SSRF attack attempt");
                                     }
-                                    logger.debugAndAddToDb("Payload for changes:" + payload, LogDb.DASHBOARD);
-                                    WebhookResponse response = slack.send(webhookUrl, payload);
-                                    logger.debugAndAddToDb("Changes webhook response: " + response.getBody(), LogDb.DASHBOARD);
-
-                                    // slack testing notification
-                                    logger.debugAndAddToDb("Payload for test summary:" + testSummaryPayload, LogDb.DASHBOARD);
-                                    response = slack.send(webhookUrl, testSummaryPayload);
-                                    logger.debugAndAddToDb("Test summary webhook response: " + response.getBody(), LogDb.DASHBOARD);
-
+                                    logDailyWebhookResponse("Changes", slack.send(webhookUrl, payload));
+                                    logDailyWebhookResponse("Test summary", slack.send(webhookUrl, testSummaryPayload));
                                 } catch (Exception e) {
-                                    e.printStackTrace();
-                                    logger.errorAndAddToDb(e, "Error while sending slack alert: " + e.getMessage(), LogDb.DASHBOARD);
+                                    logger.errorAndAddToDb(e, "Error while sending Slack alert: " + e.getClass().getSimpleName(), LogDb.DASHBOARD);
                                 }
                             }
                         }
@@ -1108,6 +1099,16 @@ public class InitializerListener implements ServletContextListener {
             }
         }, 0, 4, TimeUnit.HOURS);
 
+    }
+
+    private static void logDailyWebhookResponse(String notification, WebhookResponse response) {
+        Integer status = response.getCode();
+        String message = notification + " webhook HTTP status: " + status;
+        if (status != null && status >= 200 && status < 300) {
+            logger.info("acc: {}, {}", Context.accountId.get(), message);
+        } else {
+            logger.debugAndAddToDb(message, LogDb.DASHBOARD);
+        }
     }
 
     public static void webhookSenderUtil(CustomWebhook webhook) {

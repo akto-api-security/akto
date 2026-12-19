@@ -127,7 +127,7 @@ public class OktaUserSyncCron {
             syncedCount++;
         }
 
-        logger.infoAndAddToDb("[Okta] periodic sync complete for account " + accountId + ": "
-                + syncedCount + " users, " + groups.size() + " groups", LogDb.DASHBOARD);
+        logger.info("[Okta] periodic sync complete for account {}: {} users, {} groups",
+                accountId, syncedCount, groups.size());
     }
 }
