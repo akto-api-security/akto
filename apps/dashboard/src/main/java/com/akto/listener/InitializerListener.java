@@ -207,6 +207,7 @@ import com.akto.usage.UsageMetricHandler;
 import com.akto.util.AccountTask;
 import com.akto.util.LastCronRunInfo;
 import com.akto.utils.crons.DormantAccountFilter;
+import com.akto.utils.crons.PlanAccountFilter;
 import com.akto.util.ConnectionInfo;
 import com.akto.util.Constants;
 import com.akto.util.DashboardMode;
@@ -455,7 +456,7 @@ public class InitializerListener implements ServletContextListener {
                 Set<Integer> accountsWithRecentUserLogin = DormantAccountFilter.fetchAccountsWithRecentUserLogin();
                 AtomicInteger processedAccounts = new AtomicInteger();
                 AtomicInteger dormantAccounts = new AtomicInteger();
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         if (DormantAccountFilter.isDormant(t.getId(), accountsWithRecentUserLogin)) {
@@ -629,7 +630,7 @@ public class InitializerListener implements ServletContextListener {
     public void setUpPiiAndTestSourcesScheduler(){
         scheduler.scheduleAtFixedRate(new Runnable() {
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         try {
@@ -2644,7 +2645,7 @@ public class InitializerListener implements ServletContextListener {
             public void run() {
                 try {
                     Set<Integer> accountsWithRecentUserLogin = DormantAccountFilter.fetchAccountsWithRecentUserLogin();
-                    AccountTask.instance.executeTask(new Consumer<Account>() {
+                    PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                         @Override
                         public void accept(Account t) {
                             syncApiGroups(t.getId(), accountsWithRecentUserLogin);
@@ -2683,7 +2684,7 @@ public class InitializerListener implements ServletContextListener {
     public void setUpIntercomEventsScheduler() {
         scheduler.scheduleAtFixedRate(new Runnable() {
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         try {
@@ -2810,25 +2811,13 @@ public class InitializerListener implements ServletContextListener {
                     }
                 } while (!connectedToMongo);
 
-                // only the accounts that are not dormant are loaded and refreshed; dormant accounts are never read
-                SingleTypeInfo.init(DormantAccountFilter::fetchNotDormantTest);
-                
+                boolean runJobs = runJobFunctions || runJobFunctionsAnyway;
+                PlanAccountFilter.INSTANCE.initialize(executorService,
+                    () -> startPlanFilteredJobs(runJobs, runJobFunctionsAnyway));
+
                 int now = Context.now();
-                if (runJobFunctions || runJobFunctionsAnyway) {
-
+                if (runJobs) {
                     logger.warn("Starting init functions and scheduling jobs at " + now);
-                    updateSensitiveInfoInApiInfo.setUpSensitiveMapInApiInfoScheduler();
-
-                    // API group jobs
-                    setUpIntercomEventsScheduler();
-                    setUpApiGroupsSync();
-                    // Disabled temporarily: Azure OpenAI input-token cost.
-                    // logger.warn("Setting up user analysis cron scheduler");
-                    userAnalysisCron.setUpUserAnalysisCronScheduler();
-                    // logger.warn("User analysis cron scheduler setup complete");
-                    backFillStatusCodeTypeForAccounts();
-                    syncCronInfo.setUpUpdateCronScheduler();
-                    syncCronInfo.setUpMcpMaliciousnessCronScheduler();
                     setUpGuardrailServiceUrlLatencyScheduler();
                     ApiInfoBackfillJob.apiInfoBackfillScheduler();
                     DiscoveredTimestampBackfillJob.discoveredTimestampBackfillScheduler();
@@ -2843,11 +2832,8 @@ public class InitializerListener implements ServletContextListener {
 //                        trimCappedCollectionsJob();
                         setUpTestEditorTemplatesScheduler();
                         JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
-                        setupAutomatedApiGroupsScheduler();
-                        setUpPiiAndTestSourcesScheduler();
                         cleanInventoryJobRunner();
                         setUpDefaultPayloadRemover();
-                        setUpDependencyFlowScheduler();
                         tokenGeneratorCron.tokenGeneratorScheduler();
                         crons.deleteTestRunsScheduler();
                         setUpFillCollectionIdArrayJob();
@@ -2921,6 +2907,25 @@ public class InitializerListener implements ServletContextListener {
 
     }
 
+    private void startPlanFilteredJobs(boolean runJobs, boolean runJobFunctionsAnyway) {
+        SingleTypeInfo.init(DormantAccountFilter::fetchNotDormantTest, PlanAccountFilter.INSTANCE::executeTask);
+        if (!runJobs) {
+            return;
+        }
+        updateSensitiveInfoInApiInfo.setUpSensitiveMapInApiInfoScheduler();
+        setUpIntercomEventsScheduler();
+        setUpApiGroupsSync();
+        userAnalysisCron.setUpUserAnalysisCronScheduler();
+        backFillStatusCodeTypeForAccounts();
+        syncCronInfo.setUpUpdateCronScheduler();
+        syncCronInfo.setUpMcpMaliciousnessCronScheduler();
+        if (runJobFunctionsAnyway) {
+            setupAutomatedApiGroupsScheduler();
+            setUpPiiAndTestSourcesScheduler();
+            setUpDependencyFlowScheduler();
+        }
+    }
+
     private void alertsForTestingNonFunctional() {
         // Hourly cron to update organization cache
         testingAlertsCron.setUpOrganizationFeatureCacheScheduler();
@@ -2939,7 +2944,7 @@ public class InitializerListener implements ServletContextListener {
         }
         scheduler.scheduleAtFixedRate(new Runnable() {
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         try {
@@ -4960,7 +4965,7 @@ public class InitializerListener implements ServletContextListener {
                 }
 
                 AutomatedApiGroupsUtils.delete_account_ctr = 0;
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         try {

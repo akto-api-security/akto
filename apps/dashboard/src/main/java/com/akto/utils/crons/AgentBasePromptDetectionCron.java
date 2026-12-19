@@ -9,7 +9,6 @@ import com.akto.dto.Account;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.runtime.AgentBasePromptDetectionService;
-import com.akto.util.AccountTask;
 
 public class AgentBasePromptDetectionCron {
     private static final LoggerMaker loggerMaker = new LoggerMaker(AgentBasePromptDetectionCron.class, LogDb.DASHBOARD);
@@ -18,7 +17,7 @@ public class AgentBasePromptDetectionCron {
     public void setUpAgentBasePromptDetectionScheduler() {
         scheduler.scheduleAtFixedRate(new Runnable() {
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         try {

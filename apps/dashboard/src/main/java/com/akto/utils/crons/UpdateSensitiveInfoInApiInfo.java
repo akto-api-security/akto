@@ -13,7 +13,6 @@ import com.akto.dto.AccountSettings;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.Constants;
-import com.akto.util.AccountTask;
 import com.akto.util.LastCronRunInfo;
 import com.akto.utils.RiskScoreOfCollections;
 
@@ -30,7 +29,7 @@ public class UpdateSensitiveInfoInApiInfo {
                 Set<Integer> accountsWithRecentUserLogin = DormantAccountFilter.fetchAccountsWithRecentUserLogin();
                 AtomicInteger processedAccounts = new AtomicInteger();
                 AtomicInteger dormantAccounts = new AtomicInteger();
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         int account = t.getId();
