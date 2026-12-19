@@ -2,6 +2,7 @@ package dbabstractor
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/akto-api-security/akto-endpoint-shield/mcp/localization"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
 	"go.uber.org/zap"
 )
@@ -351,4 +353,26 @@ func (c *Client) FetchMcpAllowedHostList() ([]byte, error) {
 		zap.String("responsePreview", string(body[:min(len(body), 500)])))
 
 	return body, nil
+}
+
+func (c *Client) FetchTranslation(_ context.Context, key localization.Key) (string, error) {
+	data, err := c.SendRequest(http.MethodPost, "/fetchGuardrailTranslation", key)
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		TranslatedMessage string `json:"translatedMessage"`
+	}
+	if err = json.Unmarshal(data, &result); err != nil {
+		return "", err
+	}
+	return result.TranslatedMessage, nil
+}
+
+func (c *Client) SaveTranslation(_ context.Context, key localization.Key, message string) error {
+	_, err := c.SendRequest(http.MethodPost, "/saveGuardrailTranslation", struct {
+		localization.Key
+		TranslatedMessage string `json:"translatedMessage"`
+	}{key, message})
+	return err
 }

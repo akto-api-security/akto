@@ -139,6 +139,7 @@ POST /api/validate/response
 | `DATABASE_ABSTRACTOR_SERVICE_URL` | ✅ | Database abstractor URL |
 | `THREAT_BACKEND_URL` | ✅ | Threat backend URL |
 | `SCANNER_API_URL` | ❌ | agent-guard base URL for text scans and image OCR (default: Akto SaaS) |
+| `GUARDRAILS_LOCALIZATION_ENABLED` | ❌ | Localize custom block messages using the detected language (default: `false`). Tool blocks prefer the previous user prompt when `SESSION_ENABLED=true`. Without a previous prompt, they use text from tool arguments. If detection or translation fails, the configured block message is returned. |
 | `AGENT_GUARD_USE_ACCOUNT_MODEL` | ❌ | `true`: agent-guard rechecks every block on the account's own model from Agents › Guardrails Validation, which has the final say; the validation deadline grows by 15s for it (default: off) |
 | `SERVER_PORT` | ❌ | Port (default: 8080) |
 | `LOG_LEVEL` | ❌ | Log level (default: info) |
