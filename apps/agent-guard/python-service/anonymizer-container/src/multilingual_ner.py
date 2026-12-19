@@ -98,17 +98,25 @@ class MultilingualNER:
                     current = RecognizerResult(entity, start, end, float(score))
                     spans.append(current)
 
-        # Preserve pattern recognizers and any explicitly requested non-NER entities.
-        kept = [r for r in results if not (
-            r.entity_type in ("PERSON", "ORGANIZATION")
-            and (r.recognition_metadata or {}).get("recognizer_name") == "SpacyRecognizer"
-        )]
-        # Consolidate duplicate detections across overlapping token windows.
+        # Presidio has already applied its score threshold. Keep unmatched spaCy
+        # detections and use the full extent of overlapping same-type detections.
+        kept = []
+        for result in results:
+            if (result.entity_type in ("PERSON", "ORGANIZATION")
+                    and (result.recognition_metadata or {}).get("recognizer_name") == "SpacyRecognizer"):
+                spans.append(result)
+            else:
+                kept.append(result)
+
+        # Group by type so a different label cannot interrupt an overlapping run.
         merged = []
-        for span in sorted(spans, key=lambda r: (r.start, r.end)):
+        for span in sorted(spans, key=lambda r: (r.entity_type, r.start, r.end)):
             if merged and span.start < merged[-1].end and span.entity_type == merged[-1].entity_type:
-                merged[-1].end = max(merged[-1].end, span.end)
-                merged[-1].score = max(merged[-1].score, span.score)
+                previous = merged[-1]
+                merged[-1] = RecognizerResult(
+                    span.entity_type, previous.start, max(previous.end, span.end),
+                    max(previous.score, span.score),
+                )
             else:
                 merged.append(span)
-        return kept + merged
+        return kept + sorted(merged, key=lambda r: (r.start, r.end))

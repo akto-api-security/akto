@@ -6,7 +6,7 @@ RUN pip install --no-cache-dir transformers==4.50.3 tokenizers==0.21.4 sentencep
 COPY build_model.py .
 RUN python build_model.py /model
 
-FROM fedora:44
+FROM fedora:44 AS runtime
 
 WORKDIR /app
 
@@ -26,9 +26,15 @@ RUN python3.13 -m pip install --no-cache-dir \
 COPY --from=model-builder /model /app/model
 COPY src/ .
 
-# Verify both models are usable without runtime downloads.
-RUN --network=none ANONYMIZER_MULTILINGUAL_ENABLED=true python3.13 -c \
-    "from anonymizer_service import multilingual; assert multilingual.non_english('hola', 'es')"
+# Verify automatic language routing and ONNX inference without runtime downloads.
+RUN --network=none ANONYMIZER_MULTILINGUAL_ENABLED=true python3.13 - <<'PY'
+from anonymizer_service import multilingual
+
+text = "Devuelve la llamada a Isabel del Río."
+assert multilingual.non_english(text, "auto")
+hits = multilingual.recognize(text, ["PERSON"], [])
+assert any(text[hit.start:hit.end] == "Isabel del Río" for hit in hits)
+PY
 
 ENV PYTHONUNBUFFERED=1
 ENV PORT=8093
@@ -46,3 +52,11 @@ EXPOSE 8093
 # Multiple workers so anonymization isn't pinned to one core. Each worker loads
 # its own spaCy model (small); default 4, override with ANONYMIZER_WORKERS.
 CMD exec python3.13 -m uvicorn anonymizer_service:app --host 0.0.0.0 --port 8093 --log-level info --workers ${ANONYMIZER_WORKERS:-4}
+
+FROM runtime AS test
+RUN python3.13 -m pip install --no-cache-dir pytest
+COPY pytest.ini .
+COPY tests/ ./tests/
+CMD ["python3.13", "-m", "pytest", "-q"]
+
+FROM runtime AS production
