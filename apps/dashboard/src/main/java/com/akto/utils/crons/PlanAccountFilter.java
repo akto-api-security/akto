@@ -29,6 +29,7 @@ public final class PlanAccountFilter {
     private final OrganizationsDao organizations;
     private final AccountTask accountTask;
     private final boolean enabled;
+    private volatile boolean loaded;
     private volatile Set<Integer> accountIds = Collections.emptySet();
 
     PlanAccountFilter(OrganizationsDao organizations, AccountTask accountTask, String enabled) {
@@ -57,11 +58,16 @@ public final class PlanAccountFilter {
             executor.schedule(() -> refresh(executor, startJobs), 1, TimeUnit.MINUTES);
             return;
         }
+        loaded = true;
         loggerMaker.info("Loaded {} customer account IDs from billing.organizations", accountIds.size());
         executor.schedule(() -> refresh(executor, null), 6, TimeUnit.HOURS);
         if (startJobs != null) {
             startJobs.run();
         }
+    }
+
+    public boolean isReady() {
+        return !enabled || loaded;
     }
 
     public void executeTask(Consumer<Account> consumer, String taskName) {

@@ -32,6 +32,7 @@ public class PlanAccountFilterTest {
     @Test
     public void allAccountsBypassesBilling() {
         PlanAccountFilter disabled = new PlanAccountFilter(organizations, tasks, "false");
+        assertEquals(true, disabled.isReady());
         disabled.initialize(executor, startJobs);
         verify(startJobs).run();
         verifyNoInteractions(executor);
@@ -97,7 +98,9 @@ public class PlanAccountFilterTest {
         filter.initialize(executor, startJobs);
         filter.executeTask(consumer, "test");
         verifyNoInteractions(startJobs, tasks);
+        assertEquals(false, filter.isReady());
         scheduled(1, TimeUnit.MINUTES).run();
+        assertEquals(true, filter.isReady());
         verify(startJobs).run();
         filter.executeTask(consumer, "test");
         verify(tasks).executeTaskForAccountIds(Collections.singleton(7), consumer, "test");

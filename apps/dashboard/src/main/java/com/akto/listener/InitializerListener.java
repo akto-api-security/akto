@@ -2713,13 +2713,16 @@ public class InitializerListener implements ServletContextListener {
 
                     logger.warn("Started Okta user sync scheduler", LogDb.DASHBOARD);
                     oktaUserSyncCron.setUpOktaUserSyncScheduler();
-                    setUpIndexSyncScheduler();
 
                     PlanAccountFilter.INSTANCE.initialize(executorService, () -> {
+                        setUpIndexSyncScheduler();
                         setUpWebhookScheduler();
                         setUpTrafficAlertScheduler();
                         setUpDailyScheduler();
                         setUpTestEditorTemplatesScheduler();
+                        initializeAccounts(PlanAccountFilter.INSTANCE);
+                        // Schedule cleanup only after account initialization completes.
+                        trimCappedCollectionsJob();
                     });
                     logger.warn("Started threat detection rolling reboot scheduler", LogDb.DASHBOARD);
                     setUpThreatDetectionRollingRebootScheduler();
@@ -2727,19 +2730,11 @@ public class InitializerListener implements ServletContextListener {
                     tokenGeneratorCron.tokenGeneratorScheduler();
                     logger.warn("Started MCP tool description scheduler", LogDb.DASHBOARD);
                     mcpToolDescriptionCron.setUpMcpToolDescriptionScheduler();
-                    AccountTask.instance.executeTask(new Consumer<Account>() {
-                        @Override
-                        public void accept(Account account) {
-                            runInitializerFunctions();
-                        }
-                    }, "context-initializer-secondary");
                     JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
                     if (DashboardMode.isMetered()) {
                         setupUsageScheduler();
                     }
 
-                    // Scheduled after the per-account init above finishes, so the two don't overlap.
-                    trimCappedCollectionsJob();
 
                     if(runJobFunctionsAnyway) {
                         crons.trafficAlertsScheduler();
@@ -2789,41 +2784,36 @@ public class InitializerListener implements ServletContextListener {
                     }
                 }
 
-                // run backward fill job for query params
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account t) {
-                        if(t.getId() == 1000000 || t.getId() == 1718042191 || t.getId() == 1736798101){
-                            Context.accountId.set(t.getId());
-                            Context.contextSource.set(com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE.API);
-                            logger.infoAndAddToDb("Starting backfill query params for account " + t.getId());
-                            int now = Context.now();
-                            BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(Filters.empty());
-                            if(backwardCompatibility.getFillQueryParams() == 0){
-                                BackwardCompatibilityDao.instance.updateOne(
-                                    Filters.eq("_id", backwardCompatibility.getId()),
-                                    Updates.set("fillQueryParams", Context.now())
-                                );
-                                try {
-                                    List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(
-                                        Filters.and(
-                                            Filters.ne(ApiCollection._DEACTIVATED, true),
-                                            Filters.exists(ApiCollection.HOST_NAME, true)
-                                        ), Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME)
-                                    );
-                                    logger.infoAndAddToDb("Fetched " + apiCollections.size() + " api collections");
-                                    SingleTypeInfo.fetchCustomDataTypes(t.getId());
-                                    for(ApiCollection apiCollection : apiCollections){
-                                        SampleDataDao.instance.backFillIsQueryParamInSingleTypeInfo(apiCollection.getId());
-                                    }
-                                    logger.infoAndAddToDb("Completed backfill query params for account " + t.getId() + " in " + (Context.now() - now) + " seconds");
-                                } catch (Exception e) {
-                                    logger.errorAndAddToDb(e, "Error while filling query params");
-                                }
-                                
+                // This migration only applies to three known accounts.
+                AccountTask.instance.executeTaskForAccountIds(new HashSet<>(Arrays.asList(
+                        1000000, 1718042191, 1736798101)), t -> {
+                    Context.accountId.set(t.getId());
+                    Context.contextSource.set(com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE.API);
+                    logger.info("Starting backfill query params for account " + t.getId());
+                    int backfillStart = Context.now();
+                    BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(Filters.empty());
+                    if (backwardCompatibility != null && backwardCompatibility.getFillQueryParams() == 0) {
+                        BackwardCompatibilityDao.instance.updateOne(
+                            Filters.eq("_id", backwardCompatibility.getId()),
+                            Updates.set("fillQueryParams", Context.now())
+                        );
+                        try {
+                            List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(
+                                Filters.and(
+                                    Filters.ne(ApiCollection._DEACTIVATED, true),
+                                    Filters.exists(ApiCollection.HOST_NAME, true)
+                                ), Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME)
+                            );
+                            logger.info("Fetched " + apiCollections.size() + " api collections");
+                            SingleTypeInfo.fetchCustomDataTypes(t.getId());
+                            for(ApiCollection apiCollection : apiCollections){
+                                SampleDataDao.instance.backFillIsQueryParamInSingleTypeInfo(apiCollection.getId());
                             }
-                            
+                            logger.info("Completed backfill query params for account " + t.getId() + " in " + (Context.now() - backfillStart) + " seconds");
+                        } catch (Exception e) {
+                            logger.errorAndAddToDb(e, "Error while filling query params");
                         }
+
                     }
                 }, "backfill-query-params");
             }
@@ -2843,21 +2833,21 @@ public class InitializerListener implements ServletContextListener {
         return "true".equalsIgnoreCase(System.getenv(INDEX_SYNC_ENABLED_ENV));
     }
 
-    // Re-runs DaoInit.createIndices() for every account so a build whose DaoInit gained collections or indexes
+    // Re-runs DaoInit.createIndices() for selected accounts so a build whose DaoInit gained collections or indexes
     // converges without a restart-only code path. Off unless ENABLE_INDEX_SYNC_JOB=true (read on every run).
     private void setUpIndexSyncScheduler() {
         // fixed delay, not fixed rate: a slow run never overlaps the next one
         indexSyncScheduler.scheduleWithFixedDelay(() -> {
             try {
-                runIndexSync();
+                runIndexSync(PlanAccountFilter.INSTANCE, isIndexSyncEnabled());
             } catch (Exception e) {
                 logger.errorAndAddToDb(e, "[indexSync] run aborted: " + e, LogDb.DASHBOARD);
             }
         }, 5, 4*60, TimeUnit.MINUTES);
     }
 
-    private static void runIndexSync() {
-        if (!isIndexSyncEnabled()) {
+    static void runIndexSync(PlanAccountFilter filter, boolean enabled) {
+        if (!enabled) {
             logger.info("[indexSync] SKIPPED, " + INDEX_SYNC_ENABLED_ENV + " is not true");
             return;
         }
@@ -2865,11 +2855,11 @@ public class InitializerListener implements ServletContextListener {
         long startMs = System.currentTimeMillis();
         AtomicInteger succeeded = new AtomicInteger();
         AtomicInteger failed = new AtomicInteger();
-        logger.infoAndAddToDb("[indexSync] START", LogDb.DASHBOARD);
-        AccountTask.instance.executeTask(account ->
+        logger.info("[indexSync] START");
+        filter.executeTask(account ->
                 syncIndicesForAccount(account.getId(), DaoInit::createIndices, succeeded, failed), "index-sync");
-        logger.infoAndAddToDb(String.format("[indexSync] DONE accountsSucceeded=%d accountsFailed=%d durationMs=%d",
-                succeeded.get(), failed.get(), System.currentTimeMillis() - startMs), LogDb.DASHBOARD);
+        logger.info(String.format("[indexSync] DONE accountsSucceeded=%d accountsFailed=%d durationMs=%d",
+                succeeded.get(), failed.get(), System.currentTimeMillis() - startMs));
     }
 
     // DaoInit.createIndices() only throws for failures outside an index build (MCollection swallows per-index
@@ -2879,8 +2869,8 @@ public class InitializerListener implements ServletContextListener {
         try {
             createIndices.run();
             succeeded.incrementAndGet();
-            logger.infoAndAddToDb(String.format("[indexSync] account=%d OK durationMs=%d",
-                    accountId, System.currentTimeMillis() - startMs), LogDb.DASHBOARD);
+            logger.info(String.format("[indexSync] account=%d OK durationMs=%d",
+                    accountId, System.currentTimeMillis() - startMs));
         } catch (Exception e) {
             failed.incrementAndGet();
             logger.errorAndAddToDb(e, String.format("[indexSync] account=%d FAILED durationMs=%d error=%s",
@@ -2943,29 +2933,24 @@ public class InitializerListener implements ServletContextListener {
                 Context.accountId.set(1000_000);
                 boolean dibs = callDibs(Cluster.TRIM_CAPPED_COLLECTIONS_CRON, 23 * 60 * 60, 60);
                 if (!dibs) {
-                    logger.debugAndAddToDb("Cron for trimming capped collections not acquired, thus skipping cron", LogDb.DASHBOARD);
+                    logger.info("Skipping capped collection cleanup because another worker holds the lock");
                     return;
                 }
 
-                logger.debug("Starting trimCappedCollectionsJob for all accounts at " + Context.now());
-
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account t) {
-                        try {
-                            trimCappedCollections();
-                        } catch (Exception e) {
-                            logger.errorAndAddToDb(e,
-                                    String.format("Error while running trimCappedCollections for account %d %s",
-                                            Context.accountId.get(), e.toString()),
-                                    LogDb.DASHBOARD);
-                        }
-                    }
-                }, "trim-capped-collections");
-
-                logger.debug("Completed trimCappedCollectionsJob for all accounts at " + Context.now());
+                runCleanupSweep(PlanAccountFilter.INSTANCE);
             }
-        }, 0,1, TimeUnit.DAYS);
+        }, 0, 1, TimeUnit.DAYS);
+    }
+
+    static void runCleanupSweep(PlanAccountFilter filter) {
+        filter.executeTaskSafely(account -> {
+            try {
+                trimCappedCollections();
+            } catch (Exception e) {
+                logger.errorAndAddToDb(e, String.format("Error while running trimCappedCollections for account %d %s",
+                        account.getId(), e.toString()), LogDb.DASHBOARD);
+            }
+        }, "trim-capped-collections");
     }
 
     public static void trimCappedCollections() {
@@ -3950,10 +3935,12 @@ public class InitializerListener implements ServletContextListener {
         }
     }
 
+    void initializeAccounts(PlanAccountFilter filter) {
+        filter.executeTask(account -> runInitializerFunctions(), "context-initializer-secondary");
+    }
+
     public void runInitializerFunctions() {
-        logger.infoAndAddToDb("[initCheck] runInitializerFunctions START for account=" + Context.accountId.get(), LogDb.DASHBOARD);
-        // DaoInit.createIndices();
-        logger.infoAndAddToDb("[initCheck] DaoInit.createIndices() returned for account=" + Context.accountId.get(), LogDb.DASHBOARD);
+        logger.info("[initCheck] runInitializerFunctions START for account=" + Context.accountId.get());
 
         BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(new BasicDBObject());
         if (backwardCompatibility == null) {
@@ -3964,9 +3951,9 @@ public class InitializerListener implements ServletContextListener {
         // backward compatibility
         try {
             setBackwardCompatibilities(backwardCompatibility);
-            logger.warnAndAddToDb("Backward compatibilities set for " + Context.accountId.get(), LogDb.DASHBOARD);
+            logger.info("Backward compatibilities set for " + Context.accountId.get());
             insertPiiSources();
-            logger.warnAndAddToDb("PII sources inserted set for " + Context.accountId.get(), LogDb.DASHBOARD);
+            logger.info("PII sources inserted set for " + Context.accountId.get());
 
             // AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
             // dropSampleDataIfEarlierNotDroped(accountSettings);

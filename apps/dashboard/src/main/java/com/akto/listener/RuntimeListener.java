@@ -26,7 +26,7 @@ import com.akto.log.LoggerMaker.LogDb;
 import com.akto.parsers.HttpCallParser;
 import com.akto.runtime.Main;
 import com.akto.runtime.policies.AktoPolicyNew;
-import com.akto.util.AccountTask;
+import com.akto.utils.crons.PlanAccountFilter;
 import com.akto.utils.AccountHTTPCallParserAktoPolicyInfo;
 import com.akto.utils.Utils;
 import com.google.gson.Gson;
@@ -68,8 +68,17 @@ public class RuntimeListener extends AfterMongoConnectListener {
     private static final LoggerMaker logger = new LoggerMaker(RuntimeListener.class, LogDb.DASHBOARD);
 
     @Override
+    protected boolean isReady() {
+        return PlanAccountFilter.INSTANCE.isReady();
+    }
+
+    @Override
     public void runMainFunction() {
-        AccountTask.instance.executeTask(new Consumer<Account>() {
+        initializeAccounts(PlanAccountFilter.INSTANCE);
+    }
+
+    static void initializeAccounts(PlanAccountFilter filter) {
+        filter.executeTask(new Consumer<Account>() {
             @Override
             public void accept(Account account) {
                 Main.initializeRuntimeHelper();

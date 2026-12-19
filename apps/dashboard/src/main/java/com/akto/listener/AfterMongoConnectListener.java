@@ -17,6 +17,8 @@ public abstract class AfterMongoConnectListener implements ServletContextListene
 
     private final ScheduledExecutorService executorService = Executors.newSingleThreadScheduledExecutor();
 
+    protected boolean isReady() { return true; }
+
     public abstract void runMainFunction() ;
     public abstract int retryAfter();
     @Override
@@ -41,6 +43,10 @@ public abstract class AfterMongoConnectListener implements ServletContextListene
 
                         int now = Context.now();
                         if (runJobFunctions || runJobFunctionsAnyway) {
+                            if (!isReady()) {
+                                Thread.sleep(1000);
+                                continue;
+                            }
                             logger.debug("Starting runtime init functions at " + now);
                             runMainFunction();
                             int now2 = Context.now();
