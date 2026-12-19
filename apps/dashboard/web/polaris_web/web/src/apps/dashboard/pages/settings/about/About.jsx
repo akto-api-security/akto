@@ -126,6 +126,8 @@ function About() {
         acceptableFix: false
     })
     const [blockLogs, setBlockLogs] = useState(false)
+    const [redactGuardrailsLogPayloads, setRedactGuardrailsLogPayloads] = useState(null)
+    const [savingGuardrailsLogRedaction, setSavingGuardrailsLogRedaction] = useState(false)
     const [filterLogPolicy, setFilterLogPolicy] = useState([])
     const [filterLogPolicyText, setFilterLogPolicyText] = useState('')
 
@@ -164,6 +166,7 @@ function About() {
             setCompulsoryDescription(resp.compulsoryDescription)
         }
         setBlockLogs(resp.blockLogs || false)
+        setRedactGuardrailsLogPayloads(resp.redactGuardrailsLogPayloads === true)
         const policyList = resp.filterLogPolicy || []
         setFilterLogPolicy(policyList)
         setFilterLogPolicyText(policyList.join('\n'))
@@ -463,6 +466,22 @@ function About() {
         func.setToast(true, false, "Block logs setting updated successfully.");
     }
 
+    const handleGuardrailsLogRedactionToggle = async (value) => {
+        if (savingGuardrailsLogRedaction || value === redactGuardrailsLogPayloads) {
+            return
+        }
+        setSavingGuardrailsLogRedaction(true)
+        try {
+            await settingRequests.updateGuardrailsLogRedaction(value)
+            setRedactGuardrailsLogPayloads(value)
+            func.setToast(true, false, "Guardrails Service log redaction updated.")
+        } catch (error) {
+            func.setToast(true, true, "Failed to update Guardrails Service log redaction.")
+        } finally {
+            setSavingGuardrailsLogRedaction(false)
+        }
+    }
+
     const handleFilterLogPolicySave = async () => {
         try {
             // Convert text to array by splitting on newlines and filtering empty strings
@@ -517,6 +536,12 @@ function About() {
                     onToggle={handleBlockLogsToggle}
                     initial={blockLogs}
                     disabled={window.USER_ROLE !== 'ADMIN'}
+                />
+                <ToggleComponent
+                    text="Redact Guardrails Service log payloads"
+                    onToggle={handleGuardrailsLogRedactionToggle}
+                    initial={redactGuardrailsLogPayloads}
+                    disabled={redactGuardrailsLogPayloads === null || savingGuardrailsLogRedaction || !canCall('api/updateGuardrailsLogRedaction')}
                 />
                 <VerticalStack gap={2}>
                     <Text color="subdued">Filter Log Policy</Text>
