@@ -67,15 +67,15 @@ public class SyncCron {
                     public void accept(Account t) {
                         if (DormantAccountFilter.isDormant(t.getId(), accountsWithRecentUserLogin)) {
                             dormantAccounts.incrementAndGet();
-                            loggerMaker.debugAndAddToDb("Skipping risk info mapping for dormant account: " + t.getId(), LogDb.DASHBOARD);
+                            loggerMaker.debug("acc: {}, Skipping risk info mapping for dormant account: {}", Context.accountId.get(), t.getId());
                             return;
                         }
                         processedAccounts.incrementAndGet();
                         long accountStartMs = System.currentTimeMillis();
-                        loggerMaker.warnAndAddToDb("Cron for mapping risk info picked up by " + t.getId(), LogDb.DASHBOARD);
+                        loggerMaker.info("acc: {}, Cron for mapping risk info picked up by {}", Context.accountId.get(), t.getId());
                         AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
                         LastCronRunInfo lastRunTimerInfo = accountSettings.getLastUpdatedCronInfo();
-                        loggerMaker.debugAndAddToDb("Cron for updating new parameters, new endpoints and severity score picked up " + accountSettings.getId(), LogDb.DASHBOARD);
+                        loggerMaker.debug("acc: {}, Cron for updating new parameters, new endpoints and severity score picked up {}", Context.accountId.get(), accountSettings.getId());
                         try {
                             int endTs = Context.now();
                             int startTs = endTs - SYNC_CRON_INTERVAL_MINUTES * 60;
@@ -183,7 +183,7 @@ public class SyncCron {
                     @Override
                     public void accept(Account t) {
                         processedAccounts.incrementAndGet();
-                        loggerMaker.debugAndAddToDb("Cron for updating malicious MCP server tags picked up for account " + t.getId(), LogDb.DASHBOARD);
+                        loggerMaker.debug("acc: {}, Cron for updating malicious MCP server tags picked up for account {}", Context.accountId.get(), t.getId());
                         try {
                             // Update malicious-mcp-server tags based on tool analysis (malicious names, descriptions, name-description mismatches)
                             updateMaliciousMcpServerTags();
@@ -251,7 +251,7 @@ public class SyncCron {
 
                     // Check if we need to analyze (tools may have changed)
                     if (!shouldAnalyzeCollection(collection, toolsListApi)) {
-                        loggerMaker.debugAndAddToDb(String.format("Skipping collection %d - tools haven't changed since last check", collectionId), LogDb.DASHBOARD);
+                        loggerMaker.debug("acc: {}, Skipping collection {} - tools haven't changed since last check", Context.accountId.get(), collectionId);
                         // Keep existing malicious tag status (don't update tags for skipped collections)
                         continue;
                     }
