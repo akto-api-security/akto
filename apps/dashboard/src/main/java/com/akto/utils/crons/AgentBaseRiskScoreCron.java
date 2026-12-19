@@ -9,6 +9,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.bson.Document;
@@ -66,13 +67,15 @@ public class AgentBaseRiskScoreCron {
                 loggerMaker.debugAndAddToDb("Agent base risk score cron dibs not acquired, thus skipping cron");
                 return;
             }
-            AccountTask.instance.executeTask(this::processAccount, "agent-base-risk-score-cron");
+            Consumer<String> logProgress = message -> loggerMaker.info("acc: {}, {}", Context.accountId.get(), message);
+            AccountTask.instance.executeTask(account -> processAccount(account, logProgress, logProgress),
+                "agent-base-risk-score-cron");
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in agent base risk score cron: " + e.getMessage());
         }
     }
 
-    private void processAccount(Account account) {
+    private void processAccount(Account account, Consumer<String> logSkip, Consumer<String> logProgress) {
         int accountId = account.getId();
         try {
             if (!ALLOWED_ACCOUNT_IDS.contains(accountId)) {
@@ -81,17 +84,17 @@ public class AgentBaseRiskScoreCron {
 
             FeatureAccess featureAccess = UsageMetricUtils.getFeatureAccessSaas(accountId, TestExecutorModifier._AKTO_GPT_AI);
             if (featureAccess == null || !featureAccess.getIsGranted()) {
-                loggerMaker.debugAndAddToDb("Agent base risk score cron: skipping accountId=" + accountId
+                logSkip.accept("Agent base risk score cron: skipping accountId=" + accountId
                     + " (feature access not granted)");
                 return;
             }
 
             List<ApiCollection> candidates = findCandidates();
             if (candidates.isEmpty()) {
-                loggerMaker.debugAndAddToDb("Agent base risk score cron: no candidates found for accountId=" + accountId);
+                logSkip.accept("Agent base risk score cron: no candidates found for accountId=" + accountId);
                 return;
             }
-            loggerMaker.infoAndAddToDb("Agent base risk score cron processing accountId=" + accountId
+            logProgress.accept("Agent base risk score cron processing accountId=" + accountId
                 + ", candidates=" + candidates.size());
 
             Map<String, AgentBaseRiskScore> cacheMap = loadCache();
@@ -122,7 +125,7 @@ public class AgentBaseRiskScoreCron {
 
             if (!apiCollectionUpdates.isEmpty()) {
                 ApiCollectionsDao.instance.bulkWrite(apiCollectionUpdates, new BulkWriteOptions().ordered(false));
-                loggerMaker.infoAndAddToDb("Agent base risk score cron scored " + apiCollectionUpdates.size()
+                logProgress.accept("Agent base risk score cron scored " + apiCollectionUpdates.size()
                     + "/" + candidates.size() + " collections for accountId=" + accountId);
             }
             if (!cacheUpdates.isEmpty()) {
@@ -242,6 +245,6 @@ public class AgentBaseRiskScoreCron {
             loggerMaker.errorAndAddToDb("forceRunForAccount: no account found for accountId=" + accountId);
             return;
         }
-        processAccount(account);
+        processAccount(account, loggerMaker::debugAndAddToDb, loggerMaker::infoAndAddToDb);
     }
 }
