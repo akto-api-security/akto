@@ -1,3 +1,11 @@
+# Keep PyTorch, Transformers and the original weights out of the runtime image.
+FROM python:3.11-slim AS model-builder
+WORKDIR /build
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.9.1
+RUN pip install --no-cache-dir transformers==4.50.3 tokenizers==0.21.4 sentencepiece protobuf onnx==1.19.1 onnxruntime==1.32.0
+COPY build_model.py .
+RUN python build_model.py /model
+
 FROM fedora:44
 
 WORKDIR /app
@@ -12,12 +20,15 @@ RUN python3.13 -m pip install --no-cache-dir --upgrade pip setuptools wheel \
 
 # Presidio defaults to en_core_web_lg; bake the small model and pin via SPACY_MODEL.
 ENV SPACY_MODEL=en_core_web_sm
-RUN python3.13 -m spacy download ${SPACY_MODEL}
+RUN python3.13 -m pip install --no-cache-dir \
+    https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
 
+COPY --from=model-builder /model /app/model
 COPY src/ .
 
-# Fail the image build if Presidio cannot load the baked model (no runtime pip).
-RUN python3.13 -c "from anonymizer_service import analyzer; print('presidio ready', analyzer)"
+# Verify both models are usable without runtime downloads.
+RUN --network=none ANONYMIZER_MULTILINGUAL_ENABLED=true python3.13 -c \
+    "from anonymizer_service import multilingual; assert multilingual.non_english('hola', 'es')"
 
 ENV PYTHONUNBUFFERED=1
 ENV PORT=8093
