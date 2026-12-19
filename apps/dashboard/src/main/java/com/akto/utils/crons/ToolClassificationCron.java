@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import org.bson.conversions.Bson;
@@ -61,35 +62,40 @@ public class ToolClassificationCron {
                 loggerMaker.infoAndAddToDb("Tool classification cron dibs not acquired, thus skipping cron");
                 return;
             }
-            AccountTask.instance.executeTask(account -> processAccount(account, false), "tool-classification-cron");
+            Consumer<String> logProgress = message -> loggerMaker.info("acc: {}, {}", Context.accountId.get(), message);
+            AccountTask.instance.executeTask(account -> processAccount(account, false, logProgress), "tool-classification-cron");
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in tool classification cron: " + e.getMessage());
         }
     }
 
     void processAccount(Account account, boolean forceRefresh) {
+        processAccount(account, forceRefresh, loggerMaker::infoAndAddToDb);
+    }
+
+    private void processAccount(Account account, boolean forceRefresh, Consumer<String> logProgress) {
         int accountId = account.getId();
         try {
             if (!UsageMetricUtils.isSecurityTypeAgenticGranted(accountId)) {
-                loggerMaker.infoAndAddToDb("Tool classification cron: skipping accountId=" + accountId
+                logProgress.accept("Tool classification cron: skipping accountId=" + accountId
                         + " (SECURITY_TYPE_AGENTIC not granted)");
                 return;
             }
 
             FeatureAccess featureAccess = UsageMetricUtils.getFeatureAccessSaas(accountId, TestExecutorModifier._AKTO_GPT_AI);
             if (featureAccess == null || !featureAccess.getIsGranted()) {
-                loggerMaker.infoAndAddToDb("Tool classification cron: skipping accountId=" + accountId
+                logProgress.accept("Tool classification cron: skipping accountId=" + accountId
                         + " (feature access not granted)");
                 return;
             }
 
             List<ApiInfo> candidates = findCandidates(forceRefresh);
             if (candidates.isEmpty()) {
-                loggerMaker.infoAndAddToDb("Tool classification cron: no candidates for accountId=" + accountId);
+                logProgress.accept("Tool classification cron: no candidates for accountId=" + accountId);
                 return;
             }
 
-            loggerMaker.infoAndAddToDb("Tool classification cron processing accountId=" + accountId
+            logProgress.accept("Tool classification cron processing accountId=" + accountId
                     + ", candidates=" + candidates.size());
 
             long startMs = System.currentTimeMillis();
@@ -103,7 +109,7 @@ public class ToolClassificationCron {
             if (!updates.isEmpty()) {
                 ApiInfoDao.instance.bulkWrite(updates, new BulkWriteOptions().ordered(false));
             }
-            loggerMaker.infoAndAddToDb("Tool classification cron finished accountId=" + accountId
+            logProgress.accept("Tool classification cron finished accountId=" + accountId
                     + ", classified=" + updates.size() + "/" + candidates.size()
                     + ", took=" + (System.currentTimeMillis() - startMs) + "ms");
         } catch (Exception e) {

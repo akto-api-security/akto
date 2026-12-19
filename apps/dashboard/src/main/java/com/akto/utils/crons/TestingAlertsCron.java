@@ -168,7 +168,8 @@ public class TestingAlertsCron {
                 String message = "Mini-testing module heartbeat not received for account " + account.getId() + " in last " + HEARTBEAT_THRESHOLD_SECONDS + " seconds" + formatOrgInfo(org);
                 sendToTestingAlertsSlack(message);
             } else {
-                logger.debugAndAddToDb("Mini-testing module heartbeat is functional for account " + account.getId() + ". Found " + moduleInfos.size() + " active instance(s)");
+                logger.info("acc: {}, Mini-testing module heartbeat is functional for account {}. Found {} active instance(s)",
+                        Context.accountId.get(), account.getId(), moduleInfos.size());
             }
         } catch (Exception e) {
             logger.errorAndAddToDb(e, "Error while checking mini-testing heartbeat for account " + account.getId());
