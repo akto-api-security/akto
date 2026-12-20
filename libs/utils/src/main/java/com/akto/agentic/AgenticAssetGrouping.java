@@ -1,5 +1,6 @@
 package com.akto.agentic;
 
+import com.akto.jobs.executors.AIAgentConnectorConstants;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -29,9 +30,13 @@ import com.mongodb.client.model.Projections;
  */
 public final class AgenticAssetGrouping {
 
-    private static final String NEW_RELIC = "NEW_RELIC";
-
     private AgenticAssetGrouping() {}
+
+    /** Connectors that import whole agent runs as traces: each agent is its own asset, keyed on the collection host. */
+    public static boolean isImportedTraceSource(String source) {
+        return AIAgentConnectorConstants.CONNECTOR_TYPE_NEW_RELIC.equals(source)
+                || AIAgentConnectorConstants.CONNECTOR_TYPE_DATADOG.equals(source);
+    }
 
     // ==================== Server-side pagination for Agentic Assets ====================
     // See the class-level doc comment and atlas-scale-test/DASHBOARD_OPTIMIZATION.md for why this
@@ -98,7 +103,7 @@ public final class AgenticAssetGrouping {
 
     // The agent group a collection belongs to, as classifyAllGroups keys it; null when it has no agent tag.
     public static String agentGroupKey(ApiCollection c) {
-        if (c != null && NEW_RELIC.equals(AgenticObserveUtil.getTagValue(c.getEnvType(), "source"))) return c.getHostName();
+        if (c != null && isImportedTraceSource(AgenticObserveUtil.getTagValue(c.getEnvType(), "source"))) return c.getHostName();
         CollectionTags assetTag = AgenticObserveUtil.findAssetTag(c);
         if (assetTag == null || StringUtils.isBlank(assetTag.getValue())
                 || Constants.AKTO_BROWSER_LLM_AGENT_TAG.equals(assetTag.getKeyName())) return null;
@@ -200,12 +205,13 @@ public final class AgenticAssetGrouping {
             List<String> sensitive = sensitiveMap != null ? sensitiveMap.get(idStr) : null;
             String deviceId = AgenticObserveUtil.extractEndpointId(hostName);
 
-            if (NEW_RELIC.equals(AgenticObserveUtil.getTagValue(envType, "source"))) {
+            String importedSource = AgenticObserveUtil.getTagValue(envType, "source");
+            if (isImportedTraceSource(importedSource)) {
                 GroupSummary agent = groups.computeIfAbsent("agent|" + hostName, k -> {
                     GroupSummary summary = new GroupSummary(hostName, "agent");
                     summary.name = StringUtils.defaultIfBlank(AgenticObserveUtil.getTagValue(envType, "bot-name"), hostName);
                     summary.clientType = AgenticObserveUtil.CLIENT_TYPE_AI_AGENT;
-                    summary.connectorSource = NEW_RELIC;
+                    summary.connectorSource = importedSource;
                     return summary;
                 });
                 agent.accumulateCheap(c, hostName, envType, collRisk, collTraffic, null, sensitive);

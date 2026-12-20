@@ -32,6 +32,7 @@ public final class AIAgentConnectorUtils {
         CONNECTOR_TO_JOB_TYPE.put(CONNECTOR_TYPE_GCP_VERTEX_AI, JOB_TYPE_AI_AGENT_CONNECTOR);
         CONNECTOR_TO_JOB_TYPE.put(CONNECTOR_TYPE_SNOWFLAKE, JOB_TYPE_AI_AGENT_CONNECTOR);
         CONNECTOR_TO_JOB_TYPE.put(CONNECTOR_TYPE_NEW_RELIC, JOB_TYPE_AI_AGENT_CONNECTOR);
+        CONNECTOR_TO_JOB_TYPE.put(CONNECTOR_TYPE_DATADOG, JOB_TYPE_AI_AGENT_CONNECTOR);
         CONNECTOR_TO_JOB_TYPE.put(CONNECTOR_TYPE_SALESFORCE, JOB_TYPE_AI_AGENT_CONNECTOR);
         CONNECTOR_TO_JOB_TYPE.put(CONNECTOR_TYPE_ANTHROPIC, JOB_TYPE_AI_AGENT_CONNECTOR);
         CONNECTOR_TO_JOB_TYPE.put(CONNECTOR_TYPE_OPENAI, JOB_TYPE_AI_AGENT_CONNECTOR);
@@ -59,16 +60,26 @@ public final class AIAgentConnectorUtils {
     }
 
     public static HttpUrl getDataIngestionEndpoint(String url) {
+        return ingestionEndpoint(url, "/api/ingestData");
+    }
+
+    /** The data ingestion service's guardrails-and-ingest endpoint, from the same base URL the user entered. */
+    public static HttpUrl getHttpProxyEndpoint(String url) {
+        return ingestionEndpoint(url, "/api/http-proxy");
+    }
+
+    private static HttpUrl ingestionEndpoint(String url, String endpointPath) {
         HttpUrl base = url == null ? null : HttpUrl.parse(url);
         if (base == null || !base.username().isEmpty() || !base.password().isEmpty()
                 || base.query() != null || base.fragment() != null) {
             return null;
         }
-        String ingestPath = "/api/ingestData";
         String path = base.encodedPath().replaceFirst("/+$", "");
-        if (!path.endsWith(ingestPath)) {
-            path += ingestPath;
+        for (String known : new String[]{"/api/ingestData", "/api/http-proxy"}) {
+            if (path.endsWith(known)) {
+                path = path.substring(0, path.length() - known.length());
+            }
         }
-        return base.newBuilder().encodedPath(path).build();
+        return base.newBuilder().encodedPath(path + endpointPath).build();
     }
 }

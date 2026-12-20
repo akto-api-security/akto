@@ -26,7 +26,9 @@ public final class AIAgentConnectorConstants {
             "databricks",
             "snowflake",
             "vertex_ai_custom_deployed_model",
-            "salesforce"
+            "salesforce",
+            // Imports finished traces from Datadog LLM Observability after the fact
+            "datadog"
         ))
     );
 
@@ -51,6 +53,14 @@ public final class AIAgentConnectorConstants {
     public static final String CONFIG_NEW_RELIC_CURSOR_MS = "NEW_RELIC_CURSOR_MS";
     public static final String CONFIG_NEW_RELIC_BACKFILL_CURSOR_MS = "NEW_RELIC_BACKFILL_CURSOR_MS";
     public static final int DEFAULT_NEW_RELIC_INTERVAL_SECONDS = 300;
+    public static final String CONNECTOR_TYPE_DATADOG = "DATADOG";
+    public static final String CONFIG_DATADOG_API_KEY = "DATADOG_API_KEY";
+    public static final String CONFIG_DATADOG_APP_KEY = "DATADOG_APP_KEY";
+    public static final String CONFIG_DATADOG_SITE = "DATADOG_SITE";
+    public static final String CONFIG_DATADOG_ML_APP = "DATADOG_ML_APP";
+    public static final String CONFIG_DATADOG_CURSOR_MS = "DATADOG_CURSOR_MS";
+    public static final String CONFIG_DATADOG_DONE_TRACE_IDS = "DATADOG_DONE_TRACE_IDS";
+    public static final int DEFAULT_DATADOG_INTERVAL_SECONDS = 300;
     public static final String CONNECTOR_TYPE_AZURE_FOUNDRY = "AZURE_FOUNDRY";
     public static final String CONNECTOR_TYPE_GCP_VERTEX_AI = "GCP_VERTEX_AI";
     public static final String CONNECTOR_TYPE_VERTEX_AI_CUSTOM_DEPLOYED_MODEL = "VERTEX_AI_CUSTOM_DEPLOYED_MODEL";

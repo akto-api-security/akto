@@ -317,12 +317,12 @@ const api = {
         })
     },
 
-    saveDataDogConnector(datadogApiKey, datadogAppKey, datadogSite, serviceNames) {
-        return request({
-            url: '/api/saveDataDogConfigs',
-            method: 'post',
-            data: {datadogApiKey, datadogAppKey, datadogSite, serviceNames}
-        })
+    fetchDatadogTraceImport() {
+        return request({ url: '/api/fetchDatadogTraceImport', method: 'post', data: {} })
+    },
+
+    removeDatadogTraceImport() {
+        return request({ url: '/api/removeDatadogTraceImport', method: 'post', data: {} })
     },
 
     fetchMicrosoftDefenderIntegration() {
