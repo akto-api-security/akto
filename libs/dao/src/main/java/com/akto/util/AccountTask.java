@@ -210,6 +210,12 @@ public class AccountTask {
         runForAccounts(ACTIVE_FILTER, true, consumeAccount, taskName);
     }
 
+    public void executeTaskForAccountIds(Set<Integer> ids, Consumer<Account> consumeAccount, String taskName) {
+        if (!ids.isEmpty()) {
+            runForAccounts(Filters.and(ACTIVE_FILTER, Filters.in(Constants.ID, ids)), true, consumeAccount, taskName);
+        }
+    }
+
     public void executeTaskHybridAccounts(Consumer<Account> consumeAccount, String taskName) {
         runForAccounts(Filters.and(ACTIVE_FILTER, Filters.eq(Account.HYBRID_SAAS_ACCOUNT, true)), false, consumeAccount, taskName);
     }

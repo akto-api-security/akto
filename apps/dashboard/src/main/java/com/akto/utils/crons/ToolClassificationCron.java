@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import org.bson.conversions.Bson;
@@ -28,7 +29,6 @@ import com.akto.log.LoggerMaker.LogDb;
 import com.akto.mcp.McpSchema;
 import com.akto.service.insights.InsightClassificationHelper;
 import com.akto.task.Cluster;
-import com.akto.util.AccountTask;
 import com.akto.util.Constants;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.mongodb.client.model.BulkWriteOptions;
@@ -58,38 +58,47 @@ public class ToolClassificationCron {
         try {
             Context.accountId.set(1_000_000);
             if (!callDibs(Cluster.TOOL_CLASSIFICATION_CRON_INFO, 21300, 60)) {
-                loggerMaker.infoAndAddToDb("Tool classification cron dibs not acquired, thus skipping cron");
+                loggerMaker.info("Tool classification cron dibs not acquired, thus skipping cron");
                 return;
             }
-            AccountTask.instance.executeTask(account -> processAccount(account, false), "tool-classification-cron");
+            runScheduledAccounts(PlanAccountFilter.INSTANCE);
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "Error in tool classification cron: " + e.getMessage());
         }
     }
 
+    void runScheduledAccounts(PlanAccountFilter filter) {
+        Consumer<String> logProgress = message -> loggerMaker.info("acc: {}, {}", Context.accountId.get(), message);
+        filter.executeTask(account -> processAccount(account, false, logProgress), "tool-classification-cron");
+    }
+
     void processAccount(Account account, boolean forceRefresh) {
+        processAccount(account, forceRefresh, loggerMaker::infoAndAddToDb);
+    }
+
+    private void processAccount(Account account, boolean forceRefresh, Consumer<String> logProgress) {
         int accountId = account.getId();
         try {
             if (!UsageMetricUtils.isSecurityTypeAgenticGranted(accountId)) {
-                loggerMaker.infoAndAddToDb("Tool classification cron: skipping accountId=" + accountId
+                logProgress.accept("Tool classification cron: skipping accountId=" + accountId
                         + " (SECURITY_TYPE_AGENTIC not granted)");
                 return;
             }
 
             FeatureAccess featureAccess = UsageMetricUtils.getFeatureAccessSaas(accountId, TestExecutorModifier._AKTO_GPT_AI);
             if (featureAccess == null || !featureAccess.getIsGranted()) {
-                loggerMaker.infoAndAddToDb("Tool classification cron: skipping accountId=" + accountId
+                logProgress.accept("Tool classification cron: skipping accountId=" + accountId
                         + " (feature access not granted)");
                 return;
             }
 
             List<ApiInfo> candidates = findCandidates(forceRefresh);
             if (candidates.isEmpty()) {
-                loggerMaker.infoAndAddToDb("Tool classification cron: no candidates for accountId=" + accountId);
+                logProgress.accept("Tool classification cron: no candidates for accountId=" + accountId);
                 return;
             }
 
-            loggerMaker.infoAndAddToDb("Tool classification cron processing accountId=" + accountId
+            logProgress.accept("Tool classification cron processing accountId=" + accountId
                     + ", candidates=" + candidates.size());
 
             long startMs = System.currentTimeMillis();
@@ -103,7 +112,7 @@ public class ToolClassificationCron {
             if (!updates.isEmpty()) {
                 ApiInfoDao.instance.bulkWrite(updates, new BulkWriteOptions().ordered(false));
             }
-            loggerMaker.infoAndAddToDb("Tool classification cron finished accountId=" + accountId
+            logProgress.accept("Tool classification cron finished accountId=" + accountId
                     + ", classified=" + updates.size() + "/" + candidates.size()
                     + ", took=" + (System.currentTimeMillis() - startMs) + "ms");
         } catch (Exception e) {

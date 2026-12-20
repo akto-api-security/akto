@@ -2547,11 +2547,8 @@ public class InitializerListener implements ServletContextListener {
                     }
                 }, "context-initializer");
 
-                if (runJobFunctions > 0) {
-                    // a container for the jobs: only the accounts that are not dormant are loaded and refreshed, dormant accounts are never read
-                    SingleTypeInfo.init(DormantAccountFilter::fetchNotDormantTest);
-                } else {
-                    // a container with users: every account is loaded, so the screens of a dormant account an Akto user opens are complete
+                if (runJobFunctions <= 0) {
+                    // User-facing containers need data types for every account.
                     SingleTypeInfo.init();
                 }
 
@@ -2561,8 +2558,14 @@ public class InitializerListener implements ServletContextListener {
 
                     JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
                     agentBaseRiskScoreCron.setUpAgentBaseRiskScoreCronScheduler();
-                    toolClassificationCron.setUpToolClassificationCronScheduler();
-                    agenticPostureScoreCron.setUpAgenticPostureScoreCronScheduler();
+                    PlanAccountFilter.INSTANCE.initialize(executorService, () -> {
+                        if (runJobFunctions > 0) {
+                            SingleTypeInfo.init(DormantAccountFilter::fetchNotDormantTest,
+                                PlanAccountFilter.INSTANCE::executeTaskSafely);
+                        }
+                        toolClassificationCron.setUpToolClassificationCronScheduler();
+                        agenticPostureScoreCron.setUpAgenticPostureScoreCronScheduler();
+                    });
                     // Disabled temporarily: Azure OpenAI input-token cost.
                     // collectionDescriptionCron.setUpCollectionDescriptionCronScheduler();
                     // endpointDescriptionCron.setUpEndpointDescriptionCronScheduler();

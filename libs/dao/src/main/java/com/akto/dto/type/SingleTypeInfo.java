@@ -4,6 +4,7 @@ import com.akto.dao.AktoDataTypeDao;
 import com.akto.dao.CustomAuthTypeDao;
 import com.akto.dao.CustomDataTypeDao;
 import com.akto.dao.context.Context;
+import com.akto.dto.Account;
 import com.akto.dto.AktoDataType;
 import com.akto.dto.CustomAuthType;
 import com.akto.dto.CustomDataType;
@@ -29,6 +30,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -97,13 +100,18 @@ public class SingleTypeInfo {
      *                          runs with Context.accountId set. null refreshes every account on every run.
      */
     public static void init(Supplier<Predicate<Integer>> accountsToRefresh) {
+        init(accountsToRefresh, AccountTask.instance::executeTask);
+    }
+
+    public static void init(Supplier<Predicate<Integer>> accountsToRefresh,
+                            BiConsumer<Consumer<Account>, String> executeAccounts) {
         scheduler.scheduleAtFixedRate(new Runnable() {
             public void run() {
                 long startMs = System.currentTimeMillis();
                 Predicate<Integer> refresh = accountsToRefresh == null ? accountId -> true : accountsToRefresh.get();
                 AtomicInteger refreshed = new AtomicInteger();
                 AtomicInteger skipped = new AtomicInteger();
-                AccountTask.instance.executeTask(t -> {
+                executeAccounts.accept(t -> {
                     if (!refresh.test(t.getId())) {
                         skipped.incrementAndGet();
                         return;
