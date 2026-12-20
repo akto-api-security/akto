@@ -297,7 +297,7 @@ public class InitializerListener implements ServletContextListener {
     private final ScheduledExecutorService groupSyncExecutorService = Executors.newSingleThreadScheduledExecutor();
     private static final int API_GROUPS_SYNC_INTERVAL_MINUTES = 90;
 
-    public static boolean connectedToMongo = false;
+    public static volatile boolean connectedToMongo = false;
 
     SyncCron syncCronInfo = new SyncCron();
     TokenGeneratorCron tokenGeneratorCron = new TokenGeneratorCron();
@@ -2813,15 +2813,15 @@ public class InitializerListener implements ServletContextListener {
 
                 boolean runJobs = runJobFunctions || runJobFunctionsAnyway;
                 PlanAccountFilter.INSTANCE.initialize(executorService,
-                    () -> startPlanFilteredJobs(runJobs, runJobFunctionsAnyway));
+                    () -> {
+                        startPlanFilteredJobs(runJobs, runJobFunctionsAnyway);
+                        backfillQueryParams(PlanAccountFilter.INSTANCE);
+                    });
 
                 int now = Context.now();
                 if (runJobs) {
                     logger.warn("Starting init functions and scheduling jobs at " + now);
                     setUpGuardrailServiceUrlLatencyScheduler();
-                    ApiInfoBackfillJob.apiInfoBackfillScheduler();
-                    DiscoveredTimestampBackfillJob.discoveredTimestampBackfillScheduler();
-                    ModuleInfoCleanupJob.runOnce();
                     if(runJobFunctionsAnyway) {
                         crons.trafficAlertsScheduler();
 //                        crons.insertHistoricalDataJob();
@@ -2865,46 +2865,41 @@ public class InitializerListener implements ServletContextListener {
                     }
                 }
 
-                // run backward fill job for query params
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account t) {
-                        if(t.getId() == 1000000 || t.getId() == 1718042191 || t.getId() == 1736798101){
-                            Context.accountId.set(t.getId());
-                            Context.contextSource.set(com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE.API);
-                            logger.infoAndAddToDb("Starting backfill query params for account " + t.getId());
-                            int now = Context.now();
-                            BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(Filters.empty());
-                            if(backwardCompatibility.getFillQueryParams() == 0){
-                                BackwardCompatibilityDao.instance.updateOne(
-                                    Filters.eq("_id", backwardCompatibility.getId()),
-                                    Updates.set("fillQueryParams", Context.now())
-                                );
-                                try {
-                                    List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(
-                                        Filters.and(
-                                            Filters.ne(ApiCollection._DEACTIVATED, true),
-                                            Filters.exists(ApiCollection.HOST_NAME, true)
-                                        ), Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME)
-                                    );
-                                    logger.infoAndAddToDb("Fetched " + apiCollections.size() + " api collections");
-                                    SingleTypeInfo.fetchCustomDataTypes(t.getId());
-                                    for(ApiCollection apiCollection : apiCollections){
-                                        SampleDataDao.instance.backFillIsQueryParamInSingleTypeInfo(apiCollection.getId());
-                                    }
-                                    logger.infoAndAddToDb("Completed backfill query params for account " + t.getId() + " in " + (Context.now() - now) + " seconds");
-                                } catch (Exception e) {
-                                    logger.errorAndAddToDb(e, "Error while filling query params");
-                                }
-
-                            }
-
-                        }
-                    }
-                }, "backfill-query-params");
             }
         }, 0, TimeUnit.SECONDS);
+    }
 
+    static void backfillQueryParams(PlanAccountFilter filter) {
+        filter.executeTask(t -> {
+            if (t.getId() != 1000000 && t.getId() != 1718042191 && t.getId() != 1736798101) return;
+            Context.accountId.set(t.getId());
+            Context.contextSource.set(com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE.API);
+            logger.infoAndAddToDb("Starting backfill query params for account " + t.getId());
+            int now = Context.now();
+            BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(Filters.empty());
+            if(backwardCompatibility.getFillQueryParams() == 0){
+                BackwardCompatibilityDao.instance.updateOne(
+                    Filters.eq("_id", backwardCompatibility.getId()),
+                    Updates.set("fillQueryParams", Context.now())
+                );
+                try {
+                    List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(
+                        Filters.and(
+                            Filters.ne(ApiCollection._DEACTIVATED, true),
+                            Filters.exists(ApiCollection.HOST_NAME, true)
+                        ), Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME)
+                    );
+                    logger.infoAndAddToDb("Fetched " + apiCollections.size() + " api collections");
+                    SingleTypeInfo.fetchCustomDataTypes(t.getId());
+                    for(ApiCollection apiCollection : apiCollections){
+                        SampleDataDao.instance.backFillIsQueryParamInSingleTypeInfo(apiCollection.getId());
+                    }
+                    logger.infoAndAddToDb("Completed backfill query params for account " + t.getId() + " in " + (Context.now() - now) + " seconds");
+                } catch (Exception e) {
+                    logger.errorAndAddToDb(e, "Error while filling query params");
+                }
+            }
+        }, "backfill-query-params");
     }
 
     private void startPlanFilteredJobs(boolean runJobs, boolean runJobFunctionsAnyway) {
@@ -2912,6 +2907,9 @@ public class InitializerListener implements ServletContextListener {
         if (!runJobs) {
             return;
         }
+        ModuleInfoCleanupJob.runOnce();
+        DiscoveredTimestampBackfillJob.discoveredTimestampBackfillScheduler();
+        ApiInfoBackfillJob.apiInfoBackfillScheduler();
         updateSensitiveInfoInApiInfo.setUpSensitiveMapInApiInfoScheduler();
         setUpIntercomEventsScheduler();
         setUpApiGroupsSync();

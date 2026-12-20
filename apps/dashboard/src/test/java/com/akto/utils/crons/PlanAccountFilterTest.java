@@ -17,6 +17,8 @@ import java.util.function.Consumer;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -32,6 +34,7 @@ public class PlanAccountFilterTest {
     @Test
     public void allAccountsBypassesBilling() {
         PlanAccountFilter disabled = new PlanAccountFilter(organizations, tasks, "false");
+        assertTrue(disabled.isReady());
         disabled.initialize(executor, startJobs);
         verify(startJobs).run();
         verifyNoInteractions(executor);
@@ -69,6 +72,7 @@ public class PlanAccountFilterTest {
             .thenReturn(Collections.emptySet());
         filter.initialize(executor, startJobs);
         filter.executeTask(consumer, "test");
+        assertTrue(filter.isReady());
         verifyNoInteractions(tasks);
     }
 
@@ -84,8 +88,10 @@ public class PlanAccountFilterTest {
             .thenThrow(new IllegalStateException("unavailable")).thenReturn(Collections.singleton(7));
         filter.initialize(executor, startJobs);
         filter.executeTask(consumer, "test");
+        assertFalse(filter.isReady());
         verifyNoInteractions(startJobs, tasks);
         scheduled(1, TimeUnit.MINUTES).run();
+        assertTrue(filter.isReady());
         verify(startJobs).run();
         filter.executeTask(consumer, "test");
         verify(tasks).executeTaskForAccountIds(Collections.singleton(7), consumer, "test");

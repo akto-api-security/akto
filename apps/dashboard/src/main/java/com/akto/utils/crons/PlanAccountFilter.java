@@ -24,7 +24,11 @@ public final class PlanAccountFilter {
     private final OrganizationsDao organizations;
     private final AccountTask accountTask;
     private final boolean enabled;
-    private volatile Set<Integer> accountIds = Collections.emptySet();
+    private volatile Set<Integer> accountIds;
+
+    public boolean isReady() {
+        return !enabled || accountIds != null;
+    }
 
     PlanAccountFilter(OrganizationsDao organizations, AccountTask accountTask, String enabled) {
         this.enabled = Boolean.parseBoolean(enabled);
@@ -47,7 +51,7 @@ public final class PlanAccountFilter {
                 Filters.in(Organization.PLAN_TYPE, "Enterprise", "Professional", "Trial", "TRIAL"));
             accountIds = Collections.unmodifiableSet(new HashSet<>(ids));
         } catch (RuntimeException e) {
-            accountIds = Collections.emptySet();
+            accountIds = null;
             loggerMaker.error("Customer plan lookup failed, retrying in one minute: {}", e.getClass().getSimpleName());
             executor.schedule(() -> refresh(executor, startJobs), 1, TimeUnit.MINUTES);
             return;
@@ -66,7 +70,7 @@ public final class PlanAccountFilter {
                 return;
             }
             Set<Integer> ids = accountIds;
-            if (!ids.isEmpty()) {
+            if (ids != null && !ids.isEmpty()) {
                 accountTask.executeTaskForAccountIds(ids, consumer, taskName);
             }
         } catch (RuntimeException e) {

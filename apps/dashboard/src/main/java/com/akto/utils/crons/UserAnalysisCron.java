@@ -42,7 +42,7 @@ public class UserAnalysisCron {
     private static final long MAX_LOOKBACK_MS            = TimeUnit.DAYS.toMillis(7);
     private static final int SLACK_SECONDS               = 60;
     private static final int PAGE_SIZE                   = 10;
-    private static final int MAX_DOCS_PER_ACCOUNT_PER_TICK = 5500;
+    private static final int MAX_DOCS_PER_ACCOUNT_PER_TICK = 1000;
     private static final int MIN_QUERY_LENGTH            = 20;
     private static final int BATCH_SIZE                  = 10;
 

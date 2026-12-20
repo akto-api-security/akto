@@ -5,14 +5,14 @@ import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dto.Account;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
-import com.akto.util.AccountTask;
+import com.akto.utils.crons.PlanAccountFilter;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 /**
- * Adds the expiresAt TTL index and the moduleType+name index to module_info for every active account. Runs once per process start
+ * Adds the expiresAt TTL index and the moduleType+name index to module_info for selected active accounts. Runs once per process start
  * on its own thread, so building the index on a large collection cannot hold up startup. Idempotent:
  * once the index exists, a restart is a no-op.
  */
@@ -23,7 +23,11 @@ public class ModuleInfoCleanupJob {
     private static final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     public static void runOnce() {
-        executor.submit(() -> AccountTask.instance.executeTask(new Consumer<Account>() {
+        executor.submit(() -> runSweep(PlanAccountFilter.INSTANCE));
+    }
+
+    static void runSweep(PlanAccountFilter filter) {
+        filter.executeTask(new Consumer<Account>() {
             @Override
             public void accept(Account account) {
                 int accountId = Context.accountId.get();
@@ -38,6 +42,6 @@ public class ModuleInfoCleanupJob {
                             + ": " + e.getMessage());
                 }
             }
-        }, "module-info-ttl-index"));
+        }, "module-info-ttl-index");
     }
 }

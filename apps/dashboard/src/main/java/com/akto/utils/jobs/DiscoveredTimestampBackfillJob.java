@@ -8,7 +8,7 @@ import com.akto.dto.ApiInfo;
 import com.akto.dto.type.SingleTypeInfo;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
-import com.akto.util.AccountTask;
+import com.akto.utils.crons.PlanAccountFilter;
 import com.akto.util.Constants;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.MongoCursor;
@@ -134,7 +134,7 @@ public class DiscoveredTimestampBackfillJob {
                 loggerMaker.warnAndAddToDb("Discovered timestamp backfill CYCLE START at=" + cycleStart
                         + " scope=" + scope + " limitPerAccount=" + limitPerRun());
 
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account account) {
                         // empty list means no filter at all, so the default stays fleet wide

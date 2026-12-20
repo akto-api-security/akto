@@ -17,7 +17,7 @@ import com.akto.dto.type.URLMethods;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.parsers.HttpCallParser;
-import com.akto.util.AccountTask;
+import com.akto.utils.crons.PlanAccountFilter;
 import com.akto.util.Constants;
 
 import static com.akto.runtime.utils.Utils.parseCookie;
@@ -93,7 +93,7 @@ public class ApiInfoBackfillJob {
         scheduler.scheduleAtFixedRate(new Runnable() {
             @Override
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account account) {
                         if (!enabledAccounts.contains(account.getId())) return;
