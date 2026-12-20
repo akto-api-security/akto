@@ -207,6 +207,7 @@ import com.akto.usage.UsageMetricHandler;
 import com.akto.util.AccountTask;
 import com.akto.util.LastCronRunInfo;
 import com.akto.utils.crons.DormantAccountFilter;
+import com.akto.utils.crons.PlanAccountFilter;
 import com.akto.util.ConnectionInfo;
 import com.akto.util.Constants;
 import com.akto.util.DashboardMode;
@@ -296,7 +297,7 @@ public class InitializerListener implements ServletContextListener {
     private final ScheduledExecutorService groupSyncExecutorService = Executors.newSingleThreadScheduledExecutor();
     private static final int API_GROUPS_SYNC_INTERVAL_MINUTES = 90;
 
-    public static boolean connectedToMongo = false;
+    public static volatile boolean connectedToMongo = false;
 
     SyncCron syncCronInfo = new SyncCron();
     TokenGeneratorCron tokenGeneratorCron = new TokenGeneratorCron();
@@ -455,7 +456,7 @@ public class InitializerListener implements ServletContextListener {
                 Set<Integer> accountsWithRecentUserLogin = DormantAccountFilter.fetchAccountsWithRecentUserLogin();
                 AtomicInteger processedAccounts = new AtomicInteger();
                 AtomicInteger dormantAccounts = new AtomicInteger();
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         if (DormantAccountFilter.isDormant(t.getId(), accountsWithRecentUserLogin)) {
@@ -629,7 +630,7 @@ public class InitializerListener implements ServletContextListener {
     public void setUpPiiAndTestSourcesScheduler(){
         scheduler.scheduleAtFixedRate(new Runnable() {
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         try {
@@ -2644,7 +2645,7 @@ public class InitializerListener implements ServletContextListener {
             public void run() {
                 try {
                     Set<Integer> accountsWithRecentUserLogin = DormantAccountFilter.fetchAccountsWithRecentUserLogin();
-                    AccountTask.instance.executeTask(new Consumer<Account>() {
+                    PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                         @Override
                         public void accept(Account t) {
                             syncApiGroups(t.getId(), accountsWithRecentUserLogin);
@@ -2683,7 +2684,7 @@ public class InitializerListener implements ServletContextListener {
     public void setUpIntercomEventsScheduler() {
         scheduler.scheduleAtFixedRate(new Runnable() {
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         try {
@@ -2810,29 +2811,17 @@ public class InitializerListener implements ServletContextListener {
                     }
                 } while (!connectedToMongo);
 
-                // only the accounts that are not dormant are loaded and refreshed; dormant accounts are never read
-                SingleTypeInfo.init(DormantAccountFilter::fetchNotDormantTest);
-                
+                boolean runJobs = runJobFunctions || runJobFunctionsAnyway;
+                PlanAccountFilter.INSTANCE.initialize(executorService,
+                    () -> {
+                        startPlanFilteredJobs(runJobs, runJobFunctionsAnyway);
+                        backfillQueryParams(PlanAccountFilter.INSTANCE);
+                    });
+
                 int now = Context.now();
-                if (runJobFunctions || runJobFunctionsAnyway) {
-
+                if (runJobs) {
                     logger.warn("Starting init functions and scheduling jobs at " + now);
-                    updateSensitiveInfoInApiInfo.setUpSensitiveMapInApiInfoScheduler();
-
-                    // API group jobs
-                    setUpIntercomEventsScheduler();
-                    setUpApiGroupsSync();
-                    // Disabled temporarily: Azure OpenAI input-token cost.
-                    // logger.warn("Setting up user analysis cron scheduler");
-                    userAnalysisCron.setUpUserAnalysisCronScheduler();
-                    // logger.warn("User analysis cron scheduler setup complete");
-                    backFillStatusCodeTypeForAccounts();
-                    syncCronInfo.setUpUpdateCronScheduler();
-                    syncCronInfo.setUpMcpMaliciousnessCronScheduler();
                     setUpGuardrailServiceUrlLatencyScheduler();
-                    ApiInfoBackfillJob.apiInfoBackfillScheduler();
-                    DiscoveredTimestampBackfillJob.discoveredTimestampBackfillScheduler();
-                    ModuleInfoCleanupJob.runOnce();
                     if(runJobFunctionsAnyway) {
                         crons.trafficAlertsScheduler();
 //                        crons.insertHistoricalDataJob();
@@ -2843,11 +2832,8 @@ public class InitializerListener implements ServletContextListener {
 //                        trimCappedCollectionsJob();
                         setUpTestEditorTemplatesScheduler();
                         JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
-                        setupAutomatedApiGroupsScheduler();
-                        setUpPiiAndTestSourcesScheduler();
                         cleanInventoryJobRunner();
                         setUpDefaultPayloadRemover();
-                        setUpDependencyFlowScheduler();
                         tokenGeneratorCron.tokenGeneratorScheduler();
                         crons.deleteTestRunsScheduler();
                         setUpFillCollectionIdArrayJob();
@@ -2879,46 +2865,63 @@ public class InitializerListener implements ServletContextListener {
                     }
                 }
 
-                // run backward fill job for query params
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account t) {
-                        if(t.getId() == 1000000 || t.getId() == 1718042191 || t.getId() == 1736798101){
-                            Context.accountId.set(t.getId());
-                            Context.contextSource.set(com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE.API);
-                            logger.infoAndAddToDb("Starting backfill query params for account " + t.getId());
-                            int now = Context.now();
-                            BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(Filters.empty());
-                            if(backwardCompatibility.getFillQueryParams() == 0){
-                                BackwardCompatibilityDao.instance.updateOne(
-                                    Filters.eq("_id", backwardCompatibility.getId()),
-                                    Updates.set("fillQueryParams", Context.now())
-                                );
-                                try {
-                                    List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(
-                                        Filters.and(
-                                            Filters.ne(ApiCollection._DEACTIVATED, true),
-                                            Filters.exists(ApiCollection.HOST_NAME, true)
-                                        ), Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME)
-                                    );
-                                    logger.infoAndAddToDb("Fetched " + apiCollections.size() + " api collections");
-                                    SingleTypeInfo.fetchCustomDataTypes(t.getId());
-                                    for(ApiCollection apiCollection : apiCollections){
-                                        SampleDataDao.instance.backFillIsQueryParamInSingleTypeInfo(apiCollection.getId());
-                                    }
-                                    logger.infoAndAddToDb("Completed backfill query params for account " + t.getId() + " in " + (Context.now() - now) + " seconds");
-                                } catch (Exception e) {
-                                    logger.errorAndAddToDb(e, "Error while filling query params");
-                                }
-
-                            }
-
-                        }
-                    }
-                }, "backfill-query-params");
             }
         }, 0, TimeUnit.SECONDS);
+    }
 
+    static void backfillQueryParams(PlanAccountFilter filter) {
+        filter.executeTask(t -> {
+            if (t.getId() != 1000000 && t.getId() != 1718042191 && t.getId() != 1736798101) return;
+            Context.accountId.set(t.getId());
+            Context.contextSource.set(com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE.API);
+            logger.infoAndAddToDb("Starting backfill query params for account " + t.getId());
+            int now = Context.now();
+            BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(Filters.empty());
+            if(backwardCompatibility.getFillQueryParams() == 0){
+                BackwardCompatibilityDao.instance.updateOne(
+                    Filters.eq("_id", backwardCompatibility.getId()),
+                    Updates.set("fillQueryParams", Context.now())
+                );
+                try {
+                    List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(
+                        Filters.and(
+                            Filters.ne(ApiCollection._DEACTIVATED, true),
+                            Filters.exists(ApiCollection.HOST_NAME, true)
+                        ), Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME)
+                    );
+                    logger.infoAndAddToDb("Fetched " + apiCollections.size() + " api collections");
+                    SingleTypeInfo.fetchCustomDataTypes(t.getId());
+                    for(ApiCollection apiCollection : apiCollections){
+                        SampleDataDao.instance.backFillIsQueryParamInSingleTypeInfo(apiCollection.getId());
+                    }
+                    logger.infoAndAddToDb("Completed backfill query params for account " + t.getId() + " in " + (Context.now() - now) + " seconds");
+                } catch (Exception e) {
+                    logger.errorAndAddToDb(e, "Error while filling query params");
+                }
+            }
+        }, "backfill-query-params");
+    }
+
+    private void startPlanFilteredJobs(boolean runJobs, boolean runJobFunctionsAnyway) {
+        SingleTypeInfo.init(DormantAccountFilter::fetchNotDormantTest, PlanAccountFilter.INSTANCE::executeTask);
+        if (!runJobs) {
+            return;
+        }
+        ModuleInfoCleanupJob.runOnce();
+        DiscoveredTimestampBackfillJob.discoveredTimestampBackfillScheduler();
+        ApiInfoBackfillJob.apiInfoBackfillScheduler();
+        updateSensitiveInfoInApiInfo.setUpSensitiveMapInApiInfoScheduler();
+        setUpIntercomEventsScheduler();
+        setUpApiGroupsSync();
+        userAnalysisCron.setUpUserAnalysisCronScheduler();
+        backFillStatusCodeTypeForAccounts();
+        syncCronInfo.setUpUpdateCronScheduler();
+        syncCronInfo.setUpMcpMaliciousnessCronScheduler();
+        if (runJobFunctionsAnyway) {
+            setupAutomatedApiGroupsScheduler();
+            setUpPiiAndTestSourcesScheduler();
+            setUpDependencyFlowScheduler();
+        }
     }
 
     private void alertsForTestingNonFunctional() {
@@ -2939,7 +2942,7 @@ public class InitializerListener implements ServletContextListener {
         }
         scheduler.scheduleAtFixedRate(new Runnable() {
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         try {
@@ -4960,7 +4963,7 @@ public class InitializerListener implements ServletContextListener {
                 }
 
                 AutomatedApiGroupsUtils.delete_account_ctr = 0;
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         try {

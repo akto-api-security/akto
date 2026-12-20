@@ -17,6 +17,8 @@ public abstract class AfterMongoConnectListener implements ServletContextListene
 
     private final ScheduledExecutorService executorService = Executors.newSingleThreadScheduledExecutor();
 
+    protected boolean isReady() { return true; }
+
     public abstract void runMainFunction() ;
     public abstract int retryAfter();
     @Override
@@ -25,7 +27,7 @@ public abstract class AfterMongoConnectListener implements ServletContextListene
         executorService.schedule( new Runnable() {
             public void run() {
                 while (!ranOnce) {
-                    if (!InitializerListener.connectedToMongo) {
+                    if (!InitializerListener.connectedToMongo || !isReady()) {
                         try {
                             Thread.sleep(1000);
                         } catch (InterruptedException e) {

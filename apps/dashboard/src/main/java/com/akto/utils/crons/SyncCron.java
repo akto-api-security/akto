@@ -30,7 +30,6 @@ import com.akto.parsers.HttpCallParser;
 import com.akto.util.HttpRequestResponseUtils;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
-import com.akto.util.AccountTask;
 import com.akto.util.Constants;
 import com.akto.util.LastCronRunInfo;
 import com.akto.usage.UsageMetricCalculator;
@@ -62,7 +61,7 @@ public class SyncCron {
                 Set<Integer> accountsWithRecentUserLogin = DormantAccountFilter.fetchAccountsWithRecentUserLogin();
                 AtomicInteger processedAccounts = new AtomicInteger();
                 AtomicInteger dormantAccounts = new AtomicInteger();
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         if (DormantAccountFilter.isDormant(t.getId(), accountsWithRecentUserLogin)) {
@@ -179,7 +178,7 @@ public class SyncCron {
 //                }
                 long runStartMs = System.currentTimeMillis();
                 AtomicInteger processedAccounts = new AtomicInteger();
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                PlanAccountFilter.INSTANCE.executeTask(new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
                         processedAccounts.incrementAndGet();

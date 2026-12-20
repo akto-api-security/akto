@@ -6,7 +6,6 @@ import com.akto.dao.agentic_sessions.TraceSummaryDao;
 import com.akto.dao.agentic_sessions.QueryTopicCacheDao;
 import com.akto.dao.agentic_sessions.UserAnalysisDataDao;
 import com.akto.dao.context.Context;
-import com.akto.dto.Account;
 import com.akto.dto.AccountSettings;
 import com.akto.dto.agentic_sessions.QueryTopicCache;
 import com.akto.dto.agentic_sessions.TraceSummary;
@@ -22,7 +21,6 @@ import com.akto.service.user_analysis.UserSummaryUpdate;
 import com.akto.gpt.handlers.gpt_prompts.UserQueryTopicClassifier;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
-import com.akto.util.AccountTask;
 import com.akto.util.Constants;
 import com.akto.util.LastCronRunInfo;
 import com.akto.utils.elasticsearch.AgentQueryRecord;
@@ -35,7 +33,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.function.Consumer;
 
 public class UserAnalysisCron {
 
@@ -45,7 +42,7 @@ public class UserAnalysisCron {
     private static final long MAX_LOOKBACK_MS            = TimeUnit.DAYS.toMillis(7);
     private static final int SLACK_SECONDS               = 60;
     private static final int PAGE_SIZE                   = 10;
-    private static final int MAX_DOCS_PER_ACCOUNT_PER_TICK = 5500;
+    private static final int MAX_DOCS_PER_ACCOUNT_PER_TICK = 1000;
     private static final int MIN_QUERY_LENGTH            = 20;
     private static final int BATCH_SIZE                  = 10;
 
@@ -64,16 +61,13 @@ public class UserAnalysisCron {
                     loggerMaker.error("UserAnalysisCron: ES not configured, skipping tick.");
                     return;
                 }
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account account) {
-                        try {
-                            loggerMaker.info("acc: {}, Starting user analysis cron for account {}", account.getId(), account.getId());
-                            processAccount(account.getId());
-                        } catch (Exception e) {
-                            loggerMaker.error("UserAnalysisCron: failure for account "
-                                + account.getId() + ": " + e.getMessage());
-                        }
+                PlanAccountFilter.INSTANCE.executeTask(account -> {
+                    try {
+                        loggerMaker.info("acc: {}, Starting user analysis cron for account {}", account.getId(), account.getId());
+                        processAccount(account.getId());
+                    } catch (Exception e) {
+                        loggerMaker.error("UserAnalysisCron: failure for account "
+                            + account.getId() + ": " + e.getMessage());
                     }
                 }, "user-analysis-cron-info");
             }
