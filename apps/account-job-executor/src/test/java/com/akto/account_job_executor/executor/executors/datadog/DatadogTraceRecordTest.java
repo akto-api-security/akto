@@ -1,0 +1,182 @@
+package com.akto.account_job_executor.executor.executors.datadog;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import com.akto.account_job_executor.executor.executors.datadog.DatadogTraceRecord.Built;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public class DatadogTraceRecordTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final long START_MS = 1_800_000_000_000L;
+
+    static ObjectNode span(String traceId, String spanId, String parentId, long startMs, String name) {
+        ObjectNode span = JSON.createObjectNode();
+        span.put("trace_id", traceId).put("span_id", spanId).put("parent_id", parentId).put("name", name);
+        span.put("span_kind", "workflow").put("ml_app", "support-copilot");
+        span.put("start_ns", startMs * 1_000_000L).put("duration", 2_500_000_000L);
+        return span;
+    }
+
+    @Test
+    public void convertsTimeUnitsByMagnitude() {
+        assertEquals(START_MS, DatadogTraceRecord.toEpochMillis(START_MS * 1_000_000L));
+        assertEquals(START_MS, DatadogTraceRecord.toEpochMillis(START_MS * 1_000L));
+        assertEquals(START_MS, DatadogTraceRecord.toEpochMillis(START_MS));
+        assertEquals(START_MS, DatadogTraceRecord.toEpochMillis(START_MS / 1000L) / 1000L * 1000L);
+        assertEquals(0, DatadogTraceRecord.toEpochMillis(0));
+        assertEquals(0, DatadogTraceRecord.toEpochMillis(-5));
+    }
+
+    @Test
+    public void buildsEnvelopeWithNormalisedTimes() throws Exception {
+        ObjectNode root = span("t1", "root", "undefined", START_MS, "triage_ticket");
+        root.putObject("input").put("value", "Where is my order?");
+        root.putObject("output").put("value", "It ships tomorrow.");
+        ObjectNode child = span("t1", "c1", "root", START_MS + 100, "openai.request");
+        List<JsonNode> spans = Arrays.<JsonNode>asList(child, root);
+
+        Built built = DatadogTraceRecord.build(42, "datadoghq.com", "t1", spans);
+
+        JsonNode payload = JSON.readTree((String) built.record.get("responsePayload"));
+        JsonNode trace = payload.path(DatadogTraceRecord.ENVELOPE_KEY);
+        assertTrue(trace.path("id").asText().matches("datadog-[a-f0-9-]{36}"));
+        assertEquals("root", trace.path("rootSpanId").asText());
+        assertEquals("triage_ticket", trace.path("agentName").asText());
+        assertEquals("It ships tomorrow.", payload.path("response").asText());
+        assertEquals(2, trace.path("spans").size());
+        assertEquals(START_MS, trace.path("spans").get(1).path("startMs").asLong());
+        assertEquals(2500d, trace.path("spans").get(1).path("durationMs").asDouble(), 0.001);
+        assertEquals("Where is my order?", JSON.readTree((String) built.record.get("requestPayload")).path("prompt").asText());
+        assertEquals(Long.toString(START_MS / 1000), built.record.get("time"));
+        assertEquals("42", built.record.get("akto_account_id"));
+        assertTrue(((String) built.record.get("requestHeaders")).contains(".dd-42.datadoghq.com"));
+        JsonNode tags = JSON.readTree((String) built.record.get("tag"));
+        assertEquals("DATADOG", tags.path("source").asText());
+        assertEquals("Datadog", tags.path("gen-ai").asText());
+    }
+
+    @Test
+    public void idsAreDeterministicAndPerTrace() throws Exception {
+        List<JsonNode> a = Arrays.<JsonNode>asList(span("t1", "root", "undefined", START_MS, "wf"));
+        List<JsonNode> b = Arrays.<JsonNode>asList(span("t2", "root", "undefined", START_MS, "wf"));
+        String first = id(DatadogTraceRecord.build(1, "datadoghq.com", "t1", a));
+        assertEquals(first, id(DatadogTraceRecord.build(1, "datadoghq.com", "t1", a)));
+        assertTrue(!first.equals(id(DatadogTraceRecord.build(1, "datadoghq.com", "t2", b))));
+        assertTrue(!first.equals(id(DatadogTraceRecord.build(2, "datadoghq.com", "t1", a))));
+    }
+
+    @Test
+    public void usesLastMessageContentWhenThereIsNoValue() throws Exception {
+        ObjectNode root = span("t1", "root", "", START_MS, "wf");
+        root.putObject("input").putArray("messages").addObject().put("role", "system").put("content", "be nice");
+        ((com.fasterxml.jackson.databind.node.ArrayNode) root.path("input").path("messages")).addObject()
+                .put("role", "user").put("content", "hi there");
+        assertEquals("hi there", DatadogTraceRecord.inputText(root));
+        assertEquals("", DatadogTraceRecord.outputText(root));
+    }
+
+    @Test
+    public void rejectsTraceWithoutRootSpan() {
+        List<JsonNode> spans = Arrays.<JsonNode>asList(span("t1", "c1", "root", START_MS, "child"));
+        try {
+            DatadogTraceRecord.build(1, "datadoghq.com", "t1", spans);
+            fail("a trace with no root span must not be published");
+        } catch (DatadogTraceRecord.UnpublishableTraceException expected) {
+            assertTrue(expected.getMessage().contains("root"));
+        } catch (Exception other) {
+            fail(other.toString());
+        }
+    }
+
+    @Test
+    public void dropsSpansWithoutIdOrStartTime() throws Exception {
+        ObjectNode noId = span("t1", "", "root", START_MS, "x");
+        ObjectNode noStart = span("t1", "s2", "root", START_MS, "y");
+        noStart.put("start_ns", 0);
+        Built built = DatadogTraceRecord.build(1, "datadoghq.com", "t1",
+                Arrays.<JsonNode>asList(span("t1", "root", "undefined", START_MS, "wf"), noId, noStart));
+        JsonNode spans = JSON.readTree((String) built.record.get("responsePayload")).path(DatadogTraceRecord.ENVELOPE_KEY).path("spans");
+        assertEquals(1, spans.size());
+    }
+
+    @Test
+    public void truncatesLongTextButKeepsTheTrace() throws Exception {
+        ObjectNode root = span("t1", "root", "undefined", START_MS, "wf");
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < DatadogTraceRecord.MAX_TEXT_CHARS + 500; i++) big.append('a');
+        root.putObject("input").put("value", big.toString());
+        Built built = DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root));
+        JsonNode input = JSON.readTree((String) built.record.get("responsePayload"))
+                .path(DatadogTraceRecord.ENVELOPE_KEY).path("spans").get(0).path("input").path("value");
+        assertTrue(input.asText().endsWith("...[truncated]"));
+        assertEquals(DatadogTraceRecord.MAX_TEXT_CHARS + "...[truncated]".length(), input.asText().length());
+    }
+
+    @Test
+    public void rejectsTraceOverThePayloadLimit() {
+        List<JsonNode> spans = new ArrayList<>();
+        spans.add(span("t1", "root", "undefined", START_MS, "wf"));
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < DatadogTraceRecord.MAX_TEXT_CHARS - 10; i++) text.append('b');
+        for (int i = 0; i < 80; i++) {
+            ObjectNode child = span("t1", "c" + i, "root", START_MS + i, "llm");
+            child.putObject("output").put("value", text.toString());
+            spans.add(child);
+        }
+        try {
+            DatadogTraceRecord.build(1, "datadoghq.com", "t1", spans);
+            fail("an oversized trace must be refused, not truncated mid-record");
+        } catch (DatadogTraceRecord.UnpublishableTraceException expected) {
+            assertTrue(expected.getMessage().contains("limit"));
+        } catch (Exception other) {
+            fail(other.toString());
+        }
+    }
+
+    private static String id(Built built) throws Exception {
+        return JSON.readTree((String) built.record.get("responsePayload")).path(DatadogTraceRecord.ENVELOPE_KEY).path("id").asText();
+    }
+
+    @Test
+    public void spanFieldsUnderMetaAreHoistedToTheTopLevel() throws Exception {
+        ObjectNode root = span("t1", "root", "undefined", START_MS, "wf");
+        root.remove("span_kind");
+        root.putObject("meta").put("span.kind", "agent");
+        root.with("meta").putObject("input").put("value", "hi");
+        root.with("meta").putObject("output").put("value", "hello");
+        ObjectNode tool = span("t1", "tool1", "root", START_MS + 10, "mcp__github__create_issue");
+        tool.remove("span_kind");
+        tool.putObject("meta").putObject("span").put("kind", "tool");
+        tool.with("meta").putObject("metrics").put("input_tokens", 3);
+        tool.with("meta").put("model_name", "m1");
+
+        Built built = DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root, tool));
+        JsonNode spans = JSON.readTree((String) built.record.get("responsePayload")).path(DatadogTraceRecord.ENVELOPE_KEY).path("spans");
+
+        assertEquals("agent", spans.get(0).path("span_kind").asText());
+        assertEquals("hello", spans.get(0).path("output").path("value").asText());
+        assertEquals("tool", spans.get(1).path("span_kind").asText());
+        assertEquals(3, spans.get(1).path("metrics").path("input_tokens").asInt());
+        assertEquals("m1", spans.get(1).path("model_name").asText());
+        assertEquals("hi", JSON.readTree((String) built.record.get("requestPayload")).path("prompt").asText());
+    }
+
+    @Test
+    public void aTopLevelValueWinsOverMeta() throws Exception {
+        ObjectNode root = span("t1", "root", "undefined", START_MS, "wf");
+        root.putObject("meta").put("span.kind", "tool");
+        Built built = DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root));
+        JsonNode spans = JSON.readTree((String) built.record.get("responsePayload")).path(DatadogTraceRecord.ENVELOPE_KEY).path("spans");
+        assertEquals("workflow", spans.get(0).path("span_kind").asText());
+    }
+}
