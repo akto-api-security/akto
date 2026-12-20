@@ -52,7 +52,12 @@ The mini-runtime half lives in the `akto-mini-services` repo on `feature/mini-ru
   ingested payload. Without this the agent's own system prompts trip every policy.
 - **Span fields are read from the top level or `meta`.** Datadog's docs show `span_kind`, `input`, `output`,
   `model_name` and `metrics` in both places, so `DatadogTraceRecord.hoistMeta` copies them up (top level wins).
-  Without it a trace that only has them under `meta` would import every span as an unknown kind.
+  Without it a trace that only has them under `meta` would import every span as an unknown kind. Real OTLP-sourced
+  spans returned by the search API had them at the top level, so the copy-up is a safety net.
+- **Sessions group on Datadog's session id.** `DatadogTraceRecord.sessionId` puts the root span's `session_id`
+  field (else its `session_id:` tag, else any span's) in the envelope as `sessionId`. The runtime parser makes it
+  the `sessionIdentifier` of every span, which is what the Sessions view groups on. A trace with none is its own
+  session, as before. This does not depend on `isAgenticTraffic`: imported traces take the imported-trace path.
 - **Executor fixes the time units.** Spans carry `startMs`/`durationMs`; the runtime never guesses.
   `DatadogTraceRecord.toEpochMillis` picks ns/us/ms/s by magnitude because Datadog's docs disagree on `start_ns`.
 - **Per-trace failures do not block the cursor** (a poison trace would stall the import forever). They are

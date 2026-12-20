@@ -179,4 +179,39 @@ public class DatadogTraceRecordTest {
         JsonNode spans = JSON.readTree((String) built.record.get("responsePayload")).path(DatadogTraceRecord.ENVELOPE_KEY).path("spans");
         assertEquals("workflow", spans.get(0).path("span_kind").asText());
     }
+
+    private static JsonNode details(Built built) throws Exception {
+        return JSON.readTree((String) built.record.get("responsePayload")).path(DatadogTraceRecord.ENVELOPE_KEY);
+    }
+
+    @Test
+    public void sessionIdComesFromTheRootTagOrField() throws Exception {
+        ObjectNode root = span("t1", "root", "undefined", START_MS, "wf");
+        root.putArray("tags").add("ml_app:x").add("session_id:s-123");
+        assertEquals("s-123", details(DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root))).path("sessionId").asText());
+
+        ObjectNode field = span("t2", "root", "undefined", START_MS, "wf");
+        field.put("session_id", "from-field");
+        field.putArray("tags").add("session_id:from-tag");
+        assertEquals("from-field", details(DatadogTraceRecord.build(1, "datadoghq.com", "t2", Arrays.<JsonNode>asList(field))).path("sessionId").asText());
+    }
+
+    @Test
+    public void sessionIdFallsBackToAnotherSpanAndIsOmittedWhenAbsent() throws Exception {
+        ObjectNode root = span("t1", "root", "undefined", START_MS, "wf");
+        ObjectNode child = span("t1", "c1", "root", START_MS + 5, "llm");
+        child.putArray("tags").add("session_id:only-on-child");
+        assertEquals("only-on-child", details(DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root, child))).path("sessionId").asText());
+
+        Built none = DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root));
+        assertTrue(details(none).path("sessionId").isMissingNode());
+    }
+
+    @Test
+    public void sessionIdIsCapped() throws Exception {
+        ObjectNode root = span("t1", "root", "undefined", START_MS, "wf");
+        root.putArray("tags").add("session_id:" + new String(new char[1000]).replace('\0', 'a'));
+        assertEquals(DatadogTraceRecord.MAX_SESSION_ID_CHARS,
+                details(DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root))).path("sessionId").asText().length());
+    }
 }

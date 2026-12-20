@@ -28,6 +28,8 @@ final class DatadogTraceRecord {
     static final String ENVELOPE_KEY = "datadogTrace";
     static final int MAX_PAYLOAD_BYTES = 750_000;
     static final int MAX_TEXT_CHARS = 16_000;
+    static final int MAX_SESSION_ID_CHARS = 256;
+    private static final String SESSION_TAG_PREFIX = "session_id:";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private DatadogTraceRecord() {}
@@ -87,6 +89,10 @@ final class DatadogTraceRecord {
         details.put("rootSpanId", text(root, "id"));
         details.put("agentName", label);
         details.put("mlApp", mlApp);
+        String sessionId = sessionId(root, normalised);
+        if (!sessionId.isEmpty()) {
+            details.put("sessionId", sessionId);
+        }
         details.put("spans", normalised);
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put("response", outputText(root));
@@ -150,6 +156,30 @@ final class DatadogTraceRecord {
                 span.set(field, meta.path(field).deepCopy());
             }
         }
+    }
+
+    /**
+     * Datadog's session id for the trace: the root span's, else the first span that has one. It is the span's
+     * session_id field when present, otherwise its "session_id:" tag (OTLP spans carry it as a tag). Empty when
+     * the trace has no session, so the runtime falls back to one session per trace.
+     */
+    static String sessionId(ObjectNode root, ArrayNode spans) {
+        String id = sessionIdOf(root);
+        for (int i = 0; id.isEmpty() && i < spans.size(); i++) {
+            id = sessionIdOf(spans.get(i));
+        }
+        return id;
+    }
+
+    private static String sessionIdOf(JsonNode span) {
+        String id = text(span, "session_id");
+        for (JsonNode tag : span.path("tags")) {
+            String value = tag.asText("");
+            if (id.isEmpty() && value.startsWith(SESSION_TAG_PREFIX)) {
+                id = value.substring(SESSION_TAG_PREFIX.length()).trim();
+            }
+        }
+        return id.length() > MAX_SESSION_ID_CHARS ? id.substring(0, MAX_SESSION_ID_CHARS) : id;
     }
 
     private static boolean isEmpty(JsonNode node) {
