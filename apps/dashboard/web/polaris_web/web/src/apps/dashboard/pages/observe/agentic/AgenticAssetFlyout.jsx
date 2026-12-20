@@ -25,6 +25,9 @@ import "../../../components/layouts/style.css";
 
 // ─── Devices tab (small, kept inline) ────────────────────────────────────────
 
+// Connectors that import whole agent runs as traces; their assets get a Traces tab (mirrors AgenticAssetGrouping.isImportedTraceSource)
+const TRACE_IMPORT_SOURCES = ["NEW_RELIC", "DATADOG"];
+
 const DEVICES_BASE_COL_DEFS = [
     { field: "username", headerName: "User",       flex: 1,  minWidth: 120, cellStyle: { display: "flex", alignItems: "center" }, valueFormatter: p => p.value || "-" },
     { field: "riskScore", headerName: "Risk Score", width: 110, suppressHeaderMenuButton: true, suppressHeaderFilterButton: true, cellRenderer: RiskScoreCellRenderer, cellStyle: { display: "flex", alignItems: "center" } },
@@ -236,7 +239,7 @@ export default function AgenticAssetFlyout({
             { id: "components", content: componentCount > 0 && asset.type !== "Skill" ? `Components (${componentCount})` : "Components" },
             { id: "violations", content: violationsTotal == null ? "Violations" : `Violations (${violationsTotal})` },
             { id: "devices",    content: `Devices (${asset.endpointsCount || 0})` },
-            ...(asset.connectorSource === "NEW_RELIC" ? [{ id: "traces", content: "Traces" }] : []),
+            ...(TRACE_IMPORT_SOURCES.includes(asset.connectorSource) ? [{ id: "traces", content: "Traces" }] : []),
         ];
     }, [asset, violationsTotal]);
     tabsRef.current = tabs;
@@ -320,7 +323,7 @@ export default function AgenticAssetFlyout({
                         {selectedTab === 0 && (
                             <>
                                 <AssetOverview asset={asset} enrichMaps={enrichMaps} startTimestamp={startTimestamp} endTimestamp={endTimestamp} onOpenTab={openTabById} />
-                                {asset.connectorSource === "NEW_RELIC" && asset.collectionIds?.length > 0 && (
+                                {TRACE_IMPORT_SOURCES.includes(asset.connectorSource) && asset.collectionIds?.length > 0 && (
                                     <Box padding="4">
                                         <AgentDiscoverGraph apiCollectionId={asset.collectionIds[0]} maxHeight={460} />
                                     </Box>
