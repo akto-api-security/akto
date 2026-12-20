@@ -1420,26 +1420,44 @@ public class HttpCallParser {
         }
     }
 
+    // TEMPORARY diagnostics for the Datadog import: Info logs with a payload excerpt. Remove once the import is verified.
+    private void importLog(String source, int apiCollectionId, String step) {
+        loggerMaker.infoAndAddToDb("[imported-trace " + source + "] collection=" + apiCollectionId + " " + step, LogDb.RUNTIME);
+    }
+
     private void storeImportedTrace(HttpResponseParams response, int apiCollectionId, String source) {
         try {
-            TraceParseResult result = ImportedTraceSources.parse(source, response.getPayload(), apiCollectionId);
+            String payload = response.getPayload();
+            importLog(source, apiCollectionId, "1/5 received payloadLength=" + (payload == null ? -1 : payload.length())
+                    + " first400=" + (payload == null ? "null" : payload.substring(0, Math.min(payload.length(), 400))));
+            TraceParseResult result = ImportedTraceSources.parse(source, payload, apiCollectionId);
+            importLog(source, apiCollectionId, "2/5 parsed traceId=" + result.getTrace().getId() + " spans=" + result.getSpans().size()
+                    + " rootSpanId=" + result.getTrace().getRootSpanId() + " metadata=" + result.getTrace().getMetadata());
             dataActor.upsertNewRelicTrace(result.getTrace(), result.getSpans());
+            importLog(source, apiCollectionId, "3/5 trace and spans upserted traceId=" + result.getTrace().getId());
             ServiceGraphBuilder.getInstance().updateServiceGraph(apiCollectionId,
                     buildServiceGraphFromSpans(result.getSpans(), null),
                     edge -> "null".equals(edge.getSourceService()) || "null".equals(edge.getTargetService()));
+            importLog(source, apiCollectionId, "4/5 service graph updated");
             FeatureAccess access = UsageMetricUtils.getFeatureAccessSaas(Context.getActualAccountId(), "AGENT_TRAFFIC_LOGS");
+            int agentRecords = 0;
+            String host = getHeaderValue(response.getRequestParams().getHeaders(), "host");
             if (access != null && access.getIsGranted()) {
-                String host = getHeaderValue(response.getRequestParams().getHeaders(), "host");
                 if (host != null && !host.isEmpty()) {
                     for (Span span : result.getSpans()) {
                         AgentQueryRecord record = ImportedTraceSources.toAgentQueryRecord(source,
                                 span, result.getTrace(), Context.getActualAccountId(), host);
                         PayloadRedaction.storeAgentRecord(record, response, dataActor::storeAgentQueryData);
+                        agentRecords++;
                     }
                 }
             }
+            importLog(source, apiCollectionId, "5/5 done agentTrafficLogsGranted=" + (access != null && access.getIsGranted())
+                    + " host=" + host + " agentRecordsStored=" + agentRecords);
         } catch (Exception e) {
-            loggerMaker.errorAndAddToDb("Could not import " + source + " trace for collection " + apiCollectionId, LogDb.RUNTIME);
+            String reason = String.valueOf(e.getMessage());
+            loggerMaker.errorAndAddToDb(e, "Could not import " + source + " trace for collection " + apiCollectionId
+                    + ": " + e.getClass().getSimpleName() + ": " + reason.substring(0, Math.min(reason.length(), 200)), LogDb.RUNTIME);
         } finally {
             stripMetadataFromSample(response, ImportedTraceSources.payloadKey(source));
         }
