@@ -138,6 +138,7 @@ import com.akto.dto.testing.sources.TestSourceConfig;
 import com.akto.dto.threat_detection.ApiHitCountInfo;
 import com.akto.dto.tracing.Span;
 import com.akto.dto.tracing.Trace;
+import com.akto.utils.ImportedTraceIds;
 import com.akto.dto.traffic.CollectionTags;
 import com.akto.dto.traffic.SampleData;
 import com.akto.dto.traffic.SensitiveDataCount;
@@ -4563,17 +4564,11 @@ public class DbLayer {
         SpanDao.instance.insertMany(spans);
     }
 
+    /** Stores an imported trace (New Relic or Datadog; the name is historical). */
     public static void upsertNewRelicTrace(Trace trace, List<Span> spans) {
-        if (trace == null || trace.getId() == null || !trace.getId().matches("newrelic-[a-f0-9-]{36}")
-                || spans == null || spans.isEmpty() || spans.size() > 2000) {
-            throw new IllegalArgumentException("Invalid New Relic trace write");
-        }
+        ImportedTraceIds.validateWrite(trace, spans);
         List<WriteModel<Span>> writes = new ArrayList<>(spans.size());
         for (Span span : spans) {
-            if (span == null || !trace.getId().equals(span.getTraceId()) || span.getId() == null
-                    || !span.getId().startsWith(trace.getId() + ":")) {
-                throw new IllegalArgumentException("Invalid New Relic span write");
-            }
             writes.add(new ReplaceOneModel<>(Filters.eq("_id", span.getId()), span, new ReplaceOptions().upsert(true)));
         }
         SpanDao.instance.bulkWrite(writes, new BulkWriteOptions().ordered(false));

@@ -2,6 +2,7 @@ package com.akto.utils.elasticsearch;
 
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.utils.ImportedTraceIds;
 import com.akto.util.http_util.CoreHTTPClient;
 
 import okhttp3.MediaType;
@@ -108,7 +109,7 @@ public class ElasticSearchClient {
                             .put("upsert", new JSONObject(doc.toString()).put("topicProcessed", false));
                     ndjson.append(action).append('\n').append(update).append('\n');
                 } else {
-                    logger.error("Invalid imported New Relic span");
+                    logger.error("Invalid imported span: traceId=" + r.getTraceId() + " spanId=" + r.getSpanId());
                 }
             } catch (JSONException e) {
                 logger.error("Failed to serialize AgentQueryRecord: " + e.getMessage());
@@ -152,9 +153,9 @@ public class ElasticSearchClient {
     private static boolean validImportedSpan(AgentQueryRecord record) {
         String traceId = record.getTraceId();
         String spanId = record.getSpanId();
-        return traceId != null && traceId.matches("newrelic-[a-f0-9-]{36}") && spanId != null
+        return ImportedTraceIds.isValidTraceId(traceId) && spanId != null
                 && spanId.startsWith(traceId + ":") && spanId.length() <= 180
-                && traceId.equals(record.getSessionIdentifier()) && !record.isAtlasTraffic()
+                && ImportedTraceIds.isValidSessionIdentifier(traceId, record.getSessionIdentifier()) && !record.isAtlasTraffic()
                 && (record.getAccountId() + ":" + spanId).equals(record.getDocId());
     }
 
