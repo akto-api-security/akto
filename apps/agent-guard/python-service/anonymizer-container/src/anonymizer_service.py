@@ -9,6 +9,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import List, Optional
 
 import anonymizer_diag
@@ -56,6 +57,11 @@ app = FastAPI(title="Akto Anonymizer Service", version="1.0.0", lifespan=lifespa
 
 analyzer = _build_analyzer()
 anonymizer = AnonymizerEngine()
+multilingual = None
+if os.getenv("ANONYMIZER_MULTILINGUAL_ENABLED", "false").lower() == "true":
+    from multilingual_ner import MultilingualNER
+
+    multilingual = MultilingualNER(Path(os.getenv("ANONYMIZER_MODEL_DIR", "/app/model")))
 
 
 @app.middleware("http")
@@ -71,7 +77,7 @@ async def anonymize_inflight_middleware(request: Request, call_next):
 
 class AnonymizeRequest(BaseModel):
     text: str
-    language: str = "en"
+    language: str = "auto"
     entities: Optional[List[str]] = None
 
 
@@ -107,13 +113,20 @@ def anonymize(req: AnonymizeRequest, request: Request):
     analyze_start = time.perf_counter()
     results = analyzer.analyze(
         text=req.text,
-        language=req.language,
+        language="en",  # Existing Presidio pattern recognizers are registered under en.
         entities=req.entities,
         score_threshold=SCORE_THRESHOLD,
     )
     # Drop noisy types unless the caller explicitly asked for specific entities.
     if not req.entities:
         results = [r for r in results if r.entity_type not in EXCLUDED_ENTITY_TYPES]
+    if multilingual is not None:
+        try:
+            if multilingual.non_english(req.text, req.language):
+                results = multilingual.recognize(req.text, req.entities, results)
+        except Exception:
+            # The worker passes through raw text on an HTTP error. Keep Presidio protection.
+            logging.error("Multilingual recognition failed, retaining Presidio results")
     analyze_ms = (time.perf_counter() - analyze_start) * 1000
 
     anonymize_start = time.perf_counter()
