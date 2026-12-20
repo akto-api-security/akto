@@ -2711,10 +2711,9 @@ public class InitializerListener implements ServletContextListener {
 
                     logger.debug("Starting init functions and scheduling jobs at " + now);
 
-                    logger.warn("Started Okta user sync scheduler", LogDb.DASHBOARD);
-                    oktaUserSyncCron.setUpOktaUserSyncScheduler();
-
                     PlanAccountFilter.INSTANCE.initialize(executorService, () -> {
+                        logger.warn("Started Okta user sync scheduler", LogDb.DASHBOARD);
+                        oktaUserSyncCron.setUpOktaUserSyncScheduler();
                         setUpIndexSyncScheduler();
                         setUpWebhookScheduler();
                         setUpTrafficAlertScheduler();
@@ -2723,6 +2722,9 @@ public class InitializerListener implements ServletContextListener {
                         initializeAccounts(PlanAccountFilter.INSTANCE);
                         // Schedule cleanup only after account initialization completes.
                         trimCappedCollectionsJob();
+                        if (DashboardMode.isMetered()) {
+                            setupUsageScheduler();
+                        }
                     });
                     logger.warn("Started threat detection rolling reboot scheduler", LogDb.DASHBOARD);
                     setUpThreatDetectionRollingRebootScheduler();
@@ -2731,9 +2733,6 @@ public class InitializerListener implements ServletContextListener {
                     logger.warn("Started MCP tool description scheduler", LogDb.DASHBOARD);
                     mcpToolDescriptionCron.setUpMcpToolDescriptionScheduler();
                     JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
-                    if (DashboardMode.isMetered()) {
-                        setupUsageScheduler();
-                    }
 
 
                     if(runJobFunctionsAnyway) {
@@ -4855,15 +4854,16 @@ public class InitializerListener implements ServletContextListener {
     private static final AtomicBoolean isCalcUsageRunning = new AtomicBoolean();
 
     public static void calcUsage() {
-        runUsageSweep(AccountTask.instance);
+        runUsageSweep(PlanAccountFilter.INSTANCE);
     }
 
-    static void runUsageSweep(AccountTask tasks) {
+    static void runUsageSweep(PlanAccountFilter filter) {
         if (!isCalcUsageRunning.compareAndSet(false, true)) return;
         try {
             logger.info("Running calcUsage");
-            tasks.executeTask(InitializerListener::measureAccountUsage, "usage-scheduler");
-            DeactivateCollections.deactivateCollectionsJob();
+            if (filter.executeTask(account -> measureAccountUsage(account, filter), "usage-scheduler")) {
+                DeactivateCollections.deactivateCollectionsJob(filter.organizationFilter());
+            }
         } catch (RuntimeException e) {
             logger.error("Hourly usage calculation failed", e);
         } finally {
@@ -4871,13 +4871,14 @@ public class InitializerListener implements ServletContextListener {
         }
     }
 
-    private static void measureAccountUsage(Account a) {
+    private static void measureAccountUsage(Account a, PlanAccountFilter filter) {
         int accountId = a.getId();
         // Measure every account with a clean thread: a context left on this thread would scope
         // collection reads (RBAC / context filter) and under-count billed usage.
         Context.contextSource.remove();
         Context.userId.remove();
-        UsageMetric endpointUsage = UsageMetricHandler.calcAndSyncScheduledUsage(accountId);
+        UsageMetric endpointUsage = UsageMetricHandler.calcAndSyncScheduledUsage(accountId,
+                filter.organizationForAccount(accountId));
         if (endpointUsage == null) {
             // Not recorded this run (already logged by the handler); comparing would alert on a fake 0.
             logger.error("Account: " + accountId + " ACTIVE_ENDPOINTS not recorded, skipping endpoint count mismatch check");

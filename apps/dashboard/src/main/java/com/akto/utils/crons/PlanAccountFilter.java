@@ -8,6 +8,8 @@ import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.AccountTask;
 import com.mongodb.client.model.Filters;
 
+import org.bson.conversions.Bson;
+
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -50,7 +52,7 @@ public final class PlanAccountFilter {
     private void refresh(ScheduledExecutorService executor, Runnable startJobs) {
         try {
             Set<Integer> ids = organizations.findDistinctFields(Organization.ACCOUNTS, Integer.class,
-                Filters.in(Organization.PLAN_TYPE, ALLOWED_PLAN_TYPES));
+                organizationFilter());
             accountIds = Collections.unmodifiableSet(new HashSet<>(ids));
         } catch (RuntimeException e) {
             accountIds = Collections.emptySet();
@@ -66,19 +68,39 @@ public final class PlanAccountFilter {
         }
     }
 
+    public Bson organizationFilter() {
+        return enabled ? Filters.in(Organization.PLAN_TYPE, ALLOWED_PLAN_TYPES) : Filters.empty();
+    }
+
+    public Bson organizationForAccount(int accountId) {
+        Bson membership = Filters.in(Organization.ACCOUNTS, accountId);
+        return enabled ? Filters.and(organizationFilter(), membership) : membership;
+    }
+
+    void executeTaskForAccountIds(Set<Integer> candidates, Consumer<Account> consumer, String taskName) {
+        Set<Integer> selected = new HashSet<>(candidates);
+        if (enabled) {
+            selected.retainAll(accountIds);
+        }
+        if (!selected.isEmpty()) {
+            accountTask.executeTaskForAccountIds(selected, consumer, taskName);
+        }
+    }
+
     public boolean isReady() {
         return !enabled || loaded;
     }
 
-    public void executeTask(Consumer<Account> consumer, String taskName) {
+    /** False when there are no eligible IDs, so dependent work can skip this sweep. */
+    public boolean executeTask(Consumer<Account> consumer, String taskName) {
         if (!enabled) {
             accountTask.executeTask(consumer, taskName);
-            return;
+            return true;
         }
         Set<Integer> ids = accountIds;
-        if (!ids.isEmpty()) {
-            accountTask.executeTaskForAccountIds(ids, consumer, taskName);
-        }
+        if (ids.isEmpty()) return false;
+        accountTask.executeTaskForAccountIds(ids, consumer, taskName);
+        return true;
     }
 
     public void executeTaskSafely(Consumer<Account> consumer, String taskName) {

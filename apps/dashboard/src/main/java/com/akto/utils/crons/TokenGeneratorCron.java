@@ -38,17 +38,16 @@ public class TokenGeneratorCron {
                     loggerMaker.info("Skipping token refresh for this deployment");
                     return;
                 }
-                runSweep(OrganizationsDao.instance, AccountTask.instance);
+                runSweep(OrganizationsDao.instance, AccountTask.instance, PlanAccountFilter.INSTANCE);
             } catch (RuntimeException e) {
                 loggerMaker.error("Token refresh sweep failed", e);
             }
         }, 0, 4, TimeUnit.HOURS);
     }
 
-    void runSweep(OrganizationsDao organizations, AccountTask tasks) {
-        // Read current memberships once per sweep. Tokens are needed by tests on every plan.
+    void runSweep(OrganizationsDao organizations, AccountTask tasks, PlanAccountFilter filter) {
         Map<Integer, String> orgIds = new HashMap<>();
-        for (Organization org : organizations.findAll(Filters.empty(),
+        for (Organization org : organizations.findAll(filter.organizationFilter(),
                 Projections.include(Organization.ID, Organization.ACCOUNTS))) {
             if (org.getAccounts() == null || org.getId() == null) continue;
             for (Integer id : org.getAccounts()) {
@@ -70,7 +69,7 @@ public class TokenGeneratorCron {
             int accountId = account.getId();
             String orgId = orgIds.get(accountId);
             if (orgId == null) {
-                Organization org = organizations.findOneByAccountId(accountId);
+                Organization org = organizations.findOne(filter.organizationForAccount(accountId));
                 if (org == null) return;
                 orgId = org.getId();
             }

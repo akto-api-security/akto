@@ -18,7 +18,6 @@ import com.akto.dto.Config.OktaConfig;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.task.Cluster;
-import com.akto.util.AccountTask;
 import com.akto.util.Constants;
 import com.akto.util.http_request.OktaApiClient;
 import com.akto.util.http_request.OktaApiClient.OktaGroupRef;
@@ -58,7 +57,7 @@ public class OktaUserSyncCron {
                         logger.debugAndAddToDb("Okta user sync cron dibs not acquired, skipping", LogDb.DASHBOARD);
                         return;
                     }
-                    syncEnabledAccounts(ConfigsDao.instance, AccountTask.instance);
+                    syncEnabledAccounts(ConfigsDao.instance, PlanAccountFilter.INSTANCE);
                 } catch (Exception e) {
                     logger.errorAndAddToDb(e, "Error in Okta user sync scheduler", LogDb.DASHBOARD);
                 }
@@ -66,7 +65,7 @@ public class OktaUserSyncCron {
         }, 0, 1, TimeUnit.HOURS);
     }
 
-    void syncEnabledAccounts(ConfigsDao configs, AccountTask tasks) {
+    void syncEnabledAccounts(ConfigsDao configs, PlanAccountFilter filter) {
         // Select only IDs. The original lookup used the config key, even for legacy records without accountId.
         Set<String> keys = configs.findDistinctFields(Constants.ID, String.class, Filters.and(
                 Filters.regex(Constants.ID, "^" + OKTA_ID_PREFIX),
@@ -82,10 +81,8 @@ public class OktaUserSyncCron {
                 // A malformed key must not block other accounts.
             }
         }
-        if (!accountIds.isEmpty()) {
-            tasks.executeTaskForAccountIds(accountIds,
-                    account -> syncAccountIfEnabled(configs, account.getId()), "okta-user-sync");
-        }
+        filter.executeTaskForAccountIds(accountIds,
+                account -> syncAccountIfEnabled(configs, account.getId()), "okta-user-sync");
     }
 
     private void syncAccountIfEnabled(ConfigsDao configs, int accountId) {

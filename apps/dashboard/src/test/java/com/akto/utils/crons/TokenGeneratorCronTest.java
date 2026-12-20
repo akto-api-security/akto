@@ -27,6 +27,7 @@ import static org.mockito.Mockito.*;
 public class TokenGeneratorCronTest {
     private final OrganizationsDao organizations = mock(OrganizationsDao.class);
     private final AccountTask tasks = mock(AccountTask.class);
+    private final PlanAccountFilter filter = new PlanAccountFilter(organizations, tasks, "false");
     private final TokenGeneratorCron cron = new TokenGeneratorCron();
 
     private Organization org(String id, Integer... accounts) {
@@ -45,18 +46,31 @@ public class TokenGeneratorCronTest {
     public void selectsOrganizationMembersOnceAcrossPlans() {
         when(organizations.findAll(any(Bson.class), any(Bson.class)))
                 .thenReturn(Arrays.asList(org("a", 1, 2), org("b", 3), new Organization()));
-        cron.runSweep(organizations, tasks);
+        cron.runSweep(organizations, tasks, filter);
         verify(organizations).findAll(any(Bson.class), any(Bson.class));
         verify(tasks).executeTaskForAccountIds(eq(new HashSet<>(Arrays.asList(1, 2, 3))), any(), eq("token-generator-cron"));
         verifyNoMoreInteractions(organizations, tasks);
     }
 
     @Test
+    public void planFilterRestrictsMembershipAndDuplicateLookup() {
+        PlanAccountFilter enabled = new PlanAccountFilter(organizations, tasks, "true");
+        when(organizations.findAll(any(Bson.class), any(Bson.class))).thenReturn(Arrays.asList(org("a", 1), org("b", 1)));
+        visitAccount(1);
+        try (MockedStatic<Cluster> lock = mockStatic(Cluster.class)) {
+            lock.when(() -> Cluster.callDibs(Cluster.TOKEN_GENERATOR_CRON, 600, 60)).thenReturn(true);
+            cron.runSweep(organizations, tasks, enabled);
+            verify(organizations).findAll(eq(enabled.organizationFilter()), any(Bson.class));
+            verify(organizations).findOne(eq(enabled.organizationForAccount(1)));
+        }
+    }
+
+    @Test
     public void emptyOrFailedLookupNeverStartsFullSweep() {
         when(organizations.findAll(any(Bson.class), any(Bson.class))).thenReturn(Collections.emptyList())
                 .thenThrow(new IllegalStateException());
-        cron.runSweep(organizations, tasks);
-        assertThrows(IllegalStateException.class, () -> cron.runSweep(organizations, tasks));
+        cron.runSweep(organizations, tasks, filter);
+        assertThrows(IllegalStateException.class, () -> cron.runSweep(organizations, tasks, filter));
         verifyNoInteractions(tasks);
     }
 
@@ -66,7 +80,7 @@ public class TokenGeneratorCronTest {
         visitAccount(1);
         try (MockedStatic<Cluster> lock = mockStatic(Cluster.class);
              MockedStatic<UsageMetricUtils> billing = mockStatic(UsageMetricUtils.class)) {
-            cron.runSweep(organizations, tasks);
+            cron.runSweep(organizations, tasks, filter);
             lock.verify(() -> Cluster.callDibs(Cluster.TOKEN_GENERATOR_CRON, 600, 60));
             billing.verifyNoInteractions();
         }
@@ -75,14 +89,14 @@ public class TokenGeneratorCronTest {
     @Test
     public void ambiguousMembershipUsesExistingLookupAndFailedResponseSkipsWrite() {
         when(organizations.findAll(any(Bson.class), any(Bson.class))).thenReturn(Arrays.asList(org("a", 1), org("b", 1)));
-        when(organizations.findOneByAccountId(1)).thenReturn(org("b", 1));
+        when(organizations.findOne(any(Bson.class))).thenReturn(org("b", 1));
         visitAccount(1);
         try (MockedStatic<Cluster> lock = mockStatic(Cluster.class);
              MockedStatic<UsageMetricUtils> billing = mockStatic(UsageMetricUtils.class);
              MockedStatic<UsageUtils> storage = mockStatic(UsageUtils.class)) {
             lock.when(() -> Cluster.callDibs(Cluster.TOKEN_GENERATOR_CRON, 600, 60)).thenReturn(true);
-            cron.runSweep(organizations, tasks);
-            verify(organizations).findOneByAccountId(1);
+            cron.runSweep(organizations, tasks, filter);
+            verify(organizations).findOne(eq(filter.organizationForAccount(1)));
             billing.verify(() -> UsageMetricUtils.fetchFromBillingService("saveToken",
                     new BasicDBObject("orgId", "b").append("accountId", 1)));
             storage.verifyNoInteractions();

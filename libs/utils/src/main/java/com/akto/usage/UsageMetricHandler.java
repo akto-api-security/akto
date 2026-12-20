@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import org.bson.conversions.Bson;
 import org.json.JSONObject;
 
 import com.akto.billing.UsageMetricUtils;
@@ -47,6 +48,12 @@ public class UsageMetricHandler {
     }
 
     public static FeatureAccess calcAndFetchFeatureAccessUsingDeltaUsage(MetricTypes metricType, int accountId, int deltaUsage) {
+        return calcAndFetchFeatureAccessUsingDeltaUsage(metricType, accountId, deltaUsage,
+                Filters.in(Organization.ACCOUNTS, accountId));
+    }
+
+    public static FeatureAccess calcAndFetchFeatureAccessUsingDeltaUsage(MetricTypes metricType, int accountId,
+            int deltaUsage, Bson organizationQuery) {
         FeatureAccess featureAccess = FeatureAccess.fullAccess;
 
         try {
@@ -54,8 +61,7 @@ public class UsageMetricHandler {
                     AccountSettingsDao.generateFilter());
 
             // Get organization to which account belongs to
-            Organization organization = OrganizationsDao.instance.findOne(
-                    Filters.in(Organization.ACCOUNTS, accountId));
+            Organization organization = OrganizationsDao.instance.findOne(organizationQuery);
 
             if (organization == null) {
                 throw new Exception("Organization not found for account: " + accountId);
@@ -176,11 +182,11 @@ public class UsageMetricHandler {
      *         treat null as 0.
      */
     public static UsageMetric calcAndSyncAccountUsage(int accountId) {
-        return calcAndSyncAccountUsage(accountId, false);
+        return calcAndSyncAccountUsage(accountId, false, Filters.in(Organization.ACCOUNTS, accountId));
     }
 
-    public static UsageMetric calcAndSyncScheduledUsage(int accountId) {
-        return calcAndSyncAccountUsage(accountId, true);
+    public static UsageMetric calcAndSyncScheduledUsage(int accountId, Bson organizationQuery) {
+        return calcAndSyncAccountUsage(accountId, true, organizationQuery);
     }
 
     static void recordScheduledMetrics(List<MetricTypes> types, Consumer<MetricTypes> recorder,
@@ -191,7 +197,7 @@ public class UsageMetricHandler {
         }
     }
 
-    private static UsageMetric calcAndSyncAccountUsage(int accountId, boolean scheduled) {
+    private static UsageMetric calcAndSyncAccountUsage(int accountId, boolean scheduled, Bson organizationQuery) {
         UsageMetric[] apiEndpointsUsageMetric = new UsageMetric[1];
         try {
             AccountSettings accountSettings = AccountSettingsDao.instance.findOne(
@@ -202,10 +208,7 @@ public class UsageMetricHandler {
                 return null;
             }
             
-            // Get organization to which account belongs to
-            Organization organization = OrganizationsDao.instance.findOne(
-                    Filters.in(Organization.ACCOUNTS, accountId)
-            );
+            Organization organization = OrganizationsDao.instance.findOne(organizationQuery);
 
             if (organization == null) {
                 loggerMaker.errorAndAddToDb("Organization not found for account: " + accountId, LogDb.DASHBOARD);

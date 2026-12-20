@@ -4,6 +4,7 @@ import com.akto.dao.billing.OrganizationsDao;
 import com.akto.dto.Account;
 import com.akto.util.AccountTask;
 import com.mongodb.MongoClientSettings;
+import org.bson.BsonDocument;
 import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.junit.Test;
@@ -46,6 +47,18 @@ public class PlanAccountFilterTest {
         new PlanAccountFilter(organizations, tasks, null).executeTask(consumer, "test");
         verify(tasks).executeTask(consumer, "test");
         verifyNoInteractions(organizations);
+    }
+
+    @Test
+    public void organizationQueriesPreservePlanAndMembershipConstraints() {
+        PlanAccountFilter disabled = new PlanAccountFilter(organizations, tasks, null);
+        assertEquals(new BsonDocument(), disabled.organizationFilter()
+                .toBsonDocument(Document.class, MongoClientSettings.getDefaultCodecRegistry()));
+        assertEquals(BsonDocument.parse("{accounts: {$in: [42]}}"), disabled.organizationForAccount(42)
+                .toBsonDocument(Document.class, MongoClientSettings.getDefaultCodecRegistry()));
+        assertEquals(BsonDocument.parse("{$and: [{planType: {$in: ['Enterprise','Professional','Trial','TRIAL']}},"
+                + "{accounts: {$in: [42]}}]}"), filter.organizationForAccount(42)
+                .toBsonDocument(Document.class, MongoClientSettings.getDefaultCodecRegistry()));
     }
 
     @Test

@@ -8,8 +8,8 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 
+import org.bson.conversions.Bson;
 import org.json.JSONObject;
 
 import com.akto.action.ApiCollectionsAction;
@@ -40,17 +40,13 @@ public class DeactivateCollections {
 
     final static ScheduledExecutorService executorService = Executors.newSingleThreadScheduledExecutor();
 
-    public static void deactivateCollectionsJob() {
+    public static void deactivateCollectionsJob(Bson organizationFilter) {
 
         executorService.schedule(new Runnable() {
             public void run() {
                 loggerMaker.info("Starting deactivate collections job");
-                OrganizationTask.instance.executeTask(new Consumer<Organization>() {
-                    @Override
-                    public void accept(Organization organization) {
-                        deactivateCollectionsForOrganization(organization);
-                    }
-                }, "deactivate-collections");
+                OrganizationTask.instance.executeTask(organizationFilter,
+                        org -> deactivateCollectionsForOrganization(org, organizationFilter), "deactivate-collections");
             }
         }, 0, TimeUnit.SECONDS);
     }
@@ -71,7 +67,7 @@ public class DeactivateCollections {
         UsageMetricUtils.sendToUsageSlack(txt);
     }
 
-    private static void deactivateCollectionsForOrganization(Organization organization) {
+    private static void deactivateCollectionsForOrganization(Organization organization, Bson organizationFilter) {
         try {
             Set<Integer> accounts = organization.getAccounts();
             HashMap<String, FeatureAccess> featureWiseAllowed = organization.getFeatureWiseAllowed();
@@ -118,7 +114,9 @@ public class DeactivateCollections {
             loggerMaker.debugAndAddToDb("overage after deactivating: " + overage);
 
             int deltaUsage = (-1) * (Math.max(featureAccess.getUsage() - featureAccess.getUsageLimit(), 0) - overage);
-            UsageMetricHandler.calcAndFetchFeatureAccessUsingDeltaUsage(MetricTypes.ACTIVE_ENDPOINTS, Context.accountId.get(), deltaUsage);
+            int accountId = Context.accountId.get();
+            UsageMetricHandler.calcAndFetchFeatureAccessUsingDeltaUsage(MetricTypes.ACTIVE_ENDPOINTS, accountId,
+                    deltaUsage, Filters.and(organizationFilter, Filters.in(Organization.ACCOUNTS, accountId)));
 
         } catch (Exception e) {
             String errorMessage = String.format("Unable to deactivate collections for %s ", organization.getId());
