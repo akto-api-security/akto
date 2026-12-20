@@ -28,6 +28,8 @@ public final class DatadogTraceParser {
 
     public static final String SOURCE = "DATADOG";
     public static final String PAYLOAD_KEY = "datadogTrace";
+    /** Trace metadata key for Datadog's session id; the Sessions view groups on it. */
+    public static final String SESSION_ID_KEY = "sessionId";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private DatadogTraceParser() {}
@@ -121,6 +123,10 @@ public final class DatadogTraceParser {
         Map<String, Object> metadata = new HashMap<>();
         metadata.put("source", SOURCE);
         metadata.put("sourceTraceId", data.path("sourceTraceId").asText());
+        String sessionId = data.path("sessionId").asText("").trim();
+        if (!sessionId.isEmpty()) {
+            metadata.put(SESSION_ID_KEY, sessionId);
+        }
         String rootName = firstText(root, "name");
         String rootKind = SpanKind.AGENT;
         Trace trace = Trace.builder().id(traceId).rootSpanId(traceId + ":" + rootId)
@@ -162,12 +168,18 @@ public final class DatadogTraceParser {
         metadata.put("status", span.getStatus());
         metadata.put("root", span.getId().equals(trace.getRootSpanId()));
         AgentQueryRecord record = new AgentQueryRecord(accountId + ":" + span.getId(), accountId, serviceId,
-                null, null, trace.getId(), request.isEmpty() ? "" : JSON.writeValueAsString(request),
+                null, null, sessionIdentifier(trace), request.isEmpty() ? "" : JSON.writeValueAsString(request),
                 response.isEmpty() ? "" : JSON.writeValueAsString(response), span.getStartTimeMillis(),
                 (int) span.getMetadata().getOrDefault("inputTokens", 0),
                 (int) span.getMetadata().getOrDefault("outputTokens", 0), trace.getId(), span.getId(), false);
         record.setImportedSpan(metadata);
         return record;
+    }
+
+    /** Datadog's session id so one conversation's traces group into one session; the trace id when it has none. */
+    private static String sessionIdentifier(Trace trace) {
+        Object session = trace.getMetadata() == null ? null : trace.getMetadata().get(SESSION_ID_KEY);
+        return session == null || session.toString().isEmpty() ? trace.getId() : session.toString();
     }
 
     private static String spanKind(JsonNode row) {

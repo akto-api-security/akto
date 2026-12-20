@@ -88,6 +88,29 @@ class DatadogTraceParserTest {
     }
 
     @Test
+    void sessionIdBecomesTheSessionIdentifierOfEverySpan() throws Exception {
+        ObjectNode payload = happyPayload();
+        ((ObjectNode) payload.path("datadogTrace")).put("sessionId", "conv-42");
+        TraceParseResult result = DatadogTraceParser.parse(payload.toString(), 5);
+        assertEquals("conv-42", result.getTrace().getMetadata().get("sessionId"));
+        for (Span span : result.getSpans()) {
+            assertEquals("conv-42", DatadogTraceParser.toAgentQueryRecord(span, result.getTrace(), 9, "host").getSessionIdentifier());
+            assertEquals(TRACE_ID, DatadogTraceParser.toAgentQueryRecord(span, result.getTrace(), 9, "host").getTraceId());
+        }
+    }
+
+    @Test
+    void withoutASessionIdEachTraceIsItsOwnSession() throws Exception {
+        TraceParseResult result = DatadogTraceParser.parse(happyPayload().toString(), 5);
+        assertNull(result.getTrace().getMetadata().get("sessionId"));
+        assertEquals(TRACE_ID, DatadogTraceParser.toAgentQueryRecord(result.getSpans().get(0), result.getTrace(), 9, "host").getSessionIdentifier());
+        ObjectNode blank = happyPayload();
+        ((ObjectNode) blank.path("datadogTrace")).put("sessionId", "  ");
+        TraceParseResult blankResult = DatadogTraceParser.parse(blank.toString(), 5);
+        assertEquals(TRACE_ID, DatadogTraceParser.toAgentQueryRecord(blankResult.getSpans().get(0), blankResult.getTrace(), 9, "host").getSessionIdentifier());
+    }
+
+    @Test
     void rejectsInvalidTraceId() {
         ObjectNode payload = envelope("datadog-not-a-uuid", "a", "root");
         addSpan(payload, "root", "undefined", "agent", 100);
