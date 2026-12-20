@@ -1,5 +1,8 @@
 package com.akto.listener;
 
+import com.akto.utils.crons.PlanAccountFilter;
+
+import static org.mockito.Mockito.*;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assume.assumeTrue;
@@ -9,6 +12,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 public class TestIndexSyncJob {
+
+    @Test
+    public void onlyEnabledJobRequestsFilteredAccounts() {
+        PlanAccountFilter filter = mock(PlanAccountFilter.class);
+        InitializerListener.runIndexSync(filter, false);
+        verifyNoInteractions(filter);
+        InitializerListener.runIndexSync(filter, true);
+        verify(filter).executeTask(any(), eq("index-sync"));
+    }
 
     @Test
     public void successfulAccountIsCountedAndRunsOnce() {

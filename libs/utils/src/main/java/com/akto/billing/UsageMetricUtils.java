@@ -117,15 +117,15 @@ public class UsageMetricUtils {
     }
 
     public static void syncUsageMetricWithMixpanel(UsageMetric usageMetric) {
+        syncUsageMetricWithMixpanel(usageMetric, null);
+    }
+
+    public static void syncUsageMetricWithMixpanel(UsageMetric usageMetric, Organization organization) {
         String distinct_id = "";
         try {
-            String organizationId = usageMetric.getOrganizationId();
-            Organization organization = OrganizationsDao.instance.findOne(
-                    Filters.and(
-                            Filters.eq(Organization.ID, organizationId)
-                    )
-            );
-
+            if (organization == null) {
+                organization = OrganizationsDao.instance.findOne(Filters.eq(Organization.ID, usageMetric.getOrganizationId()));
+            }
             if (organization == null) {
                 return;
             }

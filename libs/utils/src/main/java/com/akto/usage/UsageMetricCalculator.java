@@ -350,8 +350,8 @@ public class UsageMetricCalculator {
         usageMetric.setRecordedAt(Context.now());
         int now = Context.now();
         long startMs = System.currentTimeMillis();
-        loggerMaker.infoAndAddToDb("calculating as of measure-epoch: " + usageMetric.getMeasureEpoch() + " " + (now-usageMetric.getMeasureEpoch())/60 + " minutes ago", LoggerMaker.LogDb.DASHBOARD);
-        loggerMaker.infoAndAddToDb("calculate "+metricType+" for account: "+ Context.accountId.get() +" org: " + usageMetric.getOrganizationId(), LoggerMaker.LogDb.DASHBOARD);
+        loggerMaker.info("calculating as of measure-epoch: " + usageMetric.getMeasureEpoch() + " " + (now-usageMetric.getMeasureEpoch())/60 + " minutes ago");
+        loggerMaker.info("calculate "+metricType+" for account: "+ Context.accountId.get() +" org: " + usageMetric.getOrganizationId());
 
         if (metricType == null) {
             throw new IllegalArgumentException("usage metric has no metric type");
@@ -393,7 +393,7 @@ public class UsageMetricCalculator {
                 throw new IllegalArgumentException(metricType + " is not a measured metric");
         }
 
-        loggerMaker.infoAndAddToDb("measured "+metricType+": " + usage +" for account: "+ Context.accountId.get() +" epoch: " + usageMetric.getMeasureEpoch() + " duration: " + (System.currentTimeMillis() - startMs) + "ms", LoggerMaker.LogDb.DASHBOARD);
+        loggerMaker.info("measured "+metricType+": " + usage +" for account: "+ Context.accountId.get() +" epoch: " + usageMetric.getMeasureEpoch() + " duration: " + (System.currentTimeMillis() - startMs) + "ms");
 
         usageMetric.setUsage(usage);
     }

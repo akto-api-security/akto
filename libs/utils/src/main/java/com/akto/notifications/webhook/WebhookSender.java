@@ -40,7 +40,7 @@ public class WebhookSender {
 
         try {
             response = ApiExecutor.sendRequest(request, true, null, false, new ArrayList<>());
-            loggerMaker.infoAndAddToDb("webhook request sent", LogDb.DASHBOARD);
+            loggerMaker.info("webhook request sent");
         } catch (Exception e) {
             errors.add("API execution failed");
         }

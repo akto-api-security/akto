@@ -38,6 +38,7 @@ import java.util.Random;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -239,6 +240,7 @@ import com.akto.utils.crons.UpdateSensitiveInfoInApiInfo;
 import com.akto.utils.crons.AgentBasePromptDetectionCron;
 import com.akto.utils.crons.McpToolDescriptionCron;
 import com.akto.utils.crons.OktaUserSyncCron;
+import com.akto.utils.crons.PlanAccountFilter;
 import com.akto.utils.jobs.CleanInventory;
 import com.akto.utils.jobs.DeactivateCollections;
 import com.akto.utils.jobs.JobUtils;
@@ -289,6 +291,7 @@ public class InitializerListener implements ServletContextListener {
     static final int INDEX_SYNC_INITIAL_DELAY_MINUTES = 30;
     public static final boolean isSaas = "true".equals(System.getenv("IS_SAAS"));
 
+    private static final int ROLLING_REBOOT_ACCOUNT_ID = 1758787662;
     private static final int THREE_HOURS = 3*60*60;
     private static final int CONNECTION_TIMEOUT = 10 * 1000;
     private static final Set<Integer> TRAFFIC_ALERT_SLACK_EXCLUDED_ACCOUNTS = new HashSet<>(Arrays.asList(
@@ -339,91 +342,90 @@ public class InitializerListener implements ServletContextListener {
         return true;
     }
 
-    private void setUpTrafficAlertScheduler(){
-        scheduler.scheduleAtFixedRate(new Runnable() {
-            public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account t) {
-                        try {
-                            Set<Integer> deactivatedCollections = UsageMetricCalculator.getDeactivatedLatest();
+    private void setUpTrafficAlertScheduler() {
+        scheduler.scheduleAtFixedRate(() -> runTrafficAlertSweep(PlanAccountFilter.INSTANCE), 0, 4, TimeUnit.HOURS);
+        logger.info("Started traffic alert scheduler");
+    }
 
-                            List<String> deactivatedHosts = new ArrayList<>();
-                            if (deactivatedCollections != null && !deactivatedCollections.isEmpty()) {
-                                List<ApiCollection> metaForIds = ApiCollectionsDao.instance.getMetaForIds(new ArrayList<>(deactivatedCollections));
-                                for (ApiCollection apiCollection: metaForIds) {
-                                    String host = apiCollection.getHostName();
-                                    if (host != null) deactivatedHosts.add(host);
-                                }
-                            }
+    static void runTrafficAlertSweep(PlanAccountFilter filter) {
+        filter.executeTaskSafely(InitializerListener::sendTrafficAlerts, "traffic-alerts-scheduler");
+    }
 
-                            // look back period 6 days
-                            logger.debugAndAddToDb("starting traffic alert scheduler", LoggerMaker.LogDb.DASHBOARD);
-                            TrafficUpdates trafficUpdates = new TrafficUpdates(60*60*24*6);
-                            trafficUpdates.populate(deactivatedHosts);
+    private static void sendTrafficAlerts(Account t) {
+        try {
+            Set<Integer> deactivatedCollections = UsageMetricCalculator.getDeactivatedLatest();
 
-                            boolean slackWebhookFound = true;
-                            List<SlackWebhook> listWebhooks = SlackWebhooksDao.instance.findAll(new BasicDBObject());
-                            if (listWebhooks == null || listWebhooks.isEmpty()) {
-                                logger.debugAndAddToDb("No slack webhooks found", LogDb.DASHBOARD);
-                                slackWebhookFound = false;
-                            }
-
-                            boolean teamsWebhooksFound = true;
-                            List<CustomWebhook> teamsWebhooks = CustomWebhooksDao.instance.findAll(
-                                    Filters.and(
-                                            Filters.eq(
-                                                    CustomWebhook.WEBHOOK_TYPE,
-                                                    CustomWebhook.WebhookType.MICROSOFT_TEAMS.name()),
-                                            Filters.in(CustomWebhook.SELECTED_WEBHOOK_OPTIONS,
-                                                    CustomWebhook.WebhookOptions.TRAFFIC_ALERTS.name())));
-
-                            if (teamsWebhooks == null || teamsWebhooks.isEmpty()) {
-                                logger.debugAndAddToDb("No teams webhooks found", LogDb.DASHBOARD);
-                                teamsWebhooksFound = false;
-                            }
-
-                            if (!(slackWebhookFound || teamsWebhooksFound)) {
-                                return;
-                            }
-
-                            int thresholdSeconds = defaultTrafficAlertThresholdSeconds;
-                            AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
-                            if (accountSettings != null) {
-                                // override with user supplied value
-                                thresholdSeconds = accountSettings.getTrafficAlertThresholdSeconds();
-                            }
-
-                            logger.debugAndAddToDb("threshold seconds: " + thresholdSeconds, LoggerMaker.LogDb.DASHBOARD);
-
-                            if (thresholdSeconds > 0) {
-                                Map<AlertType, AlertResult> alertMap = trafficUpdates.createAlerts(thresholdSeconds, deactivatedHosts);
-                                if (slackWebhookFound && listWebhooks != null && !listWebhooks.isEmpty()
-                                        && !TRAFFIC_ALERT_SLACK_EXCLUDED_ACCOUNTS.contains(t.getId())) {
-                                    SlackWebhook webhook = listWebhooks.get(0);
-                                    logger.debugAndAddToDb("Slack Webhook found: " + webhook.getWebhook(),
-                                            LogDb.DASHBOARD);
-                                    trafficUpdates.sendSlackAlerts(webhook.getWebhook(),
-                                            getMetricsUrl(webhook.getDashboardUrl()), thresholdSeconds,
-                                            alertMap);
-                                }
-
-                                if (teamsWebhooksFound && teamsWebhooks != null && !teamsWebhooks.isEmpty()) {
-                                    for (CustomWebhook webhook : teamsWebhooks) {
-                                        trafficUpdates.sendTeamsAlerts(webhook,
-                                        getMetricsUrl(webhook.getDashboardUrl()),
-                                                thresholdSeconds, alertMap);
-                                    }
-                                }
-                                trafficUpdates.updateAlertSentTs(alertMap);
-                            }
-                        } catch (Exception e) {
-                            logger.errorAndAddToDb(e,"Error while running traffic alerts: " + e.getMessage(), LogDb.DASHBOARD);
-                        }
-                    }
-                }, "traffic-alerts-scheduler");
+            List<String> deactivatedHosts = new ArrayList<>();
+            if (deactivatedCollections != null && !deactivatedCollections.isEmpty()) {
+                List<ApiCollection> metaForIds = ApiCollectionsDao.instance.getMetaForIds(new ArrayList<>(deactivatedCollections));
+                for (ApiCollection apiCollection: metaForIds) {
+                    String host = apiCollection.getHostName();
+                    if (host != null) deactivatedHosts.add(host);
+                }
             }
-        }, 0, 4, TimeUnit.HOURS);
+
+            // look back period 6 days
+            logger.info("starting traffic alert scheduler");
+            TrafficUpdates trafficUpdates = new TrafficUpdates(60*60*24*6);
+            trafficUpdates.populate(deactivatedHosts);
+
+            boolean slackWebhookFound = true;
+            List<SlackWebhook> listWebhooks = SlackWebhooksDao.instance.findAll(new BasicDBObject());
+            if (listWebhooks == null || listWebhooks.isEmpty()) {
+                logger.info("No slack webhooks found");
+                slackWebhookFound = false;
+            }
+
+            boolean teamsWebhooksFound = true;
+            List<CustomWebhook> teamsWebhooks = CustomWebhooksDao.instance.findAll(
+                    Filters.and(
+                            Filters.eq(
+                                    CustomWebhook.WEBHOOK_TYPE,
+                                    CustomWebhook.WebhookType.MICROSOFT_TEAMS.name()),
+                            Filters.in(CustomWebhook.SELECTED_WEBHOOK_OPTIONS,
+                                    CustomWebhook.WebhookOptions.TRAFFIC_ALERTS.name())));
+
+            if (teamsWebhooks == null || teamsWebhooks.isEmpty()) {
+                logger.info("No teams webhooks found");
+                teamsWebhooksFound = false;
+            }
+
+            if (!(slackWebhookFound || teamsWebhooksFound)) {
+                return;
+            }
+
+            int thresholdSeconds = defaultTrafficAlertThresholdSeconds;
+            AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
+            if (accountSettings != null) {
+                // override with user supplied value
+                thresholdSeconds = accountSettings.getTrafficAlertThresholdSeconds();
+            }
+
+            logger.info("threshold seconds: " + thresholdSeconds);
+
+            if (thresholdSeconds > 0) {
+                Map<AlertType, AlertResult> alertMap = trafficUpdates.createAlerts(thresholdSeconds, deactivatedHosts);
+                if (slackWebhookFound && listWebhooks != null && !listWebhooks.isEmpty()
+                        && !TRAFFIC_ALERT_SLACK_EXCLUDED_ACCOUNTS.contains(t.getId())) {
+                    SlackWebhook webhook = listWebhooks.get(0);
+                    logger.info("Sending Slack traffic alerts for account {}", t.getId());
+                    trafficUpdates.sendSlackAlerts(webhook.getWebhook(),
+                            getMetricsUrl(webhook.getDashboardUrl()), thresholdSeconds,
+                            alertMap);
+                }
+
+                if (teamsWebhooksFound && teamsWebhooks != null && !teamsWebhooks.isEmpty()) {
+                    for (CustomWebhook webhook : teamsWebhooks) {
+                        trafficUpdates.sendTeamsAlerts(webhook,
+                        getMetricsUrl(webhook.getDashboardUrl()),
+                                thresholdSeconds, alertMap);
+                    }
+                }
+                trafficUpdates.updateAlertSentTs(alertMap);
+            }
+        } catch (Exception e) {
+            logger.errorAndAddToDb(e, "Error while running traffic alerts: " + e.getMessage(), LogDb.DASHBOARD);
+        }
     }
 
     private static String getMetricsUrl(String ogUrl){
@@ -1035,80 +1037,64 @@ public class InitializerListener implements ServletContextListener {
     }
 
     private void setUpDailyScheduler() {
-        scheduler.scheduleAtFixedRate(new Runnable() {
-            public void run() {
-                try {
-                    AccountTask.instance.executeTask(new Consumer<Account>() {
-                        @Override
-                        public void accept(Account t) {
-                            List<SlackWebhook> listWebhooks = SlackWebhooksDao.instance.findAll(new BasicDBObject());
-                            if (listWebhooks == null || listWebhooks.isEmpty()) {
-                                return;
-                            }
+        scheduler.scheduleAtFixedRate(() -> runDailySummarySweep(PlanAccountFilter.INSTANCE), 0, 4, TimeUnit.HOURS);
+        logger.info("Started daily summary scheduler");
+    }
 
-                    OkHttpClient httpClient = CoreHTTPClient.client.newBuilder().build();
-                    SlackHttpClient slackHttpClient = new SlackHttpClient(httpClient);
-                    Slack slack = Slack.getInstance(slackHttpClient);
+    static void runDailySummarySweep(PlanAccountFilter filter) {
+        filter.executeTaskSafely(InitializerListener::sendDailySummaries, "setUpDailyScheduler");
+    }
 
-                    for (SlackWebhook slackWebhook : listWebhooks) {
-                        int now = Context.now();
-                        // logger.debug("debugSlack: " + slackWebhook.getLastSentTimestamp() + " " + slackWebhook.getFrequencyInSeconds() + " " +now );
+    static boolean isDailySummaryDue(SlackWebhook webhook, int now) {
+        int frequency = webhook.getFrequencyInSeconds();
+        if (frequency == 0) {
+            frequency = 24 * 60 * 60;
+        }
+        return webhook.getLastSentTimestamp() + frequency <= now;
+    }
 
-                                if(slackWebhook.getFrequencyInSeconds()==0) {
-                                    slackWebhook.setFrequencyInSeconds(24*60*60);
-                                }
+    private static void sendDailySummaries(Account account) {
+        List<SlackWebhook> webhooks = SlackWebhooksDao.instance.findAll(new BasicDBObject());
+        if (webhooks == null || webhooks.isEmpty()) {
+            return;
+        }
 
-                                boolean shouldSend = ( slackWebhook.getLastSentTimestamp() + slackWebhook.getFrequencyInSeconds() ) <= now ;
-
-                                if(!shouldSend){
-                                    continue;
-                                }
-
-                                logger.debugAndAddToDb(slackWebhook.toString(), LogDb.DASHBOARD);
-                                TestSummaryGenerator testSummaryGenerator = new TestSummaryGenerator(Context.accountId.get());
-                                String testSummaryPayload = testSummaryGenerator.toJson(slackWebhook.getDashboardUrl());
-
-                                ChangesInfo ci = getChangesInfo(now - slackWebhook.getLastSentTimestamp(), now - slackWebhook.getLastSentTimestamp(), null, null, false);
-                                DailyUpdate dailyUpdate = new DailyUpdate(
-                                0, 0,
-                                ci.newSensitiveParams.size(), ci.newEndpointsLast7Days.size(),
-                                ci.recentSentiiveParams, ci.newParamsInExistingEndpoints,
-                                slackWebhook.getLastSentTimestamp(), now,
-                                ci.newSensitiveParams, slackWebhook.getDashboardUrl());
-
-                                slackWebhook.setLastSentTimestamp(now);
-                                SlackWebhooksDao.instance.updateOne(eq("webhook", slackWebhook.getWebhook()), Updates.set("lastSentTimestamp", now));
-
-                                String webhookUrl = slackWebhook.getWebhook();
-                                String payload = dailyUpdate.toJSON();
-                                logger.debugAndAddToDb(payload, LogDb.DASHBOARD);
-                                try {
-                                    URI uri = URI.create(webhookUrl);
-                                    if (!HostDNSLookup.isRequestValid(uri.getHost())) {
-                                        throw new IllegalArgumentException("SSRF attack attempt");
-                                    }
-                                    logger.debugAndAddToDb("Payload for changes:" + payload, LogDb.DASHBOARD);
-                                    WebhookResponse response = slack.send(webhookUrl, payload);
-                                    logger.debugAndAddToDb("Changes webhook response: " + response.getBody(), LogDb.DASHBOARD);
-
-                                    // slack testing notification
-                                    logger.debugAndAddToDb("Payload for test summary:" + testSummaryPayload, LogDb.DASHBOARD);
-                                    response = slack.send(webhookUrl, testSummaryPayload);
-                                    logger.debugAndAddToDb("Test summary webhook response: " + response.getBody(), LogDb.DASHBOARD);
-
-                                } catch (Exception e) {
-                                    e.printStackTrace();
-                                    logger.errorAndAddToDb(e, "Error while sending slack alert: " + e.getMessage(), LogDb.DASHBOARD);
-                                }
-                            }
-                        }
-                    }, "setUpDailyScheduler");
-                } catch (Exception ex) {
-                    ex.printStackTrace(); // or loggger would be better
-                }
+        Slack slack = null;
+        for (SlackWebhook webhook : webhooks) {
+            int now = Context.now();
+            if (!isDailySummaryDue(webhook, now)) {
+                continue;
             }
-        }, 0, 4, TimeUnit.HOURS);
+            if (slack == null) {
+                OkHttpClient httpClient = CoreHTTPClient.client.newBuilder().build();
+                slack = Slack.getInstance(new SlackHttpClient(httpClient));
+            }
+            TestSummaryGenerator generator = new TestSummaryGenerator(account.getId());
+            String testSummaryPayload = generator.toJson(webhook.getDashboardUrl());
+            int elapsed = now - webhook.getLastSentTimestamp();
+            ChangesInfo ci = getChangesInfo(elapsed, elapsed, null, null, false);
+            DailyUpdate dailyUpdate = new DailyUpdate(
+                    0, 0, ci.newSensitiveParams.size(), ci.newEndpointsLast7Days.size(),
+                    ci.recentSentiiveParams, ci.newParamsInExistingEndpoints,
+                    webhook.getLastSentTimestamp(), now, ci.newSensitiveParams, webhook.getDashboardUrl());
 
+            webhook.setLastSentTimestamp(now);
+            String webhookUrl = webhook.getWebhook();
+            SlackWebhooksDao.instance.updateOne(eq("webhook", webhookUrl), Updates.set("lastSentTimestamp", now));
+            String payload = dailyUpdate.toJSON();
+            try {
+                URI uri = URI.create(webhookUrl);
+                if (!HostDNSLookup.isRequestValid(uri.getHost())) {
+                    throw new IllegalArgumentException("SSRF attack attempt");
+                }
+                WebhookResponse response = slack.send(webhookUrl, payload);
+                logger.info("Daily changes for account {} returned HTTP {}", account.getId(), response.getCode());
+                response = slack.send(webhookUrl, testSummaryPayload);
+                logger.info("Test summary for account {} returned HTTP {}", account.getId(), response.getCode());
+            } catch (Exception e) {
+                logger.errorAndAddToDb(e, "Error while sending slack alert: " + e.getMessage(), LogDb.DASHBOARD);
+            }
+        }
     }
 
     public static void webhookSenderUtil(CustomWebhook webhook) {
@@ -1567,37 +1553,36 @@ public class InitializerListener implements ServletContextListener {
         webhook.setBody(body.toString());
     }
 
-    public void webhookSender() {
+    static void runHourlyWebhooks(CustomWebhooksDao dao, Consumer<CustomWebhook> send) {
+        List<CustomWebhook> active;
         try {
-            List<CustomWebhook> listWebhooks = CustomWebhooksDao.instance.findAll(new BasicDBObject());
-            if (listWebhooks == null || listWebhooks.isEmpty()) {
-                return;
-            }
-
-            for (CustomWebhook webhook : listWebhooks) {
-                webhookSenderUtil(webhook);
-            }
-
+            active = dao.findAll(Filters.eq("activeStatus", ActiveStatus.ACTIVE.name()));
         } catch (Exception ex) {
-            ex.printStackTrace();
+            logger.error("Failed to load active webhooks for account " + Context.accountId.get(), ex);
+            // Preserve the independent, narrower threshold query if the shared read failed.
+            SensitiveDataThresholdAlerts.run();
+            return;
         }
+
+        try {
+            for (CustomWebhook webhook : active) {
+                send.accept(webhook);
+            }
+        } catch (Exception ex) {
+            logger.error("Failed to send scheduled webhooks for account " + Context.accountId.get(), ex);
+        }
+        SensitiveDataThresholdAlerts.run(active);
+    }
+
+    static void runWebhookSweep(PlanAccountFilter filter) {
+        filter.executeTaskSafely(account ->
+                runHourlyWebhooks(CustomWebhooksDao.instance, InitializerListener::webhookSenderUtil),
+                "webhook-sender");
     }
 
     public void setUpWebhookScheduler() {
-        scheduler.scheduleAtFixedRate(new Runnable() {
-            public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account t) {
-                        webhookSender();
-                        // Same hourly cadence and the same set of accounts, so this rides along
-                        // rather than scanning every account a second time. webhookSender swallows
-                        // its own exceptions, so a webhook failure cannot stop the alerts running.
-                        SensitiveDataThresholdAlerts.run();
-                    }
-                }, "webhook-sender");
-            }
-        }, 0, 1, TimeUnit.HOURS);
+        scheduler.scheduleAtFixedRate(() -> runWebhookSweep(PlanAccountFilter.INSTANCE), 0, 1, TimeUnit.HOURS);
+        logger.info("Started hourly webhook scheduler");
     }
 
     public void setUpThreatDetectionRollingRebootScheduler() {
@@ -1605,10 +1590,10 @@ public class InitializerListener implements ServletContextListener {
         int jitterSeconds = random.nextInt(5 * 60);
         scheduler.scheduleAtFixedRate(new Runnable() {
             public void run() {
-                AccountTask.instance.executeTask(new Consumer<Account>() {
+                AccountTask.instance.executeTaskForAccountIds(Collections.singleton(ROLLING_REBOOT_ACCOUNT_ID), new Consumer<Account>() {
                     @Override
                     public void accept(Account t) {
-                        if (t.getId() != 1758787662) {
+                        if (t.getId() != ROLLING_REBOOT_ACCOUNT_ID) {
                             return;
                         }
                         try {
@@ -1723,7 +1708,9 @@ public class InitializerListener implements ServletContextListener {
         try {
             int now = Context.now();
             List<BasicDBObject> newEndpointsSmallerDuration = new InventoryAction().fetchRecentEndpoints(now - newSensitiveParamsFrequency, now);
-            List<BasicDBObject> newEndpointsBiggerDuration = new InventoryAction().fetchRecentEndpoints(now - newEndpointsFrequency, now);
+            List<BasicDBObject> newEndpointsBiggerDuration = newEndpointsFrequency == newSensitiveParamsFrequency
+                    ? newEndpointsSmallerDuration
+                    : new InventoryAction().fetchRecentEndpoints(now - newEndpointsFrequency, now);
 
             Map<Integer, ApiCollection> apiCollectionMap = ApiCollectionsDao.instance.generateApiCollectionMap();
 
@@ -2724,37 +2711,29 @@ public class InitializerListener implements ServletContextListener {
 
                     logger.debug("Starting init functions and scheduling jobs at " + now);
 
-                    logger.warn("Started Okta user sync scheduler", LogDb.DASHBOARD);
-                    oktaUserSyncCron.setUpOktaUserSyncScheduler();
-                    setUpIndexSyncScheduler();
-
-                    logger.warn("Started webhook schedulers", LogDb.DASHBOARD);
-                    setUpWebhookScheduler();
+                    PlanAccountFilter.INSTANCE.initialize(executorService, () -> {
+                        logger.warn("Started Okta user sync scheduler", LogDb.DASHBOARD);
+                        oktaUserSyncCron.setUpOktaUserSyncScheduler();
+                        setUpIndexSyncScheduler();
+                        setUpWebhookScheduler();
+                        setUpTrafficAlertScheduler();
+                        setUpDailyScheduler();
+                        setUpTestEditorTemplatesScheduler();
+                        initializeAccounts(PlanAccountFilter.INSTANCE);
+                        // Schedule cleanup only after account initialization completes.
+                        trimCappedCollectionsJob();
+                        if (DashboardMode.isMetered()) {
+                            setupUsageScheduler();
+                        }
+                    });
                     logger.warn("Started threat detection rolling reboot scheduler", LogDb.DASHBOARD);
                     setUpThreatDetectionRollingRebootScheduler();
-                    logger.warn("Started traffic alert schedulers", LogDb.DASHBOARD);
-                    setUpTrafficAlertScheduler();
-                    logger.warn("Started daily schedulers", LogDb.DASHBOARD);
-                    setUpDailyScheduler();
-                    logger.warn("Started token generator scheduler", LogDb.DASHBOARD);
+                    logger.info("Started token generator scheduler");
                     tokenGeneratorCron.tokenGeneratorScheduler();
-                    logger.warn("Started test template scheduler", LogDb.DASHBOARD);
-                    setUpTestEditorTemplatesScheduler();
                     logger.warn("Started MCP tool description scheduler", LogDb.DASHBOARD);
                     mcpToolDescriptionCron.setUpMcpToolDescriptionScheduler();
-                    AccountTask.instance.executeTask(new Consumer<Account>() {
-                        @Override
-                        public void accept(Account account) {
-                            runInitializerFunctions();
-                        }
-                    }, "context-initializer-secondary");
                     JobsCron.instance.jobsScheduler(JobExecutorType.DASHBOARD);
-                    if (DashboardMode.isMetered()) {
-                        setupUsageScheduler();
-                    }
 
-                    // Scheduled after the per-account init above finishes, so the two don't overlap.
-                    trimCappedCollectionsJob();
 
                     if(runJobFunctionsAnyway) {
                         crons.trafficAlertsScheduler();
@@ -2804,41 +2783,36 @@ public class InitializerListener implements ServletContextListener {
                     }
                 }
 
-                // run backward fill job for query params
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account t) {
-                        if(t.getId() == 1000000 || t.getId() == 1718042191 || t.getId() == 1736798101){
-                            Context.accountId.set(t.getId());
-                            Context.contextSource.set(com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE.API);
-                            logger.infoAndAddToDb("Starting backfill query params for account " + t.getId());
-                            int now = Context.now();
-                            BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(Filters.empty());
-                            if(backwardCompatibility.getFillQueryParams() == 0){
-                                BackwardCompatibilityDao.instance.updateOne(
-                                    Filters.eq("_id", backwardCompatibility.getId()),
-                                    Updates.set("fillQueryParams", Context.now())
-                                );
-                                try {
-                                    List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(
-                                        Filters.and(
-                                            Filters.ne(ApiCollection._DEACTIVATED, true),
-                                            Filters.exists(ApiCollection.HOST_NAME, true)
-                                        ), Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME)
-                                    );
-                                    logger.infoAndAddToDb("Fetched " + apiCollections.size() + " api collections");
-                                    SingleTypeInfo.fetchCustomDataTypes(t.getId());
-                                    for(ApiCollection apiCollection : apiCollections){
-                                        SampleDataDao.instance.backFillIsQueryParamInSingleTypeInfo(apiCollection.getId());
-                                    }
-                                    logger.infoAndAddToDb("Completed backfill query params for account " + t.getId() + " in " + (Context.now() - now) + " seconds");
-                                } catch (Exception e) {
-                                    logger.errorAndAddToDb(e, "Error while filling query params");
-                                }
-                                
+                // This migration only applies to three known accounts.
+                AccountTask.instance.executeTaskForAccountIds(new HashSet<>(Arrays.asList(
+                        1000000, 1718042191, 1736798101)), t -> {
+                    Context.accountId.set(t.getId());
+                    Context.contextSource.set(com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE.API);
+                    logger.info("Starting backfill query params for account " + t.getId());
+                    int backfillStart = Context.now();
+                    BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(Filters.empty());
+                    if (backwardCompatibility != null && backwardCompatibility.getFillQueryParams() == 0) {
+                        BackwardCompatibilityDao.instance.updateOne(
+                            Filters.eq("_id", backwardCompatibility.getId()),
+                            Updates.set("fillQueryParams", Context.now())
+                        );
+                        try {
+                            List<ApiCollection> apiCollections = ApiCollectionsDao.instance.findAll(
+                                Filters.and(
+                                    Filters.ne(ApiCollection._DEACTIVATED, true),
+                                    Filters.exists(ApiCollection.HOST_NAME, true)
+                                ), Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME)
+                            );
+                            logger.info("Fetched " + apiCollections.size() + " api collections");
+                            SingleTypeInfo.fetchCustomDataTypes(t.getId());
+                            for(ApiCollection apiCollection : apiCollections){
+                                SampleDataDao.instance.backFillIsQueryParamInSingleTypeInfo(apiCollection.getId());
                             }
-                            
+                            logger.info("Completed backfill query params for account " + t.getId() + " in " + (Context.now() - backfillStart) + " seconds");
+                        } catch (Exception e) {
+                            logger.errorAndAddToDb(e, "Error while filling query params");
                         }
+
                     }
                 }, "backfill-query-params");
             }
@@ -2858,21 +2832,21 @@ public class InitializerListener implements ServletContextListener {
         return "true".equalsIgnoreCase(System.getenv(INDEX_SYNC_ENABLED_ENV));
     }
 
-    // Re-runs DaoInit.createIndices() for every account so a build whose DaoInit gained collections or indexes
+    // Re-runs DaoInit.createIndices() for selected accounts so a build whose DaoInit gained collections or indexes
     // converges without a restart-only code path. Off unless ENABLE_INDEX_SYNC_JOB=true (read on every run).
     private void setUpIndexSyncScheduler() {
         // fixed delay, not fixed rate: a slow run never overlaps the next one
         indexSyncScheduler.scheduleWithFixedDelay(() -> {
             try {
-                runIndexSync();
+                runIndexSync(PlanAccountFilter.INSTANCE, isIndexSyncEnabled());
             } catch (Exception e) {
                 logger.errorAndAddToDb(e, "[indexSync] run aborted: " + e, LogDb.DASHBOARD);
             }
         }, 5, 4*60, TimeUnit.MINUTES);
     }
 
-    private static void runIndexSync() {
-        if (!isIndexSyncEnabled()) {
+    static void runIndexSync(PlanAccountFilter filter, boolean enabled) {
+        if (!enabled) {
             logger.info("[indexSync] SKIPPED, " + INDEX_SYNC_ENABLED_ENV + " is not true");
             return;
         }
@@ -2880,11 +2854,11 @@ public class InitializerListener implements ServletContextListener {
         long startMs = System.currentTimeMillis();
         AtomicInteger succeeded = new AtomicInteger();
         AtomicInteger failed = new AtomicInteger();
-        logger.infoAndAddToDb("[indexSync] START", LogDb.DASHBOARD);
-        AccountTask.instance.executeTask(account ->
+        logger.info("[indexSync] START");
+        filter.executeTask(account ->
                 syncIndicesForAccount(account.getId(), DaoInit::createIndices, succeeded, failed), "index-sync");
-        logger.infoAndAddToDb(String.format("[indexSync] DONE accountsSucceeded=%d accountsFailed=%d durationMs=%d",
-                succeeded.get(), failed.get(), System.currentTimeMillis() - startMs), LogDb.DASHBOARD);
+        logger.info(String.format("[indexSync] DONE accountsSucceeded=%d accountsFailed=%d durationMs=%d",
+                succeeded.get(), failed.get(), System.currentTimeMillis() - startMs));
     }
 
     // DaoInit.createIndices() only throws for failures outside an index build (MCollection swallows per-index
@@ -2894,8 +2868,8 @@ public class InitializerListener implements ServletContextListener {
         try {
             createIndices.run();
             succeeded.incrementAndGet();
-            logger.infoAndAddToDb(String.format("[indexSync] account=%d OK durationMs=%d",
-                    accountId, System.currentTimeMillis() - startMs), LogDb.DASHBOARD);
+            logger.info(String.format("[indexSync] account=%d OK durationMs=%d",
+                    accountId, System.currentTimeMillis() - startMs));
         } catch (Exception e) {
             failed.incrementAndGet();
             logger.errorAndAddToDb(e, String.format("[indexSync] account=%d FAILED durationMs=%d error=%s",
@@ -2958,29 +2932,24 @@ public class InitializerListener implements ServletContextListener {
                 Context.accountId.set(1000_000);
                 boolean dibs = callDibs(Cluster.TRIM_CAPPED_COLLECTIONS_CRON, 23 * 60 * 60, 60);
                 if (!dibs) {
-                    logger.debugAndAddToDb("Cron for trimming capped collections not acquired, thus skipping cron", LogDb.DASHBOARD);
+                    logger.info("Skipping capped collection cleanup because another worker holds the lock");
                     return;
                 }
 
-                logger.debug("Starting trimCappedCollectionsJob for all accounts at " + Context.now());
-
-                AccountTask.instance.executeTask(new Consumer<Account>() {
-                    @Override
-                    public void accept(Account t) {
-                        try {
-                            trimCappedCollections();
-                        } catch (Exception e) {
-                            logger.errorAndAddToDb(e,
-                                    String.format("Error while running trimCappedCollections for account %d %s",
-                                            Context.accountId.get(), e.toString()),
-                                    LogDb.DASHBOARD);
-                        }
-                    }
-                }, "trim-capped-collections");
-
-                logger.debug("Completed trimCappedCollectionsJob for all accounts at " + Context.now());
+                runCleanupSweep(PlanAccountFilter.INSTANCE);
             }
-        }, 0,1, TimeUnit.DAYS);
+        }, 0, 1, TimeUnit.DAYS);
+    }
+
+    static void runCleanupSweep(PlanAccountFilter filter) {
+        filter.executeTaskSafely(account -> {
+            try {
+                trimCappedCollections();
+            } catch (Exception e) {
+                logger.errorAndAddToDb(e, String.format("Error while running trimCappedCollections for account %d %s",
+                        account.getId(), e.toString()), LogDb.DASHBOARD);
+            }
+        }, "trim-capped-collections");
     }
 
     public static void trimCappedCollections() {
@@ -3062,20 +3031,25 @@ public class InitializerListener implements ServletContextListener {
         return libs;
     }
 
-    /**
-     * Repos to download for the test-editor scheduler. Agentic is one global zip — include it if any active account
-     * would get it from {@link #getAktoDefaultTestLibs(int)} (same rule as {@link #insertAktoTestLibraries}).
-     */
-    public static Set<String> getAktoTestLibraryReposForZipFetch() {
-        Set<String> repos = new HashSet<>(getAktoDefaultTestLibs());
-        for (Account account : AccountsDao.instance.findAll(
-                Filters.or(
-                        Filters.exists(Account.INACTIVE_STR, false),
-                        Filters.eq(Account.INACTIVE_STR, false)))) {
-            if (AccountTask.inactiveAccountsSet.contains(account.getId())) {
-                continue;
-            }
-            if (includeAgenticTestLibForAccount(account.getId())) {
+    static List<Integer> templateAccountIds(PlanAccountFilter filter) {
+        List<Integer> ids = new ArrayList<>();
+        Integer previous = Context.accountId.get();
+        try {
+            filter.executeTask(account -> {
+                if (account.getId() != 1753372418) {
+                    ids.add(account.getId());
+                }
+            }, "update-test-editor-templates-github");
+        } finally {
+            Context.accountId.set(previous);
+        }
+        return ids;
+    }
+
+    static Set<String> getAktoTestLibraryReposForZipFetch(List<Integer> accountIds) {
+        Set<String> repos = getAktoDefaultTestLibs();
+        for (int accountId : accountIds) {
+            if (includeAgenticTestLibForAccount(accountId)) {
                 repos.add(AKTO_TESTS_LIBRARY_AGENTIC);
                 break;
             }
@@ -3960,10 +3934,12 @@ public class InitializerListener implements ServletContextListener {
         }
     }
 
+    void initializeAccounts(PlanAccountFilter filter) {
+        filter.executeTask(account -> runInitializerFunctions(), "context-initializer-secondary");
+    }
+
     public void runInitializerFunctions() {
-        logger.infoAndAddToDb("[initCheck] runInitializerFunctions START for account=" + Context.accountId.get(), LogDb.DASHBOARD);
-        // DaoInit.createIndices();
-        logger.infoAndAddToDb("[initCheck] DaoInit.createIndices() returned for account=" + Context.accountId.get(), LogDb.DASHBOARD);
+        logger.info("[initCheck] runInitializerFunctions START for account=" + Context.accountId.get());
 
         BackwardCompatibility backwardCompatibility = BackwardCompatibilityDao.instance.findOne(new BasicDBObject());
         if (backwardCompatibility == null) {
@@ -3974,9 +3950,9 @@ public class InitializerListener implements ServletContextListener {
         // backward compatibility
         try {
             setBackwardCompatibilities(backwardCompatibility);
-            logger.warnAndAddToDb("Backward compatibilities set for " + Context.accountId.get(), LogDb.DASHBOARD);
+            logger.info("Backward compatibilities set for " + Context.accountId.get());
             insertPiiSources();
-            logger.warnAndAddToDb("PII sources inserted set for " + Context.accountId.get(), LogDb.DASHBOARD);
+            logger.info("PII sources inserted set for " + Context.accountId.get());
 
             // AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
             // dropSampleDataIfEarlierNotDroped(accountSettings);
@@ -4091,52 +4067,71 @@ public class InitializerListener implements ServletContextListener {
                     e.printStackTrace();
                     logger.errorAndAddToDb("Unable to import guardrail compliance", LogDb.DASHBOARD);
                 }
-                Map<String, ComplianceInfo> complianceCommonMap = getFromCommonDb();
-                Map<String, byte[]> allYamlTemplates = TestTemplateUtils.getZipFromMultipleRepoAndBranch(getAktoTestLibraryReposForZipFetch());
-                AccountTask.instance.executeTask((account) -> {
-                    try {
-
-                        if (account.getId() == 1753372418) {
-                            return;
-                        }
-
-                        logger.infoAndAddToDb("Updating Test Editor Templates for accountId: " + account.getId(), LogDb.DASHBOARD);
-                        processTemplateFilesZip(testingTemplates, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
-                        if (!DashboardMode.isMetered()) return;
-
-                        logger.infoAndAddToDb("Updating Pro and Standard Templates for accountId: " + account.getId(), LogDb.DASHBOARD);
-                        
-                        AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
-
-                        if (accountSettings == null ||accountSettings.getTestLibraries() == null) return;
-
-                        for(TestLibrary testLibrary: accountSettings.getTestLibraries()) {
-                            String repoUrl = testLibrary.getRepositoryUrl();
-                            if (repoUrl.contains("akto-api-security/tests-library")) {
-                                byte[] zipFile = allYamlTemplates.get(testLibrary.getRepositoryUrl());
-                                processTemplateFilesZip(zipFile, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
-                            }
-                        }
-
-                        if (accountSettings.getComplianceInfosUpdatedTs() > 0) {                            
-                            logger.infoAndAddToDb("Updating Compliances for accountId: " + account.getId(), LogDb.DASHBOARD);
-                            addComplianceFromCommonToAccount(complianceCommonMap);
-                            replaceComplianceFromCommonToAccount(complianceCommonMap);    
-                        }
-
-                        if (accountSettings.getThreatPolicies() != null && !accountSettings.getThreatPolicies().isEmpty()) {
-                            logger.infoAndAddToDb("Updating Threat Policies for accountId: " + account.getId(), LogDb.DASHBOARD);
-                            processThreatFilterTemplateFilesZip(testingTemplates, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
-                        }
-                         
-                    } catch (Exception e) {
-                        cacheLoggerMaker.errorAndAddToDb(e,
-                                String.format("Error while updating Test Editor Files %s", e.toString()),
-                                LogDb.DASHBOARD);
-                    }
-                }, "update-test-editor-templates-github");
+                List<Integer> accountIds;
+                Map<String, ComplianceInfo> complianceCommonMap;
+                Map<String, byte[]> allYamlTemplates;
+                try {
+                    accountIds = templateAccountIds(PlanAccountFilter.INSTANCE);
+                    if (accountIds.isEmpty()) return;
+                    complianceCommonMap = getFromCommonDb();
+                    allYamlTemplates = DashboardMode.isMetered()
+                            ? TestTemplateUtils.getZipFromMultipleRepoAndBranch(getAktoTestLibraryReposForZipFetch(accountIds))
+                            : Collections.emptyMap();
+                } catch (Exception e) {
+                    logger.error("Unable to prepare scheduled test template updates", e);
+                    return;
+                }
+                updateTemplateAccounts(accountIds, testingTemplates, complianceCommonMap, allYamlTemplates);
             }
         }, 0, 4, TimeUnit.HOURS);
+        logger.info("Started test template scheduler");
+    }
+
+    static void updateTemplateAccounts(List<Integer> accountIds, byte[] testingTemplates,
+            Map<String, ComplianceInfo> complianceCommonMap, Map<String, byte[]> allYamlTemplates) {
+        Integer previous = Context.accountId.get();
+        try {
+            for (int accountId : accountIds) {
+                try {
+                    Context.accountId.set(accountId);
+                    logger.info("Updating Test Editor Templates for account {}", accountId);
+                    processTemplateFilesZip(testingTemplates, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
+                    if (!DashboardMode.isMetered()) continue;
+
+                    logger.info("Updating Pro and Standard Templates for accountId: " + accountId);
+
+                    AccountSettings accountSettings = AccountSettingsDao.instance.findOne(AccountSettingsDao.generateFilter());
+
+                    if (accountSettings == null || accountSettings.getTestLibraries() == null) continue;
+
+                    for(TestLibrary testLibrary: accountSettings.getTestLibraries()) {
+                        String repoUrl = testLibrary.getRepositoryUrl();
+                        if (repoUrl.contains("akto-api-security/tests-library")) {
+                            byte[] zipFile = allYamlTemplates.get(testLibrary.getRepositoryUrl());
+                            processTemplateFilesZip(zipFile, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
+                        }
+                    }
+
+                    if (accountSettings.getComplianceInfosUpdatedTs() > 0) {
+                        logger.info("Updating Compliances for accountId: " + accountId);
+                        addComplianceFromCommonToAccount(complianceCommonMap);
+                        replaceComplianceFromCommonToAccount(complianceCommonMap);
+                    }
+
+                    if (accountSettings.getThreatPolicies() != null && !accountSettings.getThreatPolicies().isEmpty()) {
+                        logger.info("Updating Threat Policies for accountId: " + accountId);
+                        processThreatFilterTemplateFilesZip(testingTemplates, Constants._AKTO, YamlTemplateSource.AKTO_TEMPLATES.toString(), "");
+                    }
+
+                } catch (Exception e) {
+                    cacheLoggerMaker.errorAndAddToDb(e,
+                            String.format("Error while updating Test Editor Files %s", e.toString()),
+                            LogDb.DASHBOARD);
+                }
+            }
+        } finally {
+            Context.accountId.set(previous);
+        }
     }
 
     public static void processRemedationFilesZip(byte[] zipFile) {
@@ -4157,16 +4152,10 @@ public class InitializerListener implements ServletContextListener {
 
                         boolean isRemediation = entryName.contains("remediation");
                         if (!isRemediation) {
-                            logger.debugAndAddToDb(
-                                    String.format("%s not a remediation file, skipping", entryName),
-                                    LogDb.DASHBOARD);
                             continue;
                         }
 
                         if (!entryName.endsWith(".md")) {
-                            logger.debugAndAddToDb(
-                                    String.format("%s not a md file, skipping", entryName),
-                                    LogDb.DASHBOARD);
                             continue;
                         }
 
@@ -4189,7 +4178,7 @@ public class InitializerListener implements ServletContextListener {
                             if (remediationHashFromFile == remediationHashInDb) {
                                 countUnchangedRemediations++;
                             } else {
-                                logger.debugAndAddToDb("Updating remediation content: " + entryName, LogDb.DASHBOARD);
+                                logger.info("Updating remediation content: " + entryName);
                                 Bson updates = 
                                     Updates.combine(
                                         Updates.set(Remediation.REMEDIATION_TEXT, templateContent),
@@ -4199,7 +4188,7 @@ public class InitializerListener implements ServletContextListener {
                                 RemediationsDao.instance.updateOne(Remediation.TEST_ID, Remediation.REMEDIATION_TEXT, updates);
                             }
                         } else {
-                            logger.debugAndAddToDb("Inserting remediation content: " + entryName, LogDb.DASHBOARD);
+                            logger.info("Inserting remediation content: " + entryName);
                             RemediationsDao.instance.insertOne(new Remediation(entryName, templateContent, remediationHashFromFile));
                         }
                     }
@@ -4208,7 +4197,7 @@ public class InitializerListener implements ServletContextListener {
                 }
 
                 if (countTotalRemediations != countUnchangedRemediations) {
-                    logger.debugAndAddToDb(countUnchangedRemediations + "/" + countTotalRemediations + "remediations unchanged", LogDb.DASHBOARD);
+                    logger.info(countUnchangedRemediations + "/" + countTotalRemediations + "remediations unchanged");
                 }
         
             } catch (Exception ex) {
@@ -4217,7 +4206,7 @@ public class InitializerListener implements ServletContextListener {
                         LogDb.DASHBOARD);
             }
         } else {
-            logger.debugAndAddToDb("Received null zip file");
+            logger.info("Received null zip file");
         }        
     }
 
@@ -4245,7 +4234,7 @@ public class InitializerListener implements ServletContextListener {
                     Updates.set(ic+ComplianceInfo.MAP_COMPLIANCE_TO_LIST_CLAUSES, complianceInfoInCommon.getMapComplianceToListClauses())
                 );                 
                 UpdateResult updateResult = YamlTemplateDao.instance.updateMany(filters, updates);
-                logger.debugAndAddToDb("replaceComplianceFromCommonToAccount: " + Context.accountId.get() + " : " +fileSourceId+" "+ updateResult);
+                logger.info("replaceComplianceFromCommonToAccount: " + Context.accountId.get() + " : " +fileSourceId+" "+ updateResult);
             }
         } catch (Exception e) {
             logger.errorAndAddToDb("Error in replaceComplianceFromCommonToAccount: " + Context.accountId.get() + " : " + e.getMessage());
@@ -4272,7 +4261,7 @@ public class InitializerListener implements ServletContextListener {
 
                 ComplianceMapping complianceMapping = ComplianceMapping.createFromInfo(complianceInfoInCommon);    
                 UpdateResult updateResult = YamlTemplateDao.instance.updateMany(filters, Updates.set("info.compliance", complianceMapping));
-                logger.debugAndAddToDb("addComplianceFromCommonToAccount for test id: " + Context.accountId.get() + " : " + compId + " " + updateResult);
+                logger.info("addComplianceFromCommonToAccount for test id: " + Context.accountId.get() + " : " + compId + " " + updateResult);
             }            
 
 
@@ -4292,7 +4281,7 @@ public class InitializerListener implements ServletContextListener {
 
                 ComplianceMapping complianceMapping = ComplianceMapping.createFromInfo(complianceInfoInCommon);    
                 UpdateResult updateResult = YamlTemplateDao.instance.updateMany(filters, Updates.set("info.compliance", complianceMapping));
-                logger.debugAndAddToDb("addComplianceFromCommonToAccount for category: " + Context.accountId.get() + " : " + compId + " "  + updateResult);
+                logger.info("addComplianceFromCommonToAccount for category: " + Context.accountId.get() + " : " + compId + " "  + updateResult);
             }            
         } catch (Exception e) {
             logger.errorAndAddToDb("Error in addComplianceFromCommonToAccount: " + Context.accountId.get() + " : " + e.getMessage());
@@ -4318,25 +4307,17 @@ public class InitializerListener implements ServletContextListener {
 
                         boolean isCompliance = entryName.contains("compliance/");
                         if (!isCompliance) {
-                            logger.debugAndAddToDb(
-                                    String.format("%s not a compliance file, skipping", entryName),
-                                    LogDb.DASHBOARD);
                             continue;
                         }
 
                         if (!entryName.endsWith(".conf") && !entryName.endsWith(".yml") && !entryName.endsWith(".yaml")) {
-                            logger.debugAndAddToDb(
-                                    String.format("%s not a yaml file, skipping", entryName),
-                                    LogDb.DASHBOARD);
                             continue;
                         }
 
                         String[] filePathTokens = entryName.split("/");
 
                         if (filePathTokens.length <= 1) {
-                            logger.debugAndAddToDb(
-                                String.format("%s has no directory patthern", entryName),
-                                LogDb.DASHBOARD);
+                            logger.info(String.format("%s has no directory patthern", entryName));
                             continue;
                         }
 
@@ -4359,14 +4340,14 @@ public class InitializerListener implements ServletContextListener {
 
                         if (complianceInfoInDb == null) {
                             ComplianceInfo newComplianceInfo = new ComplianceInfo(fileSourceId, contentMap, Constants._AKTO, templateHashCode, "");
-                            logger.debugAndAddToDb("Inserting compliance content: " + entryName + " c=" + templateContent + " ci: " + newComplianceInfo, LogDb.DASHBOARD);
+                            logger.info("Inserting compliance content: " + entryName);
                             ComplianceInfosDao.instance.insertOne(newComplianceInfo);
 
                         } else if (complianceInfoInDb.getHash() == templateHashCode ) {
                             countUnchangedCompliances++;
                         } else {
                             Bson updates = Updates.combine(Updates.set(ComplianceInfo.MAP_COMPLIANCE_TO_LIST_CLAUSES, contentMap), Updates.set(ComplianceInfo.HASH, templateHashCode));
-                            logger.debugAndAddToDb("Updating compliance content: " + entryName, LogDb.DASHBOARD);
+                            logger.info("Updating compliance content: " + entryName);
                             ComplianceInfosDao.instance.updateOne(Constants.ID, fileSourceId, updates);
                         }
                     }
@@ -4375,7 +4356,7 @@ public class InitializerListener implements ServletContextListener {
                 }
 
                 if (countTotalCompliances != countUnchangedCompliances) {
-                    logger.debugAndAddToDb(countUnchangedCompliances + "/" + countTotalCompliances + "compliances unchanged", LogDb.DASHBOARD);
+                    logger.info(countUnchangedCompliances + "/" + countTotalCompliances + "compliances unchanged");
                 }
         
             } catch (Exception ex) {
@@ -4385,7 +4366,7 @@ public class InitializerListener implements ServletContextListener {
                         ex.printStackTrace();
             }
         } else {
-            logger.debugAndAddToDb("Received null zip file");
+            logger.info("Received null zip file");
         }        
     }
 
@@ -4424,7 +4405,6 @@ public class InitializerListener implements ServletContextListener {
                     try {
                         String[] filePathTokens = entryName.split("/");
                         if (filePathTokens.length <= 1) {
-                            logger.debugAndAddToDb(String.format("%s has no directory pattern, skipping", entryName), LogDb.DASHBOARD);
                             continue;
                         }
 
@@ -4440,13 +4420,11 @@ public class InitializerListener implements ServletContextListener {
 
                         String templateContent = new String(outputStream.toByteArray(), StandardCharsets.UTF_8);
                         if (templateContent.trim().isEmpty()) {
-                            logger.debugAndAddToDb(String.format("%s is empty, skipping", entryName), LogDb.DASHBOARD);
                             continue;
                         }
 
                         Map<String, List<String>> contentMap = TestConfigYamlParser.parseComplianceTemplate(templateContent);
                         if (contentMap == null || contentMap.isEmpty()) {
-                            logger.debugAndAddToDb(String.format("%s has no compliance mappings, skipping", entryName), LogDb.DASHBOARD);
                             continue;
                         }
 
@@ -4464,9 +4442,7 @@ public class InitializerListener implements ServletContextListener {
                             Updates.set(GuardrailComplianceInfo.MAP_COMPLIANCE_TO_LIST_CLAUSES, contentMap),
                             Updates.set(GuardrailComplianceInfo.HASH, templateHashCode),
                             Updates.setOnInsert(GuardrailComplianceInfo.AUTHOR, Constants._AKTO));
-                        logger.debugAndAddToDb(
-                            (guardrailComplianceInfoInDb == null ? "Inserting" : "Updating") + " guardrail compliance content: " + entryName,
-                            LogDb.DASHBOARD);
+                        logger.info((guardrailComplianceInfoInDb == null ? "Inserting" : "Updating") + " guardrail compliance content: " + entryName);
                         GuardrailComplianceInfosDao.instance.updateOne(Constants.ID, fileSourceId, updates);
 
                     } catch (Exception e) {
@@ -4477,7 +4453,7 @@ public class InitializerListener implements ServletContextListener {
                 }
 
                 if (countTotalCompliances != countUnchangedCompliances) {
-                    logger.debugAndAddToDb(countUnchangedCompliances + "/" + countTotalCompliances + " guardrail compliances unchanged", LogDb.DASHBOARD);
+                    logger.info(countUnchangedCompliances + "/" + countTotalCompliances + " guardrail compliances unchanged");
                 }
 
                 if (!processedSourceIds.isEmpty()) {
@@ -4488,7 +4464,7 @@ public class InitializerListener implements ServletContextListener {
                         }
                     }
                     if (!staleSourceIds.isEmpty()) {
-                        logger.debugAndAddToDb("Deleting " + staleSourceIds.size() + " stale guardrail compliance infos", LogDb.DASHBOARD);
+                        logger.info("Deleting " + staleSourceIds.size() + " stale guardrail compliance infos");
                         GuardrailComplianceInfosDao.instance.deleteAll(Filters.in(Constants.ID, staleSourceIds));
                     }
                 }
@@ -4500,7 +4476,7 @@ public class InitializerListener implements ServletContextListener {
                 ex.printStackTrace();
             }
         } else {
-            logger.debugAndAddToDb("Received null zip file for guardrail compliance");
+            logger.info("Received null zip file for guardrail compliance");
         }
     }
 
@@ -4525,9 +4501,6 @@ public class InitializerListener implements ServletContextListener {
                         String entryName = entry.getName();
 
                         if (entryName.contains("Threat-Protection") || !(entryName.endsWith(".yaml") || entryName.endsWith(".yml"))) {
-                            logger.debugAndAddToDb(
-                                    String.format("%s not a YAML template file, skipping", entryName),
-                                    LogDb.DASHBOARD);
                             continue;
                         }
 
@@ -4558,7 +4531,7 @@ public class InitializerListener implements ServletContextListener {
                                     }
                                     continue;
                                 } else {
-                                    logger.infoAndAddToDb("Updating test yaml: " + testConfigId, LogDb.DASHBOARD);
+                                    logger.info("Updating test yaml: " + testConfigId);
                                 }
                             }
 
@@ -4642,17 +4615,17 @@ public class InitializerListener implements ServletContextListener {
                 }
 
                 if(!DashboardMode.isMetered()){
-                    logger.debugAndAddToDb("Deleting " + multiNodesIds.size() + " templates for local deployment", LogDb.DASHBOARD);
+                    logger.info("Deleting " + multiNodesIds.size() + " templates for local deployment");
                     YamlTemplateDao.instance.deleteAll(
                         Filters.in(Constants.ID, multiNodesIds)
                     );
                 }
 
                 if (countTotalTemplates != countUnchangedTemplates) {
-                    logger.debugAndAddToDb(countUnchangedTemplates + "/" + countTotalTemplates + " unchanged", LogDb.DASHBOARD);
+                    logger.info(countUnchangedTemplates + "/" + countTotalTemplates + " unchanged");
                 }
 
-                logger.debugAndAddToDb("Skipped " + skipped + " test templates for account: " + Context.accountId.get());
+                logger.info("Skipped " + skipped + " test templates for account: " + Context.accountId.get());
 
                 YamlTemplateDao.instance.deleteAll(Filters.in("_id", Arrays.asList("LocalFileInclusionLFIRFI", "SQLInjection", "SSRF", "SecurityMisconfig", "XSS")));
 
@@ -4662,7 +4635,7 @@ public class InitializerListener implements ServletContextListener {
                         LogDb.DASHBOARD);
             }
         } else {
-            logger.debugAndAddToDb("Received null zip file");
+            logger.info("Received null zip file");
         }
     }
 
@@ -4690,7 +4663,7 @@ public class InitializerListener implements ServletContextListener {
             // If existing template has an ignore section, preserve it
             if (existingMap.containsKey("ignore")) {
                 newMap.put("ignore", existingMap.get("ignore"));
-                logger.infoAndAddToDb("Preserving ignore section for template during sync");
+                logger.info("Preserving ignore section for template during sync");
             }
 
             // Convert back to YAML string
@@ -4712,15 +4685,9 @@ public class InitializerListener implements ServletContextListener {
                     if (!entry.isDirectory()) {
                         String entryName = entry.getName();
                         if (!entry.getName().contains("Threat-Protection")) {
-                            logger.infoAndAddToDb(
-                                    String.format("%s not a Threat directory, skipping", entryName),
-                                    LogDb.DASHBOARD);
                             continue;
                         }
                         if (!(entryName.endsWith(".yaml") || entryName.endsWith(".yml"))) {
-                            logger.infoAndAddToDb(
-                                    String.format("%s not a YAML template file, skipping", entryName),
-                                    LogDb.DASHBOARD);
                             continue;
                         }
 
@@ -4760,13 +4727,13 @@ public class InitializerListener implements ServletContextListener {
 
                                 if (threatPolicy == null) {
                                     // New template - use content as-is
-                                    logger.infoAndAddToDb("Adding new threat template=" + id +" for account " + Context.accountId, LogDb.DASHBOARD);
+                                    logger.info("Adding new threat template=" + id +" for account " + Context.accountId);
                                     YamlTemplate insertNew = new YamlTemplate(id, createdAt, author, updatedAt, finalContent, null, null);
                                     insertNew.setSource(YamlTemplateSource.AKTO_TEMPLATES);
                                     FilterYamlTemplateDao.instance.insertOne(insertNew);
                                 } else if (threatPolicy.getHash() != newHashCode) {
                                     // Template exists and has changed - merge ignore section from existing
-                                    logger.infoAndAddToDb("Modifying threat template=" + id +" for account " + Context.accountId, LogDb.DASHBOARD);
+                                    logger.info("Modifying threat template=" + id +" for account " + Context.accountId);
 
                                     // Merge: take new fields from repo, preserve ignore from existing
                                     finalContent = mergeIgnoreSectionFromExisting(templateContent, threatPolicy.getContent());
@@ -4806,7 +4773,7 @@ public class InitializerListener implements ServletContextListener {
                         LogDb.DASHBOARD);
             }
         } else {
-            logger.infoAndAddToDb("Received null zip file");
+            logger.info("Received null zip file");
         }
     }
 
@@ -4884,42 +4851,47 @@ public class InitializerListener implements ServletContextListener {
         return stringbuilder.toString();
     }
 
-    static boolean isCalcUsageRunning = false;
+    private static final AtomicBoolean isCalcUsageRunning = new AtomicBoolean();
+
     public static void calcUsage() {
-        if (isCalcUsageRunning) {
+        runUsageSweep(PlanAccountFilter.INSTANCE);
+    }
+
+    static void runUsageSweep(PlanAccountFilter filter) {
+        if (!isCalcUsageRunning.compareAndSet(false, true)) return;
+        try {
+            logger.info("Running calcUsage");
+            if (filter.executeTask(account -> measureAccountUsage(account, filter), "usage-scheduler")) {
+                DeactivateCollections.deactivateCollectionsJob(filter.organizationFilter());
+            }
+        } catch (RuntimeException e) {
+            logger.error("Hourly usage calculation failed", e);
+        } finally {
+            isCalcUsageRunning.set(false);
+        }
+    }
+
+    private static void measureAccountUsage(Account a, PlanAccountFilter filter) {
+        int accountId = a.getId();
+        // Measure every account with a clean thread: a context left on this thread would scope
+        // collection reads (RBAC / context filter) and under-count billed usage.
+        Context.contextSource.remove();
+        Context.userId.remove();
+        UsageMetric endpointUsage = UsageMetricHandler.calcAndSyncScheduledUsage(accountId,
+                filter.organizationForAccount(accountId));
+        if (endpointUsage == null) {
+            // Not recorded this run (already logged by the handler); comparing would alert on a fake 0.
+            logger.error("Account: " + accountId + " ACTIVE_ENDPOINTS not recorded, skipping endpoint count mismatch check");
             return;
         }
-
-        isCalcUsageRunning = true;
-        logger.info("Running calcUsage");
-        AccountTask.instance.executeTask(new Consumer<Account>() {
-            @Override
-            public void accept(Account a) {
-                int accountId = a.getId();
-                // Measure every account with a clean thread: a context left on this thread would scope
-                // collection reads (RBAC / context filter) and under-count billed usage.
-                Context.contextSource.remove();
-                Context.userId.remove();
-                UsageMetric endpointUsage = UsageMetricHandler.calcAndSyncAccountUsage(accountId);
-                if (endpointUsage == null) {
-                    // Not recorded this run (already logged by the handler); comparing would alert on a fake 0.
-                    logger.error("Account: " + accountId + " ACTIVE_ENDPOINTS not recorded, skipping endpoint count mismatch check");
-                    return;
-                }
-                // ACTIVE_ENDPOINTS bills API and DAST endpoints, so compare against both contexts.
-                int endpointCountOnDashboard = (int)(fetchEndpointCountOnDashboard(CONTEXT_SOURCE.API)
-                        + fetchEndpointCountOnDashboard(CONTEXT_SOURCE.DAST));
-                logger.info("Account: " + accountId + " endpoint count on billing: " + endpointUsage.getUsage() + " endpoint count on dashboard: " + endpointCountOnDashboard);
-                if (endpointCountOnDashboard != endpointUsage.getUsage()) {
-                    Organization organization = OrganizationsDao.instance.findOne(Filters.eq(Constants.ID, endpointUsage.getOrganizationId()));
-                    sendToSlack(organization, accountId, endpointUsage.getUsage(), endpointCountOnDashboard);
-                }
-            }
-        }, "usage-scheduler");
-
-        DeactivateCollections.deactivateCollectionsJob();
-
-        isCalcUsageRunning = false;
+        // ACTIVE_ENDPOINTS bills API and DAST endpoints, so compare against both contexts.
+        int endpointCountOnDashboard = (int)(fetchEndpointCountOnDashboard(CONTEXT_SOURCE.API)
+                + fetchEndpointCountOnDashboard(CONTEXT_SOURCE.DAST));
+        logger.info("Account: " + accountId + " endpoint count on billing: " + endpointUsage.getUsage() + " endpoint count on dashboard: " + endpointCountOnDashboard);
+        if (endpointCountOnDashboard != endpointUsage.getUsage()) {
+            Organization organization = OrganizationsDao.instance.findOne(Filters.eq(Constants.ID, endpointUsage.getOrganizationId()));
+            sendToSlack(organization, accountId, endpointUsage.getUsage(), endpointCountOnDashboard);
+        }
     }
 
     public static long fetchEndpointCountOnDashboard(CONTEXT_SOURCE contextSource) {
@@ -4978,13 +4950,9 @@ public class InitializerListener implements ServletContextListener {
                     Filters.eq(UsageMetric.SYNCED_WITH_AKTO, false)
             );
 
-            logger.debugAndAddToDb(String.format("Syncing %d usage metrics", usageMetrics.size()), LogDb.DASHBOARD);
+            logger.info("Retrying {} unsynced usage metrics", usageMetrics.size());
 
             for (UsageMetric usageMetric : usageMetrics) {
-                logger.debugAndAddToDb(String.format("Syncing usage metric %s  %s/%d %s",
-                                usageMetric.getId().toString(), usageMetric.getOrganizationId(), usageMetric.getAccountId(), usageMetric.getMetricType().toString()),
-                        LogDb.DASHBOARD
-                );
                 UsageMetricUtils.syncUsageMetricWithAkto(usageMetric);
                 
                 // Send to mixpanel
@@ -5003,7 +4971,7 @@ public class InitializerListener implements ServletContextListener {
                 Context.accountId.set(1000_000);
                 boolean dibs = callDibs("usage-scheduler", 60*60, 60);
                 if (!dibs) {
-                    logger.debugAndAddToDb("Usage cron dibs not acquired, skipping usage cron", LoggerMaker.LogDb.DASHBOARD);
+                    logger.info("Usage cron dibs not acquired, skipping usage cron");
                     return;
                 }
                 logger.info("started setupUsageScheduler");

@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import org.bson.conversions.Bson;
 import org.json.JSONObject;
 
 import com.akto.billing.UsageMetricUtils;
@@ -26,6 +27,7 @@ import com.akto.log.LoggerMaker.LogDb;
 import com.akto.util.DashboardMode;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.FindOneAndReplaceOptions;
+import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.ReturnDocument;
 import com.mongodb.client.model.Updates;
 
@@ -46,6 +48,12 @@ public class UsageMetricHandler {
     }
 
     public static FeatureAccess calcAndFetchFeatureAccessUsingDeltaUsage(MetricTypes metricType, int accountId, int deltaUsage) {
+        return calcAndFetchFeatureAccessUsingDeltaUsage(metricType, accountId, deltaUsage,
+                Filters.in(Organization.ACCOUNTS, accountId));
+    }
+
+    public static FeatureAccess calcAndFetchFeatureAccessUsingDeltaUsage(MetricTypes metricType, int accountId,
+            int deltaUsage, Bson organizationQuery) {
         FeatureAccess featureAccess = FeatureAccess.fullAccess;
 
         try {
@@ -53,8 +61,7 @@ public class UsageMetricHandler {
                     AccountSettingsDao.generateFilter());
 
             // Get organization to which account belongs to
-            Organization organization = OrganizationsDao.instance.findOne(
-                    Filters.in(Organization.ACCOUNTS, accountId));
+            Organization organization = OrganizationsDao.instance.findOne(organizationQuery);
 
             if (organization == null) {
                 throw new Exception("Organization not found for account: " + accountId);
@@ -162,7 +169,7 @@ public class UsageMetricHandler {
         String summary = String.format("Usage recorded for account %d: measured=%d failed=%d%s",
                 accountId, metricTypes.size() - failed.size(), failed.size(), failed.isEmpty() ? "" : " " + failed);
         if (failed.isEmpty()) {
-            loggerMaker.infoAndAddToDb(summary, LogDb.DASHBOARD);
+            loggerMaker.info(summary);
         } else {
             loggerMaker.errorAndAddToDb(summary, LogDb.DASHBOARD);
         }
@@ -174,34 +181,46 @@ public class UsageMetricHandler {
      *         recorded (settings or organization missing, or the metric failed). Callers must not
      *         treat null as 0.
      */
-    public static UsageMetric calcAndSyncAccountUsage(int accountId){
+    public static UsageMetric calcAndSyncAccountUsage(int accountId) {
+        return calcAndSyncAccountUsage(accountId, false, Filters.in(Organization.ACCOUNTS, accountId));
+    }
+
+    public static UsageMetric calcAndSyncScheduledUsage(int accountId, Bson organizationQuery) {
+        return calcAndSyncAccountUsage(accountId, true, organizationQuery);
+    }
+
+    static void recordScheduledMetrics(List<MetricTypes> types, Consumer<MetricTypes> recorder,
+                                       int accountId, Runnable refreshTotals) {
+        List<MetricTypes> failed = recordEachMetric(types, recorder, accountId);
+        if (failed.size() < types.size()) {
+            refreshTotals.run();
+        }
+    }
+
+    private static UsageMetric calcAndSyncAccountUsage(int accountId, boolean scheduled, Bson organizationQuery) {
         UsageMetric[] apiEndpointsUsageMetric = new UsageMetric[1];
         try {
-
             AccountSettings accountSettings = AccountSettingsDao.instance.findOne(
-                    AccountSettingsDao.generateFilter());
+                    AccountSettingsDao.generateFilter(), Projections.include(AccountSettings.DASHBOARD_VERSION));
 
             if (accountSettings == null) {
                 loggerMaker.errorAndAddToDb("AccountSettings not found for account: " + accountId, LogDb.DASHBOARD);
                 return null;
             }
             
-            // Get organization to which account belongs to
-            Organization organization = OrganizationsDao.instance.findOne(
-                    Filters.in(Organization.ACCOUNTS, accountId)
-            );
+            Organization organization = OrganizationsDao.instance.findOne(organizationQuery);
 
             if (organization == null) {
                 loggerMaker.errorAndAddToDb("Organization not found for account: " + accountId, LogDb.DASHBOARD);
                 return null;
             }
 
-            loggerMaker.infoAndAddToDb(String.format("Measuring usage for %s / %d ", organization.getName(), accountId), LogDb.DASHBOARD);
+            loggerMaker.info("Measuring usage for account {}", accountId);
 
             String organizationId = organization.getId();
             String dashboardVersion = accountSettings.getDashboardVersion();
 
-            recordEachMetric(MetricTypes.measured(), metricType -> {
+            Consumer<MetricTypes> record = metricType -> {
                 UsageMetric usageMetric = createUsageMetric(organizationId, accountId, metricType, dashboardVersion);
 
                 //calculate usage for metric
@@ -209,21 +228,23 @@ public class UsageMetricHandler {
                 usageMetric.setAktoSaveEpoch(Context.now());
 
                 UsageMetricsDao.instance.insertOne(usageMetric);
-                loggerMaker.infoAndAddToDb("Usage metric inserted: " + usageMetric.getId(), LogDb.DASHBOARD);
-
                 UsageMetricUtils.syncUsageMetricWithAkto(usageMetric);
-
-                UsageMetricUtils.syncUsageMetricWithMixpanel(usageMetric);
-                loggerMaker.infoAndAddToDb(String.format("Synced usage metric %s  %s/%d %s",
-                                usageMetric.getId().toString(), usageMetric.getOrganizationId(), usageMetric.getAccountId(), usageMetric.getMetricType().toString()),
-                        LogDb.DASHBOARD
-                );
-
-                updateOrgMeteredUsage(organization);
+                if (scheduled) {
+                    UsageMetricUtils.syncUsageMetricWithMixpanel(usageMetric, organization);
+                } else {
+                    UsageMetricUtils.syncUsageMetricWithMixpanel(usageMetric);
+                    updateOrgMeteredUsage(organization);
+                }
                 if (MetricTypes.ACTIVE_ENDPOINTS.equals(metricType)) {
                     apiEndpointsUsageMetric[0] = usageMetric;
                 }
-            }, accountId);
+            };
+            if (scheduled) {
+                // The aggregate already covers every metric. Publish totals once after all independent attempts.
+                recordScheduledMetrics(MetricTypes.measured(), record, accountId, () -> updateOrgMeteredUsage(organization));
+            } else {
+                recordEachMetric(MetricTypes.measured(), record, accountId);
+            }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, String.format("Error while measuring usage for account %d. Error: %s", accountId, e.getMessage()), LogDb.DASHBOARD);
         }

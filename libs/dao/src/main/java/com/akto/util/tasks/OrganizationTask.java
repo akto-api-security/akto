@@ -10,6 +10,7 @@ import com.akto.dto.billing.Organization;
 import com.akto.util.AccountTask;
 import com.mongodb.BasicDBObject;
 
+import org.bson.conversions.Bson;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,7 +20,11 @@ public class OrganizationTask {
 
     public void executeTask(Consumer<Organization> consumeOrganization, String taskName) {
 
-        List<Organization> organizations = OrganizationsDao.instance.findAll(new BasicDBObject());
+        executeTask(new BasicDBObject(), consumeOrganization, taskName);
+    }
+
+    public void executeTask(Bson filter, Consumer<Organization> consumeOrganization, String taskName) {
+        List<Organization> organizations = OrganizationsDao.instance.findAll(filter);
         for(Organization organization: organizations) {
             Set<Integer> activeAccounts = new HashSet<>();
             for (int accountId: organization.getAccounts()) {

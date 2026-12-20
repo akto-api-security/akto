@@ -3,22 +3,21 @@ package com.akto.utils.crons;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 
 import com.akto.dao.AgentUsersDao;
 import com.akto.dao.ConfigsDao;
 import com.akto.dao.context.Context;
-import com.akto.dto.Account;
 import com.akto.dto.Config.OktaConfig;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.task.Cluster;
-import com.akto.util.AccountTask;
 import com.akto.util.Constants;
 import com.akto.util.http_request.OktaApiClient;
 import com.akto.util.http_request.OktaApiClient.OktaGroupRef;
@@ -42,6 +41,7 @@ public class OktaUserSyncCron {
     private static final LoggerMaker logger = new LoggerMaker(OktaUserSyncCron.class, LogDb.DASHBOARD);
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
 
+    private static final String OKTA_ID_PREFIX = OktaConfig.CONFIG_ID + "_";
     private static final String SYNC_SOURCE = "okta";
     private static final String GROUP_TAG_KEY = "group";
 
@@ -57,12 +57,7 @@ public class OktaUserSyncCron {
                         logger.debugAndAddToDb("Okta user sync cron dibs not acquired, skipping", LogDb.DASHBOARD);
                         return;
                     }
-                    AccountTask.instance.executeTask(new Consumer<Account>() {
-                        @Override
-                        public void accept(Account account) {
-                            syncAccountIfEnabled(account.getId());
-                        }
-                    }, "okta-user-sync");
+                    syncEnabledAccounts(ConfigsDao.instance, PlanAccountFilter.INSTANCE);
                 } catch (Exception e) {
                     logger.errorAndAddToDb(e, "Error in Okta user sync scheduler", LogDb.DASHBOARD);
                 }
@@ -70,9 +65,30 @@ public class OktaUserSyncCron {
         }, 0, 1, TimeUnit.HOURS);
     }
 
-    private void syncAccountIfEnabled(int accountId) {
+    void syncEnabledAccounts(ConfigsDao configs, PlanAccountFilter filter) {
+        // Select only IDs. The original lookup used the config key, even for legacy records without accountId.
+        Set<String> keys = configs.findDistinctFields(Constants.ID, String.class, Filters.and(
+                Filters.regex(Constants.ID, "^" + OKTA_ID_PREFIX),
+                Filters.eq("syncGroupsToUserTags", true)));
+        Set<Integer> accountIds = new HashSet<>();
+        for (String key : keys) {
+            try {
+                int accountId = Integer.parseInt(key.substring(OKTA_ID_PREFIX.length()));
+                if (OktaConfig.getOktaId(accountId).equals(key)) {
+                    accountIds.add(accountId);
+                }
+            } catch (NumberFormatException ignored) {
+                // A malformed key must not block other accounts.
+            }
+        }
+        filter.executeTaskForAccountIds(accountIds,
+                account -> syncAccountIfEnabled(configs, account.getId()), "okta-user-sync");
+    }
+
+    private void syncAccountIfEnabled(ConfigsDao configs, int accountId) {
         try {
-            OktaConfig oktaConfig = (OktaConfig) ConfigsDao.instance.findOne(
+            // Syncing earlier accounts can take time. Recheck enablement and token just before use.
+            OktaConfig oktaConfig = (OktaConfig) configs.findOne(
                     Filters.eq(Constants.ID, OktaConfig.getOktaId(accountId)));
             if (oktaConfig == null || !oktaConfig.isSyncGroupsToUserTags()) return;
             String token = oktaConfig.getManagementApiToken();
