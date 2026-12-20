@@ -1793,8 +1793,6 @@ const dataDogConnectorObj = {
     component: <Suspense fallback={null}><DataDogConnector /></Suspense>
 }
 
-// Datadog trace import records need a mini-runtime that knows source DATADOG; the flag keeps the connector hidden for accounts not yet on it
-const datadogTraceImportEnabled = () => func.checkForFeatureSaas("DATADOG_TRACE_IMPORT")
 
 const trueFoundryImportObj = {
     icon: '/public/trueFoundry.svg',
@@ -2498,7 +2496,7 @@ const quickStartFunc = {
 
         const aiAgentConnectors = [
             awsBedrockObj, awsAgentCoreObj, alibabaCloudObj, azureFoundryImportObj, gcpVertexAiImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
-            n8nImportObj, langchainImportObj, snowflakeObj, newRelicImportObj, ...(datadogTraceImportEnabled() ? [dataDogConnectorObj] : []),
+            n8nImportObj, langchainImportObj, snowflakeObj, newRelicImportObj, dataDogConnectorObj,
             vertexAICustomDeployedModelImportObj, salesforceImportObj
         ]
 
@@ -2649,7 +2647,7 @@ const quickStartFunc = {
     },
 
     getConnectorsList: function () {
-        const argusConnectors = isAgenticSecurityCategory() ? [newRelicImportObj, ...(datadogTraceImportEnabled() ? [dataDogConnectorObj] : [])] : []
+        const argusConnectors = isAgenticSecurityCategory() ? [newRelicImportObj, dataDogConnectorObj] : []
 
         if(func.checkLocal() || func.isLimitedAccount()){
             return [burpObj, postmanObj, openApiObj, harFileUploadObj, impervaImportObj, n8nImportObj, langchainImportObj, copilotStudioImportObj, copilotStudioMultiEnvImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, databricksImportObj, azureFoundryImportObj, gcpVertexAiImportObj, neovimHookObj, openCodeHookObj, hermesHookObj, ...argusConnectors]

@@ -67,9 +67,8 @@ The mini-runtime half lives in the `akto-mini-services` repo on `feature/mini-ru
 - **Auth** is `DD-API-KEY` + `DD-APPLICATION-KEY`, as the old Datadog client used.
 - **Datadog site is an allow-list** (`DatadogLlmObsClient.SITES`); it is the only caller-supplied part of the URL.
 - **One job per account.** The action refuses a second Datadog job; change keys by removing and re-adding.
-- **Frontend flag `DATADOG_TRACE_IMPORT`** (Stigg, `func.checkForFeatureSaas`) hides the connector until the
-  account's mini-runtime knows source `DATADOG`. It is a rollout switch, not authorisation: the routes are
-  protected by `roleAccessInterceptor` (INTEGRATIONS).
+- **No feature flag.** The connector is always listed. The routes are protected by `roleAccessInterceptor`
+  (INTEGRATIONS). Deploy the data ingestion service and mini-runtime that know source `DATADOG` before the dashboard.
 - The old `saveDataDogConfigs` route now refuses. Jobs and `DataDogConfig` saved earlier keep running.
 
 ## Gotchas
