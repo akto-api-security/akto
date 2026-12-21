@@ -1408,11 +1408,11 @@ const settingRequests = {
             data: {blockLogs}
         })
     },
-    updateGuardrailsLogRedaction(redactGuardrailsLogPayloads) {
+    updateGuardrailsRedaction(redactGuardrailsPayloads) {
         return request({
-            url: '/api/updateGuardrailsLogRedaction',
+            url: '/api/updateGuardrailsRedaction',
             method: 'post',
-            data: {redactGuardrailsLogPayloads}
+            data: {redactGuardrailsPayloads}
         })
     },
     updateFilterLogPolicy(filterLogPolicy) {

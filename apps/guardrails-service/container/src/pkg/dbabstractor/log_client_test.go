@@ -12,8 +12,8 @@ func TestFetchLogRedactionSetting(t *testing.T) {
 		body    string
 		enabled bool
 	}{
-		{`{"accountSettings":{"redactGuardrailsLogPayloads":true}}`, true},
-		{`{"accountSettings":{"redactGuardrailsLogPayloads":false}}`, false},
+		{`{"accountSettings":{"redactGuardrailsPayloads":true}}`, true},
+		{`{"accountSettings":{"redactGuardrailsPayloads":false}}`, false},
 		{`{"accountSettings":{}}`, true},
 		{`{"accountSettings":null}`, true},
 		{`{}`, true},
@@ -27,7 +27,7 @@ func TestFetchLogRedactionSetting(t *testing.T) {
 		}))
 		t.Setenv("DATABASE_ABSTRACTOR_SERVICE_URL", server.URL)
 		t.Setenv("DATABASE_ABSTRACTOR_SERVICE_TOKEN", "test-token")
-		enabled, err := NewLogClient().RedactGuardrailsLogPayloads()
+		enabled, err := NewLogClient().RedactGuardrailsPayloads()
 		server.Close()
 		if err != nil || enabled != tc.enabled {
 			t.Fatalf("settings %s: got %v, %v, want %v", tc.body, enabled, err, tc.enabled)

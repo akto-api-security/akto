@@ -199,8 +199,8 @@ public class AccountSettings {
 
     @Getter
     @Setter
-    private boolean redactGuardrailsLogPayloads = true;
-    public static final String REDACT_GUARDRAILS_LOG_PAYLOADS = "redactGuardrailsLogPayloads";
+    private boolean redactGuardrailsPayloads = true;
+    public static final String REDACT_GUARDRAILS_PAYLOADS = "redactGuardrailsPayloads";
 
     @Getter
     @Setter

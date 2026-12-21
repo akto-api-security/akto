@@ -71,7 +71,7 @@ func (c *LogClient) InsertGuardrailsServiceLog(key, message string, timestamp in
 	return nil
 }
 
-func (c *LogClient) RedactGuardrailsLogPayloads() (bool, error) {
+func (c *LogClient) RedactGuardrailsPayloads() (bool, error) {
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
 	if time.Now().After(c.settingsUntil) {
@@ -92,14 +92,14 @@ func (c *LogClient) fetchLogRedactionSetting() (bool, error) {
 	}
 	var settings struct {
 		AccountSettings struct {
-			RedactGuardrailsLogPayloads bool `json:"redactGuardrailsLogPayloads"`
+			RedactGuardrailsPayloads bool `json:"redactGuardrailsPayloads"`
 		} `json:"accountSettings"`
 	}
-	settings.AccountSettings.RedactGuardrailsLogPayloads = true
+	settings.AccountSettings.RedactGuardrailsPayloads = true
 	if err := json.NewDecoder(resp.Body).Decode(&settings); err != nil {
 		return false, err
 	}
-	return settings.AccountSettings.RedactGuardrailsLogPayloads, nil
+	return settings.AccountSettings.RedactGuardrailsPayloads, nil
 }
 
 func (c *LogClient) request(method, path string, body io.Reader) (*http.Response, error) {
