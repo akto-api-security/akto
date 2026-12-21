@@ -1,9 +1,9 @@
 // Shared building blocks for product weekly reports (Argus, Atlas).
-import { SEVERITIES, fmt, fmtDate, coveragePct, ptsChangeText } from './shared'
+import { SEVERITIES, fmt, fmtDate, coveragePct, coverageTotals, ptsChangeText } from './shared'
 
 const SEVERITY_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
 const REPORT_PAGES = 3
-const SERIES_FILL = ['#5B3FD6', '#C9BFF2']
+const COVERED_FILL = '#5B3FD6'
 
 export function ReportHeader({ page, period, customer, big, product, title }) {
     return (
@@ -110,25 +110,6 @@ export function SeverityBoxes({ open, newThisWeek, compact, row }) {
     )
 }
 
-function seriesPct(row, series) {
-    return coveragePct(row[series.coveredKey], row.totalClauses)
-}
-
-/** Headline % and change: combined coverage when the row has it, otherwise the first series. */
-function headlinePct(row, series) {
-    if (row.covered !== undefined) return coveragePct(row.covered, row.totalClauses)
-    return seriesPct(row, series)
-}
-
-function headlineDelta(row, series) {
-    const now = headlinePct(row, series)
-    const prev = row.lastCovered !== undefined
-        ? coveragePct(row.lastCovered, row.totalClauses)
-        : coveragePct(row[series.lastKey], row.totalClauses)
-    if (now === null || prev === null) return null
-    return now - prev
-}
-
 function changeTone(diff) {
     if (diff > 0) return 'up'
     if (diff < 0) return 'down'
@@ -146,59 +127,121 @@ function CoverageTrack({ pct, lastPct, fill }) {
     )
 }
 
-/**
- * Horizontal coverage bars per framework.
- * series: [{ key, label, coveredKey, lastKey }]. Compact shows the top 4 rows as one bar each.
- */
-export function CoverageBars({ rows, series, compact, ariaLabel }) {
-    const primary = series[0]
-    const ranked = [...(rows || [])].sort((a, b) => (headlinePct(b, primary) || 0) - (headlinePct(a, primary) || 0))
-    const shown = compact ? ranked.slice(0, 4) : ranked
-    if (shown.length === 0) return <p className="awr-p awr-muted">Compliance coverage is unavailable.</p>
+/** Overall coverage for the page 1 headline: covered clauses over all clauses, and the change vs last week. */
+export function ComplianceHeadline({ rows }) {
+    const totals = coverageTotals(rows)
+    const pct = coveragePct(totals.covered, totals.total)
+    if (pct === null) return <p className="awr-p awr-muted">–</p>
+    const lastPct = coveragePct(totals.lastCovered, totals.total)
+    const delta = lastPct === null ? null : pct - lastPct
+    const frameworks = (rows || []).length
     return (
-        <div className={compact ? 'awr-cov awr-cov-compact' : 'awr-cov'} role="img" aria-label={ariaLabel}>
-            {shown.map((row) => {
-                const pct = headlinePct(row, primary)
-                const delta = headlineDelta(row, primary)
-                const covered = row.covered !== undefined ? row.covered : row[primary.coveredKey]
+        <div className="awr-cov-headline">
+            <div className="awr-cov-headline-row">
+                <span className="awr-cov-headline-pct">{pct}%</span>
+                <span className={`awr-cov-pill awr-cov-${changeTone(delta)}`}>{ptsChangeText(delta)}</span>
+            </div>
+            <span className="awr-muted awr-small">
+                {fmt(totals.covered)} of {fmt(totals.total)} clauses across {fmt(frameworks)} framework{frameworks === 1 ? '' : 's'}. Details on page 3.
+            </span>
+        </div>
+    )
+}
+
+/** One coverage bar per framework, with last week's coverage marked and the change vs last week. */
+export function CoverageBars({ rows, ariaLabel }) {
+    const ranked = [...(rows || [])].sort((a, b) =>
+        (coveragePct(b.covered, b.totalClauses) || 0) - (coveragePct(a.covered, a.totalClauses) || 0))
+    if (ranked.length === 0) return <p className="awr-p awr-muted">Compliance coverage is unavailable.</p>
+    return (
+        <div className="awr-cov" role="img" aria-label={ariaLabel}>
+            {ranked.map((row) => {
+                const pct = coveragePct(row.covered, row.totalClauses)
+                const prev = coveragePct(row.lastCovered, row.totalClauses)
+                const delta = pct === null || prev === null ? null : pct - prev
                 return (
                     <div key={row.framework} className="awr-cov-row">
                         <div className="awr-cov-name" title={row.framework}>{row.framework}</div>
                         <div className="awr-cov-bars">
-                            {compact ? (
-                                <CoverageTrack
-                                    pct={pct}
-                                    lastPct={row.lastCovered !== undefined
-                                        ? coveragePct(row.lastCovered, row.totalClauses)
-                                        : coveragePct(row[primary.lastKey], row.totalClauses)}
-                                    fill={SERIES_FILL[0]}
-                                />
-                            ) : series.map((s, i) => (
-                                <CoverageTrack
-                                    key={s.key}
-                                    pct={seriesPct(row, s)}
-                                    lastPct={coveragePct(row[s.lastKey], row.totalClauses)}
-                                    fill={SERIES_FILL[i] || SERIES_FILL[0]}
-                                />
-                            ))}
+                            <CoverageTrack pct={pct} lastPct={prev} fill={COVERED_FILL} />
                         </div>
                         <div className="awr-cov-meta">
                             <span className="awr-cov-pct">{pct === null ? '–' : `${pct}%`}</span>
-                            {!compact && (
-                                <span className="awr-muted awr-tiny awr-nowrap">
-                                    {fmt(covered)} / {fmt(row.totalClauses)}
-                                </span>
-                            )}
+                            <span className="awr-muted awr-tiny awr-nowrap">
+                                {fmt(row.covered)} / {fmt(row.totalClauses)}
+                            </span>
                             <span className={`awr-cov-pill awr-cov-${changeTone(delta)}`}>{ptsChangeText(delta)}</span>
                         </div>
                     </div>
                 )
             })}
             <div className="awr-cov-legend">
-                {(compact ? [primary] : series).map((s, i) => (
-                    <span key={s.key}><i style={{ background: SERIES_FILL[compact ? 0 : i] || SERIES_FILL[0] }} />{s.label}</span>
-                ))}
+                <span><i style={{ background: COVERED_FILL }} />Covered</span>
                 <span><i className="awr-cov-tick-swatch" />Last week</span>
+            </div>
+        </div>
+    )
+}
+
+const FINDINGS_FILL = {
+    passed: '#5B3FD6',
+    failed: '#A1231A',
+    untested: '#D9D6E3',
+}
+
+function findingsCounts(row) {
+    const tested = row.redTeamCovered || 0
+    const failed = Math.min(row.redTeamFailed || 0, tested)
+    return {
+        passed: tested - failed,
+        failed,
+        untested: Math.max(0, (row.totalClauses || 0) - tested),
+        tested,
+    }
+}
+
+/**
+ * Red-team results per framework: one stacked bar of passed, failed and not-tested clauses.
+ * Coverage % is tested clauses over total; the pill is the change vs last week.
+ */
+export function RedTeamFindingsBars({ rows, ariaLabel }) {
+    const ranked = [...(rows || [])].sort((a, b) =>
+        (coveragePct(b.redTeamCovered, b.totalClauses) || 0) - (coveragePct(a.redTeamCovered, a.totalClauses) || 0))
+    if (ranked.length === 0) return <p className="awr-p awr-muted">Compliance coverage is unavailable.</p>
+    return (
+        <div className="awr-cov awr-cov-findings" role="img" aria-label={ariaLabel}>
+            {ranked.map((row) => {
+                const counts = findingsCounts(row)
+                const pct = coveragePct(counts.tested, row.totalClauses)
+                const prev = coveragePct(row.lastRedTeamCovered, row.totalClauses)
+                const delta = pct === null || prev === null ? null : pct - prev
+                const total = row.totalClauses || 0
+                const width = (n) => (total ? `${(n * 100) / total}%` : '0%')
+                return (
+                    <div key={row.framework} className="awr-cov-row">
+                        <div className="awr-cov-name" title={row.framework}>{row.framework}</div>
+                        <div className="awr-cov-bars">
+                            <div className="awr-cov-track awr-cov-stack">
+                                {counts.passed > 0 && <span className="awr-cov-seg" style={{ width: width(counts.passed), background: FINDINGS_FILL.passed }} />}
+                                {counts.failed > 0 && <span className="awr-cov-seg" style={{ width: width(counts.failed), background: FINDINGS_FILL.failed }} />}
+                                {counts.untested > 0 && <span className="awr-cov-seg" style={{ width: width(counts.untested), background: FINDINGS_FILL.untested }} />}
+                            </div>
+                        </div>
+                        <div className="awr-cov-meta">
+                            <span className="awr-cov-pct">{pct === null ? '–' : `${pct}%`}</span>
+                            <span className="awr-muted awr-tiny awr-nowrap"
+                                title={`${fmt(counts.passed)} passed, ${fmt(counts.failed)} failed, ${fmt(counts.untested)} not tested`}>
+                                {fmt(counts.passed)} / {fmt(counts.failed)} / {fmt(counts.untested)}
+                            </span>
+                            <span className={`awr-cov-pill awr-cov-${changeTone(delta)}`}>{ptsChangeText(delta)}</span>
+                        </div>
+                    </div>
+                )
+            })}
+            <div className="awr-cov-legend">
+                <span><i style={{ background: FINDINGS_FILL.passed }} />Passed</span>
+                <span><i style={{ background: FINDINGS_FILL.failed }} />Failed</span>
+                <span><i style={{ background: FINDINGS_FILL.untested }} />Not tested</span>
             </div>
         </div>
     )

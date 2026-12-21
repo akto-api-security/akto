@@ -303,6 +303,15 @@ const api = {
         })
     },
 
+    // Compliance coverage for one weekly-report week; the product comes from the dashboard category.
+    fetchWeeklyReportCompliance: async (startTimestamp, endTimestamp) => {
+        return await request({
+            url: '/api/fetchWeeklyReportCompliance',
+            method: 'post',
+            data: { startTimestamp, endTimestamp }
+        })
+    },
+
     fetchPostureSummary: async (startTimestamp, endTimestamp) => {
         return await request({
             url: '/api/fetchPostureSummary',

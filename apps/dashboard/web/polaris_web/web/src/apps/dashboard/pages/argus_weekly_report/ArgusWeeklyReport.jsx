@@ -7,10 +7,9 @@ import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
-import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, CoverageBars, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
+import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, CoverageBars, ComplianceHeadline, RedTeamFindingsBars, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
 import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart, coverageTotals, uncoveredLine } from '../weekly_report/shared'
 import { fetchArgusWeeklyReport } from './argusWeeklyReportData'
-import { ARGUS_COMPLIANCE_SERIES, ARGUS_COMPLIANCE_SNAPSHOT } from './argusComplianceDummyData'
 import '../weekly_report/styles.css'
 
 // Set the category before the first request so every call runs as Argus (x-context-source: AGENTIC).
@@ -172,9 +171,7 @@ function PageOne({ r, customer, period }) {
             <section className="awr-two-col">
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">Compliance coverage</h2>
-                    <CoverageBars rows={r.compliance?.frameworks} series={ARGUS_COMPLIANCE_SNAPSHOT} compact
-                        ariaLabel="Top frameworks by combined coverage" />
-                    <span className="awr-muted awr-small">Top frameworks by combined coverage. Full detail is on page 3.</span>
+                    <ComplianceHeadline rows={r.compliance?.frameworks} />
                 </div>
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">8-week trend</h2>
@@ -311,28 +308,35 @@ function PageTwo({ r, customer, period }) {
 function PageThree({ r, customer, period }) {
     const compliance = r.compliance
     const totals = coverageTotals(compliance?.frameworks)
-    const redTeamCovered = (compliance?.frameworks || []).reduce((n, f) => n + (f.redTeamCovered || 0), 0)
-    const guardrailCovered = (compliance?.frameworks || []).reduce((n, f) => n + (f.guardrailCovered || 0), 0)
-    const failingCount = compliance?.failing?.length || 0
+    const frameworks = compliance?.frameworks || []
+    const redTeamCovered = frameworks.reduce((n, f) => n + (f.redTeamCovered || 0), 0)
+    const redTeamFailed = frameworks.reduce((n, f) => n + (f.redTeamFailed || 0), 0)
+    const redTeamPassed = redTeamCovered - redTeamFailed
+    const untested = Math.max(0, totals.total - redTeamCovered)
+    const hasCoverage = frameworks.length > 0
     return (
         <div className="awr-page awr-page-dense">
             <ReportHeader page={3} period={period} customer={customer} product="Argus" title="Compliance & next steps" />
-            {!compliance ? (
-                <p className="awr-p awr-muted">Compliance coverage is unavailable.</p>
+            {!hasCoverage ? (
+                <p className="awr-p awr-muted">No compliance coverage recorded for this week.</p>
             ) : (
                 <>
                     <p className="awr-p">
-                        Red-team tests covered {fmt(redTeamCovered)} of {fmt(totals.total)} clauses; guardrails enforced {fmt(guardrailCovered)}.
-                        {failingCount > 0 ? ` ${plural(failingCount, 'clause')} ${failingCount === 1 ? 'has' : 'have'} failing tests.` : ' No clauses have failing tests.'}
+                        Red-team tests covered {fmt(redTeamCovered)} of {fmt(totals.total)} clauses: {fmt(redTeamPassed)} passed, {fmt(redTeamFailed)} failed, {fmt(untested)} not tested.
                     </p>
                     <section className="awr-col awr-gap-8">
-                        <h2 className="awr-h2">Coverage by framework</h2>
-                        <CoverageBars rows={compliance.frameworks} series={ARGUS_COMPLIANCE_SERIES}
-                            ariaLabel="Red teaming and guardrail coverage by framework" />
+                        <h2 className="awr-h2">Compliance coverage</h2>
+                        <CoverageBars rows={compliance.frameworks} ariaLabel="Combined compliance coverage by framework" />
                         <p className="awr-gap-line">{uncoveredLine(compliance.uncovered)}</p>
                     </section>
                     <section className="awr-col awr-gap-8">
+                        <h2 className="awr-h2">Red-team results by framework</h2>
+                        <RedTeamFindingsBars rows={compliance.frameworks}
+                            ariaLabel="Red-team passed, failed and not-tested clauses by framework" />
+                    </section>
+                    <section className="awr-col awr-gap-8">
                         <h2 className="awr-h2">Clauses with failing red-team tests</h2>
+                        {(compliance.failing || []).length === 0 ? <p className="awr-p awr-muted">No clauses have failing tests.</p> : (
                         <table className="awr-table">
                             <thead><tr><th>Framework</th><th>Clause</th><th className="awr-right">Open issues</th><th>Highest severity</th></tr></thead>
                             <tbody>
@@ -346,6 +350,7 @@ function PageThree({ r, customer, period }) {
                                 ))}
                             </tbody>
                         </table>
+                        )}
                     </section>
                 </>
             )}
@@ -388,7 +393,7 @@ function DebugPanel({ r }) {
         ['8-week trend', r.guardrail.trend.map((b) => b.blocked).join(', '), 'fetchGuardrailActionCounts(56 days) → days[].blocked summed per week'],
         ['Top policy', r.guardrail.topPolicies.map((p) => `${p.name}: ${p.count}`).join(', '), 'fetchGuardrailTopPolicies'],
         ['Last test run', r.lastRun ? `${r.lastRun.name} @ ${r.lastRun.endTimestamp}` : '–', 'retrieveAllCollectionTests (scheduled before week end; newest that finished before it)'],
-        ['Compliance', 'dummy data', 'argusComplianceDummyData.js'],
+        ['Compliance', r.compliance ? `${(r.compliance.frameworks || []).length} frameworks` : '–', 'fetchWeeklyReportCompliance → compliance_clause_coverage and red-team results mapped to clauses'],
     ]
     return (
         <div className="awr-debug">

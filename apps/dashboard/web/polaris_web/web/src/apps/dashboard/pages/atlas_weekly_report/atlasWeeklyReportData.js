@@ -7,8 +7,6 @@ import threatApi from '../threat_detection/api'
 import { getRiskLevel } from '../observe/agentic/agenticPageBuilders'
 import { getRecentActivityLabel, parseHostForDisplay } from '../threat_detection/utils/threatDashboardUtils'
 import { DAY, WEEK, settle } from '../weekly_report/shared'
-import { ATLAS_COMPLIANCE_DUMMY } from './atlasComplianceDummyData'
-
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
 const NEW_TOOLS_ROWS = 4
@@ -147,6 +145,7 @@ export async function fetchAtlasWeeklyReport(weekStart) {
 
     const { data, errors } = await settle({
         postureSummary: () => dashboardApi.fetchPostureSummary(weekStart, weekEnd),
+        compliance: () => dashboardApi.fetchWeeklyReportCompliance(weekStart, weekEnd),
         devices: () => fetchAllPages(async (skip, limit) => {
             const resp = await settingsApi.fetchAtlasDevices({ deviceScope: 'all', skip, limit, sortKey: 'lastHeartbeat', sortOrder: -1 })
             return { page: resp?.atlasRows || [], total: resp?.atlasTotal || 0 }
@@ -241,7 +240,7 @@ export async function fetchAtlasWeeklyReport(weekStart) {
             newThisWeek: errors.newSeverity ? null : severityFromCategoryCounts(data.newSeverity),
             top: topEvents === null ? [] : topEvents.map((e) => mapViolation(e, asOf)),
         },
-        compliance: ATLAS_COMPLIANCE_DUMMY,
+        compliance: errors.compliance ? null : (data.compliance?.response || data.compliance || null),
         raw: data,
         errors,
     }

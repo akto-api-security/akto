@@ -5,8 +5,6 @@ import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
 import { DAY, WEEK, SEVERITIES, settle } from '../weekly_report/shared'
-import { ARGUS_COMPLIANCE_DUMMY } from './argusComplianceDummyData'
-
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
 const RUNS_TO_SCAN = 10
@@ -91,6 +89,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
 
     const { data, errors } = await settle({
         postureSummary: () => dashboardApi.fetchArgusPostureSummary(weekStart, weekEnd, null, weekEnd),
+        compliance: () => dashboardApi.fetchWeeklyReportCompliance(weekStart, weekEnd),
         guardrailThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}),
         guardrailLastWeek: () => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}),
         promptInjectionThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, PROMPT_INJECTION_FILTER),
@@ -194,7 +193,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
             endTimestamp: runEnd(latestRun),
             state: latestRun.state,
         } : null,
-        compliance: ARGUS_COMPLIANCE_DUMMY,
+        compliance: errors.compliance ? null : (data.compliance?.response || data.compliance || null),
         raw: data,
         errors,
     }

@@ -43,7 +43,8 @@ public final class ReportRenderToken {
             "/api/fetchSeverityInfoForIssues",
             "/api/fetchAllIssues",
             "/api/retrieveAllCollectionTests",
-            "/api/fetchSubCategoriesByTestSubTypes"
+            "/api/fetchSubCategoriesByTestSubTypes",
+            "/api/fetchWeeklyReportCompliance"
     )));
 
     private static final Set<String> ENDPOINT_APIS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
@@ -52,7 +53,8 @@ public final class ReportRenderToken {
             "/api/fetchAtlasDevices",
             "/api/fetchGuardrailActionCounts",
             "/api/fetchCountBySeverity",
-            "/api/fetchSuspectSampleData"
+            "/api/fetchSuspectSampleData",
+            "/api/fetchWeeklyReportCompliance"
     )));
 
     private static final Map<CONTEXT_SOURCE, Set<String>> APIS_BY_SOURCE;

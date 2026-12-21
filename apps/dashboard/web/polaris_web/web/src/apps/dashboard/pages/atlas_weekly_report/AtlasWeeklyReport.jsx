@@ -5,10 +5,9 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
-import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, CoverageBars, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
+import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, CoverageBars, ComplianceHeadline, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
 import { fmt, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart, coverageTotals, uncoveredLine } from '../weekly_report/shared'
 import { fetchAtlasWeeklyReport, riskLabel } from './atlasWeeklyReportData'
-import { ATLAS_COMPLIANCE_SERIES } from './atlasComplianceDummyData'
 import '../weekly_report/styles.css'
 
 const categoryOverride = shortNameToCategory[getReportCategoryShortName()]
@@ -180,9 +179,7 @@ function PageOne({ r, customer, period }) {
             <section className="awr-two-col">
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">Compliance coverage</h2>
-                    <CoverageBars rows={r.compliance?.frameworks} series={ATLAS_COMPLIANCE_SERIES} compact
-                        ariaLabel="Top frameworks by guardrail coverage" />
-                    <span className="awr-muted awr-small">Top frameworks by coverage. Full detail is on page 3.</span>
+                    <ComplianceHeadline rows={r.compliance?.frameworks} />
                 </div>
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">8-week trend</h2>
@@ -268,11 +265,12 @@ function PageTwo({ r, customer, period }) {
 function PageThree({ r, customer, period }) {
     const compliance = r.compliance
     const totals = coverageTotals(compliance?.frameworks)
+    const hasCoverage = (compliance?.frameworks || []).length > 0
     return (
         <div className="awr-page awr-page-dense">
             <ReportHeader page={3} period={period} customer={customer} product="Atlas" title="Compliance & next steps" />
-            {!compliance ? (
-                <p className="awr-p awr-muted">Compliance coverage is unavailable.</p>
+            {!hasCoverage ? (
+                <p className="awr-p awr-muted">No compliance coverage recorded for this week.</p>
             ) : (
                 <>
                     <p className="awr-p">
@@ -283,21 +281,20 @@ function PageThree({ r, customer, period }) {
                     </p>
                     <section className="awr-col awr-gap-8">
                         <h2 className="awr-h2">Coverage by framework</h2>
-                        <CoverageBars rows={compliance.frameworks} series={ATLAS_COMPLIANCE_SERIES}
-                            ariaLabel="Guardrail coverage by framework" />
+                        <CoverageBars rows={compliance.frameworks} ariaLabel="Guardrail coverage by framework" />
                         <p className="awr-gap-line">{uncoveredLine(compliance.uncovered)}</p>
                     </section>
                     <section className="awr-col awr-gap-8">
                         <h2 className="awr-h2">Most violated clauses this week</h2>
                         <table className="awr-table">
-                            <thead><tr><th>Framework</th><th>Clause</th><th className="awr-right">Violations</th><th className="awr-right">Blocked</th></tr></thead>
+                            <thead><tr><th>Framework</th><th>Clause</th><th className="awr-right">Violations</th><th className="awr-right">Policies</th></tr></thead>
                             <tbody>
-                                {compliance.violated.map((row, i) => (
+                                {(compliance.violated || []).map((row, i) => (
                                     <tr key={i}>
                                         <td className="awr-nowrap">{row.framework}</td>
                                         <td className="awr-strong-500 awr-clip" title={row.clause}>{row.clause}</td>
                                         <td className="awr-right">{fmt(row.violations)}</td>
-                                        <td className="awr-right">{fmt(row.blocked)}</td>
+                                        <td className="awr-right">{fmt(row.policies)}</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -343,7 +340,7 @@ function DebugPanel({ r }) {
         ['Top open violations', (r.findings.top || []).map((f) => f.name).join(', ') || '–', 'fetchSuspectSampleData(ACTIVE, sortBySeverity)'],
         ['8-week trend', r.discovery.trend === null ? '–' : r.discovery.trend.map((b) => b.discovered).join(', '), 'fetchAtlasTools firstSeen bucketed by week'],
         ['Newly discovered', r.discovery.newlyDiscovered === null ? '–' : r.discovery.newlyDiscovered.map((t) => t.name).join(', '), 'fetchAtlasTools firstSeen in week, agents|mcp'],
-        ['Compliance', 'dummy data', 'atlasComplianceDummyData.js'],
+        ['Compliance', r.compliance ? `${(r.compliance.frameworks || []).length} frameworks` : '–', 'fetchWeeklyReportCompliance → compliance_clause_coverage hits in the week'],
     ]
     return (
         <div className="awr-debug">

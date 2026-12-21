@@ -1773,7 +1773,7 @@ public class PostureService {
 
     /** Distinct sub-clauses with at least one hit timestamped in [trendStartTs, trendEndTs] — same
      *  "live in this window" definition frameworkReadiness's own panel aggregate uses. */
-    private static int countCoveredClauses(ComplianceClauseCoverage doc, int trendStartTs, int trendEndTs) {
+    static int countCoveredClauses(ComplianceClauseCoverage doc, int trendStartTs, int trendEndTs) {
         int covered = 0;
         Map<String, List<ClauseHit>> clauseHits = doc.getClauseHits();
         if (clauseHits == null) return 0;

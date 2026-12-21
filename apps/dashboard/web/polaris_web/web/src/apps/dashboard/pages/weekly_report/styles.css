@@ -134,13 +134,16 @@
 
 .awr-cov { display: flex; flex-direction: column; gap: 10px; }
 .awr-cov-row { display: grid; grid-template-columns: 168px minmax(0, 1fr) 148px; gap: 12px; align-items: center; }
-.awr-cov-compact .awr-cov-row { grid-template-columns: 108px minmax(0, 1fr) 92px; gap: 8px; }
 .awr-cov-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.awr-cov-compact .awr-cov-name { font-size: 12px; }
 .awr-cov-bars { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .awr-cov-track { position: relative; height: 8px; background: #EDEBF3; border-radius: 999px; }
-.awr-cov-compact .awr-cov-track { height: 7px; }
+.awr-cov-headline { display: flex; flex-direction: column; gap: 8px; }
+.awr-cov-headline-row { display: flex; align-items: center; gap: 10px; }
+.awr-cov-headline-pct { font-size: 36px; font-weight: 600; letter-spacing: -0.02em; line-height: 1; }
 .awr-cov-fill { display: block; height: 100%; border-radius: 999px; }
+.awr-cov-stack { display: flex; overflow: hidden; background: transparent; }
+.awr-cov-seg { display: block; height: 100%; }
+.awr-cov-findings .awr-cov-row { grid-template-columns: 168px minmax(0, 1fr) 188px; }
 .awr-cov-tick { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: #17151F; border-radius: 1px; }
 .awr-cov-meta { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .awr-cov-pct { font-size: 13px; font-weight: 600; min-width: 36px; text-align: right; }
