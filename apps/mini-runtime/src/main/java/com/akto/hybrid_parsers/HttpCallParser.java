@@ -48,7 +48,7 @@ import com.akto.tracing.TraceParseResult;
 import com.akto.tracing.copilot.CopilotActivityParser;
 import com.akto.tracing.copilot.CopilotInventoryParser;
 import com.akto.tracing.n8n.N8nTraceParser;
-import com.akto.tracing.newrelic.NewRelicTraceParser;
+import com.akto.tracing.ImportedTraceSources;
 import com.akto.tracing.snowflake.SnowflakeTraceParser;
 import com.akto.tracing.bedrock.BedrockAgentTraceParser;
 import com.akto.tracing.alibaba.AlibabaCloudTraceParser;
@@ -1420,33 +1420,52 @@ public class HttpCallParser {
         }
     }
 
-    private void storeNewRelicTrace(HttpResponseParams response, int apiCollectionId) {
+    // TEMPORARY diagnostics for the Datadog import: Info logs with a payload excerpt. Remove once the import is verified.
+    private void importLog(String source, int apiCollectionId, String step) {
+        loggerMaker.infoAndAddToDb("[imported-trace " + source + "] collection=" + apiCollectionId + " " + step, LogDb.RUNTIME);
+    }
+
+    private void storeImportedTrace(HttpResponseParams response, int apiCollectionId, String source) {
         try {
-            TraceParseResult result = NewRelicTraceParser.parse(response.getPayload(), apiCollectionId);
+            String payload = response.getPayload();
+            importLog(source, apiCollectionId, "1/5 received payloadLength=" + (payload == null ? -1 : payload.length())
+                    + " first400=" + (payload == null ? "null" : payload.substring(0, Math.min(payload.length(), 400))));
+            TraceParseResult result = ImportedTraceSources.parse(source, payload, apiCollectionId);
+            importLog(source, apiCollectionId, "2/5 parsed traceId=" + result.getTrace().getId() + " spans=" + result.getSpans().size()
+                    + " rootSpanId=" + result.getTrace().getRootSpanId() + " metadata=" + result.getTrace().getMetadata());
             dataActor.upsertNewRelicTrace(result.getTrace(), result.getSpans());
+            importLog(source, apiCollectionId, "3/5 trace and spans upserted traceId=" + result.getTrace().getId());
             ServiceGraphBuilder.getInstance().updateServiceGraph(apiCollectionId,
                     buildServiceGraphFromSpans(result.getSpans(), null),
                     edge -> "null".equals(edge.getSourceService()) || "null".equals(edge.getTargetService()));
+            importLog(source, apiCollectionId, "4/5 service graph updated");
             FeatureAccess access = UsageMetricUtils.getFeatureAccessSaas(Context.getActualAccountId(), "AGENT_TRAFFIC_LOGS");
+            int agentRecords = 0;
+            String host = getHeaderValue(response.getRequestParams().getHeaders(), "host");
             if (access != null && access.getIsGranted()) {
-                String host = getHeaderValue(response.getRequestParams().getHeaders(), "host");
                 if (host != null && !host.isEmpty()) {
                     for (Span span : result.getSpans()) {
-                        AgentQueryRecord record = NewRelicTraceParser.toAgentQueryRecord(
+                        AgentQueryRecord record = ImportedTraceSources.toAgentQueryRecord(source,
                                 span, result.getTrace(), Context.getActualAccountId(), host);
                         PayloadRedaction.storeAgentRecord(record, response, dataActor::storeAgentQueryData);
+                        agentRecords++;
                     }
                 }
             }
+            importLog(source, apiCollectionId, "5/5 done agentTrafficLogsGranted=" + (access != null && access.getIsGranted())
+                    + " host=" + host + " agentRecordsStored=" + agentRecords);
         } catch (Exception e) {
-            loggerMaker.errorAndAddToDb("Could not import New Relic trace for collection " + apiCollectionId, LogDb.RUNTIME);
+            String reason = String.valueOf(e.getMessage());
+            loggerMaker.errorAndAddToDb(e, "Could not import " + source + " trace for collection " + apiCollectionId
+                    + ": " + e.getClass().getSimpleName() + ": " + reason.substring(0, Math.min(reason.length(), 200)), LogDb.RUNTIME);
         } finally {
-            stripMetadataFromSample(response, NewRelicTraceParser.PAYLOAD_KEY);
+            stripMetadataFromSample(response, ImportedTraceSources.payloadKey(source));
         }
     }
 
-    private static boolean isNewRelicTraffic(Map<String, String> tagsMap) {
-        return tagsMap != null && NewRelicTraceParser.SOURCE.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE));
+    /** True for connectors that import whole traces (New Relic, Datadog), tagged by source. */
+    private static boolean isImportedTraceTraffic(Map<String, String> tagsMap) {
+        return tagsMap != null && ImportedTraceSources.isImported(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE));
     }
 
     private Map<String, ServiceGraphEdgeInfo> buildServiceGraphFromSpans(List<Span> spans, String agentId) {
@@ -1810,12 +1829,12 @@ public class HttpCallParser {
         List<CollectionTags> tagList = isOutbound
                 ? new ArrayList<>()
                 : CollectionTags.convertTagsFormat(httpResponseParam.getTags());
-        if (!isNewRelicTraffic(tagsMap)) {
+        if (!isImportedTraceTraffic(tagsMap)) {
             tagList = filterTagsForAccount(tagList);
         }
 
         if (useHostCondition(hostName, httpResponseParam.getSource())
-                || (isNewRelicTraffic(tagsMap) && HttpResponseParams.Source.MIRRORING == httpResponseParam.getSource()
+                || (isImportedTraceTraffic(tagsMap) && HttpResponseParams.Source.MIRRORING == httpResponseParam.getSource()
                         && RuntimeUtil.isValidHostname(hostName))) {
             hostName = hostName.toLowerCase();
             hostName = hostName.trim();
@@ -2176,7 +2195,7 @@ public class HttpCallParser {
                     // traffic a trace needs to show. Record the trace before dropping the message, so
                     // API discovery keeps ignoring failed responses exactly as it did before.
                     Map<String, String> rejectedTags = parseTagsMap(httpResponseParam.getTags());
-                    if (!isNewRelicTraffic(rejectedTags)) {
+                    if (!isImportedTraceTraffic(rejectedTags)) {
                         captureAgentTrace(httpResponseParam, rejectedTags);
                     }
 
@@ -2210,8 +2229,8 @@ public class HttpCallParser {
             }
 
             Map<String, String> tagsMap = parseTagsMap(httpResponseParam.getTags());
-            boolean newRelicTraffic = isNewRelicTraffic(tagsMap);
-            if (!newRelicTraffic) {
+            boolean importedTraceTraffic = isImportedTraceTraffic(tagsMap);
+            if (!importedTraceTraffic) {
                 SaasGuardrailForwarder.offer(httpResponseParam);
             }
 
@@ -2280,7 +2299,7 @@ public class HttpCallParser {
                         + httpResponseParam.getRequestParams().getURL());
             }
 
-            if (newRelicTraffic || isAtlasTraffic(tagsMap) || isArgusTraffic(tagsMap)
+            if (importedTraceTraffic || isAtlasTraffic(tagsMap) || isArgusTraffic(tagsMap)
                     || shouldStoreSnowflakeAgentTrace(tagsMap) || isCopilotTrafficRaw(tagsMap)) {
                 if (Utils.printDebugUrlLog(httpResponseParam.getRequestParams().getURL())) {
                     Utils.printUrlDebugLog("Found debug url in filterHttpResponseParams skipping advanced filters for agentic traffic "
@@ -2324,8 +2343,8 @@ public class HttpCallParser {
             int apiCollectionId = createApiCollectionId(httpResponseParam, tagsMap);
             httpResponseParam.requestParams.setApiCollectionId(apiCollectionId);
 
-            if (newRelicTraffic) {
-                storeNewRelicTrace(httpResponseParam, apiCollectionId);
+            if (importedTraceTraffic) {
+                storeImportedTrace(httpResponseParam, apiCollectionId, tagsMap.get(Constants.AI_AGENT_TAG_SOURCE));
             } else {
                 captureAgentTrace(httpResponseParam, tagsMap);
             }
