@@ -474,9 +474,9 @@ function About() {
         try {
             await settingRequests.updateGuardrailsRedaction(value)
             setRedactGuardrailsPayloads(value)
-            func.setToast(true, false, "Guardrails Service log redaction updated.")
+            func.setToast(true, false, "Guardrails redaction updated.")
         } catch (error) {
-            func.setToast(true, true, "Failed to update Guardrails Service log redaction.")
+            func.setToast(true, true, "Failed to update Guardrails redaction.")
         } finally {
             setSavingGuardrailsRedaction(false)
         }
@@ -524,6 +524,15 @@ function About() {
         </VerticalStack>
     )
 
+    const guardrailsRedactionToggle = (
+        <ToggleComponent
+            text="Redact Guardrails Events and Logs"
+            onToggle={handleGuardrailsRedactionToggle}
+            initial={redactGuardrailsPayloads}
+            disabled={redactGuardrailsPayloads === null || savingGuardrailsRedaction || !canCall('api/updateGuardrailsRedaction')}
+        />
+    )
+
     const logSettingsComponent = (
         <VerticalStack gap={4}>
             <Text variant="headingSm">Log Settings</Text>
@@ -536,12 +545,6 @@ function About() {
                     onToggle={handleBlockLogsToggle}
                     initial={blockLogs}
                     disabled={window.USER_ROLE !== 'ADMIN'}
-                />
-                <ToggleComponent
-                    text="Redact Guardrails Service log payloads"
-                    onToggle={handleGuardrailsRedactionToggle}
-                    initial={redactGuardrailsPayloads}
-                    disabled={redactGuardrailsPayloads === null || savingGuardrailsRedaction || !canCall('api/updateGuardrailsRedaction')}
                 />
                 <VerticalStack gap={2}>
                     <Text color="subdued">Filter Log Policy</Text>
@@ -819,6 +822,7 @@ function About() {
                                   <ToggleComponent text={"Auto-delete empty collections"} initial={enableEmptyCollectionCleanup} onToggle={handleEmptyCollectionCleanup} disabled={!canCall('api/toggleEmptyCollectionCleanup')} />
                                   {redundantUrlComp}
                                   {compulsoryDescriptionComponent}
+                                  {guardrailsRedactionToggle}
                                   {logSettingsComponent}
                                   <VerticalStack gap={1}>
                                       <Text color="subdued">Traffic alert threshold</Text>
@@ -844,6 +848,7 @@ function About() {
                     <VerticalStack gap={5}>
                     {redundantUrlComp}
                     {compulsoryDescriptionComponent}
+                    {guardrailsRedactionToggle}
                     {logSettingsComponent}
                     </VerticalStack>
                   </LegacyCard.Section>

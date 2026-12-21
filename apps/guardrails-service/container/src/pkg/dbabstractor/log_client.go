@@ -24,7 +24,6 @@ type LogClient struct {
 	settingsErr   error
 }
 
-// NewLogClient creates a client used only by the async log sink.
 func NewLogClient() *LogClient {
 	transport := &http.Transport{
 		MaxIdleConns:        100,
