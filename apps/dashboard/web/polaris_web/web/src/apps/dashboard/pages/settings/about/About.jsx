@@ -474,9 +474,9 @@ function About() {
         try {
             await settingRequests.updateGuardrailsLogRedaction(value)
             setRedactGuardrailsLogPayloads(value)
-            func.setToast(true, false, "Guardrails Service log redaction updated.")
+            func.setToast(true, false, "Guardrails redaction updated.")
         } catch (error) {
-            func.setToast(true, true, "Failed to update Guardrails Service log redaction.")
+            func.setToast(true, true, "Failed to update Guardrails redaction.")
         } finally {
             setSavingGuardrailsLogRedaction(false)
         }
@@ -538,7 +538,7 @@ function About() {
                     disabled={window.USER_ROLE !== 'ADMIN'}
                 />
                 <ToggleComponent
-                    text="Redact Guardrails Service log payloads"
+                    text="Redact Guardrails log and activity payloads"
                     onToggle={handleGuardrailsLogRedactionToggle}
                     initial={redactGuardrailsLogPayloads}
                     disabled={redactGuardrailsLogPayloads === null || savingGuardrailsLogRedaction || !canCall('api/updateGuardrailsLogRedaction')}

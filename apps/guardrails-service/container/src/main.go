@@ -35,7 +35,8 @@ import (
 func main() {
 	cfg := config.LoadConfig()
 
-	logSink := logsink.NewAsyncSink(dbabstractor.NewLogClient())
+	logClient := dbabstractor.NewLogClient()
+	logSink := logsink.NewAsyncSink(logClient)
 	defer logSink.Close()
 
 	logger := initLogger(cfg.LogLevel, logSink)
@@ -44,6 +45,10 @@ func main() {
 	utils.SetLogger(logger)
 
 	auth.InitModuleType(logger, "GUARDRAIL", cfg.DatabaseAbstractorToken, cfg.DatabaseAbstractorURL)
+	mcp.SetThreatRedactionSetting(func() bool {
+		enabled, err := logClient.RedactGuardrailsLogPayloads()
+		return err != nil || enabled
+	})
 
 	logger.Info("Starting guardrails-service",
 		zap.Int("port", cfg.ServerPort),
