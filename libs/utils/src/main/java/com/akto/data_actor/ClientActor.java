@@ -117,7 +117,13 @@ public class ClientActor extends DataActor {
         boolean isHighTrafficAccount = checkAccountHighTraffic();
         String overrideDbAbsHost = System.getenv("OVERRIDE_DATABASE_ABSTRACTOR_SERVICE_URL");
         boolean useOverrideDbAbsHost = overrideDbAbsHost != null && !overrideDbAbsHost.isEmpty() && overrideDbAbsHost.equalsIgnoreCase("true");
-        if (isHighTrafficAccount) {
+        // Opt-in: with an Akto Broker client, DATABASE_ABSTRACTOR_SERVICE_URL points at the broker,
+        // which picks cyborg/ultron per account on the server side.
+        boolean viaAktoBroker = "true".equalsIgnoreCase(System.getenv("AKTO_BROKER_ENABLED"))
+                && dbAbsHostFromEnv != null && !dbAbsHostFromEnv.isEmpty();
+        if (viaAktoBroker) {
+            dbAbsHost = dbAbsHostFromEnv;
+        } else if (isHighTrafficAccount) {
             dbAbsHost = CYBORG_URL;
         } else if (checkAccount() || (useOverrideDbAbsHost && dbAbsHostFromEnv != null
                 && !dbAbsHostFromEnv.isEmpty()
