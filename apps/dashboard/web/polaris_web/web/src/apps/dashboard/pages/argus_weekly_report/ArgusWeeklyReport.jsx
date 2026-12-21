@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
-import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, CoverageBars, ComplianceHeadline, RedTeamFindingsBars, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
+import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, CoverageBars, ComplianceHeadline, MappedFrameworks, RedTeamFindingsBars, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
 import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart, coverageTotals, uncoveredLine } from '../weekly_report/shared'
 import { fetchArgusWeeklyReport } from './argusWeeklyReportData'
 import '../weekly_report/styles.css'
@@ -171,7 +171,7 @@ function PageOne({ r, customer, period }) {
             <section className="awr-two-col">
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">Compliance coverage</h2>
-                    <ComplianceHeadline rows={r.compliance?.frameworks} />
+                    <ComplianceHeadline rows={r.compliance?.frameworks} mapped={r.compliance?.mapped} />
                 </div>
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">8-week trend</h2>
@@ -318,7 +318,7 @@ function PageThree({ r, customer, period }) {
         <div className="awr-page awr-page-dense">
             <ReportHeader page={3} period={period} customer={customer} product="Argus" title="Compliance & next steps" />
             {!hasCoverage ? (
-                <p className="awr-p awr-muted">No compliance coverage recorded for this week.</p>
+                <MappedFrameworks rows={compliance?.mapped} />
             ) : (
                 <>
                     <p className="awr-p">

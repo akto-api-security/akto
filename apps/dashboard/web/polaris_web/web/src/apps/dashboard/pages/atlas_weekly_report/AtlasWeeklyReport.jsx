@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
-import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, CoverageBars, ComplianceHeadline, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
+import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, CoverageBars, ComplianceHeadline, MappedFrameworks, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
 import { fmt, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart, coverageTotals, uncoveredLine } from '../weekly_report/shared'
 import { fetchAtlasWeeklyReport, riskLabel } from './atlasWeeklyReportData'
 import '../weekly_report/styles.css'
@@ -179,7 +179,7 @@ function PageOne({ r, customer, period }) {
             <section className="awr-two-col">
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">Compliance coverage</h2>
-                    <ComplianceHeadline rows={r.compliance?.frameworks} />
+                    <ComplianceHeadline rows={r.compliance?.frameworks} mapped={r.compliance?.mapped} />
                 </div>
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-h2">8-week trend</h2>
@@ -270,7 +270,7 @@ function PageThree({ r, customer, period }) {
         <div className="awr-page awr-page-dense">
             <ReportHeader page={3} period={period} customer={customer} product="Atlas" title="Compliance & next steps" />
             {!hasCoverage ? (
-                <p className="awr-p awr-muted">No compliance coverage recorded for this week.</p>
+                <MappedFrameworks rows={compliance?.mapped} />
             ) : (
                 <>
                     <p className="awr-p">

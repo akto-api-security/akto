@@ -128,10 +128,18 @@ function CoverageTrack({ pct, lastPct, fill }) {
 }
 
 /** Overall coverage for the page 1 headline: covered clauses over all clauses, and the change vs last week. */
-export function ComplianceHeadline({ rows }) {
+export function ComplianceHeadline({ rows, mapped }) {
     const totals = coverageTotals(rows)
     const pct = coveragePct(totals.covered, totals.total)
-    if (pct === null) return <p className="awr-p awr-muted">–</p>
+    if (pct === null) {
+        const configured = (mapped || []).length
+        if (configured === 0) return <p className="awr-p awr-muted">–</p>
+        return (
+            <p className="awr-p">
+                {fmt(configured)} framework{configured === 1 ? '' : 's'} configured, none observed this week
+            </p>
+        )
+    }
     const lastPct = coveragePct(totals.lastCovered, totals.total)
     const delta = lastPct === null ? null : pct - lastPct
     const frameworks = (rows || []).length
@@ -145,6 +153,31 @@ export function ComplianceHeadline({ rows }) {
                 {fmt(totals.covered)} of {fmt(totals.total)} clauses across {fmt(frameworks)} framework{frameworks === 1 ? '' : 's'}. Details on page 3.
             </span>
         </div>
+    )
+}
+
+/** Frameworks active policies cover, shown when no clause was observed this week. */
+export function MappedFrameworks({ rows }) {
+    const mapped = rows || []
+    if (mapped.length === 0) {
+        return <p className="awr-p awr-muted">No guardrail policies are mapped to a compliance framework yet.</p>
+    }
+    return (
+        <section className="awr-col awr-gap-8">
+            <p className="awr-p">No guardrail violations were matched to compliance clauses this week. Your active policies cover:</p>
+            <table className="awr-table">
+                <thead><tr><th>Framework</th><th className="awr-right">Clauses</th><th className="awr-right">Policies</th></tr></thead>
+                <tbody>
+                    {mapped.map((row) => (
+                        <tr key={row.framework}>
+                            <td className="awr-strong-500">{row.framework}</td>
+                            <td className="awr-right">{fmt(row.totalClauses)}</td>
+                            <td className="awr-right">{fmt(row.policies)}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </section>
     )
 }
 

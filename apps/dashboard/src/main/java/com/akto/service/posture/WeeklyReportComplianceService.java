@@ -13,6 +13,7 @@ import java.util.Set;
 
 import org.bson.conversions.Bson;
 
+import com.akto.dao.GuardrailPoliciesDao;
 import com.akto.dao.test_editor.YamlTemplateDao;
 import com.akto.dao.testing_run_findings.TestingRunIssuesDao;
 import com.akto.dao.threat_detection.ComplianceClauseCoverageDao;
@@ -113,12 +114,30 @@ public final class WeeklyReportComplianceService {
         response.put("frameworks", rows);
         response.put("uncovered", uncovered);
         response.put("lastScannedAt", lastScannedAt);
+        response.put("mapped", mappedFrameworks(ComplianceClauseScanService.policyNamesByFramework(
+                GuardrailPoliciesDao.instance.findAllSortedByCreatedTimestamp(0, 5000))));
         if (argus) {
             response.put("failing", failingClauses(weekEnd));
         } else {
             response.put("violated", violatedClauses(docs, weekStart, weekEnd));
         }
         return response;
+    }
+
+    /** Frameworks active policies are mapped to, whether or not a scan observed them. */
+    static List<BasicDBObject> mappedFrameworks(Map<String, Set<String>> policyNamesByFramework) {
+        List<BasicDBObject> mapped = new ArrayList<>();
+        if (policyNamesByFramework == null) return mapped;
+        for (Map.Entry<String, Set<String>> e : policyNamesByFramework.entrySet()) {
+            int total = ComplianceSubClauseCatalog.totalClauses(e.getKey());
+            if (total <= 0) continue;
+            int policies = e.getValue() == null ? 0 : e.getValue().size();
+            mapped.add(new BasicDBObject("framework", e.getKey())
+                    .append("totalClauses", total)
+                    .append("policies", policies));
+        }
+        mapped.sort((a, b) -> Integer.compare(b.getInt("policies"), a.getInt("policies")));
+        return mapped;
     }
 
     /** Short ids of a framework's catalog clauses that are not in the covered set. */
