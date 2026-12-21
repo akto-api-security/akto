@@ -180,7 +180,7 @@ const settingFunctions = {
       let resp = {}
       let accountSettingsDetails = {}
       await settingRequests.fetchAdminSettings().then((response)=>{
-        resp = JSON.parse(JSON.stringify(response.accountSettings))
+        resp = JSON.parse(JSON.stringify(response.accountSettings ?? {}))
         let respOrgStr = "-"
         if (response.organization) {
             let respOrg = JSON.parse(JSON.stringify(response.organization))
