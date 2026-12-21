@@ -609,4 +609,37 @@ public class ContentParserTest {
         assertTrue("Should contain count", reqJson.contains("count"));
         assertTrue("Should contain items", reqJson.contains("items"));
     }
+
+    @Test
+    public void testNullExamplePropertyGivesUsableJson() {
+        Content content = new Content();
+        MediaType mt = new MediaType();
+        StringSchema inner = new StringSchema();
+        inner.setExample(null);
+        inner.setExampleSetFlag(true);
+        mt.setSchema(inner);
+        content.addMediaType("application/json", mt);
+        String body = ContentParser.getExampleFromContent(content).getSecond();
+        assertFalse(body, body.contains("typeName"));
+    }
+
+    @Test
+    public void testFormBodyEncodesEachPartAndFlattensNesting() {
+        Content content = new Content();
+        MediaType mt = new MediaType();
+        ObjectSchema schema = new ObjectSchema();
+        StringSchema email = new StringSchema();
+        email.setExample("a+b@example.com");
+        schema.addProperty("email", email);
+        ObjectSchema address = new ObjectSchema();
+        StringSchema city = new StringSchema();
+        city.setExample("New York");
+        address.addProperty("city", city);
+        schema.addProperty("billing_address", address);
+        mt.setSchema(schema);
+        content.addMediaType("application/x-www-form-urlencoded", mt);
+
+        String body = ContentParser.getExampleFromContent(content).getSecond();
+        assertEquals("email=a%2Bb%40example.com&billing_address[city]=New+York", body);
+    }
 }

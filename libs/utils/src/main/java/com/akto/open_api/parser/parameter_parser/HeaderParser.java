@@ -7,8 +7,6 @@ import java.util.Map;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 
-import io.swagger.oas.inflector.examples.ExampleBuilder;
-import io.swagger.oas.inflector.examples.models.Example;
 import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.parameters.Parameter;
 
@@ -29,8 +27,7 @@ public class HeaderParser {
                     headerValue = header.getExamples().get(exampleName).getValue().toString();
                 }
             } else {
-                Example example = ExampleBuilder.fromSchema(header.getSchema(), null);
-                headerValue = example.asString();
+                headerValue = CommonParser.schemaExample(header.getSchema());
             }
             headers.put(key, headerValue);
         }
@@ -50,18 +47,17 @@ public class HeaderParser {
     }
 
     private static void buildHeadersUtil(Parameter header, Map<String, String> headers) {
-        if (header.getIn().equals("header")) {
+        if (CommonParser.isIn(header, "header")) {
             String headerName = header.getName();
             String headerValue = "";
 
             String existingExample = CommonParser.getExistingExample(header);
             if (existingExample != null) {
                 headerValue = existingExample;
-            } else if (header.getStyle().equals(Parameter.StyleEnum.SIMPLE) &&
-                    header.getExplode().equals(false) &&
+            } else if ((header.getStyle() == null || Parameter.StyleEnum.SIMPLE.equals(header.getStyle())) &&
+                    !Boolean.TRUE.equals(header.getExplode()) &&
                     header.getSchema() != null) {
-                Example example = ExampleBuilder.fromSchema(header.getSchema(), null);
-                headerValue = example.asString();
+                headerValue = CommonParser.schemaExample(header.getSchema());
             } else {
                 loggerMaker.infoAndAddToDb("unable to handle header " + headerName + " with style "
                         + header.getStyle() + " and explode " + header.getExplode());

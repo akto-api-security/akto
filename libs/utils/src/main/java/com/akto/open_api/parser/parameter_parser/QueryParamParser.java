@@ -5,8 +5,6 @@ import java.util.List;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 
-import io.swagger.oas.inflector.examples.ExampleBuilder;
-import io.swagger.oas.inflector.examples.models.Example;
 import io.swagger.v3.oas.models.parameters.Parameter;
 
 public class QueryParamParser {
@@ -26,7 +24,7 @@ public class QueryParamParser {
         for (List<Parameter> parameters : parametersList) {
             if (parameters != null) {
                 for (Parameter parameter : parameters) {
-                    if (parameter.getIn().equals("query")) {
+                    if (CommonParser.isIn(parameter, "query")) {
                         queryParameters.put(parameter.getName(), addQueryParametersUtil(parameter));
                     }
                 }
@@ -57,12 +55,10 @@ public class QueryParamParser {
         String existingExample = CommonParser.getExistingExample(parameter);
         if (existingExample != null) {
             ret = existingExample;
-        } else if (Parameter.StyleEnum.FORM.equals(parameter.getStyle()) &&
-                parameter.getExplode() &&
+        } else if ((parameter.getStyle() == null || Parameter.StyleEnum.FORM.equals(parameter.getStyle())) &&
+                !Boolean.FALSE.equals(parameter.getExplode()) &&
                 parameter.getSchema() != null) {
-
-            Example example = ExampleBuilder.fromSchema(parameter.getSchema(), null);
-            ret = example.asString();
+            ret = CommonParser.schemaExample(parameter.getSchema());
         } else {
             loggerMaker.infoAndAddToDb("unable to handle path parameter " + parameterName + " with style "
                     + parameter.getStyle() + " and explode " + parameter.getExplode());

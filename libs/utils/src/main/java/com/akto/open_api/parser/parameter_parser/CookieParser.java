@@ -16,7 +16,7 @@ public class CookieParser {
         for (List<Parameter> parameters : parametersList) {
             if (parameters != null) {
                 for (Parameter parameter : parameters) {
-                    if (parameter.getIn().equals(COOKIE)) {
+                    if (CommonParser.isIn(parameter, COOKIE)) {
                         cookieMap.put(parameter.getName(), parameter.getExample().toString());
                     }
                 }
