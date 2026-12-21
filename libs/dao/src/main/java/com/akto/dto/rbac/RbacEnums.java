@@ -53,6 +53,9 @@ public class RbacEnums {
         ADMIN_ACTIONS(AccessGroups.ADMIN),
         USER_ACTIONS(AccessGroups.USER),
         AI_AGENTS(AccessGroups.AI),
+        // Explicit read grants for custom roles limited to selected dashboard pages.
+        TRACES_PAGE(AccessGroups.AI),
+        GUARDRAIL_ACTIVITY_PAGE(AccessGroups.AI),
         THREAT_PROTECTION(AccessGroups.THREAT_PROTECTION),
         // threat detection configuration, retention and account-wide threat actions; defaults to THREAT_PROTECTION access
         THREAT_SETTINGS(AccessGroups.THREAT_PROTECTION),
@@ -65,6 +68,10 @@ public class RbacEnums {
 
         Feature(AccessGroups accessGroup) {
             this.accessGroup = accessGroup;
+        }
+
+        public boolean isViewerPage() {
+            return this == TRACES_PAGE || this == GUARDRAIL_ACTIVITY_PAGE;
         }
 
         public AccessGroups getAccessGroup() {

@@ -58,7 +58,7 @@ const topicCol = (headerName, isTopic = true) => ({
     ...NO_FILTER,
 });
 
-// Prompt preview for admins, falling back to the row's id for everyone else: `idField`
+// Prompt preview when permitted, falling back to the row's id for everyone else: `idField`
 // names the field, or pass `idOf` in cellRendererParams when the id depends on the row.
 const previewCol = (headerName, idField) => ({
     headerName,
@@ -290,7 +290,7 @@ export function getTraceColumnDefs({ showSession, onSessionClick, showSummary } 
 // before session grouping, with its lead column named for what each row is.
 export const ARGUS_SPAN_COL_DEFS = [
     shortTimeCol("latestTimestamp"),
-    // Each row is one span. Non-admins see its id instead of the prompt; records from before
+    // Each row is one span. Users without content access see its id instead of the prompt; records from before
     // span ids were assigned at ingest have none, so they fall back to their trace id.
     { ...previewCol("Span"), cellRendererParams: { idOf: d => d.spanId || d.traceId } },
     appCol(170),

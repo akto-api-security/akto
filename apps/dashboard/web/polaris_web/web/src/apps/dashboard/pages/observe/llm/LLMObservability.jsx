@@ -22,7 +22,8 @@ import { ARGUS_SPAN_COL_DEFS } from "./columns";
 import SessionFlyout from "./SessionFlyout";
 import ArgusTraceFlyout from "./ArgusTraceFlyout";
 import usePromptRevealGate from "./usePromptRevealGate";
-import { NO_ACCESS_MESSAGE } from "./LLMCellRenderers";
+import { usePermissions } from "@/util/permissions";
+import { canViewTraceContent } from "./LLMCellRenderers";
 import { fetchGuardrailPolicyNamesCached } from "../../guardrails/topicGuardrailUtils";
 import { CATEGORY_ENDPOINT_SECURITY, CATEGORY_AGENTIC_SECURITY } from "../../../../main/labelHelper";
 
@@ -39,6 +40,7 @@ const ARGUS_TAB_SPANS = 0;
 
 
 export default function LLMObservability() {
+    const { pages, canCall } = usePermissions();
     const dashboardCategory = PersistStore(state => state.dashboardCategory) || "API Security";
     const setDashboardCategory = PersistStore(state => state.setDashboardCategory) || "API Security";
     const isArgus = dashboardCategory === CATEGORY_AGENTIC_SECURITY
@@ -54,7 +56,7 @@ export default function LLMObservability() {
         if (topic)    f.topic    = [topic];
         if (subTopic) f.subTopic = [subTopic];
         if(Object.keys(f).length > 0){
-            setDashboardCategory(CATEGORY_ENDPOINT_SECURITY)
+            if (!pages) setDashboardCategory(CATEGORY_ENDPOINT_SECURITY)
             return f
         }else{
             return null;
@@ -70,8 +72,7 @@ export default function LLMObservability() {
     const [deepLinkedTrace, setDeepLinkedTrace] = useState(null);
     const [selectedTrace, setSelectedTrace]     = useState(null);
     const [argusTabIdx, setArgusTabIdx] = useState(ARGUS_TAB_SPANS);
-    // Prompt content is admin-only; admins confirm per row that opening it is recorded in audit data.
-    const isAdmin = func.isUserAdmin();
+    const contentAllowed = canViewTraceContent();
     const { requestReveal, revealModal } = usePromptRevealGate();
     const [argusStats, setArgusStats] = useState(null);
     // Aggregated stats from the dedicated endpoint (accurate, not 500-capped)
@@ -86,30 +87,34 @@ export default function LLMObservability() {
     const [isEndpointTraceLink] = useState(() => new URLSearchParams(window.location.search).get("contextSource") === "ENDPOINT");
     useEffect(() => {
         if (!initialTraceId || isEndpointTraceLink) return;
-        setDashboardCategory(CATEGORY_AGENTIC_SECURITY);
+        if (!pages) setDashboardCategory(CATEGORY_AGENTIC_SECURITY);
         requestReveal(() => setSelectedTrace({ traceId: initialTraceId }));
-    }, [initialTraceId, setDashboardCategory, isEndpointTraceLink, requestReveal]);
+    }, [initialTraceId, setDashboardCategory, isEndpointTraceLink, requestReveal, pages]);
 
-    // An endpoint trace link names only the trace, so its session is looked up first and the session
-    // flyout opens on that trace. Non-admins are refused before the lookup, not after it.
+    // Resolving an Atlas deep link reads the trace payload too, so ask before the lookup.
     useEffect(() => {
-        if (!initialTraceId || !isEndpointTraceLink) return undefined;
-        setDashboardCategory(CATEGORY_ENDPOINT_SECURITY);
-        if (!isAdmin) { func.setToast(true, true, NO_ACCESS_MESSAGE); return undefined; }
+        if (!initialTraceId || !isEndpointTraceLink) return;
+        if (!pages) setDashboardCategory(CATEGORY_ENDPOINT_SECURITY);
         let cancelled = false;
-        api.fetchTraceDetail(initialTraceId).then(spans => {
-            if (cancelled) return;
-            const span = (spans || []).find(s => s.sessionIdentifier);
-            if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
-            const session = { sessionIdentifier: span.sessionIdentifier, userName: span.userName, serviceId: span.serviceId, deviceId: span.deviceId };
-            requestReveal(() => { setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier: session.sessionIdentifier }); setSelectedSession(session); });
-        }).catch(() => { if (!cancelled) func.setToast(true, true, "Could not load this trace."); });
+        requestReveal(async () => {
+            try {
+                const spans = await api.fetchTraceDetail(initialTraceId);
+                if (cancelled) return;
+                const span = (spans || []).find(s => s.sessionIdentifier);
+                if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
+                const { sessionIdentifier, userName, serviceId, deviceId } = span;
+                setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier });
+                setSelectedSession({ sessionIdentifier, userName, serviceId, deviceId });
+            } catch {
+                if (!cancelled) func.setToast(true, true, "Could not load this trace.");
+            }
+        });
         return () => { cancelled = true; };
-    }, [initialTraceId, isEndpointTraceLink, isAdmin, setDashboardCategory, requestReveal]);
+    }, [initialTraceId, isEndpointTraceLink, setDashboardCategory, requestReveal, pages]);
 
     useEffect(() => {
-        fetchGuardrailPolicyNamesCached();
-    }, []);
+        if (canCall("api/fetchGuardrailPolicies")) fetchGuardrailPolicyNamesCached();
+    }, [canCall]);
 
     const epochs = useMemo(() => ({
         since: Math.floor(Date.parse(currDateRange.period.since) / 1000),
@@ -248,7 +253,7 @@ export default function LLMObservability() {
             const tokens = (Number(r._inputTokens) || 0) + (Number(r._outputTokens) || 0);
             return {
                 id: r.traceId || i,
-                name: truncate((isAdmin ? r._promptText : "") || r.traceId || `Trace ${i + 1}`, 40),
+                name: truncate((contentAllowed ? r._promptText : "") || r.traceId || `Trace ${i + 1}`, 40),
                 type: "LLM",
                 assetTagValue: r._model,
                 onClick: () => openTrace(r),
@@ -261,7 +266,7 @@ export default function LLMObservability() {
                 ),
             };
         });
-    }, [argusStats, openTrace, isAdmin]);
+    }, [argusStats, openTrace, contentAllowed]);
 
     const totalDisplaySessions = sessionStats?.totalSessions || 0;
 

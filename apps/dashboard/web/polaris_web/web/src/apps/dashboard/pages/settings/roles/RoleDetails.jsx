@@ -8,11 +8,12 @@ import { mapLabel } from "../../../../main/labelHelper";
 import DetailsPage from "../../../components/DetailsPage";
 import SearchableResourceList from "../../../components/shared/SearchableResourceList";
 import { usersCollectionRenderItem } from "../rbac/utils";
+import { selectedPagesOnly } from "@/util/viewerPages";
 import {
-    rolesOptions, getRoleDisplayName, PERMISSION_GROUPS, ROLE_DEFAULT, ACCESS_LABELS,
+    getRoleDisplayName, PERMISSION_GROUPS, ROLE_DEFAULT, ACCESS_LABELS,
     editablePermissions, isLimitedToCollections, isGivableByTeamAdmin, describeRule, usageSummary, hostPatternError, tagRuleError
 } from "./roleUtils";
-import { roleDetailsUrl, CreateRoleModal } from "./Roles";
+import { roleDetailsUrl, CreateRoleModal, RoleStartingPoint } from "./Roles";
 import { usePermissions } from "@/util/permissions";
 import Dropdown from "../../../components/layouts/Dropdown";
 import InfoTooltipIcon from "../../../components/shared/InfoTooltipIcon";
@@ -153,19 +154,14 @@ function RoleDetails() {
     const draftLimited = isLimitedToCollections(draft)
     const inUse = (usage.users || 0) + (usage.invites || 0) > 0
 
+    const limitedPages = selectedPagesOnly(draft.permissionOverrides)
     const detailsCard = (
         <LegacyCard title="Details" key="details" sectioned>
             <VerticalStack gap="4">
                 <HorizontalGrid columns={{ xs: 1, md: 2 }} gap="4">
-                    <Dropdown
-                        id="role-based-on"
-                        label="Based on"
-                        menuItems={rolesOptions}
-                        initial={draft.baseRole}
-                        selected={(baseRole) => update({ baseRole })}
-                        disabled={!canEdit}
-                        helpText="The role starts with this built-in role's permissions."
-                    />
+                    <RoleStartingPoint id="role-based-on" label="Based on" baseRole={draft.baseRole}
+                        overrides={draft.permissionOverrides} disabled={!canEdit}
+                        onChange={(baseRole, permissionOverrides) => update({ baseRole, permissionOverrides })} />
                     <Box paddingBlockStart="6">
                         <Checkbox
                             label="Default role for new invites"
@@ -268,9 +264,10 @@ function RoleDetails() {
         ].filter(Boolean).join(' and ')}.`
 
     const collectionsCard = (
-        <LegacyCard title="Collections" key="collections">
+        <LegacyCard title={limitedPages ? "Argus collections" : "Collections"} key="collections">
             <LegacyCard.Section>
                 <Banner status={draftLimited ? "info" : undefined}>
+                    {limitedPages && <Text as="p">These limits apply only in Argus. In Atlas, viewers can see all data on the selected pages.</Text>}
                     <Text as="p">{collectionsText}{draftLimited ? " Remove all chosen collections and rules to give access to all collections." : ""}</Text>
                 </Banner>
             </LegacyCard.Section>
@@ -410,7 +407,7 @@ function RoleDetails() {
         setSaving(true)
         try {
             const permissionOverrides = { ...draft.permissionOverrides }
-            const assignableRoles = draft.assignableRoles.filter(name => givableRoles.some(r => r.name === name))
+            const assignableRoles = limitedPages ? [] : draft.assignableRoles.filter(name => givableRoles.some(r => r.name === name))
             // threat access is saved as a permission change; the older checkbox is no longer used
             await settingRequests.updateCustomRole(draft.apiCollectionsId, role.name, draft.baseRole, draft.defaultInviteRole, false,
                 permissionOverrides, draft.collectionRules, assignableRoles)
@@ -446,7 +443,7 @@ function RoleDetails() {
         </HorizontalStack>
     ) : null
 
-    const components = [detailsCard, permissionsCard, collectionsCard, teamAdminCard, usersCard]
+    const components = limitedPages ? [detailsCard, collectionsCard, usersCard] : [detailsCard, permissionsCard, collectionsCard, teamAdminCard, usersCard]
     if (!canEdit) {
         components.unshift(
             <Banner key="read-only" status="info"><Text as="p">Only admins with access to all collections can edit roles.</Text></Banner>
@@ -459,7 +456,7 @@ function RoleDetails() {
                 pageTitle={role.name}
                 backUrl="/dashboard/settings/roles"
                 titleMetadata={draft.defaultInviteRole ? <Badge status="info">Default for invites</Badge> : undefined}
-                subtitle={`Based on ${getRoleDisplayName(role.baseRole)} · ${usageSummary(usage)}`}
+                subtitle={`${selectedPagesOnly(role.permissionOverrides) ? 'Selected pages only' : 'Based on ' + getRoleDisplayName(role.baseRole)} · ${usageSummary(usage)}`}
                 secondaryActions={secondaryActions}
                 saveAction={save}
                 discardAction={() => { setDraft(draftFrom(role)); setRuleValue(''); setRuleTouched(false) }}
