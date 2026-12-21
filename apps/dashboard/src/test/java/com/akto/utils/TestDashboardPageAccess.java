@@ -8,18 +8,16 @@ import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyBoolean;
 import static org.mockito.Mockito.anyInt;
 import static org.mockito.Mockito.anyLong;
-import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import javax.servlet.http.HttpServletRequest;
 
@@ -36,7 +34,6 @@ import com.akto.MongoBasedTest;
 import com.akto.action.RoleAction;
 import com.akto.action.UserPermissionsAction;
 import com.akto.action.monitoring.LLMObservabilityAction;
-import com.akto.dao.CustomRoleDao;
 import com.akto.dao.audit_logs.ApiAuditLogsDao;
 import com.akto.dto.audit_logs.ApiAuditLogs;
 import com.akto.dto.audit_logs.Operation;
@@ -44,7 +41,6 @@ import com.akto.dto.audit_logs.Resource;
 import com.akto.interceptor.RoleAccessInterceptor;
 import com.akto.dao.RBACDao;
 import com.akto.dao.context.Context;
-import com.akto.dto.CustomRole;
 import com.akto.dto.RBAC.Role;
 import com.akto.dto.rbac.RbacEnums.Feature;
 import com.akto.dto.rbac.RbacEnums.ReadWriteAccess;
@@ -57,83 +53,84 @@ import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 public class TestDashboardPageAccess extends MongoBasedTest {
     private static final String NAME = "AI_OBSERVERS";
     private static final int USER = TestRoleAssignment.GUEST;
-    private final Map<String, String> pages = new HashMap<>();
+    private final Map<String, String> overrides = new HashMap<>();
 
     @Before
     public void setup() {
         new TestRoleAssignment().setup();
-        pages.put(Feature.TRACES_PAGE.name(), "READ");
-        pages.put(Feature.GUARDRAIL_ACTIVITY_PAGE.name(), "READ");
+        overrides.put(Feature.TRACES_PAGE.name(), "READ");
+        overrides.put(Feature.API_TOKENS.name(), "NO_ACCESS");
     }
 
     private RoleAction editor() {
         RoleAction action = new RoleAction();
         action.setSession(TestAccessChanges.session(TestRoleAssignment.ADMIN));
         action.setRoleName(NAME);
-        action.setBaseRole("GUEST");
+        action.setBaseRole("MEMBER");
         action.setApiCollectionIds(Collections.emptyList());
-        action.setPermissionOverrides(pages);
+        action.setPermissionOverrides(overrides);
         return action;
     }
 
     @Test
-    public void selectedPagesAreExplicitAndReadOnly() {
-        RoleAction elevated = editor();
-        elevated.setBaseRole("ADMIN");
-        assertEquals("ERROR", elevated.createCustomRole());
-        pages.put("API_TOKENS", "READ");
-        assertEquals("ERROR", editor().createCustomRole());
-        pages.remove("API_TOKENS");
-        pages.put("TRACES_PAGE", "READ_WRITE");
-        assertEquals("ERROR", editor().createCustomRole());
-        pages.put("TRACES_PAGE", "NO_ACCESS");
-        assertEquals("ERROR", editor().createCustomRole());
-        assertNull(DashboardPageAccess.actionsFor(null, CONTEXT_SOURCE.AGENTIC, true));
-        assertNull(DashboardPageAccess.actionsFor(CustomRoleDao.instance.findRoleByName("TEAM_A_USER"), CONTEXT_SOURCE.AGENTIC, true));
-    }
-
-    @Test
-    public void roleEditsReplaceThePageListWithoutGrantingGuestOrAdminFeatures() {
+    public void traceReadAddsToBaseRoleAndCanBeRemovedIndependently() {
         assertEquals("SUCCESS", editor().createCustomRole());
         assertTrue(RoleAssignment.canAssign(TestRoleAssignment.ADMIN, ACCOUNT_ID, "API", NAME));
         assertFalse(RoleAssignment.canAssign(TestRoleAssignment.MEMBER, ACCOUNT_ID, "API", NAME));
-        assertEquals("SUCCESS", TestRoleAssignment.updateRole(TestRoleAssignment.ADMIN, USER, NAME));
-        assertEquals(Role.GUEST, RBACDao.getCurrentRoleForUser(USER, ACCOUNT_ID));
-        for (Feature f : Feature.values()) {
-            assertEquals(f.name(), f.isViewerPage() ? ReadWriteAccess.READ : ReadWriteAccess.NO_ACCESS,
-                    RBACDao.accessFor(NAME, f, false));
+        for (Feature feature : Feature.values()) {
+            ReadWriteAccess expected = feature == Feature.TRACES_PAGE ? ReadWriteAccess.READ
+                    : feature == Feature.API_TOKENS ? ReadWriteAccess.NO_ACCESS
+                    : Role.MEMBER.getReadWriteAccessForFeature(feature);
+            assertEquals(feature.name(), expected, RBACDao.accessFor(NAME, feature, false));
         }
-        pages.remove("GUARDRAIL_ACTIVITY_PAGE");
+        overrides.remove("TRACES_PAGE");
         assertEquals("SUCCESS", editor().updateCustomRole());
-        Set<String> traces = actions(CONTEXT_SOURCE.AGENTIC, true);
-        assertTrue(traces.contains("api/fetchLLMTraceDetail"));
-        assertFalse(traces.contains("api/fetchSuspectSampleData"));
-        pages.clear();
-        pages.put("GUARDRAIL_ACTIVITY_PAGE", "READ");
-        assertEquals("SUCCESS", editor().updateCustomRole());
-        Set<String> activity = actions(CONTEXT_SOURCE.AGENTIC, true);
-        assertTrue(activity.contains("api/fetchGuardrailActivityDetail"));
-        assertFalse(activity.contains("api/fetchLLMMessages"));
-    }
-
-    private Set<String> actions(CONTEXT_SOURCE product, boolean licensed) {
-        CustomRole role = CustomRoleDao.instance.findRoleByName(NAME);
-        return DashboardPageAccess.actionsFor(role, product, licensed);
+        assertEquals(ReadWriteAccess.NO_ACCESS, RBACDao.accessFor(NAME, Feature.TRACES_PAGE, false));
+        assertEquals(ReadWriteAccess.NO_ACCESS, RBACDao.accessFor(NAME, Feature.API_TOKENS, false));
     }
 
     @Test
-    public void restrictDataToTheCurrentProductAndSubscription() {
+    public void traceGrantIsReadOnlyAndWorksWithGuest() {
+        overrides.put("TRACES_PAGE", "READ_WRITE");
+        assertEquals("ERROR", editor().createCustomRole());
+        overrides.put("TRACES_PAGE", "READ");
+        RoleAction guest = editor();
+        guest.setBaseRole("GUEST");
+        assertEquals("SUCCESS", guest.createCustomRole());
+        assertEquals(ReadWriteAccess.READ, RBACDao.accessFor(NAME, Feature.TRACES_PAGE, false));
+        assertEquals(ReadWriteAccess.NO_ACCESS, RBACDao.accessFor(NAME, Feature.SAMPLE_DATA, false));
+    }
+
+    @Test
+    public void onlyLicensedProductRolesCanRevealTraceContent() throws Exception {
         assertEquals("SUCCESS", editor().createCustomRole());
-        Set<String> argus = actions(CONTEXT_SOURCE.AGENTIC, true);
-        Set<String> atlas = actions(CONTEXT_SOURCE.ENDPOINT, true);
-        assertTrue(argus.contains("api/fetchArgusStats"));
-        assertFalse(argus.contains("api/fetchLLMSessionStats"));
-        assertFalse(argus.contains("api/fetchLLMPromptFilters"));
-        assertTrue(atlas.contains("api/fetchLLMPromptFilters"));
-        assertFalse(atlas.contains("api/fetchArgusStats"));
-        assertTrue(atlas.contains("api/fetchLLMSessionStats"));
-        assertEquals(actions(CONTEXT_SOURCE.API, true), actions(CONTEXT_SOURCE.AGENTIC, false));
-        assertFalse(actions(CONTEXT_SOURCE.API, true).contains("api/fetchLLMSessions"));
+        TestAccessChanges.setMapping(USER, Map.of("AGENTIC", NAME, "ENDPOINT", NAME, "API", NAME), null);
+        Map<String, String[]> checks = TestUserPermissions.roleChecksFromStruts();
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<UsageMetricCalculator> usage = mockStatic(UsageMetricCalculator.class)) {
+            mode.when(DashboardMode::isMetered).thenReturn(true);
+            for (boolean paid : new boolean[]{true, false}) {
+                usage.when(() -> UsageMetricCalculator.isRbacFeatureAvailable(ACCOUNT_ID)).thenReturn(paid);
+                for (CONTEXT_SOURCE context : new CONTEXT_SOURCE[]{CONTEXT_SOURCE.AGENTIC, CONTEXT_SOURCE.ENDPOINT, CONTEXT_SOURCE.API}) {
+                    Context.contextSource.set(context);
+                    boolean granted = paid && context != CONTEXT_SOURCE.API;
+                    List<String> denied = UserPermissionsAction.deniedActions(checks, TestRoleAssignment.user(USER), ACCOUNT_ID);
+                    assertEquals(!granted, denied.contains("api/fetchLLMTraceDetail"));
+                    assertEquals(!granted, denied.contains("api/fetchLLMMessages"));
+                    assertTrue(denied.contains("api/createCustomRole"));
+                    assertEquals(RoleAccessInterceptor.ROLE_DENIED_MESSAGE, RoleAccessInterceptor.accessError(
+                            "TRACES_PAGE", "READ_WRITE", null, null, TestRoleAssignment.user(USER), ACCOUNT_ID, Role.MEMBER));
+                    assertEquals(granted ? "READ" : "NO_ACCESS", UserPermissionsAction.featureAccess(
+                            TestRoleAssignment.user(USER), ACCOUNT_ID).get("TRACES_PAGE"));
+                    if (paid) {
+                        assertTrue(denied.contains("api/fetchSuspectSampleData"));
+                        assertFalse(denied.contains("api/getAllCollectionsBasic"));
+                    }
+                }
+            }
+        } finally {
+            Context.contextSource.set(CONTEXT_SOURCE.API);
+        }
     }
 
     private void checkAuditedTraceRead(HttpServletRequest request) throws Exception {
@@ -154,8 +151,9 @@ public class TestDashboardPageAccess extends MongoBasedTest {
         when(config.getClassName()).thenReturn(LLMObservabilityAction.class.getName());
         when(proxy.getMethod()).thenReturn("fetchTraceDetail");
         RoleAccessInterceptor interceptor = new RoleAccessInterceptor();
-        interceptor.setFeatureLabel("ADMIN_ACTIONS");
-        interceptor.setAccessType("READ_WRITE");
+        String[] check = TestUserPermissions.roleChecksFromStruts().get("api/fetchLLMTraceDetail");
+        interceptor.setFeatureLabel(check[0]);
+        interceptor.setAccessType(check[1]);
         try (MockedStatic<SearchClientFactory> factory = mockStatic(SearchClientFactory.class)) {
             SearchClient client = mock(SearchClient.class);
             factory.when(SearchClientFactory::instance).thenReturn(client);
@@ -194,43 +192,23 @@ public class TestDashboardPageAccess extends MongoBasedTest {
         ApiAuditLogs record = ApiAuditLogsDao.instance.findOne(Filters.eq("metadata.traceId", "viewer-test"));
         assertEquals(Resource.TRACES_CONTENT, record.getResource());
         assertEquals(Operation.READ, record.getOperation());
-        when(proxy.getActionName()).thenReturn("api/createCustomRole");
+        overrides.remove("TRACES_PAGE");
+        assertEquals("SUCCESS", editor().updateCustomRole());
         assertEquals("FORBIDDEN", interceptor.intercept(invocation));
     }
 
     @Test
-    public void requestFilterAndDashboardUseTheSameAllowedActions() throws Exception {
+    public void revealIsAuditedAndRevocationTakesEffect() throws Exception {
         assertEquals("SUCCESS", editor().createCustomRole());
         TestAccessChanges.setMapping(USER, Collections.singletonMap("AGENTIC", NAME), null);
         Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
         HttpServletRequest request = mock(HttpServletRequest.class);
-        Map<String, Object> attributes = new HashMap<>();
-        doAnswer(call -> attributes.put(call.getArgument(0), call.getArgument(1)))
-                .when(request).setAttribute(anyString(), any());
-        when(request.getAttribute(anyString())).thenAnswer(call -> attributes.get(call.getArgument(0)));
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
              MockedStatic<UsageMetricCalculator> usage = mockStatic(UsageMetricCalculator.class)) {
             mode.when(DashboardMode::isMetered).thenReturn(true);
             usage.when(() -> UsageMetricCalculator.isRbacFeatureAvailable(ACCOUNT_ID)).thenReturn(true);
             ActionContext.of().withServletRequest(request).bind();
-            for (String action : new String[]{"fetchLLMSessions", "fetchLLMMessages", "fetchLLMTraceDetail",
-                    "fetchSuspectSampleData", "fetchGuardrailActivityDetail", "fetchAggregateMaliciousRequests", "fetchUserPermissions"}) {
-                when(request.getRequestURI()).thenReturn("/api/" + action);
-                assertTrue(action, DashboardPageAccess.allowRequest(request, USER, ACCOUNT_ID));
-            }
-            UserPermissionsAction permissions = new UserPermissionsAction();
-            permissions.setSession(TestAccessChanges.session(USER));
-            assertEquals("SUCCESS", permissions.fetchUserPermissions());
-            assertEquals(actions(CONTEXT_SOURCE.AGENTIC, true), permissions.getAllowedActions());
-            assertEquals("READ", permissions.getFeatureAccess().get("TRACES_PAGE"));
-            assertEquals("NO_ACCESS", permissions.getFeatureAccess().get("ADMIN_ACTIONS"));
             checkAuditedTraceRead(request);
-            for (String action : new String[]{"createGuardrailPolicy", "fetchGuardrailPolicies", "deleteGuardrailPolicies",
-                    "approveServerForPolicy", "updateMaliciousEventStatus", "deleteMaliciousEvents", "getAllCollectionsBasic",
-                    "createCustomRole", "fetchAccountConfig", "createNewTeam", "unknownAction"}) {
-                when(request.getRequestURI()).thenReturn("/api/" + action);
-                assertFalse(action, DashboardPageAccess.allowRequest(request, USER, ACCOUNT_ID));
-            }
         } finally {
             ActionContext.clear();
             Context.contextSource.set(CONTEXT_SOURCE.API);

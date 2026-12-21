@@ -16,8 +16,9 @@ const DASH = "-";
 export const NO_ACCESS_MESSAGE = "Please contact your administrator to get access.";
 
 export const canViewTraceContent = () => {
-    const { allowed } = PermissionStore.getState();
-    return allowed ? allowed.has("api/fetchLLMTraceDetail") : func.isUserAdmin();
+    const { featureAccess, denied, noProductAccess } = PermissionStore.getState();
+    return !noProductAccess && !denied.has("api/fetchLLMTraceDetail")
+        && (func.isUserAdmin() || featureAccess.TRACES_PAGE === "READ");
 };
 
 export const lockedRowStyle = () => (canViewTraceContent()

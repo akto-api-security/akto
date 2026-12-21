@@ -259,13 +259,13 @@ const DEFAULT_COL_DEF = {
 };
 
 function HumanResponseCellRenderer({ value, data, onHumanApproval }) {
-    const { canCall, pages } = usePermissions();
+    const { canCall } = usePermissions();
     const response = data?.humanResponse ?? value;
     const pending = isHumanApprovalPending(response);
     return (
         <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
             <HumanResponseBadge response={response} />
-            {!pages && pending && (
+            {pending && (
                 <HumanApprovalActions
                     pending
                     subtle
@@ -1018,7 +1018,6 @@ function Violations() {
     const location = useLocation();
     const insights = useInsightsEntryPoint();
     const [traceIdFilter] = useState(() => new URLSearchParams(location.search).get("traceId") || "");
-    const { pages } = usePermissions();
 
     const newLayout = LocalStore((state) => state.guardrailViolationsNewLayout);
     const setGuardrailViolationsNewLayout = LocalStore((state) => state.setGuardrailViolationsNewLayout);
@@ -1030,10 +1029,10 @@ function Violations() {
         : "/dashboard/guardrails/activity";
 
     useEffect(() => {
-        if (!pages && !newLayout) {
+        if (!newLayout) {
             navigate(traceIdFilter ? `${legacyPath}?${new URLSearchParams({ traceId: traceIdFilter })}` : legacyPath, { replace: true });
         }
-    }, [navigate, legacyPath, newLayout, traceIdFilter, pages]);
+    }, [navigate, legacyPath, newLayout, traceIdFilter]);
 
     const handleLayoutToggle = useCallback((checked) => {
         setGuardrailViolationsNewLayout(checked);
@@ -1219,12 +1218,11 @@ function Violations() {
 
     // ─── Load username map once ──────────────────────────────────────────────
     useEffect(() => {
-        if (pages) return;
         fetchEndpointShieldUsernameMap().then(map => {
             usernameMapRef.current = map;
             setUsernameMap(map);
         });
-    }, [pages]);
+    }, []);
 
     // ─── Fetch filter values from backend ────────────────────────────────────
     useEffect(() => {
@@ -1430,22 +1428,21 @@ function Violations() {
     }, [setGuardrailApprovedByPolicy]);
 
     useEffect(() => {
-        if (!pages) refreshApprovedByPolicy();
-    }, [refreshApprovedByPolicy, pages]);
+        refreshApprovedByPolicy();
+    }, [refreshApprovedByPolicy]);
 
     // Compliance clauses for the Compliance column. Shared loader (formatUtils.js) - was
     // copy-pasted here from SusDataTable.jsx/ThreatCompliancePage.jsx; centralised so there's
     // one fetch, and skipped entirely if a prior page already populated the SessionStore map.
     useEffect(() => {
         let cancelled = false;
-        if (pages) return;
         loadGuardrailComplianceMap().then((capabilityMap) => {
             if (cancelled) return;
             guardrailComplianceMapRef.current = capabilityMap;
             gridRef.current?.api?.refreshServerSide({ purge: false });
         });
         return () => { cancelled = true; };
-    }, [pages]);
+    }, []);
 
     const submitInlineApprove = useCallback(async () => {
         const policyName = approveRow?.filterId;
@@ -1530,13 +1527,12 @@ function Violations() {
     }), [filterValues, assetHostsByLabel]);
 
     const colDefs = useMemo(
-        () => buildColDefs(extendedFilterValues, !pages && isNeedsApprovalTab && func.canManageGuardrailPolicies(), openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab || isMisconfiguredTab || isVulnerableAppsTab, isUnderReviewTab ? caseOwners : null),
-        [pages, extendedFilterValues, isNeedsApprovalTab, openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isUnderReviewTab, caseOwners],
+        () => buildColDefs(extendedFilterValues, isNeedsApprovalTab && func.canManageGuardrailPolicies(), openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab || isMisconfiguredTab || isVulnerableAppsTab, isUnderReviewTab ? caseOwners : null),
+        [extendedFilterValues, isNeedsApprovalTab, openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isUnderReviewTab, caseOwners],
     );
 
     // ─── Fetch latency data ──────────────────────────────────────────────────
     useEffect(() => {
-        if (pages) return;
         threatDetectionApi.fetchGuardrailLatency(startTimestamp, endTimestamp)
             .then(res => {
                 const metrics = res?.result?.metrics || [];
@@ -1572,7 +1568,7 @@ function Violations() {
                 }
             })
             .catch(() => setLatencyData([]));
-    }, [startTimestamp, endTimestamp, pages]);
+    }, [startTimestamp, endTimestamp]);
 
     // ─── Server-side data fetch for AG Grid (replaces fetch-all-then-filter) ──
     // Uses the existing fetchSuspectSampleData API that SusDataTable also uses.
@@ -1945,7 +1941,7 @@ function Violations() {
                 getRowStyle={() => ({ cursor: "pointer" })}
                 getRowClass={getRowClass}
                 gridRef={gridRef}
-                rowSelection={pages ? undefined : {
+                rowSelection={{
                     mode: "multiRow",
                     // Dedicated checkbox column (colDef-level checkboxSelection is deprecated in
                     // AG Grid v32+ and, combined with rowModelType="serverSide", stopped rendering
@@ -1972,7 +1968,7 @@ function Violations() {
                     setBulkPendingCount(pendingCount);
                 }}
                 bulkActionCount={bulkSelectedCount}
-                bulkActions={pages ? [] : bulkActions}
+                bulkActions={bulkActions}
                 onClearBulk={clearBulkSelection}
                 paginationPageSize={50}
                 paginationPageSizeSelector={[20, 50, 100]}
@@ -2103,7 +2099,7 @@ function Violations() {
                 </VerticalStack>
             </Modal.Section>
         </Modal>,
-        !pages && insights.granted ? (
+        insights.granted ? (
             <InsightsFlyout
                 key="insights"
                 show={insights.open}
@@ -2120,12 +2116,12 @@ function Violations() {
         <PageWithMultipleCards
             title={
                 <TitleWithInfo
-                    titleText={pages ? "Guardrails Activity" : "Violations"}
+                    titleText="Violations"
                     tooltipContent="A real-time log of every guardrail trigger across your agentic environment. Blocked prompts, suspicious tool calls, policy breaches, and more. Use this page to investigate incidents, understand what was sent, and take action."
                 />
             }
             isFirstPage
-            secondaryActions={pages ? null :
+            secondaryActions={
                 <HorizontalStack gap="2" blockAlign="center">
                     <NewLayoutTooltip invert checked={newLayout} onChange={handleLayoutToggle} />
                     <InsightsEntryButton granted={insights.granted} onClick={insights.handleOpen} label="Guardrail Insights" />

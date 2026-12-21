@@ -89,7 +89,7 @@ public class RBAC {
         }
 
         public ReadWriteAccess getReadWriteAccessForFeature(Feature feature) {
-            if (feature.isViewerPage()) {
+            if (feature == Feature.TRACES_PAGE) {
                 // Never inherit sensitive content access from a group's default.
                 return this == Role.ADMIN ? ReadWriteAccess.READ : ReadWriteAccess.NO_ACCESS;
             }

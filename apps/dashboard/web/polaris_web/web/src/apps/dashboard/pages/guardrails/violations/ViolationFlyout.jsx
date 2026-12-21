@@ -371,7 +371,7 @@ function ApproveServerButton({ row }) {
 // ─── Header ─────────────────────────────────────────────────────────────────────
 
 function FlyoutHeader({ row, onClose, onStatusUpdate, onHumanApproval }) {
-    const { canCall, pages } = usePermissions();
+    const { canCall } = usePermissions();
     const isHumanApprovalEvent = String(row?._status || "").toUpperCase() === "HUMAN_APPROVAL";
     const humanResponse = String(row?.humanResponse || "PENDING").toUpperCase();
     const pending = isHumanApprovalEvent && isHumanApprovalPending(humanResponse);
@@ -392,7 +392,7 @@ function FlyoutHeader({ row, onClose, onStatusUpdate, onHumanApproval }) {
                         )}
                     </HorizontalStack>
                     <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-                        {!pages && !isHumanApprovalEvent && (
+                        {!isHumanApprovalEvent && (
                             <>
                                 <EventActionsDropdown
                                     violationId={row.id}
@@ -403,7 +403,7 @@ function FlyoutHeader({ row, onClose, onStatusUpdate, onHumanApproval }) {
                                 {row.behaviour === "approval" && func.canManageGuardrailPolicies() && <ApproveServerButton row={row} />}
                             </>
                         )}
-                        {!pages && isHumanApprovalEvent && pending && (
+                        {isHumanApprovalEvent && pending && (
                             <HumanApprovalActions
                                 pending
                                 allowed={canCall("api/updateMaliciousEventStatus")}

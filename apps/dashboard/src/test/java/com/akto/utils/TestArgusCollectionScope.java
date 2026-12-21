@@ -86,12 +86,12 @@ public class TestArgusCollectionScope extends ArgusScopeTestBase {
     }
 
     @Test
-    public void selectedPageRoleLimitsOneCollectionInArgusOnly() {
+    public void customRoleLimitsOneCollectionInArgusOnly() {
         CustomRole role = new CustomRole();
         role.setName("ACTIVITY_VIEWER");
         role.setBaseRole("GUEST");
         role.setApiCollectionsId(Collections.singletonList(1));
-        role.setPermissionOverrides(Map.of("TRACES_PAGE", "READ", "GUARDRAIL_ACTIVITY_PAGE", "READ"));
+        role.setPermissionOverrides(Map.of("TRACES_PAGE", "READ", "THREAT_PROTECTION", "READ"));
         CustomRoleDao.instance.insertOne(role);
         int viewer = 109;
         UsersDao.instance.insertOne(user(viewer));

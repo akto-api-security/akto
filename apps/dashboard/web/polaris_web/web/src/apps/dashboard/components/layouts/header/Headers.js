@@ -7,7 +7,6 @@ import PersistStore from '../../../../main/PersistStore';
 import './Headers.css'
 import api from '../../../../signup/api';
 import func from '@/util/func';
-import { usePermissions } from '@/util/permissions';
 import SemiCircleProgress from '../../shared/SemiCircleProgress';
 import { usePolling } from '../../../../main/PollingProvider';
 import { debounce } from 'lodash';
@@ -50,7 +49,6 @@ function ContentWithIcon({ icon, text, isAvatar = false }) {
 }
 
 export default function Header() {
-    const { pages } = usePermissions();
     const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
     const [searchValue, setSearchValue] = useState('');
     const [newAccount, setNewAccount] = useState('')
@@ -427,7 +425,7 @@ export default function Header() {
             actions={[
                 {
                     items: [
-                        pages || (window.IS_SAAS !== "true" && (window?.DASHBOARD_MODE === 'LOCAL_DEPLOY' || window?.DASHBOARD_MODE === "ON_PREM")) ? {} :
+                        (window.IS_SAAS !== "true" && (window?.DASHBOARD_MODE === 'LOCAL_DEPLOY' || window?.DASHBOARD_MODE === "ON_PREM")) ? {} :
                             { id: "create_account", content: <ContentWithIcon icon={CustomerPlusMajor} text={"Create account"} />, onAction: () => setShowCreateAccount(true) },
                         // { id: "manage", content: 'Manage account' },
                         { id: "log-out", content: <ContentWithIcon icon={LogOutMinor} text={"Logout"} />, onAction: handleLogOut }
@@ -533,7 +531,7 @@ export default function Header() {
                 contextControl={
                     <Box paddingInlineStart={3} paddingInlineEnd={3}>
                         <HorizontalStack gap={4} wrap={false}>
-                            {!pages && isRewindSeason() ? (
+                            {isRewindSeason() ? (
                                 <div style={{ cursor: 'pointer' }} onClick={() => setShowRewind(true)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setShowRewind(true))}
                                     className='logo akto-rewind-logo' role='button' tabIndex={0} aria-label={`Play your ${REWIND_YEAR} Rewind`}>
                                     <img src={logoSrc} alt="Akto Logo" style={{ maxWidth: '78px' }} />
@@ -583,11 +581,11 @@ export default function Header() {
                         </HorizontalStack>
                     </Box>
                 }
-                searchField={pages ? undefined : searchFieldMarkup}
+                searchField={searchFieldMarkup}
                 searchResultsVisible={searchValue.length > 0}
                 searchResults={searchResultsMarkup}
                 onSearchResultsDismiss={() => handleSearchChange('')}
-                secondaryMenu={pages ? undefined : secondaryMenuMarkup}
+                secondaryMenu={secondaryMenuMarkup}
             />
             <Modal
                 open={showCreateAccount}
