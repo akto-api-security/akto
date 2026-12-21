@@ -7,6 +7,7 @@ import com.akto.dao.jobs.JobsDao;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dao.loaders.LoadersDao;
 import com.akto.dao.testing.SmartTestingEventDao;
+import com.akto.dao.testing.SmartTestingMemoryDao;
 import com.akto.dao.testing.SmartTestingMessageDao;
 import com.akto.dao.testing.SmartTestingRunDao;
 import com.akto.dao.testing.TestRolesDao;
@@ -517,6 +518,7 @@ public class DaoInit {
         SmartTestingRunDao.instance.createIndicesIfAbsent();
         SmartTestingEventDao.instance.createIndicesIfAbsent();
         SmartTestingMessageDao.instance.createIndicesIfAbsent();
+        SmartTestingMemoryDao.instance.createIndicesIfAbsent();
     }
 
 }
