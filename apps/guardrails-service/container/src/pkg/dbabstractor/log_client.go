@@ -95,6 +95,7 @@ func (c *LogClient) fetchLogRedactionSetting() (bool, error) {
 			RedactGuardrailsLogPayloads bool `json:"redactGuardrailsLogPayloads"`
 		} `json:"accountSettings"`
 	}
+	settings.AccountSettings.RedactGuardrailsLogPayloads = true
 	if err := json.NewDecoder(resp.Body).Decode(&settings); err != nil {
 		return false, err
 	}

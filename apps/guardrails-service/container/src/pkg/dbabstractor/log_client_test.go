@@ -13,7 +13,10 @@ func TestFetchLogRedactionSetting(t *testing.T) {
 		enabled bool
 	}{
 		{`{"accountSettings":{"redactGuardrailsLogPayloads":true}}`, true},
-		{`{"accountSettings":{}}`, false},
+		{`{"accountSettings":{"redactGuardrailsLogPayloads":false}}`, false},
+		{`{"accountSettings":{}}`, true},
+		{`{"accountSettings":null}`, true},
+		{`{}`, true},
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet || r.URL.Path != "/api/fetchAccountSettings" || r.Header.Get("Content-Type") != "" {

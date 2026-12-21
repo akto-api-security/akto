@@ -166,7 +166,7 @@ function About() {
             setCompulsoryDescription(resp.compulsoryDescription)
         }
         setBlockLogs(resp.blockLogs || false)
-        setRedactGuardrailsLogPayloads(resp.redactGuardrailsLogPayloads === true)
+        setRedactGuardrailsLogPayloads(resp.redactGuardrailsLogPayloads !== false)
         const policyList = resp.filterLogPolicy || []
         setFilterLogPolicy(policyList)
         setFilterLogPolicyText(policyList.join('\n'))
