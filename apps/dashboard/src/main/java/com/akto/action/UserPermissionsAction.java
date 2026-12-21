@@ -5,9 +5,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
-import org.apache.struts2.ServletActionContext;
 import org.apache.struts2.dispatcher.Dispatcher;
 
 import com.akto.dao.RBACDao;
@@ -21,7 +19,6 @@ import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.usage.UsageMetricCalculator;
 import com.akto.util.DashboardMode;
-import com.akto.utils.DashboardPageAccess;
 import com.opensymphony.xwork2.config.entities.ActionConfig;
 import com.opensymphony.xwork2.config.entities.InterceptorMapping;
 
@@ -46,20 +43,9 @@ public class UserPermissionsAction extends UserAction {
     @Getter
     private List<String> deniedActions;
 
-    @Getter
-    private Set<String> allowedActions;
-
     public String fetchUserPermissions() {
         int accountId = Context.accountId.get();
         User user = getSUser();
-        this.allowedActions = DashboardPageAccess.allowedActions(ServletActionContext.getRequest());
-        if (allowedActions != null) {
-            featureAccess = new HashMap<>();
-            for (Feature feature : Feature.values()) featureAccess.put(feature.name(), ReadWriteAccess.NO_ACCESS.name());
-            if (allowedActions.contains("api/fetchLLMSessions")) featureAccess.put(Feature.TRACES_PAGE.name(), ReadWriteAccess.READ.name());
-            if (allowedActions.contains("api/fetchSuspectSampleData")) featureAccess.put(Feature.GUARDRAIL_ACTIVITY_PAGE.name(), ReadWriteAccess.READ.name());
-            return SUCCESS.toUpperCase();
-        }
         this.featureAccess = featureAccess(user, accountId);
         this.deniedActions = deniedActions(roleChecks(), user, accountId);
         return SUCCESS.toUpperCase();
@@ -76,6 +62,8 @@ public class UserPermissionsAction extends UserAction {
                 given = role == Role.ADMIN ? ReadWriteAccess.READ_WRITE : ReadWriteAccess.NO_ACCESS;
             } else if (role == Role.NO_ACCESS) {
                 given = ReadWriteAccess.NO_ACCESS;
+            } else if (feature == Feature.TRACES_PAGE) {
+                given = RoleAccessInterceptor.traceAccess(user, accountId, role, rbacFeature);
             } else if (!rbacFeature) {
                 given = ReadWriteAccess.READ_WRITE;
             } else {

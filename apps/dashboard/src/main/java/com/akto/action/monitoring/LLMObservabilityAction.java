@@ -14,8 +14,6 @@ import com.akto.service.user_analysis.TrafficUserNames;
 import com.akto.service.user_analysis.UserActivityService;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.utils.ArgusCollectionScope;
-import com.akto.utils.DashboardPageAccess;
-import org.apache.struts2.ServletActionContext;
 import com.akto.utils.elasticsearch.AgentQueryRecord;
 import com.akto.utils.search.SearchClient;
 import com.akto.utils.search.SearchClientFactory;
@@ -228,9 +226,9 @@ public class LLMObservabilityAction extends UserAction {
                 return SUCCESS.toUpperCase();
             int accountId = Context.accountId.get();
 
-            Boolean atlasFilter = DashboardPageAccess.allowedActions(ServletActionContext.getRequest()) != null
-                    ? resolveContextAtlasFilter()
-                    : (CONTEXT_SOURCE.ENDPOINT.equals(Context.contextSource.get()) ? Boolean.TRUE : null);
+            Boolean atlasFilter = resolveContextAtlasFilter();
+            // Preserve the legacy unfiltered lookup only for admins outside Atlas.
+            if (!atlasFilter && isUserRoleAdmin()) atlasFilter = null;
             spans = client.fetchTraceDetail(accountId, traceId, atlasFilter);
 
             // Users limited to specific collections only see traces of their own agents
@@ -312,8 +310,7 @@ public class LLMObservabilityAction extends UserAction {
             int accountId = Context.accountId.get();
 
             // The Atlas sessions table must not offer users, devices or services from Argus.
-            Boolean product = DashboardPageAccess.allowedActions(ServletActionContext.getRequest()) == null
-                    ? null : resolveContextAtlasFilter();
+            Boolean product = isUserRoleAdmin() ? null : resolveContextAtlasFilter();
             filterChoices = client.fetchPromptFilters(accountId, startMs(), endMs(), product);
 
             // Users limited to specific collections only get filter values of their own agents.
@@ -381,7 +378,7 @@ public class LLMObservabilityAction extends UserAction {
         return SUCCESS.toUpperCase();
     }
 
-    // Selected-page viewers can reveal content through the audited detail actions only.
+    // Only admins get inline previews. Other roles reveal content through audited detail actions.
     private boolean isUserRoleAdmin() {
         return RBACDao.getCurrentRoleForUser(getSUser().getId(), Context.accountId.get()) == Role.ADMIN;
     }

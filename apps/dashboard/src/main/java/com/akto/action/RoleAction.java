@@ -205,7 +205,6 @@ public class RoleAction extends UserAction {
             case "INVITE_MEMBERS": return "Invite users and change their roles";
             case "THREAT_PROTECTION": return "Threat protection";
             case "TRACES_PAGE": return "Traces";
-            case "GUARDRAIL_ACTIVITY_PAGE": return "Guardrails Activity";
             case "THREAT_SETTINGS": return "Threat settings";
             case "AI_AGENTS": return "AI agents";
             case "API_COLLECTIONS": return "API collections";
@@ -286,14 +285,12 @@ public class RoleAction extends UserAction {
         if (permissionOverrides == null) {
             return true;
         }
-        boolean limitedPages = CustomRole.hasPageRestrictions(permissionOverrides);
         for (Map.Entry<String, String> entry : permissionOverrides.entrySet()) {
             try {
                 Feature feature = Feature.valueOf(entry.getKey());
                 ReadWriteAccess access = ReadWriteAccess.valueOf(entry.getValue());
-                if (limitedPages && (!Role.GUEST.name().equals(baseRole) || !feature.isViewerPage()
-                        || access != ReadWriteAccess.READ)) {
-                    addActionError("Selected pages require a Guest base and read-only page permissions.");
+                if (feature == Feature.TRACES_PAGE && access != ReadWriteAccess.READ) {
+                    addActionError("Traces can only be granted read access.");
                     return false;
                 }
                 if (!CustomRole.isOverridable(feature)) {
@@ -384,9 +381,6 @@ public class RoleAction extends UserAction {
         }
         baseRole = Role.fromName(baseRole).name();
 
-        if (permissionOverrides == null && CustomRole.hasPageRestrictions(existingRole.getPermissionOverrides())) {
-            permissionOverrides = existingRole.getPermissionOverrides();
-        }
         if(!defaultInviteCheck() && !existingRole.getDefaultInviteRole()){
             return ERROR.toUpperCase();
         }

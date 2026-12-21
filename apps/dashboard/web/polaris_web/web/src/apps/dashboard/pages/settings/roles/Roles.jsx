@@ -1,48 +1,13 @@
-import { Badge, Banner, Checkbox, Box, EmptyState, Form, FormLayout, HorizontalStack, LegacyCard, Modal, Page, ResourceItem, ResourceList, Text, TextField, VerticalStack } from "@shopify/polaris"
+import { Badge, Banner, Box, EmptyState, Form, FormLayout, HorizontalStack, LegacyCard, Modal, Page, ResourceItem, ResourceList, Text, TextField, VerticalStack } from "@shopify/polaris"
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import func from "@/util/func";
 import settingRequests from "../api";
-import { viewerPages, selectedPagesOnly } from "@/util/viewerPages";
 import { rolesOptions, getRoleDisplayName, collectionsSummary, usageSummary, roleNameError } from "./roleUtils";
 import { usePermissions } from "@/util/permissions";
 import Dropdown from "../../../components/layouts/Dropdown";
 
 export { rolesOptions, getRoleDisplayName }
-
-// This is a choice in the custom role editor, never a role name sent to the server.
-const PAGES_ONLY = 'SELECTED_PAGES'
-const startingOptions = [{ label: 'Selected pages only', value: PAGES_ONLY }, ...rolesOptions]
-
-export function RoleStartingPoint({ id, label, baseRole, overrides, onChange, disabled, copying }) {
-    const limited = selectedPagesOnly(overrides)
-    const choose = (value) => {
-        if (value === PAGES_ONLY) {
-            onChange('GUEST', Object.fromEntries(viewerPages.map(({ feature }) => [feature, 'READ'])))
-        } else {
-            onChange(value, limited ? {} : overrides)
-        }
-    }
-    const toggle = (feature, checked) => {
-        const next = { ...overrides }
-        if (checked) next[feature] = 'READ'
-        else delete next[feature]
-        onChange('GUEST', next)
-    }
-    return (
-        <VerticalStack gap="2">
-            <Dropdown id={id} label={label} menuItems={startingOptions} initial={limited ? PAGES_ONLY : baseRole}
-                selected={choose} disabled={disabled}
-                helpText={limited ? "Select at least one page. Viewers can reveal sensitive prompts, responses and event details. Collection limits apply only in Argus. Atlas shows all data on the selected pages."
-                    : copying ? "Collections, rules and permission changes are copied too." : "Start with a built-in role or limit access to selected pages."} />
-            {limited && viewerPages.map(({ feature, label }) => (
-                <Checkbox key={feature} label={label} checked={overrides[feature] === 'READ'}
-                    disabled={disabled || (overrides[feature] === 'READ' && Object.keys(overrides).length === 1)}
-                    onChange={(checked) => toggle(feature, checked)} />
-            ))}
-        </VerticalStack>
-    )
-}
 
 export const roleDetailsUrl = (name) => `/dashboard/settings/roles/details?name=${encodeURIComponent(name)}`
 
@@ -52,7 +17,6 @@ export const roleDetailsUrl = (name) => `/dashboard/settings/roles/details?name=
 export function CreateRoleModal({ open, onClose, source, existingNames, onCreated }) {
     const [name, setName] = useState('')
     const [baseRole, setBaseRole] = useState('GUEST')
-    const [overrides, setOverrides] = useState({})
     const [touched, setTouched] = useState(false)
     const [saving, setSaving] = useState(false)
 
@@ -60,7 +24,6 @@ export function CreateRoleModal({ open, onClose, source, existingNames, onCreate
         if (open) {
             setName(source ? `${source.name}_COPY` : '')
             setBaseRole(source?.baseRole || 'GUEST')
-            setOverrides(source?.permissionOverrides || {})
             setTouched(false)
         }
     }, [open, source])
@@ -73,12 +36,12 @@ export function CreateRoleModal({ open, onClose, source, existingNames, onCreate
         setSaving(true)
         try {
             const roleName = name.trim().toUpperCase()
-            await settingRequests.createCustomRole(source?.apiCollectionsId || [], roleName, baseRole, false, false, {
-                permissionOverrides: overrides,
-                collectionRules: source?.collectionRules || [],
-                assignableRoles: selectedPagesOnly(overrides) ? [] : source?.assignableRoles || [],
-                threatProtectionEnabled: !selectedPagesOnly(overrides) && source?.threatProtectionEnabled === true,
-            })
+            await settingRequests.createCustomRole(source?.apiCollectionsId || [], roleName, baseRole, false, false, source ? {
+                permissionOverrides: source.permissionOverrides || {},
+                collectionRules: source.collectionRules || [],
+                assignableRoles: source.assignableRoles || [],
+                threatProtectionEnabled: source.threatProtectionEnabled === true,
+            } : {})
             func.setToast(true, false, source ? `${roleName} created from ${source.name}` : `${roleName} created`)
             onCreated(roleName)
         } catch (e) {
@@ -108,9 +71,14 @@ export function CreateRoleModal({ open, onClose, source, existingNames, onCreate
                             autoComplete="off"
                             autoFocus
                         />
-                        <RoleStartingPoint id="create-role-start-from" label="Start from" copying={!!source}
-                            baseRole={baseRole} overrides={overrides}
-                            onChange={(base, permissions) => { setBaseRole(base); setOverrides(permissions) }} />
+                        <Dropdown
+                            id="create-role-start-from"
+                            label="Start from"
+                            menuItems={rolesOptions}
+                            initial={baseRole}
+                            selected={setBaseRole}
+                            helpText={source ? "Collections, rules and permission changes are copied too." : "You can add Traces and adjust other permissions after creating the role."}
+                        />
                     </FormLayout>
                 </Form>
             </Modal.Section>
@@ -173,11 +141,9 @@ const Roles = () => {
                             {role.defaultInviteRole ? <Badge status="info">Default for invites</Badge> : null}
                         </HorizontalStack>
                         <HorizontalStack gap="2">
-                            {selectedPagesOnly(role.permissionOverrides)
-                                ? viewerPages.filter(p => role.permissionOverrides[p.feature]).map(p => <Badge key={p.feature}>{p.label}</Badge>)
-                                : <Badge>{`Based on ${getRoleDisplayName(role.baseRole)}`}</Badge>}
+                            <Badge>{`Based on ${getRoleDisplayName(role.baseRole)}`}</Badge>
                             <Badge>{collectionsSummary(role)}</Badge>
-                            {changes > 0 && !selectedPagesOnly(role.permissionOverrides) ? <Badge status="attention">{`${changes} permission change${changes === 1 ? '' : 's'}`}</Badge> : null}
+                            {changes > 0 ? <Badge status="attention">{`${changes} permission change${changes === 1 ? '' : 's'}`}</Badge> : null}
                         </HorizontalStack>
                     </VerticalStack>
                     <Box paddingInlineEnd="4">

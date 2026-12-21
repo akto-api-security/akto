@@ -1,4 +1,3 @@
-import { viewerPages } from "./viewerPages"
 import { useMemo } from "react"
 import { create } from "zustand"
 import request, { setDeniedActionCheck } from "./request"
@@ -12,21 +11,18 @@ const PermissionStore = create((set) => ({
     loaded: false,
     featureAccess: {},
     denied: new Set(),
-    allowed: null,
     // the user has no role in this product at all: every page says so instead of loading
     noProductAccess: false,
-    setPermissions: (featureAccess, deniedActions, noProductAccess = false, allowedActions = null) => set({
+    setPermissions: (featureAccess, deniedActions, noProductAccess = false) => set({
         loaded: true,
         featureAccess: featureAccess || {},
         denied: new Set(deniedActions || []),
-        allowed: allowedActions ? new Set(allowedActions) : null,
         noProductAccess,
     }),
 }))
 
 // the request layer doesn't send calls the server would refuse (no request, no error toast)
-const actionDenied = (state, name) => state.allowed ? !state.allowed.has(name) : state.denied.has(name)
-setDeniedActionCheck((action) => actionDenied(PermissionStore.getState(), action))
+setDeniedActionCheck((action) => PermissionStore.getState().denied.has(action))
 
 export const NO_PERMISSION_REASON = "Your role can't do this. Ask an admin if you need it."
 
@@ -34,7 +30,7 @@ let loading = null
 export function loadPermissions() {
     if (!loading) {
         loading = request({ url: '/api/fetchUserPermissions', method: 'post', data: {}, suppress403Toast: true })
-            .then((resp) => PermissionStore.getState().setPermissions(resp?.featureAccess, resp?.deniedActions, false, resp?.allowedActions))
+            .then((resp) => PermissionStore.getState().setPermissions(resp?.featureAccess, resp?.deniedActions))
             .catch((error) => {
                 const noProductAccess = error?.response?.status === 403 && error?.response?.headers?.['x-no-access-error'] === 'true'
                 // any other failure: nothing is hidden, the server still refuses as before
@@ -53,23 +49,15 @@ const actionName = (action) => {
 const accessIn = (state, feature) => state.featureAccess[feature] || 'READ_WRITE'
 
 function checks(state) {
-    const denied = (action) => state.noProductAccess || actionDenied(state, actionName(action))
-    const pages = state.allowed ? viewerPages.filter(({ feature, entitlement }) =>
-        state.featureAccess[feature] === 'READ' && window.STIGG_FEATURE_WISE_ALLOWED?.[entitlement]?.isGranted !== false
-    ) : null
+    const denied = (action) => state.noProductAccess || state.denied.has(actionName(action))
     return {
-        pages,
         loaded: state.loaded,
         noProductAccess: state.noProductAccess,
         canCall: (action) => !denied(action),
         canCallAll: (...actions) => actions.every(action => !denied(action)),
         canRead: (feature) => !state.noProductAccess && accessIn(state, feature) !== 'NO_ACCESS',
         canWrite: (feature) => !state.noProductAccess && accessIn(state, feature) === 'READ_WRITE',
-        canOpen: (path) => {
-            if (pages) return pages.some(page => page.path === path)
-            const action = pageRequires(path)
-            return !state.noProductAccess && (!action || !denied(action))
-        },
+        canOpen: (path) => { const action = pageRequires(path); return !state.noProductAccess && (!action || !denied(action)) },
     }
 }
 
@@ -196,7 +184,7 @@ export function withPermissions(actions) {
     const state = PermissionStore.getState()
     const allowed = (requires) => {
         const names = Array.isArray(requires) ? requires : [requires]
-        return names.every(name => !actionDenied(state, actionName(name)))
+        return names.every(name => !state.denied.has(actionName(name)))
     }
     const apply = (item) => {
         if (Array.isArray(item)) return item.map(apply)

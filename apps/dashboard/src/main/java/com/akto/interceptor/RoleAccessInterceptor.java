@@ -4,7 +4,6 @@ import com.akto.action.TraceAction;
 import com.akto.dao.tracing.TraceDao;
 import com.akto.dto.tracing.model.Trace;
 import com.akto.utils.ArgusCollectionScope;
-import com.akto.utils.DashboardPageAccess;
 import com.mongodb.client.model.Filters;
 import com.akto.audit_logs_util.Audit;
 import com.akto.audit_logs_util.AuditLogsUtil;
@@ -44,7 +43,6 @@ import com.opensymphony.xwork2.interceptor.AbstractInterceptor;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import org.apache.struts2.ServletActionContext;
@@ -134,6 +132,19 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
 
     public static final String ROLE_DENIED_MESSAGE = "Your role does not have access to this. Ask an admin if you need it.";
 
+    // Trace payloads remain admin-only unless a custom role explicitly grants read access
+    // in Argus or Atlas. The usual non-RBAC fallback must not expose sensitive content.
+    public static ReadWriteAccess traceAccess(User user, int accountId, Role role, boolean rbacEnabled) {
+        if (role == Role.ADMIN) return ReadWriteAccess.READ;
+        CONTEXT_SOURCE product = Context.contextSource.get();
+        if (!rbacEnabled || role == Role.NO_ACCESS
+                || (product != CONTEXT_SOURCE.AGENTIC && product != CONTEXT_SOURCE.ENDPOINT)) {
+            return ReadWriteAccess.NO_ACCESS;
+        }
+        return RBACDao.resolveFeatureAccess(user.getId(), accountId, Feature.TRACES_PAGE, ReadWriteAccess.NO_ACCESS)
+                == ReadWriteAccess.READ ? ReadWriteAccess.READ : ReadWriteAccess.NO_ACCESS;
+    }
+
     /*
      * Why the user may not call an action with these role check settings, or null if they may. The interceptor and the
      * permissions sent to the UI both use this, so what the UI hides is exactly what the server refuses.
@@ -141,14 +152,15 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
      */
     public static String accessError(String featureLabel, String accessType, String collectionScope, Object action,
                                      User user, int accountId, Role userRoleRecord) {
-        // relaxed to full access for accounts without the paid RBAC feature, except admin actions
-        if (!(UsageMetricCalculator.isRbacFeatureAvailable(accountId) || featureLabel.equalsIgnoreCase(Feature.ADMIN_ACTIONS.toString()))) {
+        boolean rbacEnabled = UsageMetricCalculator.isRbacFeatureAvailable(accountId);
+        Feature featureType = Feature.valueOf(featureLabel.toUpperCase());
+        if (!rbacEnabled && featureType != Feature.ADMIN_ACTIONS && featureType != Feature.TRACES_PAGE) {
             return null;
         }
-        Feature featureType = Feature.valueOf(featureLabel.toUpperCase());
-        // custom roles: threat toggle and per-feature overrides
-        ReadWriteAccess accessGiven = RBACDao.resolveFeatureAccess(user.getId(), accountId, featureType,
-                userRoleRecord.getReadWriteAccessForFeature(featureType));
+        ReadWriteAccess accessGiven = featureType == Feature.TRACES_PAGE
+                ? traceAccess(user, accountId, userRoleRecord, rbacEnabled)
+                : RBACDao.resolveFeatureAccess(user.getId(), accountId, featureType,
+                        userRoleRecord.getReadWriteAccessForFeature(featureType));
         if (!hasRequiredAccess(featureLabel, accessType, accessGiven, userRoleRecord.getName().toUpperCase())) {
             return ROLE_DENIED_MESSAGE;
         }
@@ -193,7 +205,7 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
     @Override
     public String intercept(ActionInvocation invocation) throws Exception {
         ApiAuditLogs apiAuditLogs = null;
-        Set<String> allowedActions = DashboardPageAccess.allowedActions(ServletActionContext.getRequest());
+        boolean traceRead = Feature.TRACES_PAGE.name().equalsIgnoreCase(featureLabel);
         int timeNow = Context.now();
         try {
             HttpServletRequest request = ServletActionContext.getRequest();
@@ -311,22 +323,12 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
             }
             // ===== END PRODUCT SCOPE VALIDATION =====
 
-            // Fine-grained, per-feature read/write check — relaxed to "full access" for accounts
-            // that haven't paid for the RBAC feature (custom roles). ADMIN_ACTIONS is exempt from
-            // this relaxation: it gates a genuinely dangerous capability and is always enforced
-            // regardless of billing tier.
-            if(allowedActions == null && !(UsageMetricCalculator.isRbacFeatureAvailable(sessionAccId) || featureLabel.equalsIgnoreCase(RbacEnums.Feature.ADMIN_ACTIONS.toString()))){
-                logger.debug("Time by feature label check in: " + (Context.now() - timeNow));
+            if (!traceRead && !featureLabel.equalsIgnoreCase(Feature.ADMIN_ACTIONS.name())
+                    && !UsageMetricCalculator.isRbacFeatureAvailable(sessionAccId)) {
                 return invocation.invoke();
             }
 
-            // Page grants authorize exact reads, including the three audited content views
-            // marked READ_WRITE in Struts. Keep the normal audit and usage interceptors.
-            String accessError = allowedActions == null
-                    ? accessError(featureLabel, accessType, collectionScope, invocation.getAction(), user, sessionAccId, userRoleRecord)
-                    : allowedActions.contains(invocation.getProxy().getActionName())
-                            ? collectionScopeError(collectionScope, invocation.getAction(), user, sessionAccId)
-                            : ROLE_DENIED_MESSAGE;
+            String accessError = accessError(featureLabel, accessType, collectionScope, invocation.getAction(), user, sessionAccId, userRoleRecord);
             if (accessError != null) {
                 // app log only (no DB write), so a page repeatedly calling an API it cannot use adds no load
                 logger.info("RBAC denied api: " + invocation.getProxy().getActionName() + " userId: " + userId + " role: " + userRole + " feature: " + featureLabel + " " + accessType);
@@ -335,7 +337,7 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
             }
 
             try {
-                if (this.accessType.equalsIgnoreCase(ReadWriteAccess.READ_WRITE.toString())) {
+                if (traceRead || this.accessType.equalsIgnoreCase(ReadWriteAccess.READ_WRITE.toString())) {
                     long timestamp = Context.now();
                     String apiEndpoint = invocation.getProxy().getActionName();
                     String actionDescription = this.actionDescription == null ? "Error: Description not available" : this.actionDescription;
@@ -411,8 +413,8 @@ public class RoleAccessInterceptor extends AbstractInterceptor {
 
         } catch(Exception e) {
             String api = invocation.getProxy().getActionName();
-            // A failed access check must not grant access. Until AKTO_RBAC_DENY_ON_ERROR is on, it is only logged (report-only).
-            boolean deny = allowedActions != null || (DENY_ON_ERROR && DashboardMode.isMetered());
+            // Always fail closed for trace payloads, including on dashboards using report-only checks.
+            boolean deny = traceRead || (DENY_ON_ERROR && DashboardMode.isMetered());
             String error = "Error in RoleInterceptor for api: " + api + " ERROR: " + e.getMessage() + (deny ? " (denied)" : " (allowed, report-only)");
             loggerMaker.errorAndAddToDb(e, error);
             if (deny) {

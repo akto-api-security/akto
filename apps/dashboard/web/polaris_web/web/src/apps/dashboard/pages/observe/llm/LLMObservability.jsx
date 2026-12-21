@@ -40,7 +40,7 @@ const ARGUS_TAB_SPANS = 0;
 
 
 export default function LLMObservability() {
-    const { pages, canCall } = usePermissions();
+    const { canCall } = usePermissions();
     const dashboardCategory = PersistStore(state => state.dashboardCategory) || "API Security";
     const setDashboardCategory = PersistStore(state => state.setDashboardCategory) || "API Security";
     const isArgus = dashboardCategory === CATEGORY_AGENTIC_SECURITY
@@ -56,7 +56,7 @@ export default function LLMObservability() {
         if (topic)    f.topic    = [topic];
         if (subTopic) f.subTopic = [subTopic];
         if(Object.keys(f).length > 0){
-            if (!pages) setDashboardCategory(CATEGORY_ENDPOINT_SECURITY)
+            setDashboardCategory(CATEGORY_ENDPOINT_SECURITY)
             return f
         }else{
             return null;
@@ -87,14 +87,14 @@ export default function LLMObservability() {
     const [isEndpointTraceLink] = useState(() => new URLSearchParams(window.location.search).get("contextSource") === "ENDPOINT");
     useEffect(() => {
         if (!initialTraceId || isEndpointTraceLink) return;
-        if (!pages) setDashboardCategory(CATEGORY_AGENTIC_SECURITY);
+        setDashboardCategory(CATEGORY_AGENTIC_SECURITY);
         requestReveal(() => setSelectedTrace({ traceId: initialTraceId }));
-    }, [initialTraceId, setDashboardCategory, isEndpointTraceLink, requestReveal, pages]);
+    }, [initialTraceId, setDashboardCategory, isEndpointTraceLink, requestReveal]);
 
     // Resolving an Atlas deep link reads the trace payload too, so ask before the lookup.
     useEffect(() => {
         if (!initialTraceId || !isEndpointTraceLink) return;
-        if (!pages) setDashboardCategory(CATEGORY_ENDPOINT_SECURITY);
+        setDashboardCategory(CATEGORY_ENDPOINT_SECURITY);
         let cancelled = false;
         requestReveal(async () => {
             try {
@@ -110,7 +110,7 @@ export default function LLMObservability() {
             }
         });
         return () => { cancelled = true; };
-    }, [initialTraceId, isEndpointTraceLink, setDashboardCategory, requestReveal, pages]);
+    }, [initialTraceId, isEndpointTraceLink, setDashboardCategory, requestReveal]);
 
     useEffect(() => {
         if (canCall("api/fetchGuardrailPolicies")) fetchGuardrailPolicyNamesCached();

@@ -1,4 +1,4 @@
-import { Navigate, Outlet, useLocation, useNavigate} from "react-router-dom"
+import { Outlet, useLocation, useNavigate} from "react-router-dom"
 import { history } from "@/util/history";
 import Store from "../store";
 import homeFunctions from "./home/module";
@@ -30,7 +30,7 @@ const TOAST_WITH_ACTION_MS = 10000;
 function Dashboard() {
 
     const location = useLocation();
-    const { loaded, pages, canOpen } = usePermissions();
+    const { loaded } = usePermissions();
     history.location = location
     history.navigate = useNavigate();
     const setAllCollections = PersistStore(state => state.setAllCollections)
@@ -117,7 +117,7 @@ function Dashboard() {
     }, [location.pathname]);
 
     useEffect(() => {
-        if (!loaded || pages) return;
+        if (!loaded) return;
         if(trafficAlerts == null && window.USER_NAME.length > 0 && window.USER_NAME.includes('akto.io')){
             homeRequests.getTrafficAlerts().then((resp) => {
                 setDisplayItems(dashboardFunc.sortAndFilterAlerts(resp))
@@ -128,11 +128,10 @@ function Dashboard() {
                 return dashboardFunc.sortAndFilterAlerts(trafficAlerts)
             })
         }
-    },[trafficAlerts?.length, loaded, pages])
+    },[trafficAlerts?.length, loaded])
 
     useEffect(() => {
         if (!loaded) return;
-        if (pages) return localStorePersistSync(LocalStore);
         // Agentic Assets (legacy) doesn't read allCollections/collectionsMap/hostNameMap/
         // tagCollectionsMap at all (it fetches its own slim, paginated data) — same reasoning as
         // the pre-existing Inventory exclusion below. Landing here first (direct URL/refresh) would
@@ -184,7 +183,7 @@ function Dashboard() {
         return () => {
             cleanUpLocalStorePersistSync();
         };
-    }, [loaded, pages])
+    }, [loaded])
 
     const toastConfig = Store(state => state.toastConfig)
     const setToastConfig = Store(state => state.setToastConfig)
@@ -237,15 +236,6 @@ function Dashboard() {
     const isMcpOAuthRoute = location.pathname.includes('/mcp-oauth')
 
     if (!loaded) return <SpinnerCentered />;
-    if (pages && !canOpen(location.pathname)) {
-        const activityLink = ["/dashboard/protection/threat-activity", "/dashboard/guardrails/activity"].includes(location.pathname);
-        const activity = activityLink && pages.find(page => page.feature === "GUARDRAIL_ACTIVITY_PAGE");
-        if (activity) return <Navigate replace to={activity.path + location.search} />;
-        if (pages.length) return <Navigate replace to={pages[0].path} />;
-        // Keep the product switcher available when no selected page is available here.
-        if (location.pathname !== "/dashboard/home") return <Navigate replace to="/dashboard/home" />;
-    }
-
     return (
         <div className={`dashboard ${isAskAiRoute ? 'ask-ai-route' : ''} ${isHolidaySeason ? 'dashboard--winter' : ''}`}>
         {showNoAccessAlert && !isOnboardingRoute && (
@@ -288,7 +278,7 @@ function Dashboard() {
         <Frame>
             {isHolidaySeason && <WinterBackdrop />}
             <Outlet />
-            {!pages && shouldShowWelcomeBackModal && <WelcomeBackDetailsModal isAdmin={window.USER_ROLE === 'ADMIN'} />}
+            {shouldShowWelcomeBackModal && <WelcomeBackDetailsModal isAdmin={window.USER_ROLE === 'ADMIN'} />}
             {toastMarkup}
             {ConfirmationModalMarkup}
             {displayItems.length > 0 ? <div className="alerts-banner">

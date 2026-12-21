@@ -30,6 +30,7 @@ const PERMISSION_GROUPS = [
         features: [
             { feature: 'API_COLLECTIONS', label: ' Collections and Inventory', description: "View and manage collections and the discovered inventory, including endpoints and their details." },
             { feature: 'SENSITIVE_DATA', label: 'Sensitive Data', description: "See which sensitive data types (such as emails or tokens) were found in your " + mapLabel('APIs', getDashboardCategory()) + ", and change how they are treated." },
+            { feature: 'TRACES_PAGE', label: 'Traces', description: "Reveal sensitive prompts and responses in Argus and Atlas. Each view is audited. Collection limits apply only in Argus." },
             { feature: 'SAMPLE_DATA', label: 'Request and Response Samples', description: "View the captured request and response samples for endpoints. These can contain real traffic data." },
         ]
     },
