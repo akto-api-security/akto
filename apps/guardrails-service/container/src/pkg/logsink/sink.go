@@ -175,7 +175,7 @@ func (s *AsyncSink) flush(entry Entry) {
 }
 
 func (s *AsyncSink) payloadForStorage(entry Entry) string {
-	enabled, err := s.client.RedactGuardrailsLogPayloads()
+	enabled, err := s.client.RedactGuardrailsPayloads()
 	if err != nil {
 		return omittedPayload
 	}

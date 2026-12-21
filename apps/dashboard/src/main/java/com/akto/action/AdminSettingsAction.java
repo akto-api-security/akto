@@ -134,7 +134,7 @@ public class AdminSettingsAction extends UserAction {
     private boolean blockLogs;
     @Setter
     @Getter
-    private Boolean redactGuardrailsLogPayloads;
+    private Boolean redactGuardrailsPayloads;
     @Setter
     @Getter
     private List<String> filterLogPolicy;
@@ -630,20 +630,20 @@ public class AdminSettingsAction extends UserAction {
         }
     }
 
-    public String updateGuardrailsLogRedaction() {
-        if (redactGuardrailsLogPayloads == null) {
-            addActionError("Guardrails log redaction setting is required");
+    public String updateGuardrailsRedaction() {
+        if (redactGuardrailsPayloads == null) {
+            addActionError("Guardrails payload redaction setting is required");
             return ERROR.toUpperCase();
         }
         try {
             AccountSettingsDao.instance.getMCollection().updateOne(
                 AccountSettingsDao.generateFilter(),
-                Updates.set(AccountSettings.REDACT_GUARDRAILS_LOG_PAYLOADS, redactGuardrailsLogPayloads),
+                Updates.set(AccountSettings.REDACT_GUARDRAILS_PAYLOADS, redactGuardrailsPayloads),
                 new UpdateOptions().upsert(true)
             );
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
-            logger.error("Error updating Guardrails Service log redaction", e);
+            logger.error("Error updating Guardrails payload redaction", e);
             return ERROR.toUpperCase();
         }
     }

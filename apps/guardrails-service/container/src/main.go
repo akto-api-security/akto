@@ -46,7 +46,7 @@ func main() {
 
 	auth.InitModuleType(logger, "GUARDRAIL", cfg.DatabaseAbstractorToken, cfg.DatabaseAbstractorURL)
 	mcp.SetThreatRedactionSetting(func() bool {
-		enabled, err := logClient.RedactGuardrailsLogPayloads()
+		enabled, err := logClient.RedactGuardrailsPayloads()
 		return err != nil || enabled
 	})
 
