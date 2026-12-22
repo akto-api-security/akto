@@ -316,6 +316,9 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     public void anAtlasTokenReachesOnlyAtlasApis() throws Exception {
         String token = atlasReportToken();
         assertReached(request(ATLAS_REPORT_API, token));
+        assertReached(request("/api/fetchGuardrailComplianceInfos", token));
+        assertReached(request("/api/fetchGuardrailPolicies", token));
+        assertBlocked(request("/api/fetchWeeklyReportCompliance", token));
         assertBlocked(request(REPORT_API, token));
         assertBlocked(request(ARGUS_PAGE, token));
     }
@@ -323,7 +326,10 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     @Test
     public void anArgusTokenCannotReachAtlasPageOrApis() throws Exception {
         String token = reportToken();
+        assertReached(request("/api/fetchWeeklyReportCompliance", token));
         assertBlocked(request(ATLAS_REPORT_API, token));
+        assertBlocked(request("/api/fetchGuardrailComplianceInfos", token));
+        assertBlocked(request("/api/fetchGuardrailPolicies", token));
         assertBlocked(request(ATLAS_PAGE, token));
     }
 

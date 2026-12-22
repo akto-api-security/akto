@@ -6,7 +6,6 @@ import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
 import { DAY, WEEK, SEVERITIES, settle } from '../weekly_report/shared'
-
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
 const RUNS_TO_SCAN = 10
@@ -81,6 +80,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
 
     const { data, errors } = await settle({
         postureSummary: () => dashboardApi.fetchArgusPostureSummary(weekStart, weekEnd, null, weekEnd),
+        compliance: () => dashboardApi.fetchWeeklyReportCompliance(weekStart, weekEnd),
         guardrailThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}),
         guardrailLastWeek: () => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}),
         promptInjectionThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, PROMPT_INJECTION_FILTER),
@@ -146,11 +146,12 @@ export async function fetchArgusWeeklyReport(weekStart) {
             coveragePercent: kpiValue(summary, 'protectionCoverage'),
             highRisk: kpiValue(summary, 'highRiskAgents'),
         },
+        // null when the call failed, so a failure is not reported as "no tests ran".
         redTeam: {
-            testsRun: testsRun(redThis),
-            testsRunLastWeek: testsRun(redLast),
-            failed: sum(redThis.map((r) => r.fail)),
-            categories: categoryRows(redThis, redLast, subCategoryMap),
+            testsRun: errors.redTeamThisWeek ? null : testsRun(redThis),
+            testsRunLastWeek: errors.redTeamLastWeek ? null : testsRun(redLast),
+            failed: errors.redTeamThisWeek ? null : sum(redThis.map((r) => r.fail)),
+            categories: errors.redTeamThisWeek ? null : categoryRows(redThis, redLast, subCategoryMap),
         },
         promptInjection: {
             blocked: data.promptInjectionThisWeek?.total?.blocked ?? null,
@@ -160,13 +161,13 @@ export async function fetchArgusWeeklyReport(weekStart) {
             violations: data.guardrailThisWeek ? guardrailTotal(data.guardrailThisWeek.total) : null,
             violationsLastWeek: data.guardrailLastWeek ? guardrailTotal(data.guardrailLastWeek.total) : null,
             thisWeek: data.guardrailThisWeek?.total || null,
-            trend: data.guardrailTrend ? weeklyBlocked(data.guardrailTrend.days, weekStart) : [],
+            trend: data.guardrailTrend ? weeklyBlocked(data.guardrailTrend.days, weekStart) : null,
             topPolicies: data.topPolicies?.rows || [],
         },
         findings: {
             open: data.openSeverity ? openBySeverity(data.openSeverity.severityInfo) : null,
             newThisWeek: newBySeverity,
-            top: (data.topFindings?.issues || []).map((issue) => {
+            top: errors.topFindings ? null : (data.topFindings?.issues || []).map((issue) => {
                 const sc = subCategoryMap[issue.id?.testSubCategory]
                 return {
                     name: sc?.testName || issue.id?.testSubCategory,
@@ -184,6 +185,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
             endTimestamp: runEnd(latestRun),
             state: latestRun.state,
         } : null,
+        compliance: errors.compliance ? null : (data.compliance?.response || data.compliance || null),
         raw: data,
         errors,
     }

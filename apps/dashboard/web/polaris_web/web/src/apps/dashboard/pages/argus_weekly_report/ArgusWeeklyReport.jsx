@@ -1,4 +1,5 @@
-// Argus weekly security report: two Letter-size pages, printed to PDF for the weekly email.
+// Argus weekly security report: two or three Letter-size pages, printed to PDF for the weekly email.
+// Sections with nothing to show are left out.
 // Print route, with no app chrome: /dashboard/argus/report/weekly?category=AGENTIC&week=YYYY-MM-DD
 // &debug=1 lists the API value behind every number; &variant=notests forces the no-tests page 1.
 // The dashboard shows the same pages in ArgusWeeklyReportView (Posture Overview > Weekly report).
@@ -8,7 +9,10 @@ import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
-import { ReportContact, ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
+import {
+    ReportHeader, Footer, KpiTile, TrendSection, showTrend, SeverityBoxes, AllVsWeekBars, LaterPages,
+    splitPages, reportSection, severitySection, tableHeight, barsHeight, SEVERITY_LABEL,
+} from '../weekly_report/WeeklyReportParts'
 import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
 import { fetchArgusWeeklyReport } from './argusWeeklyReportData'
 import '../weekly_report/styles.css'
@@ -20,11 +24,28 @@ if (categoryOverride) {
     PersistStore.getState().setDashboardCategory(categoryOverride)
 }
 
+const RED_TEAM_ROWS = 4
+const AGENT_NAMES_WAIT_MS = 20000 // the printer gives up after 60 seconds
 const STATUS_LABEL = { OPEN: 'Open', FIXED: 'Fixed', IGNORED: 'Ignored' }
 
 function agentName(apiCollectionId) {
     const map = PersistStore.getState().collectionsMap || {}
-    return map[apiCollectionId] || (apiCollectionId !== undefined ? `Agent ${apiCollectionId}` : '–')
+    return map[apiCollectionId] || (apiCollectionId !== undefined ? 'Unknown agent' : '–')
+}
+
+// Dashboard loads the agent names separately from the report. Print only once they are in, but never let
+// a slow or failed lookup hold back the report for good.
+function useAgentNamesSettled(report) {
+    const namesLoaded = PersistStore((state) => Object.keys(state.collectionsMap || {}).length > 0)
+    const [timedOut, setTimedOut] = useState(false)
+    const waiting = Boolean(report?.findings.top?.length) && !namesLoaded
+    useEffect(() => {
+        setTimedOut(false)
+        if (!waiting) return undefined
+        const timer = setTimeout(() => setTimedOut(true), AGENT_NAMES_WAIT_MS)
+        return () => clearTimeout(timer)
+    }, [waiting, report])
+    return !waiting || timedOut
 }
 
 // ---- Text and actions built from the numbers, with fixed rules ----
@@ -35,7 +56,7 @@ function buildGlance(r) {
     if (r.redTeam.testsRun > 0) {
         parts.push(`Red-team testing ran ${plural(r.redTeam.testsRun, 'test')} against your agents this week and ${r.redTeam.failed > 0 ? `found ${plural(r.redTeam.failed, 'failure')}` : 'found no failures'}.`)
     } else {
-        parts.push('No red-team tests ran this week.')
+        parts.push(r.redTeam.testsRun === null ? 'Red-team results are unavailable.' : 'No red-team tests ran this week.')
     }
     if (r.guardrail.violations !== null) {
         const blocked = r.guardrail.thisWeek?.blocked || 0
@@ -54,18 +75,24 @@ function buildHighlights(r) {
     const items = []
     const newCrit = r.findings.newThisWeek.CRITICAL || 0
     const newHigh = r.findings.newThisWeek.HIGH || 0
-    const topNew = r.findings.top[0]
+    const topNew = r.findings.top?.[0]
     if (newCrit + newHigh > 0) {
         const found = [newCrit > 0 ? `${fmt(newCrit)} critical` : null, newHigh > 0 ? `${fmt(newHigh)} high-severity` : null].filter(Boolean).join(' and ')
         items.push(`Red-team testing found ${found} ${newCrit + newHigh === 1 ? 'finding' : 'findings'} this week${topNew ? `; the most severe open one is “${topNew.name}” on ${agentName(topNew.apiCollectionId)}` : ''}.`)
     } else if (r.redTeam.failed > 0) {
         items.push(`Red-team tests failed ${plural(r.redTeam.failed, 'time')}${r.redTeam.categories[0] ? `, most in “${r.redTeam.categories[0].name}”` : ''}.`)
+    } else if (r.findings.newThisWeek.CRITICAL === null || r.findings.newThisWeek.HIGH === null) {
+        items.push('New findings for this week are unavailable.')
     } else {
         items.push('No new critical or high findings this week.')
     }
     const topPolicy = r.guardrail.topPolicies[0]
     if (topPolicy) {
         items.push(`“${topPolicy.name}” was the most-triggered guardrail policy (${plural(topPolicy.count, 'event')}); ${fmt(r.promptInjection.blocked)} prompt-injection attempts were blocked.`)
+    } else if (r.guardrail.violations === null) {
+        items.push('Guardrail activity for this week is unavailable.')
+    } else if (r.guardrail.violations > 0) {
+        items.push(`Guardrails recorded ${plural(r.guardrail.violations, 'violation')} this week.`)
     } else {
         items.push('No guardrail events this week.')
     }
@@ -82,11 +109,18 @@ function buildHighlights(r) {
 function buildActions(r) {
     const actions = []
     const open = r.findings.open || {}
-    const top = r.findings.top[0]
+    const top = r.findings.top?.[0]
     if ((open.CRITICAL || 0) > 0) {
         actions.push({
             title: `Fix ${plural(open.CRITICAL, 'critical finding')}`,
             why: top ? `Start with “${top.name}” on ${agentName(top.apiCollectionId)}, open for ${plural(top.openDays, 'day')}.` : 'Critical findings can be exploited directly.',
+        })
+    }
+    const topCategory = (r.compliance?.categories || [])[0]
+    if (topCategory && topCategory.total > 0) {
+        actions.push({
+            title: `Fix open issues in “${topCategory.label}”`,
+            why: `${plural(topCategory.total, 'open issue')}, ${fmt(topCategory.thisWeek)} of them new this week.`,
         })
     }
     if (r.agents.coveragePercent !== null && r.agents.coveragePercent < 100) {
@@ -101,7 +135,7 @@ function buildActions(r) {
     if ((open.HIGH || 0) > 0) {
         actions.push({ title: `Triage ${plural(open.HIGH, 'high-severity finding')}`, why: 'Assign each one an owner and a target date.' })
     }
-    const worstCategory = r.redTeam.categories.find((c) => c.failed > 0)
+    const worstCategory = r.redTeam.categories?.find((c) => c.failed > 0)
     if (worstCategory) {
         actions.push({ title: `Harden against “${worstCategory.name}”`, why: `${plural(worstCategory.failed, 'test')} failed in this category this week.` })
     }
@@ -119,12 +153,14 @@ function coveredAgents(r) {
         ? Math.round((r.agents.total * r.agents.coveragePercent) / 100) : null
 }
 
-function PageOne({ r, customer, period }) {
+function PageOne({ r, customer, period, pageCount }) {
     const scoreDelta = r.score.delta
     const covered = coveredAgents(r)
+    const trendShown = showTrend(r.guardrail.trend, 'blocked')
+    const severity = severitySection('Open findings by severity', r.findings, { row: !trendShown })
     return (
         <div className="awr-page">
-            <ReportHeader page={1} period={period} customer={customer} big product="Argus" title="Your AI agents’ security, this week" />
+            <ReportHeader page={1} pageCount={pageCount} period={period} customer={customer} big product="Argus" title="Your AI agents’ security, this week" />
             <section className="awr-score-row">
                 <div className="awr-score-card">
                     <span className="awr-score-head">
@@ -158,18 +194,16 @@ function PageOne({ r, customer, period }) {
                 <KpiTile label="Guardrail violations" value={fmt(r.guardrail.violations)}
                     sub={changeText(change(r.guardrail.violations, r.guardrail.violationsLastWeek))} />
             </section>
-            <section className="awr-two-col">
-                <div className="awr-col awr-gap-10">
-                    <h2 className="awr-h2">Open findings by severity</h2>
-                    <SeverityBoxes open={r.findings.open} newThisWeek={r.findings.newThisWeek} />
-                </div>
-                <div className="awr-col awr-gap-10">
-                    <h2 className="awr-h2">8-week trend</h2>
-                    <TrendChart buckets={r.guardrail.trend} weekStart={r.weekStart}
-                        ariaLabel="Attacks blocked, last 8 weeks"
-                        caption="Attacks blocked by guardrails, per week" />
-                </div>
-            </section>
+            {(severity || trendShown) && (
+                <section className={severity && trendShown ? 'awr-two-col' : 'awr-col'}>
+                    {severity?.node}
+                    {trendShown && (
+                        <TrendSection wide={!severity} buckets={r.guardrail.trend} weekStart={r.weekStart} valueKey="blocked"
+                            ariaLabel="Attacks blocked, last 8 weeks"
+                            caption="Attacks blocked by guardrails, per week" />
+                    )}
+                </section>
+            )}
             <section className="awr-col awr-gap-12">
                 <h2 className="awr-h2">Key highlights</h2>
                 <ol className="awr-list">
@@ -183,11 +217,12 @@ function PageOne({ r, customer, period }) {
     )
 }
 
-function PageOneNoTests({ r, customer, period }) {
+function PageOneNoTests({ r, customer, period, pageCount }) {
     const lastRunDate = r.lastRun?.endTimestamp ? fmtDate(r.lastRun.endTimestamp, true) : 'never'
+    const open = r.findings.open
     return (
         <div className="awr-page">
-            <ReportHeader page={1} period={period} customer={customer} big product="Argus" title="Your AI agents’ security, this week" />
+            <ReportHeader page={1} pageCount={pageCount} period={period} customer={customer} big product="Argus" title="Your AI agents’ security, this week" />
             <section className="awr-warning">
                 <span className="awr-warning-icon">
                     <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#9A4A06" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
@@ -229,79 +264,105 @@ function PageOneNoTests({ r, customer, period }) {
                     ))}
                 </div>
             </section>
-            <section className="awr-col awr-gap-10">
-                <div className="awr-title-row awr-baseline awr-no-border">
-                    <h2 className="awr-h2">Open findings from your last results</h2>
-                    <span className="awr-small awr-muted">Last run: {lastRunDate}</span>
-                </div>
-                <SeverityBoxes open={r.findings.open} compact />
-            </section>
+            {(open === null || Object.values(open).some((n) => n > 0)) && (
+                <section className="awr-col awr-gap-10">
+                    <div className="awr-title-row awr-baseline awr-no-border">
+                        <h2 className="awr-h2">Open findings from your last results</h2>
+                        <span className="awr-small awr-muted">Last run: {lastRunDate}</span>
+                    </div>
+                    {open === null
+                        ? <p className="awr-p awr-muted">Severity counts are unavailable.</p>
+                        : <SeverityBoxes open={open} compact />}
+                </section>
+            )}
             <Footer customer={customer} />
         </div>
     )
 }
 
-function PageTwo({ r, customer, period }) {
+function FindingsTable({ rows }) {
     return (
-        <div className="awr-page awr-page-dense">
-            <ReportHeader page={2} period={period} customer={customer} product="Argus" />
-            <section className="awr-col awr-gap-8">
-                <h2 className="awr-h2">Top open findings</h2>
-                {r.findings.top.length === 0 ? <p className="awr-p awr-muted">No open findings.</p> : (
-                    <table className="awr-table">
-                        <thead><tr><th>Finding</th><th>Agent</th><th>Severity</th><th>Status</th><th className="awr-right awr-nowrap">Open for</th></tr></thead>
-                        <tbody>
-                            {r.findings.top.map((f, i) => (
-                                <tr key={i}>
-                                    <td className="awr-strong-500 awr-clip awr-w-finding" title={f.name}>{f.name}</td>
-                                    <td className="awr-clip awr-w-agent" title={agentName(f.apiCollectionId)}>{agentName(f.apiCollectionId)}</td>
-                                    <td><span className={`awr-pill awr-sev-${(f.severity || '').toLowerCase()}`}>{SEVERITY_LABEL[f.severity] || f.severity}</span></td>
-                                    <td>{STATUS_LABEL[f.status] || f.status}</td>
-                                    <td className="awr-right awr-nowrap">{plural(f.openDays, 'day')}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                )}
-            </section>
-            <section className="awr-col awr-gap-8">
-                <h2 className="awr-h2">Red-team results by attack category</h2>
-                {r.redTeam.categories.length === 0 ? <p className="awr-p awr-muted">No red-team tests ran this week.</p> : (
-                    <table className="awr-table">
-                        <thead><tr><th>Attack category</th><th className="awr-right">Tests run</th><th className="awr-right">Failed</th><th className="awr-right">Pass rate</th><th className="awr-right">vs last week</th></tr></thead>
-                        <tbody>
-                            {r.redTeam.categories.slice(0, 4).map((c) => {
-                                const diff = c.lastPassRate === null ? null : c.passRate - c.lastPassRate
-                                return (
-                                    <tr key={c.name}>
-                                        <td className="awr-strong-500">{c.name}</td>
-                                        <td className="awr-right">{fmt(c.run)}</td>
-                                        <td className="awr-right">{fmt(c.failed)}</td>
-                                        <td className="awr-right">{c.passRate}%</td>
-                                        <td className="awr-right">{diff === null ? 'Not run' : `${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${Math.abs(diff)} pts`}</td>
-                                    </tr>
-                                )
-                            })}
-                        </tbody>
-                    </table>
-                )}
-            </section>
-            <section className="awr-col awr-gap-10">
-                <h2 className="awr-h2">Recommended next steps</h2>
-                <div className="awr-action-grid">
-                    {buildActions(r).map((a, i) => (
-                        <div key={i} className="awr-action">
-                            <span className="awr-action-num">Action {i + 1}</span>
-                            <span className="awr-action-title">{a.title}</span>
-                            <span className="awr-small awr-muted awr-lh">{a.why}</span>
-                        </div>
-                    ))}
-                </div>
-            </section>
-            <ReportContact dashboardUrl={`${window.location.origin}/dashboard/observe/agent-discovery`} />
-            <Footer customer={customer} />
-        </div>
+        <table className="awr-table">
+            <thead><tr><th>Finding</th><th>Agent</th><th>Severity</th><th>Status</th><th className="awr-right awr-nowrap">Open for</th></tr></thead>
+            <tbody>
+                {rows.map((f, i) => (
+                    <tr key={i}>
+                        <td className="awr-strong-500 awr-clip awr-w-finding" title={f.name}>{f.name}</td>
+                        <td className="awr-clip awr-w-agent" title={agentName(f.apiCollectionId)}>{agentName(f.apiCollectionId)}</td>
+                        <td><span className={`awr-pill awr-sev-${(f.severity || '').toLowerCase()}`}>{SEVERITY_LABEL[f.severity] || f.severity}</span></td>
+                        <td>{STATUS_LABEL[f.status] || f.status}</td>
+                        <td className="awr-right awr-nowrap">{plural(f.openDays, 'day')}</td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
     )
+}
+
+function RedTeamTable({ rows }) {
+    return (
+        <table className="awr-table">
+            <thead><tr><th>Attack category</th><th className="awr-right">Tests run</th><th className="awr-right">Failed</th><th className="awr-right">Pass rate</th><th className="awr-right">vs last week</th></tr></thead>
+            <tbody>
+                {rows.map((c) => {
+                    const diff = c.lastPassRate === null ? null : c.passRate - c.lastPassRate
+                    return (
+                        <tr key={c.name}>
+                            <td className="awr-strong-500">{c.name}</td>
+                            <td className="awr-right">{fmt(c.run)}</td>
+                            <td className="awr-right">{fmt(c.failed)}</td>
+                            <td className="awr-right">{c.passRate}%</td>
+                            <td className="awr-right">{diff === null ? 'Not run' : `${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${Math.abs(diff)} pts`}</td>
+                        </tr>
+                    )
+                })}
+            </tbody>
+        </table>
+    )
+}
+
+function laterPages(r) {
+    const { compliance, findings } = r
+    const redTeamRows = r.redTeam.categories && r.redTeam.categories.slice(0, RED_TEAM_ROWS)
+    const frameworks = compliance ? compliance.frameworks : null
+    const categories = compliance ? compliance.categories : null
+    return splitPages({
+        details: [
+            reportSection({
+                title: 'Top open findings',
+                data: findings.top,
+                height: tableHeight(findings.top?.length),
+                unavailable: 'Open findings are unavailable.',
+                render: (rows) => <FindingsTable rows={rows} />,
+            }),
+            reportSection({
+                title: 'Red-team results by attack category',
+                data: redTeamRows,
+                height: tableHeight(redTeamRows?.length),
+                unavailable: 'Red-team results are unavailable.',
+                render: (rows) => <RedTeamTable rows={rows} />,
+            }),
+        ],
+        compliance: [
+            reportSection({
+                title: 'Open issues by framework',
+                data: frameworks,
+                height: barsHeight(frameworks?.length),
+                intro: compliance && `Open issues touch ${plural(frameworks.length, 'framework')}, ${fmt(compliance.total)} in all and ${fmt(compliance.thisWeek)} of them first found this week.`,
+                unavailable: 'Compliance data is unavailable.',
+                render: (rows) => <AllVsWeekBars rows={rows} seriesLabel="Open issues" ariaLabel="Open issues by framework, all and this week" />,
+            }),
+            reportSection({
+                title: 'Red-team findings by category',
+                data: categories,
+                height: barsHeight(categories?.length),
+                unavailable: 'Red-team findings are unavailable.',
+                render: (rows) => <AllVsWeekBars rows={rows} seriesLabel="Open issues" ariaLabel="Open issues by attack category, all and this week" />,
+            }),
+        ],
+        actions: buildActions(r),
+        dashboardPath: '/dashboard/observe/agent-discovery',
+    })
 }
 
 function DebugPanel({ r }) {
@@ -316,9 +377,10 @@ function DebugPanel({ r }) {
         ['Guardrail violations', `${fmt(r.guardrail.violations)} (last week ${fmt(r.guardrail.violationsLastWeek)})`, 'fetchGuardrailActionCounts → total blocked+alerted+flagged'],
         ['Open findings', JSON.stringify(r.findings.open), 'fetchSeverityInfoForIssues(OPEN, created before week end) → Σ over agents'],
         ['New findings this week', JSON.stringify(r.findings.newThisWeek), 'fetchAllIssues(severity, creationTime in week) → open+fixed+ignored counts'],
-        ['8-week trend', r.guardrail.trend.map((b) => b.blocked).join(', '), 'fetchGuardrailActionCounts(56 days) → days[].blocked summed per week'],
+        ['8-week trend', r.guardrail.trend === null ? '–' : r.guardrail.trend.map((b) => b.blocked).join(', '), 'fetchGuardrailActionCounts(56 days) → days[].blocked summed per week'],
         ['Top policy', r.guardrail.topPolicies.map((p) => `${p.name}: ${p.count}`).join(', '), 'fetchGuardrailTopPolicies'],
         ['Last test run', r.lastRun ? `${r.lastRun.name} @ ${r.lastRun.endTimestamp}` : '–', 'retrieveAllCollectionTests (scheduled before week end; newest that finished before it)'],
+        ['Compliance', r.compliance ? `${fmt(r.compliance.total)} open issues, ${fmt(r.compliance.thisWeek)} this week` : '–', 'fetchWeeklyReportCompliance → open issues mapped to frameworks and attack categories'],
     ]
     return (
         <div className="awr-debug">
@@ -350,7 +412,7 @@ const ArgusWeeklyReport = () => {
     const [report, setReport] = useState(null)
     const [error, setError] = useState(null)
     const { allowed: eligible } = weeklyReportAccess(PRODUCT_FEATURE.ARGUS)
-    PersistStore((state) => state.collectionsMap)
+    const namesSettled = useAgentNamesSettled(report)
 
     const allowed = useWeeklyReportAccess('AGENTIC', eligible)
     useEffect(() => {
@@ -364,7 +426,7 @@ const ArgusWeeklyReport = () => {
         return () => { cancelled = true }
     }, [weekStart, allowed])
 
-    useReportReady(allowed, report, weekStart, error)
+    useReportReady(allowed, namesSettled ? report : null, weekStart, error)
     if (allowed === undefined) return null
     if (!allowed) return <div className="awr-scroll"><p className="awr-p awr-muted">The weekly report is available to admins of accounts that have it enabled.</p></div>
     if (error) return <div className="awr-scroll"><p className="awr-p">Could not build the report: {error}</p></div>
@@ -382,12 +444,12 @@ export function ArgusWeeklyReportPages({ report, forceNoTests }) {
     const customer = window.ACCOUNT_NAME || 'your team'
     const period = periodLabel(report.weekStart, report.weekStart + WEEK - 1)
     const noTests = forceNoTests || report.redTeam.testsRun === 0
+    const pages = laterPages(report)
+    const FirstPage = noTests ? PageOneNoTests : PageOne
     return (
         <>
-            {noTests
-                ? <PageOneNoTests r={report} customer={customer} period={period} />
-                : <PageOne r={report} customer={customer} period={period} />}
-            <PageTwo r={report} customer={customer} period={period} />
+            <FirstPage r={report} customer={customer} period={period} pageCount={pages.length + 1} />
+            <LaterPages pages={pages} customer={customer} period={period} product="Argus" />
         </>
     )
 }

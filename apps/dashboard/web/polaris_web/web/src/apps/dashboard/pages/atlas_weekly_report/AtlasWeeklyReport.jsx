@@ -1,4 +1,5 @@
-// Atlas weekly security report: two Letter-size pages, printed to PDF for the weekly email.
+// Atlas weekly security report: two or three Letter-size pages, printed to PDF for the weekly email.
+// Sections with nothing to show are left out.
 // Print route: /dashboard/atlas/report/weekly?category=ENDPOINT&week=YYYY-MM-DD
 // &debug=1 lists the API value behind every number.
 import { useReportReady, useWeeklyReportAccess } from '../weekly_report/useWeeklyReportAccess'
@@ -6,8 +7,11 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
-import { ReportHeader, Footer, KpiTile, TrendChart, SeverityBoxes, SEVERITY_LABEL } from '../weekly_report/WeeklyReportParts'
-import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
+import {
+    ReportHeader, Footer, KpiTile, TrendSection, showTrend, AllVsWeekBars, LaterPages, splitPages, reportSection,
+    severitySection, tableHeight, barsHeight, NOTE_HEIGHT, SEVERITY_LABEL,
+} from '../weekly_report/WeeklyReportParts'
+import { fmt, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
 import { fetchAtlasWeeklyReport, riskLabel } from './atlasWeeklyReportData'
 import '../weekly_report/styles.css'
 
@@ -16,7 +20,6 @@ if (categoryOverride) {
     PersistStore.getState().setDashboardCategory(categoryOverride)
 }
 
-const CONTACT_EMAIL = 'support@akto.io'
 const STATUS_LABEL = {
     ACTIVE: 'Open',
     OPEN: 'Open',
@@ -92,13 +95,20 @@ function buildHighlights(r) {
 function buildActions(r) {
     const actions = []
     const open = r.findings.open || {}
-    const top = r.findings.top[0]
+    const top = r.findings.top?.[0]
     if ((open.CRITICAL || 0) > 0) {
         actions.push({
             title: `Triage ${plural(open.CRITICAL, 'critical guardrail violation')}`,
             why: top
                 ? `Start with “${top.name}” on ${top.endpoint || 'an agent'}, open for ${plural(top.openDays, 'day')}.`
                 : 'Critical guardrail violations need an owner and a next step.',
+        })
+    }
+    const topFramework = (r.compliance?.frameworks || []).find((row) => (row.total || 0) > 0)
+    if (topFramework) {
+        actions.push({
+            title: `Review ${topFramework.label} violations`,
+            why: `${plural(topFramework.total, 'violation')} ${topFramework.total === 1 ? 'touches' : 'touch'} this framework, ${fmt(topFramework.thisWeek)} of them this week.`,
         })
     }
     if (r.discovery.unsanctioned > 0) {
@@ -130,12 +140,14 @@ function buildActions(r) {
     return actions.slice(0, 3)
 }
 
-function PageOne({ r, customer, period }) {
+function PageOne({ r, customer, period, pageCount }) {
     const scoreDelta = r.score.delta
     const band = riskLabel(r.score.value)
+    const trendShown = showTrend(r.discovery.trend, 'discovered')
+    const severity = severitySection('Open guardrail violations by severity', r.findings, { row: !trendShown })
     return (
         <div className="awr-page">
-            <ReportHeader page={1} period={period} customer={customer} big product="Atlas"
+            <ReportHeader page={1} pageCount={pageCount} period={period} customer={customer} big product="Atlas"
                 title="AI usage across your workforce, this week" />
             <section className="awr-score-row">
                 <div className="awr-score-card">
@@ -170,22 +182,16 @@ function PageOne({ r, customer, period }) {
                 <KpiTile label="Policy violations blocked" value={fmt(r.guardrail.blocked)}
                     sub={changeText(change(r.guardrail.blocked, r.guardrail.blockedLastWeek))} />
             </section>
-            <section className="awr-two-col">
-                <div className="awr-col awr-gap-10">
-                    <h2 className="awr-h2">Open guardrail violations by severity</h2>
-                    <SeverityBoxes open={r.findings.open} newThisWeek={r.findings.newThisWeek} />
-                </div>
-                <div className="awr-col awr-gap-10">
-                    <h2 className="awr-h2">8-week trend</h2>
-                    {r.discovery.trend === null
-                        ? <p className="awr-p awr-muted">Discovery trend is unavailable.</p>
-                        : (
-                            <TrendChart buckets={r.discovery.trend} weekStart={r.weekStart} valueKey="discovered"
-                                ariaLabel="AI tools discovered, last 8 weeks"
-                                caption="AI agents & MCP servers discovered, per week" />
-                        )}
-                </div>
-            </section>
+            {(severity || trendShown) && (
+                <section className={severity && trendShown ? 'awr-two-col' : 'awr-col'}>
+                    {severity?.node}
+                    {trendShown && (
+                        <TrendSection wide={!severity} buckets={r.discovery.trend} weekStart={r.weekStart} valueKey="discovered"
+                            ariaLabel="AI tools discovered, last 8 weeks"
+                            caption="AI agents & MCP servers discovered, per week" />
+                    )}
+                </section>
+            )}
             <section className="awr-col awr-gap-12">
                 <h2 className="awr-h2">Key highlights</h2>
                 <ol className="awr-list">
@@ -199,76 +205,88 @@ function PageOne({ r, customer, period }) {
     )
 }
 
-function PageTwo({ r, customer, period }) {
+function ViolationsTable({ rows }) {
     return (
-        <div className="awr-page awr-page-dense">
-            <ReportHeader page={2} period={period} customer={customer} product="Atlas" />
-            <section className="awr-col awr-gap-8">
-                <h2 className="awr-h2">Top open guardrail violations</h2>
-                {r.findings.top.length === 0 ? <p className="awr-p awr-muted">No open guardrail violations.</p> : (
-                    <table className="awr-table">
-                        <thead><tr><th>Policy</th><th>Agent / tool</th><th>Severity</th><th>Status</th><th className="awr-right awr-nowrap">Open for</th></tr></thead>
-                        <tbody>
-                            {r.findings.top.map((f, i) => (
-                                <tr key={i}>
-                                    <td className="awr-strong-500 awr-clip awr-w-finding" title={f.name}>{f.name}</td>
-                                    <td className="awr-clip awr-w-agent" title={f.endpoint}>{f.endpoint || '–'}</td>
-                                    <td><span className={`awr-pill awr-sev-${(f.severity || '').toLowerCase()}`}>{SEVERITY_LABEL[f.severity] || f.severity}</span></td>
-                                    <td>{STATUS_LABEL[f.status] || f.status}</td>
-                                    <td className="awr-right awr-nowrap">{plural(f.openDays, 'day')}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                )}
-            </section>
-            <section className="awr-col awr-gap-8">
-                <h2 className="awr-h2">Newly discovered AI agents &amp; MCP servers</h2>
-                {r.discovery.newlyDiscovered === null ? (
-                    <p className="awr-p awr-muted">Newly discovered tools are unavailable.</p>
-                ) : r.discovery.newlyDiscovered.length === 0 ? (
-                    <p className="awr-p awr-muted">No new AI agents or MCP servers this week.</p>
-                ) : (
-                    <table className="awr-table">
-                        <thead><tr><th>Name</th><th>Type</th><th className="awr-right">Endpoints</th><th>Risk</th><th>Status</th></tr></thead>
-                        <tbody>
-                            {r.discovery.newlyDiscovered.map((t, i) => (
-                                <tr key={i}>
-                                    <td className="awr-strong-500 awr-clip awr-w-finding" title={t.name}>{t.name}</td>
-                                    <td>{t.type}</td>
-                                    <td className="awr-right">{fmt(t.endpoints)}</td>
-                                    <td>{t.risk
-                                        ? <span className={`awr-pill awr-sev-${t.risk.severity.toLowerCase()}`}>{t.risk.label}</span>
-                                        : '–'}</td>
-                                    <td>{t.status}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                )}
-            </section>
-            <section className="awr-col awr-gap-10">
-                <h2 className="awr-h2">Recommended next steps</h2>
-                <div className="awr-action-grid">
-                    {buildActions(r).map((a, i) => (
-                        <div key={i} className="awr-action">
-                            <span className="awr-action-num">Action {i + 1}</span>
-                            <span className="awr-action-title">{a.title}</span>
-                            <span className="awr-small awr-muted awr-lh">{a.why}</span>
-                        </div>
-                    ))}
-                </div>
-            </section>
-            <section className="awr-contact">
-                <div className="awr-col awr-gap-4">
-                    <span className="awr-14 awr-strong">Questions about this report?</span>
-                    <span className="awr-13 awr-muted">Contact {CONTACT_EMAIL} for email support.</span>
-                </div>
-                <a className="awr-btn" href={`${window.location.origin}/dashboard/security-posture`}>Open live dashboard</a>
-            </section>
-            <Footer customer={customer} />
-        </div>
+        <table className="awr-table">
+            <thead><tr><th>Policy</th><th>Agent / tool</th><th>Severity</th><th>Status</th><th className="awr-right awr-nowrap">Open for</th></tr></thead>
+            <tbody>
+                {rows.map((f, i) => (
+                    <tr key={i}>
+                        <td className="awr-strong-500 awr-clip awr-w-finding" title={f.name}>{f.name}</td>
+                        <td className="awr-clip awr-w-agent" title={f.endpoint}>{f.endpoint || '–'}</td>
+                        <td><span className={`awr-pill awr-sev-${(f.severity || '').toLowerCase()}`}>{SEVERITY_LABEL[f.severity] || f.severity}</span></td>
+                        <td>{STATUS_LABEL[f.status] || f.status}</td>
+                        <td className="awr-right awr-nowrap">{plural(f.openDays, 'day')}</td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
     )
+}
+
+function NewToolsTable({ rows }) {
+    return (
+        <table className="awr-table">
+            <thead><tr><th>Name</th><th>Type</th><th className="awr-right">Endpoints</th><th>Risk</th><th>Status</th></tr></thead>
+            <tbody>
+                {rows.map((t, i) => (
+                    <tr key={i}>
+                        <td className="awr-strong-500 awr-clip awr-w-finding" title={t.name}>{t.name}</td>
+                        <td>{t.type}</td>
+                        <td className="awr-right">{fmt(t.endpoints)}</td>
+                        <td>{t.risk
+                            ? <span className={`awr-pill awr-sev-${t.risk.severity.toLowerCase()}`}>{t.risk.label}</span>
+                            : '–'}</td>
+                        <td>{t.status}</td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+    )
+}
+
+function laterPages(r) {
+    const { compliance, findings, discovery } = r
+    const frameworks = compliance ? compliance.frameworks : null
+    return splitPages({
+        details: [
+            reportSection({
+                title: 'Top open guardrail violations',
+                data: findings.top,
+                height: tableHeight(findings.top?.length),
+                unavailable: 'Open guardrail violations are unavailable.',
+                render: (rows) => <ViolationsTable rows={rows} />,
+            }),
+            reportSection({
+                title: 'Newly discovered AI agents & MCP servers',
+                data: discovery.newlyDiscovered,
+                height: tableHeight(discovery.newlyDiscovered?.length),
+                unavailable: 'Newly discovered tools are unavailable.',
+                render: (rows) => <NewToolsTable rows={rows} />,
+            }),
+        ],
+        compliance: [
+            reportSection({
+                title: 'Violations by framework',
+                data: frameworks,
+                height: barsHeight(frameworks?.length) + (compliance?.truncated ? NOTE_HEIGHT : 0),
+                intro: compliance && `Guardrail violations have touched ${plural(frameworks.length, 'framework')} to date, ${fmt(compliance.total)} in all and ${fmt(compliance.thisWeek)} of them this week.`,
+                unavailable: 'Compliance data is unavailable.',
+                render: (rows) => (
+                    <>
+                        <AllVsWeekBars rows={rows} seriesLabel="Guardrails" ariaLabel="Guardrail violations by framework, all and this week" />
+                        {compliance.truncated && (
+                            <p className="awr-gap-line">
+                                Based on the most recent {fmt(compliance.sampleLimit)} active guardrail violations.
+                            </p>
+                        )}
+                    </>
+                ),
+            }),
+        ],
+        actions: buildActions(r),
+        dashboardPath: '/dashboard/security-posture',
+    })
 }
 
 function DebugPanel({ r }) {
@@ -285,6 +303,7 @@ function DebugPanel({ r }) {
         ['Top open violations', (r.findings.top || []).map((f) => f.name).join(', ') || '–', 'fetchSuspectSampleData(ACTIVE, sortBySeverity)'],
         ['8-week trend', r.discovery.trend === null ? '–' : r.discovery.trend.map((b) => b.discovered).join(', '), 'fetchAtlasTools firstSeen bucketed by week'],
         ['Newly discovered', r.discovery.newlyDiscovered === null ? '–' : r.discovery.newlyDiscovered.map((t) => t.name).join(', '), 'fetchAtlasTools firstSeen in week, agents|mcp'],
+        ['Compliance', r.compliance ? `${fmt(r.compliance.total)} violations, ${fmt(r.compliance.thisWeek)} this week` : '–', 'fetchSuspectSampleData(ACTIVE) + loadGuardrailComplianceMap → resolveComplianceClauseMap'],
     ]
     return (
         <div className="awr-debug">
@@ -345,10 +364,11 @@ const AtlasWeeklyReport = () => {
 export function AtlasWeeklyReportPages({ report }) {
     const customer = window.ACCOUNT_NAME || 'your team'
     const period = periodLabel(report.weekStart, report.weekStart + WEEK - 1)
+    const pages = laterPages(report)
     return (
         <>
-            <PageOne r={report} customer={customer} period={period} />
-            <PageTwo r={report} customer={customer} period={period} />
+            <PageOne r={report} customer={customer} period={period} pageCount={pages.length + 1} />
+            <LaterPages pages={pages} customer={customer} period={period} product="Atlas" />
         </>
     )
 }
