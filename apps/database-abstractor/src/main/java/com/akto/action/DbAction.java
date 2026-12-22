@@ -4799,6 +4799,21 @@ public class DbAction extends ActionSupport {
         return Action.SUCCESS.toUpperCase();
     }
 
+    // Accounts whose smart_testing_memory indexes were created or seen by this process: DaoInit.createIndices() does not
+    // run for every existing account, and without the unique index two services writing the same new fact store it twice.
+    private static final Set<Integer> smartTestingMemoryIndexesReady = ConcurrentHashMap.newKeySet();
+
+    private static void ensureSmartTestingMemoryIndexes() {
+        Integer accountId = Context.accountId.get();
+        if (accountId == null || !smartTestingMemoryIndexesReady.add(accountId)) return;
+        try {
+            SmartTestingMemoryDao.instance.createIndicesIfAbsent();
+        } catch (Exception e) {
+            smartTestingMemoryIndexesReady.remove(accountId);
+            loggerMaker.errorAndAddToDb(e, "Error creating smart_testing_memory indexes for accountId=" + accountId);
+        }
+    }
+
     public String upsertSmartTestingMemory() {
         try {
             if (smartTestingMemoryUpdates != null && smartTestingMemoryUpdates.size() > SmartTestingMemoryDao.MAX_UPDATES_PER_CALL) {
@@ -4806,6 +4821,7 @@ public class DbAction extends ActionSupport {
                     + " > " + SmartTestingMemoryDao.MAX_UPDATES_PER_CALL);
                 return Action.ERROR.toUpperCase();
             }
+            ensureSmartTestingMemoryIndexes();
             SmartTestingMemoryDao.UpsertResult result = SmartTestingMemoryDao.instance.upsert(smartTestingMemoryUpdates, Context.now());
             upserted = result.getUpserted();
             rejected = result.getRejected();
