@@ -1,6 +1,6 @@
 // Shared building blocks for product weekly reports (Argus, Atlas).
 import { Fragment } from 'react'
-import { SEVERITIES, fmt, fmtDate, plural } from './shared'
+import { SEVERITIES, fmt, fmtDate } from './shared'
 
 const SEVERITY_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
 const CONTACT_EMAIL = 'support@akto.io'
@@ -12,7 +12,6 @@ const OVERFLOW_PREVIEW = 3
 // The body is what a Letter page has left after its padding, header and footer.
 const PAGE_BODY_HEIGHT = 836
 const SECTION_GAP = 14
-const SEVERITY_HEIGHT = 112
 const UNAVAILABLE_HEIGHT = 50
 const INTRO_HEIGHT = 30
 const NEXT_STEPS_HEIGHT = 190
@@ -155,27 +154,6 @@ function CountTrack({ total, lastWeek, max }) {
     )
 }
 
-/** Argus page 1: how many open issues touch a framework, and how many are new this week. */
-export function ComplianceHeadline({ compliance }) {
-    if (!compliance) return <p className="awr-p awr-muted">Compliance data is unavailable.</p>
-    const frameworks = (compliance.frameworks || []).filter((row) => (row.total || 0) > 0).length
-    const total = compliance.total || 0
-    const week = compliance.thisWeek || 0
-    return (
-        <div className="awr-cov-headline">
-            <div className="awr-cov-headline-row">
-                <span className="awr-cov-headline-pct">{fmt(total)}</span>
-                <span className={`awr-cov-pill awr-cov-${week > 0 ? 'down' : 'flat'}`}>
-                    {week > 0 ? `+${fmt(week)} this week` : 'No change'}
-                </span>
-            </div>
-            <span className="awr-muted awr-small">
-                Open issues across {plural(frameworks, 'framework')}.
-            </span>
-        </div>
-    )
-}
-
 /** One bar per row: all-time count with last week marked by a vertical tick, capped to top 6. */
 export function AllVsWeekBars({ rows, seriesLabel, ariaLabel }) {
     const visible = rows.slice(0, MAX_BAR_ROWS)
@@ -217,10 +195,11 @@ export function AllVsWeekBars({ rows, seriesLabel, ariaLabel }) {
 }
 
 /**
- * One section after page 1, or null when there is nothing to show.
+ * One report section, or null when there is nothing to show.
  * data is null when its request failed: the section then stays and says so.
+ * height is only needed for sections passed to splitPages.
  */
-export function reportSection({ title, data, isEmpty = (rows) => rows.length === 0, height, intro, unavailable, render }) {
+export function reportSection({ title, data, isEmpty = (rows) => rows.length === 0, height = 0, intro, unavailable, render }) {
     const failed = data === null
     if (!failed && isEmpty(data)) return null
     const introText = failed ? null : intro
@@ -241,12 +220,11 @@ export function reportSection({ title, data, isEmpty = (rows) => rows.length ===
  * Open counts by severity. Hidden only when nothing is open and nothing was found this week.
  * row puts the four boxes side by side; otherwise they form a 2x2 grid for a half-width column.
  */
-export function severitySection(title, { open, newThisWeek }, { row = true } = {}) {
+export function severitySection(title, { open, newThisWeek }, { row }) {
     return reportSection({
         title,
         data: open,
         isEmpty: () => SEVERITIES.every((sev) => open[sev] === 0 && newThisWeek?.[sev] === 0),
-        height: SEVERITY_HEIGHT,
         unavailable: 'Severity counts are unavailable.',
         render: () => <SeverityBoxes open={open} newThisWeek={newThisWeek} row={row} />,
     })

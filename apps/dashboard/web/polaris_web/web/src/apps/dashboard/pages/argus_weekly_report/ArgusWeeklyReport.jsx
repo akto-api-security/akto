@@ -9,7 +9,7 @@ import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/lab
 import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
 import {
-    ReportHeader, Footer, KpiTile, TrendSection, showTrend, SeverityBoxes, AllVsWeekBars, ComplianceHeadline, LaterPages,
+    ReportHeader, Footer, KpiTile, TrendSection, showTrend, SeverityBoxes, AllVsWeekBars, LaterPages,
     splitPages, reportSection, severitySection, tableHeight, barsHeight, SEVERITY_LABEL,
 } from '../weekly_report/WeeklyReportParts'
 import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
@@ -139,8 +139,8 @@ function coveredAgents(r) {
 function PageOne({ r, customer, period, pageCount }) {
     const scoreDelta = r.score.delta
     const covered = coveredAgents(r)
-    const complianceShown = r.compliance === null || r.compliance.total > 0
     const trendShown = showTrend(r.guardrail.trend, 'blocked')
+    const severity = severitySection('Open findings by severity', r.findings, { row: !trendShown })
     return (
         <div className="awr-page">
             <ReportHeader page={1} pageCount={pageCount} period={period} customer={customer} big product="Argus" title="Your AI agents’ security, this week" />
@@ -177,16 +177,11 @@ function PageOne({ r, customer, period, pageCount }) {
                 <KpiTile label="Guardrail violations" value={fmt(r.guardrail.violations)}
                     sub={changeText(change(r.guardrail.violations, r.guardrail.violationsLastWeek))} />
             </section>
-            {(complianceShown || trendShown) && (
-                <section className={complianceShown && trendShown ? 'awr-two-col' : 'awr-col'}>
-                    {complianceShown && (
-                        <div className="awr-col awr-gap-10">
-                            <h2 className="awr-h2">Compliance</h2>
-                            <ComplianceHeadline compliance={r.compliance} />
-                        </div>
-                    )}
+            {(severity || trendShown) && (
+                <section className={severity && trendShown ? 'awr-two-col' : 'awr-col'}>
+                    {severity?.node}
                     {trendShown && (
-                        <TrendSection wide={!complianceShown} buckets={r.guardrail.trend} weekStart={r.weekStart} valueKey="blocked"
+                        <TrendSection wide={!severity} buckets={r.guardrail.trend} weekStart={r.weekStart} valueKey="blocked"
                             ariaLabel="Attacks blocked, last 8 weeks"
                             caption="Attacks blocked by guardrails, per week" />
                     )}
@@ -316,7 +311,6 @@ function laterPages(r) {
     const categories = compliance ? compliance.categories : null
     return splitPages({
         details: [
-            severitySection('Open findings by severity', findings),
             reportSection({
                 title: 'Top open findings',
                 data: findings.top,
