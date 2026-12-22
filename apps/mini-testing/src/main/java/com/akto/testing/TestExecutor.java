@@ -437,6 +437,7 @@ public class TestExecutor {
         TestingConfigurations.getInstance().init(testingUtil, testingRun.getTestingRunConfig(), debug, testConfigMap, testingRun.getMaxConcurrentRequests(), testingRun.getDoNotMarkIssuesAsFixed(), testingRun.getRunAutomatedTests());
         TestingConfigurations.getInstance().setAutomatedTestsCustomPrompt(testingRun.getAutomatedTestsCustomPrompt());
         TestingConfigurations.getInstance().setSmartAgentConfig(testingRun.getSmartAgentConfig());
+        TestingConfigurations.getInstance().setUseSmartTestingMemory(testingRun.getUseSmartTestingMemory());
         TestingConfigurations.getInstance().setDashboardContext(
                 testingRun.getDashboardContext() != null ? testingRun.getDashboardContext().toString() : null);
 

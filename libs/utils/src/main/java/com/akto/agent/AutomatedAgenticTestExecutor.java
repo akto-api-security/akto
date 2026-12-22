@@ -84,8 +84,14 @@ public class AutomatedAgenticTestExecutor {
      */
     public PentestExecutionResult executeAgenticTest(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
                                                      Map<String, Object> runContext) {
+        return executeAgenticTest(testReq, testSubType, userPrompt, smartAgent, runContext, null);
+    }
+
+    /** useMemory: the run's choice about memory of earlier scans; null sends nothing (smart testing's default). */
+    public PentestExecutionResult executeAgenticTest(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
+                                                     Map<String, Object> runContext, Boolean useMemory) {
         try {
-            String body = buildRequestBody(testReq, testSubType, userPrompt, smartAgent, runContext);
+            String body = buildRequestBody(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory);
             RequestBody requestBody = RequestBody.create(body, MediaType.parse("application/json"));
 
             Request.Builder requestBuilder = new Request.Builder()
@@ -238,11 +244,11 @@ public class AutomatedAgenticTestExecutor {
     }
 
     private String buildRequestBody(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent) throws Exception {
-        return buildRequestBody(testReq, testSubType, userPrompt, smartAgent, null);
+        return buildRequestBody(testReq, testSubType, userPrompt, smartAgent, null, null);
     }
 
     private String buildRequestBody(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
-                                    Map<String, Object> runContext) throws Exception {
+                                    Map<String, Object> runContext, Boolean useMemory) throws Exception {
         OriginalHttpRequest req = testReq.getRequest();
         OriginalHttpResponse resp = testReq.getResponse();
 
@@ -282,6 +288,9 @@ public class AutomatedAgenticTestExecutor {
         }
         if (runContext != null && !runContext.isEmpty()) {
             payload.put("runContext", runContext);
+        }
+        if (useMemory != null) {
+            payload.put("useMemory", useMemory);
         }
 
         return objectMapper.writeValueAsString(payload);

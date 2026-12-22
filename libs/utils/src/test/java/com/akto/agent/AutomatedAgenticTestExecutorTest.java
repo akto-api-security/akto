@@ -198,6 +198,16 @@ class AutomatedAgenticTestExecutorTest {
     }
 
     @Test
+    void theRunsMemoryChoiceIsSentOnlyWhenTheTesterMadeOne() throws Exception {
+        executor().executeAgenticTest(captured(), "X", null, null, null, false);
+        assertTrue(sent().has("useMemory") && !sent().get("useMemory").asBoolean());
+        executor().executeAgenticTest(captured(), "X", null, null, null, true);
+        assertTrue(sent().get("useMemory").asBoolean());
+        executor().executeAgenticTest(captured(), "X", null, null, null, null);
+        assertFalse(sent().has("useMemory"));
+    }
+
+    @Test
     void theRunContextIsSentOnlyWhenTheRunIsKnown() throws Exception {
         Map<String, Object> context = AutomatedAgenticTestExecutor.runContext("65a1b2c3d4e5f60718293a4b", 1111, "GET", "/api/v2/groups/STRING/alerts");
         executor().executeAgenticTest(captured(), "X", null, null, context);

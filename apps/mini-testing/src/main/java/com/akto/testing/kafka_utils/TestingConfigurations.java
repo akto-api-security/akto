@@ -30,6 +30,8 @@ public class TestingConfigurations {
     private boolean doNotMarkIssuesAsFixed;
     private boolean runAutomatedTests;
     private String automatedTestsCustomPrompt;
+    // the run's choice about memory of earlier scans (null: smart testing's default), sent with every smart test
+    private Boolean useSmartTestingMemory;
     // the run's smart agent (null: none), sent with every smart test
     private SmartAgentConfig smartAgentConfig;
     private String dashboardContext;
@@ -130,6 +132,14 @@ public class TestingConfigurations {
 
     public void setRunAutomatedTests(boolean runAutomatedTests) {
         this.runAutomatedTests = runAutomatedTests;
+    }
+
+    public Boolean getUseSmartTestingMemory() {
+        return useSmartTestingMemory;
+    }
+
+    public void setUseSmartTestingMemory(Boolean useSmartTestingMemory) {
+        this.useSmartTestingMemory = useSmartTestingMemory;
     }
 
     public SmartAgentConfig getSmartAgentConfig() {
