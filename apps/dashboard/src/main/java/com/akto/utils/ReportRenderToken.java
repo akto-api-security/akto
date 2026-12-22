@@ -54,7 +54,8 @@ public final class ReportRenderToken {
             "/api/fetchGuardrailActionCounts",
             "/api/fetchCountBySeverity",
             "/api/fetchSuspectSampleData",
-            "/api/fetchWeeklyReportCompliance"
+            "/api/fetchGuardrailComplianceInfos",
+            "/api/fetchGuardrailPolicies"
     )));
 
     private static final Map<CONTEXT_SOURCE, Set<String>> APIS_BY_SOURCE;

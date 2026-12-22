@@ -155,11 +155,12 @@ export async function fetchArgusWeeklyReport(weekStart) {
             coveragePercent: kpiValue(summary, 'protectionCoverage'),
             highRisk: kpiValue(summary, 'highRiskAgents'),
         },
+        // null when the call failed, so a failure is not reported as "no tests ran".
         redTeam: {
-            testsRun: testsRun(redThis),
-            testsRunLastWeek: testsRun(redLast),
-            failed: sum(redThis.map((r) => r.fail)),
-            categories: categoryRows(redThis, redLast, subCategoryMap),
+            testsRun: errors.redTeamThisWeek ? null : testsRun(redThis),
+            testsRunLastWeek: errors.redTeamLastWeek ? null : testsRun(redLast),
+            failed: errors.redTeamThisWeek ? null : sum(redThis.map((r) => r.fail)),
+            categories: errors.redTeamThisWeek ? null : categoryRows(redThis, redLast, subCategoryMap),
         },
         promptInjection: {
             blocked: data.promptInjectionThisWeek?.total?.blocked ?? null,
@@ -169,13 +170,13 @@ export async function fetchArgusWeeklyReport(weekStart) {
             violations: data.guardrailThisWeek ? guardrailTotal(data.guardrailThisWeek.total) : null,
             violationsLastWeek: data.guardrailLastWeek ? guardrailTotal(data.guardrailLastWeek.total) : null,
             thisWeek: data.guardrailThisWeek?.total || null,
-            trend: data.guardrailTrend ? weeklyBlocked(data.guardrailTrend.days, weekStart) : [],
+            trend: data.guardrailTrend ? weeklyBlocked(data.guardrailTrend.days, weekStart) : null,
             topPolicies: data.topPolicies?.rows || [],
         },
         findings: {
             open: data.openSeverity ? openBySeverity(data.openSeverity.severityInfo) : null,
             newThisWeek: newBySeverity,
-            top: (data.topFindings?.issues || []).map((issue) => {
+            top: errors.topFindings ? null : (data.topFindings?.issues || []).map((issue) => {
                 const sc = subCategoryMap[issue.id?.testSubCategory]
                 return {
                     name: sc?.testName || issue.id?.testSubCategory,

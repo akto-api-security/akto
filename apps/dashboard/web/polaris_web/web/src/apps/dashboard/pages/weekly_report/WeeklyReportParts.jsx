@@ -1,11 +1,27 @@
 // Shared building blocks for product weekly reports (Argus, Atlas).
-import { SEVERITIES, fmt, fmtDate, coveragePct, coverageTotals, ptsChangeText } from './shared'
+import { Fragment } from 'react'
+import { SEVERITIES, fmt, fmtDate, plural } from './shared'
 
 const SEVERITY_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
-const REPORT_PAGES = 3
-const COVERED_FILL = '#5B3FD6'
+const CONTACT_EMAIL = 'support@akto.io'
+const BAR_FILL = '#5B3FD6'
+const MAX_BAR_ROWS = 6
+const OVERFLOW_PREVIEW = 3
 
-export function ReportHeader({ page, period, customer, big, product, title }) {
+// Section heights in px, used to decide the page split before anything is drawn.
+// The body is what a Letter page has left after its padding, header and footer.
+const PAGE_BODY_HEIGHT = 836
+const SECTION_GAP = 14
+const SEVERITY_HEIGHT = 112
+const UNAVAILABLE_HEIGHT = 50
+const INTRO_HEIGHT = 30
+const NEXT_STEPS_HEIGHT = 190
+const CONTACT_HEIGHT = 76
+export const NOTE_HEIGHT = 28
+export const tableHeight = (rows) => 60 + rows * 42
+export const barsHeight = (rows) => 44 + Math.min(rows, MAX_BAR_ROWS) * 33 + (rows > MAX_BAR_ROWS ? NOTE_HEIGHT : 0)
+
+export function ReportHeader({ page, pageCount, period, customer, big, product, title }) {
     return (
         <header className={big ? 'awr-header awr-header-big' : 'awr-header'}>
             <div className="awr-brand-row">
@@ -15,7 +31,7 @@ export function ReportHeader({ page, period, customer, big, product, title }) {
                     <span className="awr-divider" />
                     <span className="awr-product">{product}</span>
                 </div>
-                <span className="awr-muted awr-small">Weekly Security Report · Page {page} of {REPORT_PAGES}</span>
+                <span className="awr-muted awr-small">Weekly Security Report · Page {page} of {pageCount}</span>
             </div>
             {big ? (
                 <div className="awr-title-row">
@@ -57,9 +73,24 @@ export function KpiTile({ label, value, sub }) {
     )
 }
 
-export function TrendChart({ buckets, weekStart, valueKey = 'blocked', ariaLabel, caption }) {
+/** False only when the trend loaded and every week is zero; a failed trend still shows as unavailable. */
+export const showTrend = (buckets, valueKey) => buckets === null || buckets.some((b) => b[valueKey] > 0)
+
+/** The 8-week trend with its heading. wide fills the page width at the same height. */
+export function TrendSection({ buckets, wide, ...chart }) {
+    return (
+        <div className="awr-col awr-gap-10">
+            <h2 className="awr-h2">8-week trend</h2>
+            {buckets === null
+                ? <p className="awr-p awr-muted">Trend data is unavailable.</p>
+                : <TrendChart buckets={buckets} wide={wide} {...chart} />}
+        </div>
+    )
+}
+
+function TrendChart({ buckets, weekStart, valueKey, ariaLabel, caption, wide }) {
     const max = Math.max(1, ...buckets.map((b) => b[valueKey] || 0))
-    const width = 320
+    const width = wide ? 664 : 320
     const height = 108
     const barGap = 10
     const barWidth = (width - barGap * (buckets.length + 1)) / buckets.length
@@ -110,174 +141,190 @@ export function SeverityBoxes({ open, newThisWeek, compact, row }) {
     )
 }
 
-function changeTone(diff) {
-    if (diff > 0) return 'up'
-    if (diff < 0) return 'down'
-    return 'flat'
-}
-
-function CoverageTrack({ pct, lastPct, fill }) {
+/** Rounded bar scaled to max, with a vertical tick marking last week's level. */
+function CountTrack({ total, lastWeek, max }) {
+    const fillWidth = max > 0 ? `${(total * 100) / max}%` : '0%'
+    const tickLeft = max > 0 ? `${(lastWeek * 100) / max}%` : null
     return (
         <div className="awr-cov-track">
-            <span className="awr-cov-fill" style={{ width: `${pct || 0}%`, background: fill }} />
-            {lastPct !== null && lastPct !== undefined && (
-                <span className="awr-cov-tick" style={{ left: `${lastPct}%` }} title={`Last week ${lastPct}%`} />
+            <span className="awr-cov-fill" style={{ width: fillWidth, background: BAR_FILL }} />
+            {tickLeft !== null && (
+                <span className="awr-cov-tick" style={{ left: tickLeft }} title={`Last week: ${fmt(lastWeek)}`} />
             )}
         </div>
     )
 }
 
-/** Overall coverage for the page 1 headline: covered clauses over all clauses, and the change vs last week. */
-export function ComplianceHeadline({ rows, mapped }) {
-    const totals = coverageTotals(rows)
-    const pct = coveragePct(totals.covered, totals.total)
-    if (pct === null) {
-        const configured = (mapped || []).length
-        if (configured === 0) return <p className="awr-p awr-muted">–</p>
-        return (
-            <p className="awr-p">
-                {fmt(configured)} framework{configured === 1 ? '' : 's'} configured, none observed this week
-            </p>
-        )
-    }
-    const lastPct = coveragePct(totals.lastCovered, totals.total)
-    const delta = lastPct === null ? null : pct - lastPct
-    const frameworks = (rows || []).length
+/** Argus page 1: how many open issues touch a framework, and how many are new this week. */
+export function ComplianceHeadline({ compliance }) {
+    if (!compliance) return <p className="awr-p awr-muted">Compliance data is unavailable.</p>
+    const frameworks = (compliance.frameworks || []).filter((row) => (row.total || 0) > 0).length
+    const total = compliance.total || 0
+    const week = compliance.thisWeek || 0
     return (
         <div className="awr-cov-headline">
             <div className="awr-cov-headline-row">
-                <span className="awr-cov-headline-pct">{pct}%</span>
-                <span className={`awr-cov-pill awr-cov-${changeTone(delta)}`}>{ptsChangeText(delta)}</span>
+                <span className="awr-cov-headline-pct">{fmt(total)}</span>
+                <span className={`awr-cov-pill awr-cov-${week > 0 ? 'down' : 'flat'}`}>
+                    {week > 0 ? `+${fmt(week)} this week` : 'No change'}
+                </span>
             </div>
             <span className="awr-muted awr-small">
-                {fmt(totals.covered)} of {fmt(totals.total)} clauses across {fmt(frameworks)} framework{frameworks === 1 ? '' : 's'}. Details on page 3.
+                Open issues across {plural(frameworks, 'framework')}.
             </span>
         </div>
     )
 }
 
-/** Frameworks active policies cover, shown when no clause was observed this week. */
-export function MappedFrameworks({ rows }) {
-    const mapped = rows || []
-    if (mapped.length === 0) {
-        return <p className="awr-p awr-muted">No guardrail policies are mapped to a compliance framework yet.</p>
-    }
-    return (
-        <section className="awr-col awr-gap-8">
-            <p className="awr-p">No guardrail violations were matched to compliance clauses this week. Your active policies cover:</p>
-            <table className="awr-table">
-                <thead><tr><th>Framework</th><th className="awr-right">Clauses</th><th className="awr-right">Policies</th></tr></thead>
-                <tbody>
-                    {mapped.map((row) => (
-                        <tr key={row.framework}>
-                            <td className="awr-strong-500">{row.framework}</td>
-                            <td className="awr-right">{fmt(row.totalClauses)}</td>
-                            <td className="awr-right">{fmt(row.policies)}</td>
-                        </tr>
-                    ))}
-                </tbody>
-            </table>
-        </section>
-    )
-}
-
-/** One coverage bar per framework, with last week's coverage marked and the change vs last week. */
-export function CoverageBars({ rows, ariaLabel }) {
-    const ranked = [...(rows || [])].sort((a, b) =>
-        (coveragePct(b.covered, b.totalClauses) || 0) - (coveragePct(a.covered, a.totalClauses) || 0))
-    if (ranked.length === 0) return <p className="awr-p awr-muted">Compliance coverage is unavailable.</p>
+/** One bar per row: all-time count with last week marked by a vertical tick, capped to top 6. */
+export function AllVsWeekBars({ rows, seriesLabel, ariaLabel }) {
+    const visible = rows.slice(0, MAX_BAR_ROWS)
+    const hidden = rows.slice(MAX_BAR_ROWS)
+    const max = Math.max(0, ...visible.map((row) => row.total || 0))
     return (
         <div className="awr-cov" role="img" aria-label={ariaLabel}>
-            {ranked.map((row) => {
-                const pct = coveragePct(row.covered, row.totalClauses)
-                const prev = coveragePct(row.lastCovered, row.totalClauses)
-                const delta = pct === null || prev === null ? null : pct - prev
+            {visible.map((row) => {
+                const total = row.total || 0
+                const added = Math.min(row.thisWeek || 0, total)
+                const lastWeek = total - added
                 return (
-                    <div key={row.framework} className="awr-cov-row">
-                        <div className="awr-cov-name" title={row.framework}>{row.framework}</div>
+                    <div key={row.label} className="awr-cov-row">
+                        <div className="awr-cov-name" title={row.label}>{row.label}</div>
                         <div className="awr-cov-bars">
-                            <CoverageTrack pct={pct} lastPct={prev} fill={COVERED_FILL} />
+                            <CountTrack total={total} lastWeek={lastWeek} max={max} />
                         </div>
                         <div className="awr-cov-meta">
-                            <span className="awr-cov-pct">{pct === null ? '–' : `${pct}%`}</span>
-                            <span className="awr-muted awr-tiny awr-nowrap">
-                                {fmt(row.covered)} / {fmt(row.totalClauses)}
+                            <span className="awr-cov-count">{fmt(total)}</span>
+                            <span className={`awr-cov-pill awr-cov-${added > 0 ? 'down' : 'flat'}`}>
+                                {added > 0 ? `+${fmt(added)}` : 'No change'}
                             </span>
-                            <span className={`awr-cov-pill awr-cov-${changeTone(delta)}`}>{ptsChangeText(delta)}</span>
                         </div>
                     </div>
                 )
             })}
             <div className="awr-cov-legend">
-                <span><i style={{ background: COVERED_FILL }} />Covered</span>
+                <span><i style={{ background: BAR_FILL }} />{seriesLabel}</span>
                 <span><i className="awr-cov-tick-swatch" />Last week</span>
             </div>
+            {hidden.length > 0 && (
+                <p className="awr-gap-line">
+                    Also affected: {hidden.slice(0, OVERFLOW_PREVIEW).map((row) => row.label).join(', ')}
+                    {hidden.length > OVERFLOW_PREVIEW ? ` +${fmt(hidden.length - OVERFLOW_PREVIEW)} more` : ''}
+                </p>
+            )}
         </div>
     )
 }
 
-const FINDINGS_FILL = {
-    passed: '#5B3FD6',
-    failed: '#A1231A',
-    untested: '#D9D6E3',
-}
-
-function findingsCounts(row) {
-    const tested = row.redTeamCovered || 0
-    const failed = Math.min(row.redTeamFailed || 0, tested)
+/**
+ * One section after page 1, or null when there is nothing to show.
+ * data is null when its request failed: the section then stays and says so.
+ */
+export function reportSection({ title, data, isEmpty = (rows) => rows.length === 0, height, intro, unavailable, render }) {
+    const failed = data === null
+    if (!failed && isEmpty(data)) return null
+    const introText = failed ? null : intro
     return {
-        passed: tested - failed,
-        failed,
-        untested: Math.max(0, (row.totalClauses || 0) - tested),
-        tested,
+        key: title,
+        height: failed ? UNAVAILABLE_HEIGHT : height + (introText ? INTRO_HEIGHT : 0),
+        node: (
+            <section className="awr-col awr-gap-8">
+                {introText && <p className="awr-p">{introText}</p>}
+                <h2 className="awr-h2">{title}</h2>
+                {failed ? <p className="awr-p awr-muted">{unavailable}</p> : render(data)}
+            </section>
+        ),
     }
 }
 
 /**
- * Red-team results per framework: one stacked bar of passed, failed and not-tested clauses.
- * Coverage % is tested clauses over total; the pill is the change vs last week.
+ * Open counts by severity. Hidden only when nothing is open and nothing was found this week.
+ * row puts the four boxes side by side; otherwise they form a 2x2 grid for a half-width column.
  */
-export function RedTeamFindingsBars({ rows, ariaLabel }) {
-    const ranked = [...(rows || [])].sort((a, b) =>
-        (coveragePct(b.redTeamCovered, b.totalClauses) || 0) - (coveragePct(a.redTeamCovered, a.totalClauses) || 0))
-    if (ranked.length === 0) return <p className="awr-p awr-muted">Compliance coverage is unavailable.</p>
-    return (
-        <div className="awr-cov awr-cov-findings" role="img" aria-label={ariaLabel}>
-            {ranked.map((row) => {
-                const counts = findingsCounts(row)
-                const pct = coveragePct(counts.tested, row.totalClauses)
-                const prev = coveragePct(row.lastRedTeamCovered, row.totalClauses)
-                const delta = pct === null || prev === null ? null : pct - prev
-                const total = row.totalClauses || 0
-                const width = (n) => (total ? `${(n * 100) / total}%` : '0%')
-                return (
-                    <div key={row.framework} className="awr-cov-row">
-                        <div className="awr-cov-name" title={row.framework}>{row.framework}</div>
-                        <div className="awr-cov-bars">
-                            <div className="awr-cov-track awr-cov-stack">
-                                {counts.passed > 0 && <span className="awr-cov-seg" style={{ width: width(counts.passed), background: FINDINGS_FILL.passed }} />}
-                                {counts.failed > 0 && <span className="awr-cov-seg" style={{ width: width(counts.failed), background: FINDINGS_FILL.failed }} />}
-                                {counts.untested > 0 && <span className="awr-cov-seg" style={{ width: width(counts.untested), background: FINDINGS_FILL.untested }} />}
-                            </div>
+export function severitySection(title, { open, newThisWeek }, { row = true } = {}) {
+    return reportSection({
+        title,
+        data: open,
+        isEmpty: () => SEVERITIES.every((sev) => open[sev] === 0 && newThisWeek?.[sev] === 0),
+        height: SEVERITY_HEIGHT,
+        unavailable: 'Severity counts are unavailable.',
+        render: () => <SeverityBoxes open={open} newThisWeek={newThisWeek} row={row} />,
+    })
+}
+
+/** Next steps and the contact box, which close every report. */
+function closingSections(actions, dashboardPath) {
+    return [{
+        key: 'next-steps',
+        height: NEXT_STEPS_HEIGHT,
+        node: (
+            <section className="awr-col awr-gap-10">
+                <h2 className="awr-h2">Recommended next steps</h2>
+                <div className="awr-action-grid">
+                    {actions.map((a, i) => (
+                        <div key={i} className="awr-action">
+                            <span className="awr-action-num">Action {i + 1}</span>
+                            <span className="awr-action-title">{a.title}</span>
+                            <span className="awr-small awr-muted awr-lh">{a.why}</span>
                         </div>
-                        <div className="awr-cov-meta">
-                            <span className="awr-cov-pct">{pct === null ? '–' : `${pct}%`}</span>
-                            <span className="awr-muted awr-tiny awr-nowrap"
-                                title={`${fmt(counts.passed)} passed, ${fmt(counts.failed)} failed, ${fmt(counts.untested)} not tested`}>
-                                {fmt(counts.passed)} / {fmt(counts.failed)} / {fmt(counts.untested)}
-                            </span>
-                            <span className={`awr-cov-pill awr-cov-${changeTone(delta)}`}>{ptsChangeText(delta)}</span>
-                        </div>
-                    </div>
-                )
-            })}
-            <div className="awr-cov-legend">
-                <span><i style={{ background: FINDINGS_FILL.passed }} />Passed</span>
-                <span><i style={{ background: FINDINGS_FILL.failed }} />Failed</span>
-                <span><i style={{ background: FINDINGS_FILL.untested }} />Not tested</span>
-            </div>
+                    ))}
+                </div>
+            </section>
+        ),
+    }, {
+        key: 'contact',
+        height: CONTACT_HEIGHT,
+        node: (
+            <section className="awr-contact">
+                <div className="awr-col awr-gap-4">
+                    <span className="awr-14 awr-strong">Questions about this report?</span>
+                    <span className="awr-13 awr-muted">Contact {CONTACT_EMAIL} for email support.</span>
+                </div>
+                <a className="awr-btn" href={`${window.location.origin}${dashboardPath}`}>Open live dashboard</a>
+            </section>
+        ),
+    }]
+}
+
+function closingTitle(details, compliance) {
+    if (details.length > 0) return 'Details & next steps'
+    return compliance.length > 0 ? 'Compliance & next steps' : 'Next steps'
+}
+
+/**
+ * The pages after page 1. Everything goes on one page when it fits; otherwise the details get their own
+ * page, and the last of them moves on when the closing page would hold only next steps.
+ */
+export function splitPages({ details, compliance, actions, dashboardPath }) {
+    const detailSections = details.filter(Boolean)
+    const complianceSections = compliance.filter(Boolean)
+    const closing = closingSections(actions, dashboardPath)
+    const closingPage = (moved) => ({
+        title: closingTitle(moved, complianceSections),
+        sections: [...moved, ...complianceSections, ...closing],
+    })
+
+    const single = closingPage(detailSections)
+    const height = single.sections.reduce((total, s) => total + s.height + SECTION_GAP, 0)
+    if (height <= PAGE_BODY_HEIGHT) return [single]
+
+    const keep = complianceSections.length > 0 ? detailSections.length : detailSections.length - 1
+    return [
+        { title: 'This week in detail', sections: detailSections.slice(0, keep) },
+        closingPage(detailSections.slice(keep)),
+    ]
+}
+
+/** Draws the pages from splitPages, numbered from page 2. */
+export function LaterPages({ pages, customer, period, product }) {
+    return pages.map((page, i) => (
+        <div key={page.title} className="awr-page awr-page-dense">
+            <ReportHeader page={i + 2} pageCount={pages.length + 1} period={period} customer={customer}
+                product={product} title={page.title} />
+            {page.sections.map((s) => <Fragment key={s.key}>{s.node}</Fragment>)}
+            <Footer customer={customer} />
         </div>
-    )
+    ))
 }
 
 export { SEVERITY_LABEL }

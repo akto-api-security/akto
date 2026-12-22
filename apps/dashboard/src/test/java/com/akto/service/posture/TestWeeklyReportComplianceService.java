@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -14,99 +15,68 @@ import java.util.Set;
 
 import org.junit.Test;
 
-import com.akto.dto.threat_detection.ComplianceClauseCoverage;
-import com.akto.dto.threat_detection.ComplianceClauseCoverage.ClauseHit;
-import com.akto.util.compliance.ComplianceSubClauseCatalog.SubClause;
+import com.mongodb.BasicDBObject;
 
 public class TestWeeklyReportComplianceService {
 
     @Test
-    public void guardrailCoveredCountsClausesHitInTheWindowOnly() {
-        ComplianceClauseCoverage doc = new ComplianceClauseCoverage();
-        Map<String, List<ClauseHit>> hits = new HashMap<>();
-        hits.put("LLM01 - Prompt Injection", Arrays.asList(hit(150), hit(50)));
-        hits.put("LLM02 - Sensitive Information Disclosure", Collections.singletonList(hit(50)));
-        hits.put("LLM06 - Excessive Agency", Collections.<ClauseHit>emptyList());
-        doc.setClauseHits(hits);
-
-        Set<String> covered = WeeklyReportComplianceService.guardrailCovered(doc, 100, 200);
-        assertEquals(Collections.singleton("LLM01 - Prompt Injection"), covered);
-        assertEquals(1, PostureService.countCoveredClauses(doc, 100, 200));
-        assertTrue(WeeklyReportComplianceService.guardrailCovered(null, 100, 200).isEmpty());
+    public void frameworkLabelMergesSpellingsAndKeepsUnknownKeys() {
+        assertEquals("ISO 27001", WeeklyReportComplianceService.frameworkLabel("ISO 27001"));
+        assertEquals("CIS Controls", WeeklyReportComplianceService.frameworkLabel("CIS CONTROLS"));
+        assertEquals("OWASP Agentic Top 10", WeeklyReportComplianceService.frameworkLabel("OWASP AGENTIC"));
+        assertEquals("OWASP Agentic Top 10", WeeklyReportComplianceService.frameworkLabel("OWASP AGENTIC TOP 10"));
+        assertEquals("Custom Framework", WeeklyReportComplianceService.frameworkLabel("Custom Framework"));
+        assertNull(WeeklyReportComplianceService.frameworkLabel(" "));
     }
 
     @Test
-    public void matchClauseAcceptsIdCodeAndLabel() {
-        SubClause byCode = WeeklyReportComplianceService.matchClause("OWASP LLM", "LLM01: Prompt Injection");
-        assertEquals("LLM01 - Prompt Injection", byCode.label);
+    public void anIssueCountsOncePerFrameworkEvenWithSeveralClausesOrSpellings() {
+        Map<String, List<String>> compliance = new LinkedHashMap<>();
+        compliance.put("ISO 27001", Arrays.asList("A.5.15", "A.8.20"));
+        compliance.put("OWASP AGENTIC", Collections.singletonList("Agentic01"));
+        compliance.put("OWASP AGENTIC TOP 10", Collections.singletonList("Agentic02"));
 
-        SubClause byLabel = WeeklyReportComplianceService.matchClause("OWASP LLM", "llm01 - prompt injection");
-        assertEquals("LLM01", byLabel.id);
-
-        SubClause byId = WeeklyReportComplianceService.matchClause("NIST AI Risk Management Framework", "Govern");
-        assertEquals("GOVERN - AI risk governance and culture", byId.label);
-
-        assertNull(WeeklyReportComplianceService.matchClause("OWASP LLM", "LLM"));
-        assertNull(WeeklyReportComplianceService.matchClause("OWASP LLM", ""));
+        Set<String> frameworks = WeeklyReportComplianceService.frameworksOf(compliance);
+        assertEquals(2, frameworks.size());
+        assertTrue(frameworks.contains("ISO 27001"));
+        assertTrue(frameworks.contains("OWASP Agentic Top 10"));
     }
 
     @Test
-    public void redTeamMarksTestedAndFailedClauses() {
-        WeeklyReportComplianceService.RedTeam out = new WeeklyReportComplianceService.RedTeam();
-        int[] unmatched = {0};
+    public void rowsSortByThisWeekThenByAll() {
+        Map<String, WeeklyReportComplianceService.Counts> counts = new HashMap<>();
+        counts.put("SOC 2", counts(10, 1));
+        counts.put("ISO 27001", counts(8, 4));
+        counts.put("OWASP LLM", counts(8, 4));
+        counts.put("Empty", counts(0, 0));
 
-        Map<String, List<String>> passing = new LinkedHashMap<>();
-        passing.put("OWASP LLM", Collections.singletonList("LLM01 - Prompt Injection"));
-        WeeklyReportComplianceService.addTestResult(out, passing, 4, 0, unmatched);
-
-        Map<String, List<String>> failing = new LinkedHashMap<>();
-        failing.put("owasp llm", Arrays.asList("LLM01", "LLM02", "not a clause"));
-        failing.put("OWASP AGENTIC", Collections.singletonList("Agentic01"));
-        WeeklyReportComplianceService.addTestResult(out, failing, 1, 2, unmatched);
-
-        // A test that did not run covers nothing.
-        WeeklyReportComplianceService.addTestResult(out, passing, 0, 0, unmatched);
-
-        assertEquals(setOf("LLM01 - Prompt Injection", "LLM02 - Sensitive Information Disclosure"),
-                out.tested.get("OWASP LLM"));
-        assertEquals(setOf("LLM01 - Prompt Injection", "LLM02 - Sensitive Information Disclosure"),
-                out.failed.get("OWASP LLM"));
-        assertEquals(Collections.singleton("Agentic01 - Agent Goal Manipulation"),
-                out.tested.get("OWASP Agentic Top 10"));
-        assertEquals(1, unmatched[0]);
+        List<BasicDBObject> rows = WeeklyReportComplianceService.rankedRows(counts, 0);
+        assertEquals(Arrays.asList("ISO 27001", "OWASP LLM", "SOC 2"), labels(rows));
+        assertEquals(4, rows.get(0).getInt("thisWeek"));
+        assertEquals(10, rows.get(2).getInt("total"));
     }
 
     @Test
-    public void uncoveredListsCatalogIdsNotInTheCoveredSet() {
-        List<String> uncovered = WeeklyReportComplianceService.uncoveredIds(
-                "NIST AI Risk Management Framework",
-                Collections.singleton("GOVERN - AI risk governance and culture"));
-        assertEquals(Arrays.asList("MAP", "MEASURE", "MANAGE"), uncovered);
+    public void rankedRowsCanKeepOnlyTheTopCategories() {
+        Map<String, WeeklyReportComplianceService.Counts> counts = new HashMap<>();
+        counts.put("MCP Security", counts(9, 2));
+        counts.put("Tool Misuse", counts(4, 3));
+        counts.put("Broken Auth", counts(1, 0));
+
+        List<BasicDBObject> rows = WeeklyReportComplianceService.rankedRows(counts, 2);
+        assertEquals(Arrays.asList("Tool Misuse", "MCP Security"), labels(rows));
     }
 
-    @Test
-    public void combinedCoverageIsTheUnionOfGuardrailAndRedTeamClauses() {
-        Set<String> guardrail = WeeklyReportComplianceService.guardrailCovered(coverageDoc(
-                "LLM01 - Prompt Injection", 150), 100, 200);
-        Set<String> redTeam = setOf("LLM01 - Prompt Injection", "LLM06 - Excessive Agency");
-        Set<String> combined = new java.util.LinkedHashSet<>(guardrail);
-        combined.addAll(redTeam);
-        assertEquals(2, combined.size());
+    private static WeeklyReportComplianceService.Counts counts(int total, int thisWeek) {
+        WeeklyReportComplianceService.Counts counts = new WeeklyReportComplianceService.Counts();
+        counts.total = total;
+        counts.thisWeek = thisWeek;
+        return counts;
     }
 
-    private static ComplianceClauseCoverage coverageDoc(String label, int ts) {
-        ComplianceClauseCoverage doc = new ComplianceClauseCoverage();
-        Map<String, List<ClauseHit>> hits = new HashMap<>();
-        hits.put(label, Collections.singletonList(hit(ts)));
-        doc.setClauseHits(hits);
-        return doc;
-    }
-
-    private static ClauseHit hit(int ts) {
-        return new ClauseHit("ref", ts, "policy");
-    }
-
-    private static Set<String> setOf(String... values) {
-        return new java.util.LinkedHashSet<>(Arrays.asList(values));
+    private static List<String> labels(List<BasicDBObject> rows) {
+        List<String> labels = new ArrayList<>();
+        for (BasicDBObject row : rows) labels.add(row.getString("label"));
+        return labels;
     }
 }

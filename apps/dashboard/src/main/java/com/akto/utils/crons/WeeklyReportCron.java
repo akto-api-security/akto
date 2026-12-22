@@ -17,7 +17,6 @@ import com.akto.listener.InitializerListener;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.notifications.email.SendgridEmail;
-import com.akto.service.posture.ComplianceClauseScanService;
 import com.akto.task.Cluster;
 import com.akto.util.Constants;
 import com.akto.utils.ReportRenderToken;
@@ -36,7 +35,6 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -253,9 +251,6 @@ public class WeeklyReportCron {
             return;
         }
 
-        // Once per schedule, before any PDF, so the printed report can read this week's clause hits.
-        scanComplianceForReport(schedule, accountId, category, run.weekStart());
-
         WeeklyReportEmail.Report report = new WeeklyReportEmail.Report(category, account.getName(),
                 run.weekStart(), InitializerListener.getDashboardBaseUrl() + category.getDashboardPath());
         logger.infoAndAddToDb("Weekly report " + category + " for account " + accountId + ", week " + report.weekStart
@@ -313,30 +308,13 @@ public class WeeklyReportCron {
         return response.getStatusCode();
     }
 
-    /**
-     * Scans the report week and the week before it, in UTC, matching the report page.
-     * A failed scan is logged and the report is still sent.
-     */
-    private static void scanComplianceForReport(WeeklyReportSchedule schedule, int accountId,
-            WeeklyReportCategory category, LocalDate weekStart) {
-        int scanStart = (int) weekStart.minusWeeks(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond();
-        int scanEnd = (int) weekStart.plusWeeks(1).atStartOfDay(ZoneOffset.UTC).toEpochSecond() - 1;
-        holdClaim(schedule.getId());
-        try {
-            ComplianceClauseScanService.run(accountId, category.getContextSource(), scanStart, scanEnd);
-        } catch (Exception e) {
-            logger.errorAndAddToDb(e, "Compliance clause scan failed for weekly report " + category
-                    + ", account " + accountId + ", week " + weekStart + ": " + e.getMessage());
-        }
-    }
-
     // "user 123 (name@company.com)": who a log line is about
     private static String reportUrl(WeeklyReportEmail.Report report) {
         return reportUrl(report.category, report.weekStart);
     }
 
     /** The report page puppeteer-replay prints for this product and week. */
-    public static String reportUrl(WeeklyReportCategory category, java.time.LocalDate weekStart) {
+    public static String reportUrl(WeeklyReportCategory category, LocalDate weekStart) {
         return StringUtils.defaultIfBlank(System.getenv(RENDER_URL_ENV), InitializerListener.getDashboardBaseUrl())
                 + category.getReportPath() + "?category=" + category.name() + "&week=" + weekStart;
     }
