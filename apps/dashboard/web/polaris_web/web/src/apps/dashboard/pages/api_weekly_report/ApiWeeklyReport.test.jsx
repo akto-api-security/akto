@@ -9,7 +9,9 @@ import dashboardApi from '../dashboard/api'
 import issuesApi from '../issues/api'
 import observeApi from '../observe/api'
 import testingApi from '../testing/api'
-import { ArgusWeeklyReportPages } from '../argus_weekly_report/ArgusWeeklyReport'
+import PersistStore from '@/apps/main/PersistStore'
+import ArgusWeeklyReport, { ArgusWeeklyReportPages } from '../argus_weekly_report/ArgusWeeklyReport'
+import { fetchArgusWeeklyReport } from '../argus_weekly_report/argusWeeklyReportData'
 import { AtlasWeeklyReportPages } from '../atlas_weekly_report/AtlasWeeklyReport'
 import { WEEK, PRODUCT_FEATURE, weeklyReportAccess } from '../weekly_report/shared'
 import { apiWeeklyReportAccess, fetchApiWeeklyReport } from './apiWeeklyReportData'
@@ -33,6 +35,7 @@ jest.mock('../testing/api', () => ({
     fetchSeverityInfoForIssues: jest.fn(), fetchSubCategoriesByTestSubTypes: jest.fn(),
 }))
 jest.mock('../threat_detection/api', () => ({}))
+jest.mock('../argus_weekly_report/argusWeeklyReportData', () => ({ fetchArgusWeeklyReport: jest.fn() }))
 jest.mock('../atlas_weekly_report/atlasWeeklyReportData', () => ({ riskLabel: () => null }))
 jest.mock('../dashboard/agenticPostureShared', () => ({ riskBand: () => null }))
 jest.mock('../weekly_report/styles.css', () => ({}))
@@ -226,14 +229,15 @@ test('a change from an unverified or newly discovered endpoint is never labeled 
     expect(report.changes.map((item) => item.change)).toEqual(['New'])
 })
 
+const argusReport = {
+    weekStart: monday, weekEnd: next - 1, score: { value: 0, delta: null }, agents: { total: 2, coveragePercent: 50 },
+    redTeam: { testsRun: 2, testsRunLastWeek: 1, failed: 0, categories: [] },
+    promptInjection: {}, guardrail: { trend: [{ weekStart: monday, blocked: 8 }], topPolicies: [], violations: 8 },
+    findings: { top: [], newThisWeek: {}, open: {} },
+}
+
 test('the shared layout retains Argus branding and the blocked attacks chart', () => {
-    const report = {
-        weekStart: monday, weekEnd: next - 1, score: { value: 0, delta: null }, agents: { total: 2, coveragePercent: 50 },
-        redTeam: { testsRun: 2, testsRunLastWeek: 1, failed: 0, categories: [] },
-        promptInjection: {}, guardrail: { trend: [{ weekStart: monday, blocked: 8 }], topPolicies: [], violations: 8 },
-        findings: { top: [], newThisWeek: {}, open: {} },
-    }
-    const { container } = render(<ArgusWeeklyReportPages report={report} />)
+    const { container } = render(<ArgusWeeklyReportPages report={argusReport} />)
     expect(screen.getAllByText('Argus')).toHaveLength(2)
     expect(container.querySelectorAll('.awr-page')).toHaveLength(2)
     expect(screen.getByLabelText('Attacks blocked, last 8 weeks').textContent).toBe('8')
@@ -255,16 +259,17 @@ test('combined product access respects SaaS entitlements and the local developme
     expect(apiWeeklyReportAccess().allowed).toBe(false)
 })
 
+const atlasReport = {
+    weekStart: monday, weekEnd: next - 1, score: { value: 0, delta: null },
+    endpoints: { thisWeek: 12, lastWeek: 10, stale7d: 0 },
+    discovery: { trend: [{ weekStart: monday, discovered: 9 }], agentsMcp: 2, agentsMcpLastWeek: 1,
+        unsanctioned: 0, unsanctionedLastWeek: 0, newlyDiscovered: [], topUnapproved: [] },
+    guardrail: { blocked: 1, blockedLastWeek: 0 },
+    findings: { top: [], newThisWeek: {}, open: {} },
+}
+
 test('the shared layout retains Atlas branding and charts discovered tools', () => {
-    const report = {
-        weekStart: monday, weekEnd: next - 1, score: { value: 0, delta: null },
-        endpoints: { thisWeek: 12, lastWeek: 10, stale7d: 0 },
-        discovery: { trend: [{ weekStart: monday, discovered: 9 }], agentsMcp: 2, agentsMcpLastWeek: 1,
-            unsanctioned: 0, unsanctionedLastWeek: 0, newlyDiscovered: [], topUnapproved: [] },
-        guardrail: { blocked: 1, blockedLastWeek: 0 },
-        findings: { top: [], newThisWeek: {}, open: {} },
-    }
-    const { container } = render(<AtlasWeeklyReportPages report={report} />)
+    const { container } = render(<AtlasWeeklyReportPages report={atlasReport} />)
     expect(screen.getAllByText('Atlas')).toHaveLength(2)
     expect(container.querySelectorAll('.awr-page')).toHaveLength(2)
     expect(screen.getByLabelText('AI tools discovered, last 8 weeks').textContent).toBe('9')
@@ -295,4 +300,73 @@ test.each([
     expect(weeklyReportAccess(PRODUCT_FEATURE.ARGUS).allowed).toBe(argus)
     expect(weeklyReportAccess(PRODUCT_FEATURE.ATLAS).allowed).toBe(atlas)
     expect(apiWeeklyReportAccess().allowed).toBe(api)
+})
+
+const compliance = { total: 5, thisWeek: 2, frameworks: [{ label: 'SOC 2', total: 5, thisWeek: 2 }], categories: [] }
+
+test.each([
+    ['Argus', ArgusWeeklyReportPages, () => argusReport, 'Open issues by framework', 'Open issues by framework, all and this week'],
+    ['Atlas', AtlasWeeklyReportPages, () => atlasReport, 'Violations by framework', 'Guardrail violations by framework, all and this week'],
+])('%s shows compliance bars, hides them when empty and reports a failed request', (_, Pages, base, title, chartLabel) => {
+    const { rerender } = render(<Pages report={{ ...base(), compliance }} />)
+    const chart = screen.getByLabelText(chartLabel)
+    expect(screen.getByText(title)).toBeTruthy()
+    expect(chart.textContent).toContain('SOC 2')
+    expect(chart.textContent).toContain('+2')
+    expect(chart.textContent).toContain('Before this week')
+    expect(chart.querySelector('.awr-cov-new').style.width).toBe('40%')
+
+    rerender(<Pages report={{ ...base(), compliance: { total: 0, thisWeek: 0, frameworks: [], categories: [] } }} />)
+    expect(screen.queryByText(title)).toBeNull()
+    expect(screen.queryByText('Compliance data is unavailable.')).toBeNull()
+
+    rerender(<Pages report={{ ...base(), compliance: null }} />)
+    expect(screen.getByText('Compliance data is unavailable.')).toBeTruthy()
+})
+
+describe('Argus agent names in print', () => {
+    let store
+    const finding = { name: 'Prompt leak', apiCollectionId: -797611530, severity: 'HIGH', status: 'OPEN', openDays: 3 }
+    const page = () => <MemoryRouter initialEntries={['/?category=AGENTIC&week=2026-12-07']}><ArgusWeeklyReport /></MemoryRouter>
+    const advance = (ms) => act(async () => {
+        jest.advanceTimersByTime(ms)
+        for (let i = 0; i < 10; i++) await Promise.resolve()
+    })
+    const renderArgus = async (top) => {
+        window.SCOPE_BASE_ROLE_MAPPING = { AGENTIC: 'ADMIN' }
+        store = { collectionsMap: {} }
+        PersistStore.mockImplementation((selector) => selector(store))
+        PersistStore.getState = () => store
+        fetchArgusWeeklyReport.mockResolvedValue({ ...argusReport, compliance, errors: {}, findings: { ...argusReport.findings, top } })
+        const view = render(page())
+        await advance(0)
+        return view
+    }
+    beforeEach(() => jest.useFakeTimers())
+    afterEach(() => jest.useRealTimers())
+
+    test('the printer waits for the names', async () => {
+        const { rerender } = await renderArgus([finding])
+        expect(screen.getByText('Top open findings')).toBeTruthy()
+        expect(window.__AKTO_REPORT_READY).toBe(false)
+        store = { collectionsMap: { [finding.apiCollectionId]: 'vulnerable-mcp-kong.akto.io' } }
+        rerender(page())
+        await advance(0)
+        expect(screen.getByText('vulnerable-mcp-kong.akto.io')).toBeTruthy()
+        expect(window.__AKTO_REPORT_READY).toBe(true)
+    })
+
+    test('a missing name delays the printer only up to the cap and never prints an ID', async () => {
+        await renderArgus([finding])
+        await advance(19000)
+        expect(window.__AKTO_REPORT_READY).toBe(false)
+        await advance(1000)
+        expect(window.__AKTO_REPORT_READY).toBe(true)
+        expect(screen.getByText('Unknown agent')).toBeTruthy()
+    })
+
+    test('a report without findings does not wait for names', async () => {
+        await renderArgus([])
+        expect(window.__AKTO_REPORT_READY).toBe(true)
+    })
 })

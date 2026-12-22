@@ -153,25 +153,25 @@ export function SeverityBoxes({ open, newThisWeek, compact, row }) {
     )
 }
 
-/** Rounded bar scaled to max; a vertical tick marks last week's level, and what is beyond it is new. */
-function CountTrack({ total, lastWeek, max }) {
+/** Rounded bar scaled to max; a vertical tick marks the count before this week, and what is beyond it is new. */
+function CountTrack({ total, beforeThisWeek, max }) {
     const fillWidth = max > 0 ? `${(total * 100) / max}%` : '0%'
-    const tickLeft = max > 0 ? `${(lastWeek * 100) / max}%` : null
+    const tickLeft = max > 0 ? `${(beforeThisWeek * 100) / max}%` : null
     return (
         <div className="awr-cov-track">
             <span className="awr-cov-fill" style={{ width: fillWidth, background: BAR_FILL }}>
-                {total > lastWeek && (
-                    <span className="awr-cov-new" style={{ width: `${((total - lastWeek) * 100) / total}%`, background: NEW_FILL }} />
+                {total > beforeThisWeek && (
+                    <span className="awr-cov-new" style={{ width: `${((total - beforeThisWeek) * 100) / total}%`, background: NEW_FILL }} />
                 )}
             </span>
             {tickLeft !== null && (
-                <span className="awr-cov-tick" style={{ left: tickLeft }} title={`Last week: ${fmt(lastWeek)}`} />
+                <span className="awr-cov-tick" style={{ left: tickLeft }} title={`Before this week: ${fmt(beforeThisWeek)}`} />
             )}
         </div>
     )
 }
 
-/** One bar per row: all-time count with last week marked by a vertical tick, capped to top 6. */
+/** One bar per row: all-time count with the count before this week marked by a vertical tick, capped to top 6. */
 export function AllVsWeekBars({ rows, seriesLabel, ariaLabel }) {
     const visible = rows.slice(0, MAX_BAR_ROWS)
     const hidden = rows.slice(MAX_BAR_ROWS)
@@ -181,12 +181,12 @@ export function AllVsWeekBars({ rows, seriesLabel, ariaLabel }) {
             {visible.map((row) => {
                 const total = row.total || 0
                 const added = Math.min(row.thisWeek || 0, total)
-                const lastWeek = total - added
+                const beforeThisWeek = total - added
                 return (
                     <div key={row.label} className="awr-cov-row">
                         <div className="awr-cov-name" title={row.label}>{row.label}</div>
                         <div className="awr-cov-bars">
-                            <CountTrack total={total} lastWeek={lastWeek} max={max} />
+                            <CountTrack total={total} beforeThisWeek={beforeThisWeek} max={max} />
                         </div>
                         <div className="awr-cov-meta">
                             <span className="awr-cov-count">{fmt(total)}</span>
@@ -200,7 +200,7 @@ export function AllVsWeekBars({ rows, seriesLabel, ariaLabel }) {
             <div className="awr-cov-legend">
                 <span><i style={{ background: BAR_FILL }} />{seriesLabel}</span>
                 <span><i style={{ background: NEW_FILL }} />New this week</span>
-                <span><i className="awr-cov-tick-swatch" />Last week</span>
+                <span><i className="awr-cov-tick-swatch" />Before this week</span>
             </div>
             {hidden.length > 0 && (
                 <p className="awr-gap-line">

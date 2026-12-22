@@ -65,16 +65,26 @@ public class ComplianceClauseScanService {
         long runStartMs = System.currentTimeMillis();
         List<GuardrailPolicies> policies = GuardrailPoliciesDao.instance.findAllSortedByCreatedTimestamp(0, 5000);
 
-        Map<String, Set<String>> mappedPolicies = policyNamesByFramework(policies);
+        // framework -> distinct policy names (== event filterId) mapped to it, restricted to
+        // policies that are active/enabled AND actually carry a compliance mapping — the same
+        // definition frameworkReadiness/complianceGapsSubScore already use.
+        Map<String, Set<String>> policyNamesByFramework = new LinkedHashMap<>();
+        for (GuardrailPolicies p : policies) {
+            for (String rawFramework : PostureService.policyComplianceFrameworks(p)) {
+                String canonical = ComplianceSubClauseCatalog.canonicalFramework(rawFramework);
+                if (canonical == null) continue; // not a framework this catalog knows sub-clauses for
+                policyNamesByFramework.computeIfAbsent(canonical, k -> new LinkedHashSet<>()).add(p.getName());
+            }
+        }
 
         loggerMaker.infoAndAddToDb(String.format(
                 "ComplianceClauseScan[account=%d] starting: %d framework(s) mapped from %d polic(y/ies), window=[%d,%d]",
-                accountId, mappedPolicies.size(), policies.size(), startTimestamp, endTimestamp));
+                accountId, policyNamesByFramework.size(), policies.size(), startTimestamp, endTimestamp));
 
         int frameworksSucceeded = 0;
         int totalExaminedAcrossRun = 0;
         int totalHitSamplesAcrossRun = 0;
-        for (Map.Entry<String, Set<String>> entry : mappedPolicies.entrySet()) {
+        for (Map.Entry<String, Set<String>> entry : policyNamesByFramework.entrySet()) {
             String framework = entry.getKey();
             try {
                 FrameworkScanResult result = scanFramework(accountId, contextSource, framework,
@@ -93,72 +103,8 @@ public class ComplianceClauseScanService {
         loggerMaker.infoAndAddToDb(String.format(
                 "ComplianceClauseScan[account=%d] finished in %dms: %d/%d framework(s) succeeded, "
                         + "%d message(s) examined, %s overall insertion success ratio",
-                accountId, elapsedMs, frameworksSucceeded, mappedPolicies.size(),
+                accountId, elapsedMs, frameworksSucceeded, policyNamesByFramework.size(),
                 totalExaminedAcrossRun, ratioString(totalHitSamplesAcrossRun, totalExaminedAcrossRun)));
-    }
-
-    /**
-     * Framework -> distinct policy names mapped to it, restricted to policies that are active and
-     * carry a compliance mapping the catalog knows. Same definition the posture page uses.
-     */
-    static Map<String, Set<String>> policyNamesByFramework(List<GuardrailPolicies> policies) {
-        Map<String, Set<String>> byFramework = new LinkedHashMap<>();
-        if (policies == null) return byFramework;
-        for (GuardrailPolicies p : policies) {
-            for (String rawFramework : PostureService.policyComplianceFrameworks(p)) {
-                String canonical = ComplianceSubClauseCatalog.canonicalFramework(rawFramework);
-                if (canonical == null) continue;
-                byFramework.computeIfAbsent(canonical, k -> new LinkedHashSet<>()).add(p.getName());
-            }
-        }
-        return byFramework;
-    }
-
-    /**
-     * Combines stored hits with a scan's new hits. The same refId is kept once (the newer
-     * timestamp wins), then the newest hits are kept up to {@link #MAX_HITS_PER_CLAUSE}.
-     */
-    static Map<String, List<ClauseHit>> mergeHits(Map<String, List<ClauseHit>> existing,
-            Map<String, List<ClauseHit>> fresh) {
-        Map<String, List<ClauseHit>> merged = new LinkedHashMap<>();
-        addHits(merged, existing);
-        addHits(merged, fresh);
-        for (Map.Entry<String, List<ClauseHit>> e : merged.entrySet()) {
-            e.setValue(dedupeAndCap(e.getValue()));
-        }
-        return merged;
-    }
-
-    private static void addHits(Map<String, List<ClauseHit>> merged, Map<String, List<ClauseHit>> source) {
-        if (source == null) return;
-        for (Map.Entry<String, List<ClauseHit>> e : source.entrySet()) {
-            if (e.getKey() == null || e.getValue() == null) continue;
-            merged.computeIfAbsent(e.getKey(), k -> new ArrayList<>()).addAll(e.getValue());
-        }
-    }
-
-    private static List<ClauseHit> dedupeAndCap(List<ClauseHit> hits) {
-        List<ClauseHit> sorted = new ArrayList<>();
-        for (ClauseHit hit : hits) {
-            if (hit != null) sorted.add(hit);
-        }
-        sorted.sort((a, b) -> Integer.compare(b.getTimestamp(), a.getTimestamp()));
-        Map<String, ClauseHit> byRef = new LinkedHashMap<>();
-        List<ClauseHit> withoutRef = new ArrayList<>();
-        for (ClauseHit hit : sorted) {
-            if (hit.getRefId() == null || hit.getRefId().isEmpty()) {
-                withoutRef.add(hit);
-                continue;
-            }
-            byRef.putIfAbsent(hit.getRefId(), hit);
-        }
-        List<ClauseHit> kept = new ArrayList<>(byRef.values());
-        kept.addAll(withoutRef);
-        kept.sort((a, b) -> Integer.compare(b.getTimestamp(), a.getTimestamp()));
-        if (kept.size() > MAX_HITS_PER_CLAUSE) {
-            return new ArrayList<>(kept.subList(0, MAX_HITS_PER_CLAUSE));
-        }
-        return kept;
     }
 
     /** Per-framework outcome, rolled up into the run-level summary log. */
@@ -233,13 +179,9 @@ public class ComplianceClauseScanService {
                     refIdToFilterId, refIdToTimestamp, clauseHits, suggestedClauses);
         }
 
-        ComplianceClauseCoverage existing = ComplianceClauseCoverageDao.instance.findOne(Filters.eq("_id", framework));
-        Map<String, List<ClauseHit>> mergedHits = mergeHits(
-                existing == null ? null : existing.getClauseHits(), clauseHits);
-
         ComplianceClauseCoverage doc = new ComplianceClauseCoverage();
         doc.setId(framework);
-        doc.setClauseHits(mergedHits);
+        doc.setClauseHits(clauseHits);
         doc.setSuggestedClauses(suggestedClauses);
         doc.setTotalClauses(ComplianceSubClauseCatalog.totalClauses(framework));
         doc.setLastScannedAt(Context.now());
@@ -260,7 +202,7 @@ public class ComplianceClauseScanService {
                 "ComplianceClauseScan[account=%d] framework=%s: done — %d message(s) examined across %d batch(es), "
                         + "%d/%d clause(s) covered, %d catalog-improvement suggestion(s), DB insertion %s, "
                         + "%s message-level insertion success ratio",
-                accountId, framework, examined, batchIndex, mergedHits.size(),
+                accountId, framework, examined, batchIndex, clauseHits.size(),
                 doc.getTotalClauses(), suggestedClauses.size(), insertSucceeded ? "succeeded" : "FAILED",
                 ratioString(hitSamples, examined)));
 

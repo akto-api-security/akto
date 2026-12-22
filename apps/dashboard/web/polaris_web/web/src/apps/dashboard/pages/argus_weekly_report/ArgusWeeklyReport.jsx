@@ -25,11 +25,27 @@ if (categoryOverride) {
 }
 
 const RED_TEAM_ROWS = 4
+const AGENT_NAMES_WAIT_MS = 20000 // the printer gives up after 60 seconds
 const STATUS_LABEL = { OPEN: 'Open', FIXED: 'Fixed', IGNORED: 'Ignored' }
 
 function agentName(apiCollectionId) {
     const map = PersistStore.getState().collectionsMap || {}
-    return map[apiCollectionId] || (apiCollectionId !== undefined ? `Agent ${apiCollectionId}` : '–')
+    return map[apiCollectionId] || (apiCollectionId !== undefined ? 'Unknown agent' : '–')
+}
+
+// Dashboard loads the agent names separately from the report. Print only once they are in, but never let
+// a slow or failed lookup hold back the report for good.
+function useAgentNamesSettled(report) {
+    const namesLoaded = PersistStore((state) => Object.keys(state.collectionsMap || {}).length > 0)
+    const [timedOut, setTimedOut] = useState(false)
+    const waiting = Boolean(report?.findings.top?.length) && !namesLoaded
+    useEffect(() => {
+        setTimedOut(false)
+        if (!waiting) return undefined
+        const timer = setTimeout(() => setTimedOut(true), AGENT_NAMES_WAIT_MS)
+        return () => clearTimeout(timer)
+    }, [waiting, report])
+    return !waiting || timedOut
 }
 
 // ---- Text and actions built from the numbers, with fixed rules ----
@@ -396,7 +412,7 @@ const ArgusWeeklyReport = () => {
     const [report, setReport] = useState(null)
     const [error, setError] = useState(null)
     const { allowed: eligible } = weeklyReportAccess(PRODUCT_FEATURE.ARGUS)
-    PersistStore((state) => state.collectionsMap)
+    const namesSettled = useAgentNamesSettled(report)
 
     const allowed = useWeeklyReportAccess('AGENTIC', eligible)
     useEffect(() => {
@@ -410,7 +426,7 @@ const ArgusWeeklyReport = () => {
         return () => { cancelled = true }
     }, [weekStart, allowed])
 
-    useReportReady(allowed, report, weekStart, error)
+    useReportReady(allowed, namesSettled ? report : null, weekStart, error)
     if (allowed === undefined) return null
     if (!allowed) return <div className="awr-scroll"><p className="awr-p awr-muted">The weekly report is available to admins of accounts that have it enabled.</p></div>
     if (error) return <div className="awr-scroll"><p className="awr-p">Could not build the report: {error}</p></div>

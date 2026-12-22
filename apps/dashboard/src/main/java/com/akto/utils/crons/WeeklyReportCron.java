@@ -43,28 +43,7 @@ import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Projections;
 import com.sendgrid.Response;
 
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
-import java.util.function.BiConsumer;
-import java.util.function.IntSupplier;
-
-/**
- * Sends the weekly report emails. Every 15 minutes one dashboard instance (callDibs) picks the schedules
- * that are due and emails each admin of the account the report as a PDF, printed through puppeteer-replay
- * with that admin's own access.
- * Akto controls the schedule, not the customer: every hour the job creates a schedule for each account that
- * has the report's billing feature. The send time is, first found: the account's schedule document, the
- * WEEKLY_REPORT document in common.configs, the product's time in code (WeeklyReportCategory). Changing it in
- * the DB moves already scheduled runs within the hour, with no release.
- * One cluster-wide poller. Synchronization failures must not block deliveries that already have a schedule.
- */
+/** One cluster-wide poller. Synchronization failures must not block deliveries that already have a schedule. */
 public class WeeklyReportCron {
     private static final LoggerMaker logger = new LoggerMaker(WeeklyReportCron.class, LogDb.DASHBOARD);
     private static final String DIBS = "weekly-report-scheduler";
@@ -304,7 +283,7 @@ public class WeeklyReportCron {
     }
 
     /** The report page puppeteer-replay prints for this product and week. */
-    public static String reportUrl(WeeklyReportCategory category, LocalDate weekStart) {
+    public static String reportUrl(WeeklyReportCategory category, java.time.LocalDate weekStart) {
         return StringUtils.defaultIfBlank(System.getenv(RENDER_URL_ENV), InitializerListener.getDashboardBaseUrl())
                 + category.getReportPath() + "?category=" + category.name() + "&week=" + weekStart;
     }

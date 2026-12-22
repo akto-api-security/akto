@@ -201,7 +201,7 @@ export async function fetchAtlasWeeklyReport(weekStart) {
         postureSummary: () => dashboardApi.fetchPostureSummary(weekStart, weekEnd),
         compliance: async () => {
             const [complianceMap, paged] = await Promise.all([
-                loadGuardrailComplianceMap(false, { throwOnError: true }),
+                loadGuardrailComplianceMap(true, { throwOnError: true }),
                 fetchAllPagesWithTotal(async (skip, limit) => {
                     const resp = await threatApi.fetchSuspectSampleData(
                         skip, [], [], [], [], { detectedAt: -1 }, 0, weekEnd, [], limit, 'ACTIVE',

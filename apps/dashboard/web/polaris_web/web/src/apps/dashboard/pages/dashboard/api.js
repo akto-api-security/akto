@@ -303,7 +303,7 @@ const api = {
         })
     },
 
-    // Compliance coverage for one weekly-report week; the product comes from the dashboard category.
+    // Argus open issues by compliance framework and attack category, up to the end of a weekly-report week.
     fetchWeeklyReportCompliance: async (startTimestamp, endTimestamp) => {
         return await request({
             url: '/api/fetchWeeklyReportCompliance',
