@@ -14,6 +14,7 @@ import com.akto.dto.traffic.CollectionTags;
 import com.akto.dto.traffic.SampleData;
 import com.akto.dto.upload.FileUpload;
 import com.akto.log.LoggerMaker;
+import com.akto.mcp.JsonRpcSseResponse;
 import com.akto.testing.ApiExecutor;
 import com.akto.testing.HostValidator;
 import com.akto.util.Constants;
@@ -360,6 +361,10 @@ public class AgentImportAction extends UserAction{
                 : new OriginalHttpRequest(url, "", method, body, headers, "HTTP/1.1");
 
         addCustomHeaders(headers);
+        if (!webSocket && "POST".equals(method) && JsonRpcSseResponse.requestId(body) != null
+                && HttpRequestResponseUtils.getHeaderValue(headers, HttpRequestResponseUtils.HEADER_ACCEPT) == null) {
+            headers.put(HttpRequestResponseUtils.HEADER_ACCEPT, Collections.singletonList(JsonRpcSseResponse.DEFAULT_ACCEPT));
+        }
         return request;
     }
 
@@ -402,6 +407,8 @@ public class AgentImportAction extends UserAction{
                 handshakeHeaders.putAll(response.getHeaders());
             }
             response = new OriginalHttpResponse(response.getBody(), new HashMap<>(), response.getStatusCode());
+        } else {
+            response = resolveStreamedResponse(body, response);
         }
 
         try {
@@ -440,6 +447,36 @@ public class AgentImportAction extends UserAction{
         }
     }
 
+    private static OriginalHttpResponse resolveStreamedResponse(String requestBody, OriginalHttpResponse response) {
+        if (!HttpResponseParams.validHttpResponseCode(response.getStatusCode())
+                || !StringUtils.containsIgnoreCase(HttpRequestResponseUtils.getHeaderValue(response.getHeaders(),
+                        HttpRequestResponseUtils.CONTENT_TYPE), HttpRequestResponseUtils.TEXT_EVENT_STREAM_CONTENT_TYPE)) {
+            return response;
+        }
+
+        JsonNode requestId = JsonRpcSseResponse.requestId(requestBody);
+        if (requestId == null) {
+            return response;
+        }
+        JsonNode result = JsonRpcSseResponse.findBufferedReply(requestId, response.getBody());
+        if (result == null) {
+            throw new IllegalStateException("The event stream ended without a matching JSON-RPC response");
+        }
+        if (result.hasNonNull("error") || !result.hasNonNull("result")
+                || result.path("result").path("isError").booleanValue()) {
+            throw new IllegalStateException("The endpoint returned a JSON-RPC error or a failed tool result");
+        }
+
+        Map<String, List<String>> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        headers.putAll(response.getHeaders());
+        headers.remove(HttpRequestResponseUtils.CONTENT_TYPE);
+        headers.remove("Content-Length");
+        headers.remove("Content-Encoding");
+        headers.remove("Transfer-Encoding");
+        headers.put("content-type", Collections.singletonList(HttpRequestResponseUtils.APPLICATION_JSON));
+        return new OriginalHttpResponse(result.toString(), headers, response.getStatusCode());
+    }
+
     // throws when the request got no response: its test role failed, mini-testing said why, or nothing answered
     private OriginalHttpResponse sendRequest(OriginalHttpRequest request, int hybridTimeoutSeconds) throws Exception {
         try {
@@ -455,10 +492,14 @@ public class AgentImportAction extends UserAction{
                 }
                 loggerMaker.info("Sending request via mini-testing " + miniTestingName + " for URL: " + url, LoggerMaker.LogDb.DASHBOARD);
                 try {
+                    if (!isWebSocketUrl(url) && JsonRpcSseResponse.forPost(request.getMethod(), request.getBody()) != null) {
+                        request.getHeaders().put(JsonRpcSseResponse.MINI_TESTING_HEADER, Collections.singletonList("true"));
+                    }
                     response = com.akto.testing.Utils.runRequestOnHybridTesting(request, miniTestingName, hybridTimeoutSeconds);
                 } finally {
-                    // the role id is for mini-testing only, never part of the saved sample
+                    // These headers are for mini-testing only.
                     request.getHeaders().remove(Constants.AKTO_TEST_ROLE_ID_HEADER);
+                    request.getHeaders().remove(JsonRpcSseResponse.MINI_TESTING_HEADER);
                 }
                 takeAppliedAuth(response, request.getHeaders());
             } else {
@@ -467,7 +508,7 @@ public class AgentImportAction extends UserAction{
                     // replaces auth headers that are present in the sample
                     TestRoleAuthUtils.applyTestRoleAuth(request, testRoleId);
                 }
-                response = ApiExecutor.sendRequest(request, false, null, false, new ArrayList<>(), HostValidator.SKIP_SSRF_CHECK);
+                response = ApiExecutor.sendAgentImportRequest(request, HostValidator.SKIP_SSRF_CHECK);
             }
             if (response == null || response.getStatusCode() <= 0) {
                 throw new Exception(noResponseReason(response));

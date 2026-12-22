@@ -20,7 +20,9 @@ import com.akto.dto.testing.HardcodedAuthParam;
 import com.akto.dto.testing.TestRoles;
 import com.akto.dto.testing.TestingRun;
 import com.akto.dto.testing.sources.AuthWithCond;
+import com.akto.mcp.JsonRpcSseResponse;
 import com.akto.util.enums.LoginFlowEnums;
+import com.mongodb.BasicDBObject;
 import org.bson.types.ObjectId;
 import com.akto.dto.traffic.Key;
 import com.akto.dto.traffic.SampleData;
@@ -196,6 +198,42 @@ public class TestAgentImportActionWebSocket extends MongoBasedTest {
 
         assertEquals(FileUpload.UploadStatus.FAILED, status.getUploadStatus());
         assertEquals("Mini-testing mt-1: Could not apply test role pdh-user: login failed", status.getErrorMessage());
+    }
+
+    @Test
+    public void testHttpStreamPreviewUsesTheMatchingMiniTestingResponse() throws Exception {
+        String result = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Hello\"}]}}";
+        String stream = "event: message\n"
+            + "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n"
+            + "data: {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}\n\n"
+            + "event: message\ndata: " + result + "\n\n";
+        Map<String, List<String>> responseHeaders = new HashMap<>();
+        responseHeaders.put("Content-Type", Collections.singletonList("text/event-stream"));
+        responseHeaders.put("Content-Length", Collections.singletonList(String.valueOf(stream.length())));
+        AtomicReference<TestingRunPlayground> seen = new AtomicReference<>();
+        Thread miniTesting = fakeMiniTesting(new OriginalHttpResponse(stream, responseHeaders, 200), seen);
+
+        AgentImportAction action = new AgentImportAction();
+        action.setUrl("https://agent.example.com/api/mcp");
+        action.setMiniTestingName("mt-1");
+        action.setTestOnly(true);
+        action.setRequestBody("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"ask_agent\"}}");
+
+        assertEquals("SUCCESS", action.importFromUrl());
+        miniTesting.join();
+        AgentImportAction status = awaitImport(action);
+        assertEquals(status.getErrorMessage(), FileUpload.UploadStatus.SUCCEEDED, status.getUploadStatus());
+        assertEquals("POST", seen.get().getOriginalHttpRequest().getMethod());
+        assertEquals(Collections.singletonList("application/json, text/event-stream"),
+                seen.get().getOriginalHttpRequest().getHeaders().get("accept"));
+        assertEquals(Collections.singletonList("true"),
+                seen.get().getOriginalHttpRequest().getHeaders().get(JsonRpcSseResponse.MINI_TESTING_HEADER));
+        BasicDBObject sample = BasicDBObject.parse(status.getSampleMessage());
+        assertEquals("https://agent.example.com/api/mcp", sample.getString("path"));
+        assertEquals(result, sample.getString("responsePayload"));
+        assertEquals("application/json", sample.getString("contentType"));
+        assertFalse(BasicDBObject.parse(sample.getString("responseHeaders")).containsField("Content-Length"));
+        assertFalse(BasicDBObject.parse(sample.getString("requestHeaders")).containsField(JsonRpcSseResponse.MINI_TESTING_HEADER));
     }
 
     @Test
