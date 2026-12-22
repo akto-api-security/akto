@@ -10,13 +10,14 @@ import (
 )
 
 const webhookEnvVar = "AKTO_SLACK_ALERT_WEBHOOK"
+const MissingWebhookLogMessage = "No Slack webhook configured (AKTO_SLACK_ALERT_WEBHOOK not set), skipping alert"
 
 // SendAlert sends a Slack alert to the webhook URL configured via AKTO_SLACK_ALERT_WEBHOOK.
 // If the env variable is not set, the alert is skipped with a warning log.
 func SendAlert(logger *zap.Logger, message string) {
 	webhookURL := os.Getenv(webhookEnvVar)
 	if webhookURL == "" {
-		logger.Warn("No Slack webhook configured (AKTO_SLACK_ALERT_WEBHOOK not set), skipping alert",
+		logger.Warn(MissingWebhookLogMessage,
 			zap.String("message", message))
 		return
 	}

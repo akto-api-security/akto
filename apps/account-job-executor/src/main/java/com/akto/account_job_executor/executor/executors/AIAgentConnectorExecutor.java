@@ -1,6 +1,7 @@
 package com.akto.account_job_executor.executor.executors;
 
 import com.akto.account_job_executor.executor.AccountJobExecutor;
+import com.akto.account_job_executor.executor.executors.datadog.DatadogSpanImport;
 import com.akto.dao.context.Context;
 import com.akto.dto.jobs.AccountJob;
 import com.akto.jobs.executors.salesforce.IngestorClient;
@@ -74,6 +75,10 @@ public class AIAgentConnectorExecutor extends AccountJobExecutor {
 
             case CONNECTOR_TYPE_NEW_RELIC:
                 new NewRelicSpanImport(job).run();
+                break;
+
+            case CONNECTOR_TYPE_DATADOG:
+                new DatadogSpanImport(job).run();
                 break;
 
             case "SNOWFLAKE":

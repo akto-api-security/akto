@@ -1,26 +1,33 @@
 package com.akto.utils.weekly_report;
 
+import java.util.Map;
+
 import com.akto.billing.UsageMetricUtils;
+import com.akto.dto.billing.FeatureAccess;
 import com.akto.util.DashboardMode;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 
 /**
- * The products that send a weekly report. Adding a product (API Security) means adding an entry here,
+ * The products that send a weekly report. Adding a product means adding an entry here,
  * plus its report page and that page's APIs in ReportRenderToken.
  * Each product sends at its own hour on Monday morning, in the account's timezone, so an account's reports
- * do not all arrive together: Argus at 8, Atlas at 9, then API Security at 10 when it is added.
+ * do not all arrive together: Argus at 8, Atlas at 9, then API Security at 10.
  */
 public enum WeeklyReportCategory {
 
     AGENTIC(CONTEXT_SOURCE.AGENTIC, "Akto Argus", "Argus",
             "/dashboard/argus/report/weekly", "/dashboard/agentic-dashboard",
             UsageMetricUtils.FEATURE_SECURITY_TYPE_AGENTIC,
-            "how your AI agents fared this week", 1, 8),
+            "how your AI agents fared this week", 1, 8, 19),
 
     ENDPOINT(CONTEXT_SOURCE.ENDPOINT, "Akto Atlas", "Atlas",
             "/dashboard/atlas/report/weekly", "/dashboard/security-posture",
             UsageMetricUtils.FEATURE_ENDPOINT_SECURITY,
-            "how AI is being used across your workforce this week", 1, 9);
+            "how AI is being used across your workforce this week", 1, 9, 20),
+
+    API(CONTEXT_SOURCE.API, "Akto API Security", "API Security",
+            "/dashboard/api-security/report/weekly", "/dashboard/home", null,
+            "how your API security posture changed this week", 1, 10, 21);
 
     /** One Stigg feature switches on every product's weekly report. */
     public static final String WEEKLY_REPORT_FEATURE = "ARGUS_WEEKLY_REPORT";
@@ -36,10 +43,11 @@ public enum WeeklyReportCategory {
     private final String productFeature;   // the account has the product
     private final String summary;          // the one-line summary in the email body
     private final int dayOfWeek;           // when it is sent, unless the account's schedule overrides it:
+    private final int testHour;
     private final int hour;                // ISO day of week (1 = Monday) and hour, in the account's timezone
 
     WeeklyReportCategory(CONTEXT_SOURCE contextSource, String productName, String shortName, String reportPath,
-                         String dashboardPath, String productFeature, String summary, int dayOfWeek, int hour) {
+                         String dashboardPath, String productFeature, String summary, int dayOfWeek, int hour, int testHour) {
         this.contextSource = contextSource;
         this.productName = productName;
         this.shortName = shortName;
@@ -49,6 +57,7 @@ public enum WeeklyReportCategory {
         this.summary = summary;
         this.dayOfWeek = dayOfWeek;
         this.hour = hour;
+        this.testHour = testHour;
     }
 
     /** The category of the dashboard the user is in, or null when that dashboard has no weekly report. */
@@ -70,17 +79,27 @@ public enum WeeklyReportCategory {
      * Real local development: LOCAL_DEPLOY and not SaaS. SaaS also uses DASHBOARD_MODE=local_deploy
      * with IS_SAAS=true, so isLocalDeployment() alone would bypass Stigg for every SaaS account.
      */
-    static boolean isLocalDev() {
+    public static boolean isLocalDev() {
         return DashboardMode.isLocalDeployment() && !DashboardMode.isSaasDeployment();
     }
 
     static boolean localCronEnabled(String envValue) {
-        return "true".equalsIgnoreCase(envValue);
+        return "true".equalsIgnoreCase(envValue) || "test".equalsIgnoreCase(envValue);
     }
 
+    // API Security is assigned through product roles. It has no separate Stigg feature.
     private boolean isGranted(int accountId) {
-        return UsageMetricUtils.getFeatureAccessSaas(accountId, productFeature).getIsGranted()
-                && UsageMetricUtils.getFeatureAccessSaas(accountId, WEEKLY_REPORT_FEATURE).getIsGranted();
+        return UsageMetricUtils.getFeatureAccessSaas(accountId, WEEKLY_REPORT_FEATURE).getIsGranted()
+                && (productFeature == null || UsageMetricUtils.getFeatureAccessSaas(accountId, productFeature).getIsGranted());
+    }
+
+    public boolean hasProductGrant(Map<String, FeatureAccess> grants) {
+        return productFeature == null || (grants.get(productFeature) != null && grants.get(productFeature).getIsGranted());
+    }
+
+    /** Stagger test times in the same order as production, in the configured test timezone. */
+    public int defaultTestHour() {
+        return testHour;
     }
 
     /** View, manual PDF download, and report-token filter. Local dev skips Stigg. */
@@ -88,7 +107,7 @@ public enum WeeklyReportCategory {
         return isLocalDev() || isGranted(accountId);
     }
 
-    /** Cron create/send. Local dev needs WEEKLY_REPORT_LOCAL_CRON=true; SaaS always uses Stigg. */
+    /** Cron create/send. Local dev needs an explicit cron mode; SaaS always uses Stigg. */
     public boolean isScheduledFor(int accountId) {
         return isScheduledFor(accountId, System.getenv(LOCAL_CRON_ENV));
     }

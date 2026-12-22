@@ -126,6 +126,8 @@ function About() {
         acceptableFix: false
     })
     const [blockLogs, setBlockLogs] = useState(false)
+    const [redactGuardrailsPayloads, setRedactGuardrailsPayloads] = useState(null)
+    const [savingGuardrailsRedaction, setSavingGuardrailsRedaction] = useState(false)
     const [filterLogPolicy, setFilterLogPolicy] = useState([])
     const [filterLogPolicyText, setFilterLogPolicyText] = useState('')
 
@@ -164,6 +166,7 @@ function About() {
             setCompulsoryDescription(resp.compulsoryDescription)
         }
         setBlockLogs(resp.blockLogs || false)
+        setRedactGuardrailsPayloads(resp.redactGuardrailsPayloads !== false)
         const policyList = resp.filterLogPolicy || []
         setFilterLogPolicy(policyList)
         setFilterLogPolicyText(policyList.join('\n'))
@@ -463,6 +466,22 @@ function About() {
         func.setToast(true, false, "Block logs setting updated successfully.");
     }
 
+    const handleGuardrailsRedactionToggle = async (value) => {
+        if (savingGuardrailsRedaction || value === redactGuardrailsPayloads) {
+            return
+        }
+        setSavingGuardrailsRedaction(true)
+        try {
+            await settingRequests.updateGuardrailsRedaction(value)
+            setRedactGuardrailsPayloads(value)
+            func.setToast(true, false, "Guardrails redaction updated.")
+        } catch (error) {
+            func.setToast(true, true, "Failed to update Guardrails redaction.")
+        } finally {
+            setSavingGuardrailsRedaction(false)
+        }
+    }
+
     const handleFilterLogPolicySave = async () => {
         try {
             // Convert text to array by splitting on newlines and filtering empty strings
@@ -503,6 +522,15 @@ function About() {
                 />
             </VerticalStack>
         </VerticalStack>
+    )
+
+    const guardrailsRedactionToggle = (
+        <ToggleComponent
+            text="Redact Guardrails Events and Logs"
+            onToggle={handleGuardrailsRedactionToggle}
+            initial={redactGuardrailsPayloads}
+            disabled={redactGuardrailsPayloads === null || savingGuardrailsRedaction || !canCall('api/updateGuardrailsRedaction')}
+        />
     )
 
     const logSettingsComponent = (
@@ -794,6 +822,7 @@ function About() {
                                   <ToggleComponent text={"Auto-delete empty collections"} initial={enableEmptyCollectionCleanup} onToggle={handleEmptyCollectionCleanup} disabled={!canCall('api/toggleEmptyCollectionCleanup')} />
                                   {redundantUrlComp}
                                   {compulsoryDescriptionComponent}
+                                  {guardrailsRedactionToggle}
                                   {logSettingsComponent}
                                   <VerticalStack gap={1}>
                                       <Text color="subdued">Traffic alert threshold</Text>
@@ -819,6 +848,7 @@ function About() {
                     <VerticalStack gap={5}>
                     {redundantUrlComp}
                     {compulsoryDescriptionComponent}
+                    {guardrailsRedactionToggle}
                     {logSettingsComponent}
                     </VerticalStack>
                   </LegacyCard.Section>

@@ -9,16 +9,17 @@ import { useRadioGroupKeys } from '../components/useRadioGroupKeys';
 import { BLUEPRINTS, DEFAULT_BLOCKED_MESSAGE, SEVERITY_HELP, blueprintTags } from '../blueprints';
 import GuardrailTag from '../../components/GuardrailTag';
 import { CheckIcon } from '../../components/icons/GuardrailIcons';
-import { HeaderBlockedMessages, PolicyDetailsConfig } from '../../components/steps/PolicyDetailsStep';
 import WizardStepFooter from '../components/WizardStepFooter';
 import { SEVERITY_OPTIONS } from '../../utils';
 const INSERT_VARS = ['{policy_name}', '{event_id}', '{reason}'];
 // Ascending (Low → Critical), the reverse of SEVERITY_OPTIONS' declaration order.
 const SEVERITY_SEGMENTS = [...SEVERITY_OPTIONS].reverse().map(({ value, label }) => ({ value, label, showDot: true }));
-export default function BlueprintStep({ name, setName, description, setDescription, blockedMessage, setBlockedMessage, blockedMessageByHeader, setBlockedMessageByHeader, severity, setSeverity, applyToResponses, setApplyToResponses, applyBlueprint, onCancel, onNext, onCreate, creating = false, canCreate = false, }) {
+export default function BlueprintStep({ name, setName, description, setDescription, blockedMessage, setBlockedMessage, severity, setSeverity, applyToResponses, setApplyToResponses, applyBlueprint, onCancel, onNext, onCreate, creating = false, canCreate = false, }) {
     const [blueprintId, setBlueprintId] = useState('blank');
     const messageWrapRef = useRef(null);
-    const { isValid: canProceed } = PolicyDetailsConfig.validate({ name, blockedMessage, blockedMessageByHeader });
+    const nameOk = !!name.trim();
+    const messageOk = !!blockedMessage.trim();
+    const canProceed = nameOk && messageOk;
     const bpIds = BLUEPRINTS.map((b) => b.id);
     const onBpKey = useRadioGroupKeys(bpIds, blueprintId, (id) => {
         setBlueprintId(id);
@@ -122,7 +123,6 @@ export default function BlueprintStep({ name, setName, description, setDescripti
                 </div>
               </Labelled>
             </HorizontalGrid>
-            <HeaderBlockedMessages value={blockedMessageByHeader} onChange={setBlockedMessageByHeader} />
           </VerticalStack>
         </Box>
       </Card>

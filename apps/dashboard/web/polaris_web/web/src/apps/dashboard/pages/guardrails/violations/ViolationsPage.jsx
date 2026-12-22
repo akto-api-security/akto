@@ -859,7 +859,8 @@ function ViolationsDashboard({ summaryData, usernameMap, summary, onSeverityClic
     // and hidden on the demo account, which has no Agent Gateway writing GUARDRAIL_* metrics.
     // Everyone else gets Open/Other Violations side by side instead of stacked, since there's
     // no third column to fill the space next to them.
-    const isAktoUser = window.USER_NAME?.includes('@akto.io') && !func.isDemoAccount();
+    const { canCall } = usePermissions();
+    const isAktoUser = canCall('api/metrics') && window.USER_NAME?.includes('@akto.io') && !func.isDemoAccount();
 
     const openCard = (
         <SummaryPanel loading={summary.severity.loading || summary.counts.loading} error={summary.severity.error || summary.counts.error}>

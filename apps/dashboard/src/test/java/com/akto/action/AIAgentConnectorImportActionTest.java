@@ -136,4 +136,54 @@ public class AIAgentConnectorImportActionTest {
         assertFalse(AIAgentConnectorImportAction.applyGcpVertexAiConfig(config, SA_KEY, "", "us central1"));
         assertTrue(config.isEmpty());
     }
+
+    @Test
+    public void datadogIsAnAiAgentConnectorImportedEveryFiveMinutes() {
+        assertTrue(AIAgentConnectorUtils.isValidConnectorType("DATADOG"));
+        assertEquals(AIAgentConnectorConstants.JOB_TYPE_AI_AGENT_CONNECTOR, AIAgentConnectorUtils.getJobTypeForConnector("DATADOG"));
+        assertEquals(300, AIAgentConnectorImportAction.defaultIntervalSeconds("DATADOG"));
+    }
+
+    /** Job Info lists a job's config to the browser: the Datadog keys, the job token and the cursor must not be in it. */
+    @Test
+    public void jobInfoShowsNoDatadogKeyTokenOrCursor() {
+        Map<String, Object> config = new HashMap<>();
+        config.put("DATADOG_API_KEY", "k1");
+        config.put("DATADOG_APP_KEY", "k2");
+        config.put("DATADOG_SITE", "datadoghq.eu");
+        config.put("DATADOG_ML_APP", "support-copilot");
+        config.put("DATADOG_CURSOR_MS", "1800000000000");
+        config.put("DATA_INGESTION_SERVICE_URL", "https://x");
+        config.put("AKTO_JWT_TOKEN", "t");
+
+        Map<String, Object> shown = AIAgentConnectorConfigMap.getPublicConfig("DATADOG", config);
+
+        assertEquals(3, shown.size());
+        assertEquals("datadoghq.eu", shown.get("DATADOG_SITE"));
+        assertFalse(shown.containsKey("DATADOG_API_KEY"));
+        assertFalse(shown.containsKey("DATADOG_APP_KEY"));
+        assertFalse(shown.containsKey("AKTO_JWT_TOKEN"));
+        assertTrue(AIAgentConnectorConfigMap.getPrivateKeys("DATADOG").containsAll(
+                java.util.Arrays.asList("DATADOG_API_KEY", "DATADOG_APP_KEY", "AKTO_JWT_TOKEN")));
+    }
+
+    /** The import posts to http-proxy; New Relic keeps posting to ingestData from the same user-entered URL. */
+    @Test
+    public void httpProxyEndpointIsDerivedFromTheIngestionUrl() {
+        assertEquals("https://di.example.com/api/http-proxy", AIAgentConnectorUtils.getHttpProxyEndpoint("https://di.example.com").toString());
+        assertEquals("https://di.example.com/api/http-proxy", AIAgentConnectorUtils.getHttpProxyEndpoint("https://di.example.com/api/ingestData/").toString());
+        assertEquals("https://di.example.com/p/api/http-proxy", AIAgentConnectorUtils.getHttpProxyEndpoint("https://di.example.com/p/api/http-proxy").toString());
+        assertEquals("https://di.example.com/api/ingestData", AIAgentConnectorUtils.getDataIngestionEndpoint("https://di.example.com/api/http-proxy").toString());
+        assertEquals("https://di.example.com/api/ingestData", AIAgentConnectorUtils.getDataIngestionEndpoint("https://di.example.com").toString());
+        String withLogin = "https://" + "a" + ":" + "b" + "@di.example.com";
+        for (String bad : new String[]{null, "", "not a url", withLogin, "https://di.example.com?x=1", "https://di.example.com#f"}) {
+            assertEquals(bad, null, AIAgentConnectorUtils.getHttpProxyEndpoint(bad));
+        }
+    }
+
+    /** Datadog traces are imported after the fact, so they are tagged observe mode and can never be blocked. */
+    @Test
+    public void datadogIsAnObserveModeConnector() {
+        assertTrue(AIAgentConnectorConstants.OBSERVE_MODE_CONNECTORS.contains("datadog"));
+    }
 }

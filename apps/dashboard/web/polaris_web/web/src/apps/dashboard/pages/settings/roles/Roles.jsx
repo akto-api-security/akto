@@ -77,7 +77,7 @@ export function CreateRoleModal({ open, onClose, source, existingNames, onCreate
                             menuItems={rolesOptions}
                             initial={baseRole}
                             selected={setBaseRole}
-                            helpText={source ? "Collections, rules and permission changes are copied too." : "The role gets this built-in role's permissions. You can change them next."}
+                            helpText={source ? "Collections, rules and permission changes are copied too." : "You can add Traces and adjust other permissions after creating the role."}
                         />
                     </FormLayout>
                 </Form>

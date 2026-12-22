@@ -89,6 +89,10 @@ public class RBAC {
         }
 
         public ReadWriteAccess getReadWriteAccessForFeature(Feature feature) {
+            if (feature == Feature.TRACES_PAGE) {
+                // Never inherit sensitive content access from a group's default.
+                return this == Role.ADMIN ? ReadWriteAccess.READ : ReadWriteAccess.NO_ACCESS;
+            }
             if (feature == Feature.THREAT_SETTINGS) {
                 // same as threat protection unless a custom role overrides it
                 feature = Feature.THREAT_PROTECTION;

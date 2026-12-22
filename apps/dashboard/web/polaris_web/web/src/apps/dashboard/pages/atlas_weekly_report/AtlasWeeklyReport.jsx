@@ -2,6 +2,7 @@
 // Sections with nothing to show are left out.
 // Print route: /dashboard/atlas/report/weekly?category=ENDPOINT&week=YYYY-MM-DD
 // &debug=1 lists the API value behind every number.
+import { useReportReady, useWeeklyReportAccess } from '../weekly_report/useWeeklyReportAccess'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
@@ -332,10 +333,12 @@ const AtlasWeeklyReport = () => {
     const debug = searchParams.get('debug') === '1'
     const [report, setReport] = useState(null)
     const [error, setError] = useState(null)
-    const { allowed } = weeklyReportAccess(PRODUCT_FEATURE.ATLAS)
+    const { allowed: eligible } = weeklyReportAccess(PRODUCT_FEATURE.ATLAS)
 
+    const allowed = useWeeklyReportAccess('ENDPOINT', eligible)
     useEffect(() => {
         if (!allowed) return undefined
+        setError(null)
         let cancelled = false
         setReport(null)
         fetchAtlasWeeklyReport(weekStart)
@@ -344,10 +347,8 @@ const AtlasWeeklyReport = () => {
         return () => { cancelled = true }
     }, [weekStart, allowed])
 
-    useEffect(() => {
-        if (allowed && (report || error)) window.__AKTO_REPORT_READY = true
-    }, [allowed, report, error])
-
+    useReportReady(allowed, report, weekStart, error)
+    if (allowed === undefined) return null
     if (!allowed) return <div className="awr-scroll"><p className="awr-p awr-muted">The weekly report is available to admins of accounts that have it enabled.</p></div>
     if (error) return <div className="awr-scroll"><p className="awr-p">Could not build the report: {error}</p></div>
     if (!report) return <div className="awr-scroll"><p className="awr-p awr-muted awr-loading">Loading report…</p></div>

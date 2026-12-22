@@ -226,7 +226,9 @@ public class LLMObservabilityAction extends UserAction {
                 return SUCCESS.toUpperCase();
             int accountId = Context.accountId.get();
 
-            Boolean atlasFilter = CONTEXT_SOURCE.ENDPOINT.equals(Context.contextSource.get()) ? Boolean.TRUE : null;
+            Boolean atlasFilter = resolveContextAtlasFilter();
+            // Preserve the legacy unfiltered lookup only for admins outside Atlas.
+            if (!atlasFilter && isUserRoleAdmin()) atlasFilter = null;
             spans = client.fetchTraceDetail(accountId, traceId, atlasFilter);
 
             // Users limited to specific collections only see traces of their own agents
@@ -307,7 +309,9 @@ public class LLMObservabilityAction extends UserAction {
             if (!client.isConfigured()) return SUCCESS.toUpperCase();
             int accountId = Context.accountId.get();
 
-            filterChoices = client.fetchPromptFilters(accountId, startMs(), endMs());
+            // The Atlas sessions table must not offer users, devices or services from Argus.
+            Boolean product = isUserRoleAdmin() ? null : resolveContextAtlasFilter();
+            filterChoices = client.fetchPromptFilters(accountId, startMs(), endMs(), product);
 
             // Users limited to specific collections only get filter values of their own agents.
             // Users and devices cannot be narrowed by agent here, so they are not offered.
@@ -374,6 +378,7 @@ public class LLMObservabilityAction extends UserAction {
         return SUCCESS.toUpperCase();
     }
 
+    // Only admins get inline previews. Other roles reveal content through audited detail actions.
     private boolean isUserRoleAdmin() {
         return RBACDao.getCurrentRoleForUser(getSUser().getId(), Context.accountId.get()) == Role.ADMIN;
     }

@@ -204,6 +204,7 @@ public class RoleAction extends UserAction {
         switch (feature) {
             case "INVITE_MEMBERS": return "Invite users and change their roles";
             case "THREAT_PROTECTION": return "Threat protection";
+            case "TRACES_PAGE": return "Traces";
             case "THREAT_SETTINGS": return "Threat settings";
             case "AI_AGENTS": return "AI agents";
             case "API_COLLECTIONS": return "API collections";
@@ -287,7 +288,11 @@ public class RoleAction extends UserAction {
         for (Map.Entry<String, String> entry : permissionOverrides.entrySet()) {
             try {
                 Feature feature = Feature.valueOf(entry.getKey());
-                ReadWriteAccess.valueOf(entry.getValue());
+                ReadWriteAccess access = ReadWriteAccess.valueOf(entry.getValue());
+                if (feature == Feature.TRACES_PAGE && access != ReadWriteAccess.READ) {
+                    addActionError("Traces can only be granted read access.");
+                    return false;
+                }
                 if (!CustomRole.isOverridable(feature)) {
                     addActionError(featureLabel(entry.getKey()) + " can't be changed for a role.");
                     return false;

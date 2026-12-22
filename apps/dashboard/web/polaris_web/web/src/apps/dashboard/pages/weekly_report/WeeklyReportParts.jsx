@@ -1,4 +1,4 @@
-// Shared building blocks for product weekly reports (Argus, Atlas).
+// Shared building blocks for product weekly reports (Argus, Atlas, API Security).
 import { Fragment } from 'react'
 import { SEVERITIES, fmt, fmtDate } from './shared'
 
@@ -20,7 +20,19 @@ export const NOTE_HEIGHT = 28
 export const tableHeight = (rows) => 60 + rows * 42
 export const barsHeight = (rows) => 44 + Math.min(rows, MAX_BAR_ROWS) * 33 + (rows > MAX_BAR_ROWS ? NOTE_HEIGHT : 0)
 
-export function ReportHeader({ page, pageCount, period, customer, big, product, title }) {
+export function ReportContact({ dashboardUrl }) {
+    return (
+        <section className="awr-contact">
+            <div className="awr-col awr-gap-4">
+                <span className="awr-14 awr-strong">Questions about this report?</span>
+                <span className="awr-13 awr-muted">Contact {CONTACT_EMAIL} for email support.</span>
+            </div>
+            <a className="awr-btn" href={dashboardUrl}>Open live dashboard</a>
+        </section>
+    )
+}
+
+export function ReportHeader({ page, pageCount = 2, period, customer, big, product, title }) {
     return (
         <header className={big ? 'awr-header awr-header-big' : 'awr-header'}>
             <div className="awr-brand-row">
@@ -87,7 +99,7 @@ export function TrendSection({ buckets, wide, ...chart }) {
     )
 }
 
-function TrendChart({ buckets, weekStart, valueKey, ariaLabel, caption, wide }) {
+export function TrendChart({ buckets, weekStart, valueKey, ariaLabel, caption, wide }) {
     const max = Math.max(1, ...buckets.map((b) => b[valueKey] || 0))
     const width = wide ? 664 : 320
     const height = 108
@@ -107,7 +119,7 @@ function TrendChart({ buckets, weekStart, valueKey, ariaLabel, caption, wide }) 
                             <rect x={x} y={height - 16 - h} width={barWidth} height={h} rx="3"
                                 fill={current ? '#5B3FD6' : '#C9BFF2'} />
                             <text x={x + barWidth / 2} y={height - 20 - h} textAnchor="middle" fontSize="10" fill="#5D5A6B">
-                                {value > 0 ? fmt(value) : ''}
+                                {b[valueKey] === null ? '–' : value > 0 ? fmt(value) : ''}
                             </text>
                         </g>
                     )
@@ -252,15 +264,7 @@ function closingSections(actions, dashboardPath) {
     }, {
         key: 'contact',
         height: CONTACT_HEIGHT,
-        node: (
-            <section className="awr-contact">
-                <div className="awr-col awr-gap-4">
-                    <span className="awr-14 awr-strong">Questions about this report?</span>
-                    <span className="awr-13 awr-muted">Contact {CONTACT_EMAIL} for email support.</span>
-                </div>
-                <a className="awr-btn" href={`${window.location.origin}${dashboardPath}`}>Open live dashboard</a>
-            </section>
-        ),
+        node: <ReportContact dashboardUrl={`${window.location.origin}${dashboardPath}`} />,
     }]
 }
 

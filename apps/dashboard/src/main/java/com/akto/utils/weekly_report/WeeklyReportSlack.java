@@ -53,6 +53,7 @@ public class WeeklyReportSlack {
         String accountName;
         ZoneId zone = ZoneId.of("UTC");
         LocalDate weekStart;
+        boolean testing;
         int attempt = 1;
         int maxAttempts = 1;
         final List<String> sentTo = new ArrayList<>();
@@ -78,6 +79,11 @@ public class WeeklyReportSlack {
             return weekStart;
         }
 
+        public Run testing(boolean testing) {
+            this.testing = testing;
+            return this;
+        }
+
         public Run attempt(int attempt, int maxAttempts) {
             this.attempt = attempt;
             this.maxAttempts = maxAttempts;
@@ -100,6 +106,7 @@ public class WeeklyReportSlack {
     static String message(Run run, Outcome outcome, String reason, int nextAt) {
         String product = run.category == null ? "Weekly" : run.category.getProductName();
         StringBuilder text = new StringBuilder();
+        if (run.testing) text.append("*[TEST]* ");
         text.append(outcome.emoji).append(" *").append(escape(product)).append(" weekly report ").append(outcome.label).append("*\n");
         text.append("*Account:* ").append(escape(StringUtils.defaultIfBlank(run.accountName, "unknown")))
                 .append(" (").append(run.accountId).append(")\n");
@@ -108,17 +115,19 @@ public class WeeklyReportSlack {
             if (outcome != Outcome.SKIPPED) text.append("  ·  *Attempt:* ").append(run.attempt).append("/").append(run.maxAttempts);
             text.append("\n");
         }
-        if (!run.sentTo.isEmpty() || !run.failed.isEmpty()) {
+        if (run.testing) {
+            text.append("*Recipients:* ").append(run.sentTo.size()).append(" sent, ").append(run.failed.size()).append(" failed\n");
+        } else if (!run.sentTo.isEmpty() || !run.failed.isEmpty()) {
             text.append("*Sent to (").append(run.sentTo.size()).append("):* ")
                     .append(run.sentTo.isEmpty() ? "nobody" : escape(String.join(", ", run.sentTo))).append("\n");
         }
-        if (!run.failed.isEmpty()) {
+        if (!run.testing && !run.failed.isEmpty()) {
             text.append("*Not sent to (").append(run.failed.size()).append("):*\n");
             for (Map.Entry<String, String> entry : run.failed.entrySet()) {
                 text.append("• ").append(escape(entry.getKey())).append(": ").append(escape(shorten(entry.getValue()))).append("\n");
             }
         }
-        if (reason != null && run.failed.isEmpty()) {
+        if (reason != null && (run.testing || run.failed.isEmpty())) {
             text.append("*Reason:* ").append(escape(shorten(reason))).append("\n");
         }
         if (nextAt > 0) {
@@ -131,11 +140,16 @@ public class WeeklyReportSlack {
     /** The job itself failed, not one account. */
     static String jobFailed(Throwable e) {
         return ":rotating_light: *Weekly report job failed*: " + escape(shorten(e.getClass().getSimpleName() + ": " + e.getMessage()))
-                + "\nReports due now are retried on the next run, in 15 minutes.";
+                + "\nNext scheduler check in 15 minutes. Claimed deliveries have their own retry time.";
     }
 
     public static void post(Run run, Outcome outcome, String reason, int nextAt) {
         post(message(run, outcome, reason, nextAt));
+    }
+
+    public static void postJobFailed(String stage, Throwable e) {
+        post(":rotating_light: *Weekly report job failed* · " + stage + " · " + e.getClass().getSimpleName()
+                + "\nNext scheduler check in 15 minutes. Claimed deliveries have their own retry time.");
     }
 
     public static void postJobFailed(Throwable e) {

@@ -18,7 +18,7 @@ import Wrapped2025 from './Wrapped2025';
 import { isRewindSeason, REWIND_YEAR } from './rewind/rewindSeason';
 import './rewind/rewindLogo.css';
 import RewindLoading from './rewind/RewindLoading';
-import { isEndpointSecurityCategory, shortNameToCategory, CATEGORY_API_SECURITY, CATEGORY_AGENTIC_SECURITY, CATEGORY_ENDPOINT_SECURITY, CATEGORY_DAST } from '../../../../main/labelHelper';
+import { isEndpointSecurityCategory, hasScopeAccess, shortNameToCategory, CATEGORY_API_SECURITY, CATEGORY_AGENTIC_SECURITY, CATEGORY_ENDPOINT_SECURITY, CATEGORY_DAST } from '../../../../main/labelHelper';
 import insightsApi from '@/apps/dashboard/pages/observe/agentic/insights/insightsApi';
 import AskOverlayButton from '@/apps/dashboard/pages/dashboard/ask/AskOverlayButton';
 import { INSIGHT_GROUP, INSIGHT_GROUP_LABEL, INSIGHT_GROUP_ROUTE, INSIGHT_DEEP_LINK_PARAM } from '@/apps/dashboard/pages/observe/agentic/insights/insightsHelpers';
@@ -35,12 +35,6 @@ const DASHBOARD_CATEGORY_ORDER = [CATEGORY_API_SECURITY, CATEGORY_AGENTIC_SECURI
 
 // Accounts that only get Argus + Atlas in the product switcher (cosmetic gating only, not enforced by the backend).
 const ARGUS_ATLAS_ONLY_ACCOUNT_IDS = [1767812031];
-
-// Mirrors RBAC.getRoleForScope: once a scope mapping exists, a missing scope key is NO_ACCESS too.
-const hasScopeAccess = (mapping, scope) => {
-    const role = mapping?.[scope];
-    return !!role && role !== "NO_ACCESS" && role !== "NO ACCESS";
-};
 
 function ContentWithIcon({ icon, text, isAvatar = false }) {
     return (

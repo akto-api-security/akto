@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/akto-api-security/akto-endpoint-shield/mcp"
+	"github.com/akto-api-security/akto-endpoint-shield/mcp/localization"
 	"github.com/akto-api-security/akto-endpoint-shield/mcp/types"
 	"github.com/akto-api-security/guardrails-service/models"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
@@ -46,7 +47,6 @@ type anomalyCfg struct {
 }
 
 type policyCache struct {
-	blockedMessages              policyBlockedMessages
 	policies                     []types.Policy
 	auditPolicies                map[string]*types.AuditPolicy
 	compiledRules                map[string]*regexp.Regexp
@@ -87,6 +87,7 @@ type mcpListCache struct {
 
 // Service handles payload validation using akto-gateway library
 type Service struct {
+	messages              *localization.Resolver
 	config                *config.Config
 	dbClient              *dbabstractor.Client
 	processor             mcp.RequestProcessor // Default processor (skipThreat=false)
@@ -190,6 +191,9 @@ func NewService(cfg *config.Config, logger *zap.Logger) (*Service, error) {
 		schemaFetcher:       schemaFetcher,
 		skipPaths:           skipPaths,
 		threatAPIClient:     threatapi.NewClient(),
+	}
+	if cfg.LocalizationEnabled {
+		svc.messages = localization.New(localization.NewLingua(), dbClient, localization.AgentGuardTranslator{})
 	}
 	bp := mcp.GetScanBackpressureSnapshot()
 	logger.Info("Scan backpressure breaker active (mcp processor, remote-scanner boundary)",
@@ -1112,7 +1116,7 @@ func (s *Service) runPolicyRefresher() {
 func (s *Service) refreshPolicies() ([]types.Policy, map[string]*types.AuditPolicy, map[string]*regexp.Regexp, bool, error) {
 	s.logger.Info("Refreshing policies cache - fetching ALL policies")
 
-	policies, auditPolicies, compiledRules, hasAuditRules, blockedHostRules, ignorePhraseMatchersByPolicy, anomalyMap, decisions, blockedMessages, err := s.fetchAndParsePolicies()
+	policies, auditPolicies, compiledRules, hasAuditRules, blockedHostRules, ignorePhraseMatchersByPolicy, anomalyMap, decisions, err := s.fetchAndParsePolicies()
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -1122,7 +1126,6 @@ func (s *Service) refreshPolicies() ([]types.Policy, map[string]*types.AuditPoli
 
 	// Update cache with ALL policies
 	s.cache.policies = policies
-	s.cache.blockedMessages = blockedMessages
 	s.cache.auditPolicies = auditPolicies
 	s.cache.compiledRules = compiledRules
 	s.cache.hasAuditRules = hasAuditRules
@@ -1961,7 +1964,7 @@ func (s *Service) checkErrorAnomaly(ctx context.Context, params *models.Validate
 }
 
 // fetchAndParsePolicies fetches policies from database abstractor and parses them
-func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.AuditPolicy, map[string]*regexp.Regexp, bool, []mcp.BlockedHostRule, map[string]*ignorePhraseMatcher, map[string]*anomalyCfg, auditDecisions, policyBlockedMessages, error) {
+func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.AuditPolicy, map[string]*regexp.Regexp, bool, []mcp.BlockedHostRule, map[string]*ignorePhraseMatcher, map[string]*anomalyCfg, auditDecisions, error) {
 	var rawGuardrailPolicies, rawAuditPolicies []byte
 
 	g := new(errgroup.Group)
@@ -1983,22 +1986,19 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 		return nil
 	})
 	if err := g.Wait(); err != nil {
-		return nil, nil, nil, false, nil, nil, nil, auditDecisions{}, nil, err
+		return nil, nil, nil, false, nil, nil, nil, auditDecisions{}, err
 	}
 
 	// Parse the wrapper object containing guardrailPolicies array
 	var response struct {
-		GuardrailPolicies []struct {
-			mcp.GuardrailsPolicy
-			BlockedMessageByHeader json.RawMessage `json:"blockedMessageByHeader"`
-		} `json:"guardrailPolicies"`
+		GuardrailPolicies []mcp.GuardrailsPolicy `json:"guardrailPolicies"`
 	}
 	if err := json.Unmarshal(rawGuardrailPolicies, &response); err != nil {
 		s.logger.Error("Failed to parse guardrail policies",
 			zap.Error(err),
 			zap.Int("size", len(rawGuardrailPolicies)),
 			zap.String("rawResponsePreview", string(rawGuardrailPolicies[:min(len(rawGuardrailPolicies), 500)])))
-		return nil, nil, nil, false, nil, nil, nil, auditDecisions{}, nil, fmt.Errorf("failed to parse guardrail policies: %w", err)
+		return nil, nil, nil, false, nil, nil, nil, auditDecisions{}, fmt.Errorf("failed to parse guardrail policies: %w", err)
 	}
 
 	s.logger.Info("Parsed guardrail policies",
@@ -2006,12 +2006,10 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 
 	// Convert GuardrailsPolicy to Policy using library function
 	var policies []types.Policy
-	blockedMessages := make(policyBlockedMessages)
 	for _, gp := range response.GuardrailPolicies {
 		if gp.Active { // Only include active policies
-			policy := mcp.ConvertGuardrailsToPolicy(&gp.GuardrailsPolicy)
+			policy := mcp.ConvertGuardrailsToPolicy(&gp)
 			policies = append(policies, policy)
-			blockedMessages.add(policy, gp.BlockedMessageByHeader)
 		}
 	}
 
@@ -2124,7 +2122,7 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 		zap.Int("compiledRules", len(compiledRules)),
 		zap.Int("ignorePhrasePolicies", len(ignorePhraseMatchersByPolicy)))
 
-	return policies, auditPolicies, compiledRules, hasAuditRules, blockedHostRules, ignorePhraseMatchersByPolicy, anomalyMap, rejectedAuditDecisions(rawAuditPolicies), blockedMessages, nil
+	return policies, auditPolicies, compiledRules, hasAuditRules, blockedHostRules, ignorePhraseMatchersByPolicy, anomalyMap, rejectedAuditDecisions(rawAuditPolicies), nil
 }
 
 // validationContextFromParams builds mcp.ValidationContext from traffic params and explicit payload strings for the context.
@@ -2270,13 +2268,8 @@ func (s *Service) BackpressureSnapshot() mcp.ScanBackpressureSnapshot {
 	return mcp.GetScanBackpressureSnapshot()
 }
 
-// withValidationDeadline caps the synchronous validate path with a single
-// absolute deadline (config.ValidationTimeoutMs). It cascades to every parallel
-// policy goroutine, async scanner wait, and /scan call at once — because
-// executeAsyncTasks honors a parent deadline and context.WithTimeout takes the
-// earlier of parent/child — so the whole request fails open before the caller's
-// client timeout fires. The returned cancel must always be called. Returns the
-// ctx unchanged (with a no-op cancel) when disabled (<=0).
+// withValidationDeadline caps scanning and any subsequent block-message
+// localization. When disabled (<=0), the caller's context still applies.
 func (s *Service) withValidationDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
 	if s.config == nil || s.config.ValidationTimeoutMs <= 0 {
 		return ctx, func() {}
@@ -2479,6 +2472,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 
 	// Create validation context with full request metadata (matching batch flow)
 	valCtx := s.validationContextFromParams(params, sessionID, payloadBare, params.ResponsePayload, "ValidateRequest", mcpAllowedHostList, compiledRules)
+	s.preparePrompt(valCtx, params.RequestPayload, true)
 
 	// Narrow to the policies that apply to this server/device/user (or that the request names)
 	// so all subsequent checks only fire for rules that belong to them.
@@ -2517,7 +2511,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	if policyName, blocked := s.resolvePersonalAccountBlock(enforcing, valCtx.Tag, valCtx.FullRequest, params.Path, sessionID); blocked {
 		result := s.reportAndBlockPersonalAccount(ctx, params, payloadBare, sessionID, requestID, policyName, behaviourForPolicy(policies, policyName), severityForPolicy(policies, policyName))
 		result, activityID := s.pendingIfHumanApproval(ctx, result, policies, valCtx, params, payloadBare, sessionID)
-		s.applyBlockedMessage(result, enforcing, valCtx.RequestHeaders)
+		s.applyBlockedMessageWithBudget(ctx, result, enforcing, valCtx, payloadBare, false)
 		return result, activityID, nil
 	}
 
@@ -2525,7 +2519,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	if policyName, blocked := s.resolvePublicShareBlock(enforcing, params.Path, params.Method, payloadBare, sessionID); blocked {
 		result := s.reportAndBlockPublicShare(params, payloadBare, sessionID, requestID, policyName, behaviourForPolicy(policies, policyName), severityForPolicy(policies, policyName))
 		result, activityID := s.pendingIfHumanApproval(ctx, result, policies, valCtx, params, payloadBare, sessionID)
-		s.applyBlockedMessage(result, enforcing, valCtx.RequestHeaders)
+		s.applyBlockedMessageWithBudget(ctx, result, enforcing, valCtx, payloadBare, false)
 		return result, activityID, nil
 	}
 
@@ -2533,7 +2527,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	// policies scoped to this server are considered.
 	if blockResult := s.checkBlockedHost(params, valCtx, payloadBare, sessionID, requestID, enforcing); blockResult != nil {
 		blockResult, activityID := s.pendingIfHumanApproval(ctx, blockResult, policies, valCtx, params, payloadBare, sessionID)
-		s.applyBlockedMessage(blockResult, enforcing, valCtx.RequestHeaders)
+		s.applyBlockedMessageWithBudget(ctx, blockResult, enforcing, valCtx, payloadBare, false)
 		return blockResult, activityID, nil
 	}
 
@@ -2550,7 +2544,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	// Anomaly detection: check each filtered policy's anomaly config.
 	// Tool calls and errors are recorded per-policy so scoped limits are respected.
 	if blockResult := s.checkToolCallAnomaly(ctx, params, sessionID, policies, contextSource); blockResult != nil {
-		s.applyBlockedMessage(blockResult, policies, valCtx.RequestHeaders)
+		s.applyBlockedMessageWithBudget(ctx, blockResult, policies, valCtx, payloadBare, false)
 		return blockResult, "", nil
 	}
 
@@ -2681,7 +2675,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	// pending approval, which owns its own response. See upgradeBrowserAttachmentVerdict.
 	if activityID == "" {
 		s.upgradeBrowserAttachmentVerdict(result, params, sessionID)
-		s.applyBlockedMessage(result, policies, valCtx.RequestHeaders)
+		s.applyBlockedMessage(procCtx, result, policies, valCtx, payloadBare, false)
 	}
 	if activityID == "" && session.ShouldGenerateRequestSummary(result) {
 		if text := session.RequestSummaryInput(payload, finalPayload, result); text != "" {
@@ -2758,6 +2752,7 @@ func (s *Service) ValidateResponse(ctx context.Context, params *models.ValidateR
 
 	// Create validation context with full request metadata (matching batch flow)
 	valCtx := s.validationContextFromParams(params, sessionID, params.RequestPayload, responseBody, "ValidateResponse", mcpAllowedHostList, compiledRules)
+	s.preparePrompt(valCtx, params.RequestPayload, false)
 
 	// Narrow to the policies that apply to this server/device/user (or that the request names).
 	policies, ok := s.enforcedPolicies(policies, valCtx, params.PolicyName)
@@ -2838,7 +2833,7 @@ func (s *Service) ValidateResponse(ctx context.Context, params *models.ValidateR
 	// Anomaly detection: record error if tool call returned error status (4xx/5xx).
 	// Uses the same filtered policies from the request path.
 	if blockResult := s.checkErrorAnomaly(ctx, params, sessionID, policies, contextSource); blockResult != nil {
-		s.applyBlockedMessage(blockResult, policies, valCtx.RequestHeaders)
+		s.applyBlockedMessage(procCtx, blockResult, policies, valCtx, responseBodyBare, true)
 		return blockResult, "", nil
 	}
 
@@ -2865,7 +2860,7 @@ func (s *Service) ValidateResponse(ctx context.Context, params *models.ValidateR
 		zap.Int64("totalLatencyMs", time.Since(start).Milliseconds()))
 
 	result, activityID := s.pendingIfHumanApproval(ctx, result, policies, valCtx, params, responseBodyBare, sessionID)
-	s.applyBlockedMessage(result, policies, valCtx.RequestHeaders)
+	s.applyBlockedMessage(procCtx, result, policies, valCtx, responseBodyBare, true)
 	return result, activityID, nil
 }
 
@@ -3134,6 +3129,8 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 			CompiledRegexRules: compiledRules,
 		}
 
+		s.preparePrompt(valCtx, data.RequestPayload, false)
+
 		s.logger.Debug("ValidateBatch - created validation context for batch item",
 			zap.Int("index", i),
 			zap.String("contextSource", string(valCtx.ContextSource)),
@@ -3191,7 +3188,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 						Reason:       blockReason,
 					},
 				}
-				s.applyBlockedMessage(reqResult, enforcing, reqHeaders)
+				s.applyBlockedMessageWithBudget(ctx, reqResult, enforcing, valCtx, reqPayload, false)
 				result.RequestAllowed = false
 				result.RequestReason = reqResult.Reason
 				result.RequestBehaviour = behaviour
@@ -3217,7 +3214,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 						Reason:       blockReason,
 					},
 				}
-				s.applyBlockedMessage(reqResult, enforcing, reqHeaders)
+				s.applyBlockedMessageWithBudget(ctx, reqResult, enforcing, valCtx, reqPayload, false)
 				result.RequestAllowed = false
 				result.RequestReason = reqResult.Reason
 				result.RequestBehaviour = behaviour
@@ -3248,7 +3245,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 					Metadata:        processResult.Metadata,
 					Behaviour:       processResult.Behaviour,
 				}
-				s.applyBlockedMessage(reqResult, itemPolicies, reqHeaders)
+				s.applyBlockedMessageWithBudget(ctx, reqResult, itemPolicies, valCtx, reqPayload, false)
 				result.RequestAllowed = reqResult.Allowed
 				result.RequestModified = reqResult.Modified
 				result.RequestModifiedPayload = reqResult.ModifiedPayload
@@ -3273,7 +3270,7 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 					Metadata:        processResult.Metadata,
 					Behaviour:       processResult.Behaviour,
 				}
-				s.applyBlockedMessage(respResult, itemPolicies, reqHeaders)
+				s.applyBlockedMessageWithBudget(ctx, respResult, itemPolicies, valCtx, respPayload, true)
 				result.ResponseAllowed = respResult.Allowed
 				result.ResponseModified = respResult.Modified
 				result.ResponseModifiedPayload = respResult.ModifiedPayload

@@ -6,6 +6,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.publisher.KafkaDataPublisher;
 import com.akto.util.Constants;
 import com.akto.utils.AktoMetadataDirective;
+import com.akto.utils.DatadogVerdictView;
 import com.akto.utils.LitellmAgentEndpointRewrite;
 import com.akto.utils.LitellmDeviceHeartbeat;
 import com.akto.utils.LitellmUserRegistry;
@@ -94,6 +95,7 @@ public class HttpProxyAction extends ActionSupport {
                 }
             }
             LitellmVerdictView.apply(requestData);
+            DatadogVerdictView.apply(requestData);
             applyMcpHostRewrite(requestData);
             Map<String, Object> result = gateway.processHttpProxy(requestData);
 

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Badge, Box, HorizontalStack, Link, List, Text } from "@shopify/polaris";
 import func from "@/util/func";
+import { usePermissions } from "@/util/permissions";
 import {
     normalizeTopicHierarchy,
     buildTopicGuardrailPrefillForTopic,
@@ -21,6 +22,7 @@ export function makeTopicUrl(username, topic, subTopic) {
 }
 
 function TopicRow({ topic, subTopics, username, existingPolicyName, onCreateGuardrail, onViewGuardrail }) {
+    const { canCall } = usePermissions();
     const [hovered, setHovered] = useState(false);
     const label = func.toSentenceCase(topic);
 
@@ -47,7 +49,7 @@ function TopicRow({ topic, subTopics, username, existingPolicyName, onCreateGuar
                             ))}
                         </Text>
                     )}
-                    {hovered && (existingPolicyName ? (
+                    {hovered && canCall(existingPolicyName ? "api/fetchGuardrailPolicies" : "api/createGuardrailPolicy") && (existingPolicyName ? (
                         <Link onClick={() => onViewGuardrail(existingPolicyName)}>View guardrail</Link>
                     ) : (
                         <Link onClick={() => onCreateGuardrail(topic)}>Create guardrail</Link>
@@ -62,19 +64,20 @@ function TopicRow({ topic, subTopics, username, existingPolicyName, onCreateGuar
 // navigation for creating or opening one.
 export function useTopicGuardrailActions(topicHierarchy) {
     const navigate = useNavigate();
+    const { canCall } = usePermissions();
     const normalized = useMemo(() => normalizeTopicHierarchy(topicHierarchy), [topicHierarchy]);
     const topics = useMemo(() => Object.keys(normalized), [normalized]);
     const [existingByTopic, setExistingByTopic] = useState({});
 
     useEffect(() => {
-        if (topics.length === 0) { setExistingByTopic({}); return; }
+        if (!canCall("api/fetchGuardrailPolicies") || topics.length === 0) { setExistingByTopic({}); return; }
         let cancelled = false;
         fetchGuardrailPolicyNamesCached().then(names => {
             if (!cancelled) setExistingByTopic(findExistingPolicyPerTopic(names, topics));
         });
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [topics.join(",")]);
+    }, [canCall, topics.join(",")]);
 
     const create = (topic) => {
         const prefill = buildTopicGuardrailPrefillForTopic(topic, topicHierarchy);

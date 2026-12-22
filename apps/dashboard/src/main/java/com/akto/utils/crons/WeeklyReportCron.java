@@ -1,21 +1,32 @@
 package com.akto.utils.crons;
 
+import java.time.ZoneId;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import org.apache.commons.lang3.StringUtils;
+
 import com.akto.action.PDFDownloadService;
 import com.akto.dao.AccountsDao;
-import com.akto.dao.ConfigsDao;
 import com.akto.dao.RBACDao;
+import com.akto.dao.RbacCacheVersionDao;
 import com.akto.dao.UsersDao;
 import com.akto.dao.context.Context;
 import com.akto.dao.reports.WeeklyReportScheduleDao;
 import com.akto.dto.Account;
-import com.akto.dto.Config;
+import com.akto.dto.Config.WeeklyReportConfig;
 import com.akto.dto.RBAC.Role;
+import com.akto.dto.RBAC;
 import com.akto.dto.User;
-import com.akto.dto.reports.WeeklyReportSchedule;
 import com.akto.dto.reports.WeeklyReportSchedule.Status;
+import com.akto.dto.reports.WeeklyReportSchedule;
 import com.akto.listener.InitializerListener;
-import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.log.LoggerMaker;
 import com.akto.notifications.email.SendgridEmail;
 import com.akto.task.Cluster;
 import com.akto.util.Constants;
@@ -23,15 +34,14 @@ import com.akto.utils.ReportRenderToken;
 import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportEmail;
 import com.akto.utils.weekly_report.WeeklyReportLog;
-import com.akto.utils.weekly_report.WeeklyReportSlack;
+import com.akto.utils.weekly_report.WeeklyReportPolicy;
 import com.akto.utils.weekly_report.WeeklyReportSlack.Outcome;
+import com.akto.utils.weekly_report.WeeklyReportSlack;
 import com.akto.utils.weekly_report.WeeklyReportTimes;
+import com.mongodb.ReadPreference;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Projections;
-import com.mongodb.client.model.UpdateOptions;
-import com.mongodb.client.model.Updates;
 import com.sendgrid.Response;
-import org.apache.commons.lang3.StringUtils;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -53,26 +63,21 @@ import java.util.function.IntSupplier;
  * has the report's billing feature. The send time is, first found: the account's schedule document, the
  * WEEKLY_REPORT document in common.configs, the product's time in code (WeeklyReportCategory). Changing it in
  * the DB moves already scheduled runs within the hour, with no release.
+ * One cluster-wide poller. Synchronization failures must not block deliveries that already have a schedule.
  */
 public class WeeklyReportCron {
-
     private static final LoggerMaker logger = new LoggerMaker(WeeklyReportCron.class, LogDb.DASHBOARD);
-
     private static final String DIBS = "weekly-report-scheduler";
-    private static final int INTERVAL_MINUTES = 15;
-    // A claimed run is retried after this long if it did not finish (failure or a restarted instance)
-    private static final int RETRY_AFTER_SECONDS = 30 * 60;
+    static final int INTERVAL_MINUTES = 15;
     private static final int MAX_ATTEMPTS = 3;
     private static final int RENDER_TIMEOUT_SECONDS = 5 * 60;
-    // Where puppeteer-replay reaches the dashboard, when that differs from the public URL (local or on-prem networks)
     private static final String RENDER_URL_ENV = "WEEKLY_REPORT_RENDER_URL";
-    // How often accounts that newly have the report get a schedule, and runs move to a changed send time
-    private static final int SYNC_SCHEDULES_EVERY_SECONDS = 60 * 60;
-    // A report is sent at most once in this long, even when its send time moves to a later day of the same week
+    private static final int SYNC_SCHEDULES_EVERY_SECONDS = 6 * 60 * 60;
     private static final int MIN_SECONDS_BETWEEN_RUNS = 6 * 24 * 60 * 60;
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-    private int schedulesSyncedAt = 0;
+    private int schedulesSyncedAt;
+    private boolean testing;
 
     public void setUpScheduler() {
         WeeklyReportScheduleDao.instance.createIndicesIfAbsent();
@@ -80,98 +85,84 @@ public class WeeklyReportCron {
     }
 
     void sendDueReports() {
+        String stage = "LOCK";
+        long started = System.nanoTime();
         try {
             Context.accountId.set(1_000_000);
-            if (!Cluster.callDibs(DIBS, INTERVAL_MINUTES * 60, 60)) {
+            if (!Cluster.callDibs(DIBS, INTERVAL_MINUTES * 60, 60)) return;
+            stage = "READ_CONFIG";
+            WeeklyReportConfig config = WeeklyReportPolicy.load();
+            boolean test = config.isWhitelistEnabled();
+            if (!WeeklyReportPolicy.canSchedule(config, WeeklyReportCategory.isLocalDev(),
+                    System.getenv(WeeklyReportCategory.LOCAL_CRON_ENV))) {
+                testing = false;
                 return;
             }
             int now = Context.now();
-            Config.WeeklyReportConfig sendTimes = sendTimes();
-            if (now - schedulesSyncedAt >= SYNC_SCHEDULES_EVERY_SECONDS) {
-                createSchedules(now);
-                moveToChangedSendTimes(sendTimes, now);
-                schedulesSyncedAt = now;
-            }
-            scheduleNewRuns(sendTimes, now);
-            List<WeeklyReportSchedule> due = WeeklyReportScheduleDao.instance.findAll(Filters.and(
-                    Filters.eq(WeeklyReportSchedule.ENABLED, true),
-                    Filters.lte(WeeklyReportSchedule.NEXT_RUN_AT, now)));
-            sendClaimed(due, Context::now, this::sendReport);
-        } catch (Throwable e) {
-            // Throwable, not Exception: anything that escapes stops scheduleAtFixedRate for good, without a log
-            logger.errorAndAddToDb(e instanceof Exception ? (Exception) e : new Exception(e), "Weekly report scheduler failed");
-            WeeklyReportSlack.postJobFailed(e);
-        }
-    }
-
-    /**
-     * Creates a schedule, without a run time yet, for each active account that has a product's weekly report
-     * and does not have its schedule. An existing schedule is never changed here, so Akto's edits to it stay.
-     */
-    private static void createSchedules(int now) {
-        Set<String> existing = new HashSet<>();
-        for (WeeklyReportSchedule schedule : WeeklyReportScheduleDao.instance.findAll(Filters.empty(), Projections.include(WeeklyReportSchedule.ID))) {
-            existing.add(schedule.getId());
-        }
-        for (Account account : AccountsDao.instance.findAll(Filters.ne(Account.INACTIVE_STR, true), Projections.include(Constants.ID))) {
-            for (WeeklyReportCategory category : WeeklyReportCategory.values()) {
-                String id = WeeklyReportSchedule.idFor(account.getId(), category.name());
-                if (existing.contains(id)) continue;
-                try {
-                    if (!category.isScheduledFor(account.getId())) continue;
-                    WeeklyReportScheduleDao.instance.getMCollection().updateOne(Filters.eq(WeeklyReportSchedule.ID, id),
-                            Updates.combine(
-                                    Updates.setOnInsert(WeeklyReportSchedule.ACCOUNT_ID, account.getId()),
-                                    Updates.setOnInsert(WeeklyReportSchedule.CATEGORY, category.name()),
-                                    Updates.setOnInsert(WeeklyReportSchedule.ENABLED, true),
-                                    Updates.setOnInsert(WeeklyReportSchedule.CREATED_AT, now)),
-                            new UpdateOptions().upsert(true));
-                    logger.infoAndAddToDb("Weekly report scheduled for account " + account.getId() + ", category " + category);
-                } catch (Exception e) {
-                    logger.errorAndAddToDb(e, "Could not create the weekly report schedule for account " + account.getId() + ", category " + category);
+            Map<Integer, List<User>> testers = Collections.emptyMap();
+            if (test) {
+                stage = "LOOKUP_TESTERS";
+                testers = WeeklyReportSchedules.testers(config);
+                if (testers.isEmpty()) {
+                    testing = false;
+                    logger.error("Weekly report whitelist has no matching account memberships. Delivery paused.");
+                    return;
+                }
+                // Small, login-indexed lookup on every poll, independent of the production sync interval.
+                if (!testing) {
+                    logger.infoAndAddToDb("[WeeklyReport] mode=TEST stage=WHITELIST_ACTIVE");
+                }
+                stage = "SYNC_TEST";
+                WeeklyReportSchedules.reconcile(config, now, testers, !testing,
+                        (where, e) -> failure(where, started, e));
+                testing = true;
+                schedulesSyncedAt = 0;
+            } else {
+                testing = false;
+                if (now - schedulesSyncedAt >= SYNC_SCHEDULES_EVERY_SECONDS) {
+                    schedulesSyncedAt = now;
+                    try {
+                        WeeklyReportSchedules.reconcile(config, now, null, false, (where, e) -> failure(where, started, e));
+                    } catch (Exception e) {
+                        failure("SYNC_SCHEDULES", started, e);
+                        WeeklyReportSlack.postJobFailed("SYNC_SCHEDULES", e);
+                    }
                 }
             }
+            stage = "FIND_DUE";
+            List<WeeklyReportSchedule> due = WeeklyReportSchedules.due(Context.now(), test ? testers.keySet() : null);
+            if (due.isEmpty()) return;
+            stage = "FETCH_ROLES";
+            Map<Integer, List<RBAC>> roles = test ? Collections.emptyMap() : WeeklyReportSchedules.roles(due);
+            for (WeeklyReportSchedule row : due) {
+                try {
+                    List<User> members = test ? testers.getOrDefault(row.getAccountId(), Collections.emptyList()) : null;
+                    if (test && (members.isEmpty() || row.getTest() == null || !WeeklyReportExecution.testKey(config,
+                            WeeklyReportCategory.fromName(row.getCategory()), members).equals(row.getTest().getScheduleKey()))) {
+                        continue;
+                    }
+                    WeeklyReportExecution execution = new WeeklyReportExecution(row, members);
+                    int runAt = Context.now();
+                    if (execution.claim(runAt)) {
+                        deliver(execution, config, runAt, roles.getOrDefault(row.getAccountId(), Collections.emptyList()));
+                    }
+                } catch (Exception e) {
+                    failure("CLAIM_OR_RECORD_" + row.getId(), started, e);
+                    WeeklyReportSlack.postJobFailed("CLAIM_OR_RECORD_" + row.getId(), e);
+                }
+            }
+        } catch (Throwable e) {
+            // An exception escaping scheduleAtFixedRate would permanently stop the task.
+            failure(stage, started, e);
+            WeeklyReportSlack.postJobFailed(stage, e);
+        } finally {
+            Context.resetContextThreadLocals();
         }
     }
 
-    // The send times Akto set in common.configs; empty when there is no such document
-    private static Config.WeeklyReportConfig sendTimes() {
-        Config config = ConfigsDao.instance.findOne(Filters.eq(Constants.ID, Config.WeeklyReportConfig.CONFIG_ID));
-        return config instanceof Config.WeeklyReportConfig ? (Config.WeeklyReportConfig) config : new Config.WeeklyReportConfig();
-    }
-
-    /** Gives schedules without a run time (new ones, or ones Akto unset it on) their next send time. */
-    private static void scheduleNewRuns(Config.WeeklyReportConfig sendTimes, int now) {
-        for (WeeklyReportSchedule schedule : WeeklyReportScheduleDao.instance.findAll(Filters.exists(WeeklyReportSchedule.NEXT_RUN_AT, false))) {
-            Account account = AccountsDao.instance.findOne(Filters.eq(Constants.ID, schedule.getAccountId()));
-            WeeklyReportScheduleDao.instance.updateOneNoUpsert(Filters.and(
-                            Filters.eq(WeeklyReportSchedule.ID, schedule.getId()),
-                            Filters.exists(WeeklyReportSchedule.NEXT_RUN_AT, false)),
-                    Updates.set(WeeklyReportSchedule.NEXT_RUN_AT, nextRunAt(schedule, account, sendTimes, now, schedule.getLastRunAt())));
-        }
-    }
-
-    /**
-     * Moves waiting runs to the send time now in the DB or code. Runs that are due, being sent (nextRunAt holds
-     * the claim, at most RETRY_AFTER_SECONDS ahead) or waiting for a retry are left alone.
-     */
-    private static void moveToChangedSendTimes(Config.WeeklyReportConfig sendTimes, int now) {
-        List<WeeklyReportSchedule> waiting = WeeklyReportScheduleDao.instance.findAll(Filters.and(
-                Filters.eq(WeeklyReportSchedule.ENABLED, true),
-                Filters.gt(WeeklyReportSchedule.NEXT_RUN_AT, now + RETRY_AFTER_SECONDS),
-                Filters.or(Filters.exists(WeeklyReportSchedule.FAILED_ATTEMPTS, false), Filters.eq(WeeklyReportSchedule.FAILED_ATTEMPTS, 0))));
-        for (WeeklyReportSchedule schedule : waiting) {
-            Account account = AccountsDao.instance.findOne(Filters.eq(Constants.ID, schedule.getAccountId()));
-            int nextRunAt = nextRunAt(schedule, account, sendTimes, now, schedule.getLastRunAt());
-            if (nextRunAt == schedule.getNextRunAt()) continue;
-            // Only if nothing claimed or changed the run since it was read
-            WeeklyReportScheduleDao.instance.updateOneNoUpsert(Filters.and(
-                            Filters.eq(WeeklyReportSchedule.ID, schedule.getId()),
-                            Filters.eq(WeeklyReportSchedule.NEXT_RUN_AT, schedule.getNextRunAt())),
-                    Updates.set(WeeklyReportSchedule.NEXT_RUN_AT, nextRunAt));
-            logger.infoAndAddToDb("Weekly report for account " + schedule.getAccountId() + ", category " + schedule.getCategory()
-                    + " moved to the changed send time " + nextRunAt);
-        }
+    private static void failure(String stage, long start, Throwable e) {
+        logger.errorAndAddToDb("[WeeklyReport] stage=" + stage + " elapsedMs="
+                + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) + " exception=" + e.getClass().getSimpleName());
     }
 
     /**
@@ -179,7 +170,7 @@ public class WeeklyReportCron {
      * common.configs, else the product's in code; in the account's timezone. At least MIN_SECONDS_BETWEEN_RUNS
      * after the last run, so moving the time to later in the week does not send the same week twice.
      */
-    static int nextRunAt(WeeklyReportSchedule schedule, Account account, Config.WeeklyReportConfig sendTimes, int now, int lastRunAt) {
+    static int nextRunAt(WeeklyReportSchedule schedule, Account account, WeeklyReportConfig sendTimes, int now, int lastRunAt) {
         WeeklyReportCategory category = WeeklyReportCategory.fromName(schedule.getCategory());
         String key = schedule.getCategory();
         int dayOfWeek = firstValid(1, 7, schedule.getDayOfWeek(), sendTimes.getDayOfWeek() == null ? null : sendTimes.getDayOfWeek().get(key),
@@ -197,187 +188,124 @@ public class WeeklyReportCron {
         return codeValue;
     }
 
-    /**
-     * Claims and sends each due schedule, one after another. The time is read again for each one: sending can
-     * take longer than the claim lasts (RETRY_AFTER_SECONDS), and a claim from a time read before the loop could
-     * already be in the past, letting another instance claim and send the same report.
-     */
-    static void sendClaimed(List<WeeklyReportSchedule> due, IntSupplier clock, BiConsumer<WeeklyReportSchedule, Integer> send) {
-        for (WeeklyReportSchedule schedule : due) {
-            int runAt = clock.getAsInt();
-            if (claim(schedule, runAt)) {
-                send.accept(schedule, runAt);
-            }
-        }
-    }
-
-    /**
-     * Moves nextRunAt to the retry time, only if nobody has changed it since we read it. The instance whose
-     * update lands owns this week's run, so a report is never sent twice even if two instances run the job.
-     */
-    static boolean claim(WeeklyReportSchedule schedule, int now) {
-        return WeeklyReportScheduleDao.instance.getMCollection().updateOne(
-                Filters.and(
-                        Filters.eq(WeeklyReportSchedule.ID, schedule.getId()),
-                        Filters.eq(WeeklyReportSchedule.NEXT_RUN_AT, schedule.getNextRunAt())),
-                Updates.set(WeeklyReportSchedule.NEXT_RUN_AT, now + RETRY_AFTER_SECONDS)
-        ).getModifiedCount() == 1;
-    }
-
-    private void sendReport(WeeklyReportSchedule schedule, int now) {
-        int accountId = schedule.getAccountId();
-        WeeklyReportCategory category = WeeklyReportCategory.fromName(schedule.getCategory());
-        Context.accountId.set(accountId);
-        Account account = AccountsDao.instance.findOne(Filters.eq(Constants.ID, accountId));
-        // What Akto's Slack is told about this run
-        WeeklyReportSlack.Run run = new WeeklyReportSlack.Run(category, accountId)
-                .attempt(schedule.getFailedAttempts() + 1, MAX_ATTEMPTS);
-        if (account == null || category == null) {
-            skip(schedule, null, run, now, "Account or report category not found");
-            return;
-        }
-        ZoneId zone = WeeklyReportTimes.zoneOf(account.getTimezone());
-        run.account(account.getName(), zone).week(WeeklyReportTimes.reportWeekStart(now, zone));
-        if (account.isInactive() || !category.isScheduledFor(accountId)) {
-            skip(schedule, account, run, now, "Weekly report is not enabled for this account");
-            return;
-        }
-        // Roles are per product: read them for the product this report covers
-        Context.contextSource.set(category.getContextSource());
-
-        List<User> admins = admins(UsersDao.instance.findAllForAccount(accountId), accountId);
-        if (admins.isEmpty()) {
-            skip(schedule, account, run, now, "No admins to send the report to");
-            return;
-        }
-
-        WeeklyReportEmail.Report report = new WeeklyReportEmail.Report(category, account.getName(),
-                run.weekStart(), InitializerListener.getDashboardBaseUrl() + category.getDashboardPath());
-        logger.infoAndAddToDb("Weekly report " + category + " for account " + accountId + ", week " + report.weekStart
-                + ": sending to " + admins.size() + " admin(s)");
+    void deliver(WeeklyReportExecution execution, WeeklyReportConfig config, int now, List<RBAC> roles) {
+        WeeklyReportSchedule row = execution.schedule;
+        int accountId = row.getAccountId();
+        WeeklyReportCategory category = WeeklyReportCategory.fromName(row.getCategory());
+        WeeklyReportSlack.Run run = new WeeklyReportSlack.Run(category, accountId).testing(execution.test)
+                .attempt(execution.attempts + 1, MAX_ATTEMPTS);
+        Account account = null;
+        String stage = "FETCH_ACCOUNT";
+        long started = System.nanoTime();
         int sent = 0;
-        int recipient = 0;
-        String lastError = null;
-        for (User admin : admins) {
-            recipient++;
-            holdClaim(schedule.getId());
-            try {
-                int status = sendTo(report, admin, accountId);
-                sent++;
-                run.sent(admin.getLogin());
-                logger.infoAndAddToDb("Weekly report " + category + " sent to recipient " + recipient + ", account " + accountId
-                        + ", week " + report.weekStart + ", SendGrid status " + status);
-            } catch (Exception e) {
-                lastError = WeeklyReportLog.failureReason(e);
-                run.failed(admin.getLogin(), lastError);
-                logger.errorAndAddToDb("Weekly report " + category + " NOT sent to recipient " + recipient + ", account " + accountId
-                        + ", week " + report.weekStart + ": " + lastError);
+        String error = null;
+        Status status = Status.SKIPPED;
+        try {
+            Context.accountId.set(accountId);
+            account = AccountsDao.instance.findOne(Filters.eq(Constants.ID, accountId));
+            if (account == null || account.isInactive() || !WeeklyReportPolicy.productAvailable(accountId, category)) {
+                error = "Account or product unavailable";
+            } else {
+                Context.contextSource.set(category.getContextSource());
+                ZoneId zone = WeeklyReportTimes.zoneOf(account.getTimezone());
+                run.account(account.getName(), execution.test ? ZoneId.of(config.getTestTimezone()) : zone)
+                        .week(WeeklyReportTimes.reportWeekStart(now, zone));
+                stage = "CHECK_ENTITLEMENT";
+                if (!category.isScheduledFor(accountId)) {
+                    error = "Weekly report is not enabled for this account";
+                } else {
+                    stage = "FETCH_ADMINS";
+                    List<User> admins = WeeklyReportSchedules.recipients(accountId, category, roles, execution.testers);
+                    WeeklyReportEmail.Report report = new WeeklyReportEmail.Report(category, account.getName(),
+                            run.weekStart(), InitializerListener.getDashboardBaseUrl() + category.getDashboardPath());
+                    if (admins.isEmpty()) error = "No eligible admins";
+                    for (User admin : admins) {
+                        try {
+                            stage = "CHECK_DELIVERY";
+                            if (!stillAllowed(execution, admin, accountId, category)) {
+                                error = "Delivery paused or access changed";
+                                run.failed(admin.getLogin(), error);
+                                continue;
+                            }
+                            stage = "RENDER_AND_SEND";
+                            if (!sendTo(execution, report, admin, accountId)) {
+                                error = "Delivery paused or access changed";
+                                run.failed(admin.getLogin(), error);
+                                continue;
+                            }
+                            sent++;
+                            run.sent(admin.getLogin());
+                        } catch (Exception e) {
+                            error = stage + " " + WeeklyReportLog.failureReason(e);
+                            run.failed(admin.getLogin(), error);
+                            failure(stage + "_" + row.getId(), started, e);
+                        }
+                    }
+                    if (!admins.isEmpty()) status = sent == admins.size() ? Status.SENT : sent > 0 ? Status.PARTIAL : Status.FAILED;
+                }
             }
+        } catch (Exception e) {
+            error = stage + " " + WeeklyReportLog.failureReason(e);
+            failure(stage + "_" + row.getId(), started, e);
+            status = sent > 0 ? Status.PARTIAL : Status.FAILED;
         }
-
-        if (sent == admins.size()) {
-            int next = finish(schedule, account, now, Status.SENT, null, sent);
-            WeeklyReportSlack.post(run, Outcome.SENT, null, next);
-        } else if (sent > 0) {
-            // Not retried: the admins who got it would get it twice
-            int next = finish(schedule, account, now, Status.PARTIAL, (admins.size() - sent) + " of " + admins.size()
-                    + " admins did not get the report: " + lastError, sent);
-            WeeklyReportSlack.post(run, Outcome.PARTIAL, null, next);
-        } else {
-            retryOrFail(schedule, account, run, now, lastError);
-        }
+        // Never replay a partial send. A failure recording the result must not enter the send retry path.
+        record(execution, config, account, run, status, error, sent, now);
     }
 
-    private static void skip(WeeklyReportSchedule schedule, Account account, WeeklyReportSlack.Run run, int now, String reason) {
-        int next = finish(schedule, account, now, Status.SKIPPED, reason, 0);
-        WeeklyReportSlack.post(run, Outcome.SKIPPED, reason, next);
-    }
-
-    /**
-     * Prints the report with this admin's own access (a token for them) and emails it to them, so each
-     * admin's PDF shows exactly what they can see in the dashboard.
-     */
-    private static int sendTo(WeeklyReportEmail.Report report, User admin, int accountId) throws Exception {
-        String token = ReportRenderToken.create(admin.getLogin(), accountId, report.category.getContextSource().name());
-        String pdf = PDFDownloadService.renderReportPdf(reportUrl(report), token, RENDER_TIMEOUT_SECONDS);
+    boolean sendTo(WeeklyReportExecution execution, WeeklyReportEmail.Report report, User admin, int accountId) throws Exception {
+        WeeklyReportCategory category = report.category;
+        String token = ReportRenderToken.create(admin.getLogin(), accountId, category.name());
+        String pdf = PDFDownloadService.renderReportPdf(reportUrl(category, report.weekStart), token, RENDER_TIMEOUT_SECONDS);
+        if (!stillAllowed(execution, admin, accountId, category)) return false;
         Response response = SendgridEmail.getInstance().send(WeeklyReportEmail.build(report, admin, pdf));
         if (response == null || response.getStatusCode() / 100 != 2) {
-            throw new WeeklyReportLog.Failure("SendGrid did not accept the email, status "
-                    + (response == null ? "no SendGrid key" : response.getStatusCode()));
+            throw new WeeklyReportLog.Failure("Mail delivery rejected");
         }
-        return response.getStatusCode();
+        return true;
     }
 
-    // "user 123 (name@company.com)": who a log line is about
-    private static String reportUrl(WeeklyReportEmail.Report report) {
-        return reportUrl(report.category, report.weekStart);
+    boolean stillAllowed(WeeklyReportExecution execution, User admin, int accountId, WeeklyReportCategory category) {
+        WeeklyReportConfig current = WeeklyReportPolicy.load();
+        if (!WeeklyReportPolicy.canSchedule(current, WeeklyReportCategory.isLocalDev(),
+                System.getenv(WeeklyReportCategory.LOCAL_CRON_ENV)) || current.isWhitelistEnabled() != execution.test
+                || !WeeklyReportPolicy.permits(current, admin) || !execution.renew(Context.now())) return false;
+        if (execution.test && !WeeklyReportExecution.testKey(current, category, execution.testers)
+                .equals(execution.schedule.getTest().getScheduleKey())) return false;
+        User fresh = UsersDao.instance.getMCollection().withReadPreference(ReadPreference.primary())
+                .find(Filters.eq("_id", admin.getId()))
+                .projection(Projections.include(User.LOGIN, User.ACCOUNTS + "." + accountId)).first();
+        if (!WeeklyReportPolicy.member(fresh, accountId) || !StringUtils.equals(admin.getLogin(), fresh.getLogin())) return false;
+        if (!WeeklyReportPolicy.productAvailable(accountId, category) || !category.isScheduledFor(accountId)) return false;
+        RbacCacheVersionDao.syncIfChanged(accountId);
+        RBAC role = RBACDao.instance.getMCollection().withReadPreference(ReadPreference.primary())
+                .find(Filters.and(Filters.eq(RBAC.USER_ID, admin.getId()), Filters.eq(RBAC.ACCOUNT_ID, accountId))).first();
+        return role != null && !role.hasAccessExpired() && role.getRoleForScope(category.getContextSource()) == Role.ADMIN;
+    }
+
+    private void record(WeeklyReportExecution execution, WeeklyReportConfig config, Account account, WeeklyReportSlack.Run run,
+                        Status status, String error, int sent, int now) {
+        if (status == Status.FAILED && execution.attempts + 1 < MAX_ATTEMPTS) {
+            int retryAt = Context.now() + WeeklyReportExecution.RETRY_SECONDS;
+            if (execution.retry(retryAt, error)) WeeklyReportSlack.post(run, Outcome.RETRYING, error, retryAt);
+            return;
+        }
+        WeeklyReportSchedule current = WeeklyReportScheduleDao.instance.findOne(Filters.eq("_id", execution.schedule.getId()));
+        if (current == null) return;
+        WeeklyReportCategory category = WeeklyReportCategory.fromName(current.getCategory());
+        int next = execution.test ? WeeklyReportExecution.nextTest(config, category, now)
+                : nextRunAt(current, account, config, now, now);
+        if (execution.finish(now, next, status, error, sent)) {
+            logger.infoAndAddToDb("[WeeklyReport] mode=" + (execution.test ? "TEST" : "SCHEDULED")
+                    + " accountId=" + current.getAccountId() + " category=" + category + " status=" + status
+                    + " recipients=" + sent + " nextRunAt=" + next);
+            WeeklyReportSlack.post(run, Outcome.valueOf(status.name()), error, next);
+        }
     }
 
     /** The report page puppeteer-replay prints for this product and week. */
     public static String reportUrl(WeeklyReportCategory category, LocalDate weekStart) {
         return StringUtils.defaultIfBlank(System.getenv(RENDER_URL_ENV), InitializerListener.getDashboardBaseUrl())
                 + category.getReportPath() + "?category=" + category.name() + "&week=" + weekStart;
-    }
-
-    /**
-     * Each admin can take up to RENDER_TIMEOUT_SECONDS, so an account with many admins can outlast the claim.
-     * Moving nextRunAt forward before each one keeps another instance from claiming the run while it is in progress.
-     */
-    private static void holdClaim(String scheduleId) {
-        WeeklyReportScheduleDao.instance.updateOneNoUpsert(Filters.eq(WeeklyReportSchedule.ID, scheduleId),
-                Updates.set(WeeklyReportSchedule.NEXT_RUN_AT, Context.now() + RETRY_AFTER_SECONDS));
-    }
-
-    // No admin got the report: try again after RETRY_AFTER_SECONDS (nextRunAt already points there)
-    private static void retryOrFail(WeeklyReportSchedule schedule, Account account, WeeklyReportSlack.Run run, int now, String error) {
-        int attempts = schedule.getFailedAttempts() + 1;
-        if (attempts >= MAX_ATTEMPTS) {
-            logger.errorAndAddToDb("Weekly report " + schedule.getCategory() + " for account " + schedule.getAccountId()
-                    + " FAILED after " + attempts + " attempts, not retried until next week: " + error);
-            int next = finish(schedule, account, now, Status.FAILED, error, 0);
-            WeeklyReportSlack.post(run, Outcome.FAILED, error, next);
-        } else {
-            WeeklyReportSlack.post(run, Outcome.RETRYING, error, now + RETRY_AFTER_SECONDS);
-            logger.infoAndAddToDb("Weekly report " + schedule.getCategory() + " for account " + schedule.getAccountId()
-                    + ": no admin got it (attempt " + attempts + " of " + MAX_ATTEMPTS + "), retrying in "
-                    + (RETRY_AFTER_SECONDS / 60) + " minutes: " + error);
-            WeeklyReportScheduleDao.instance.updateOneNoUpsert(Filters.eq(WeeklyReportSchedule.ID, schedule.getId()), Updates.combine(
-                    Updates.set(WeeklyReportSchedule.FAILED_ATTEMPTS, attempts),
-                    Updates.set(WeeklyReportSchedule.LAST_ERROR, error)));
-        }
-    }
-
-    /**
-     * Users whose role in this product is Admin, including custom roles based on Admin. Each one's PDF is
-     * printed with their own token, so a custom role limited to some collections only sees those.
-     */
-    static List<User> admins(List<User> users, int accountId) {
-        List<User> admins = new ArrayList<>();
-        for (User user : users) {
-            if (RBACDao.getCurrentRoleForUser(user.getId(), accountId) == Role.ADMIN) {
-                admins.add(user);
-            }
-        }
-        return admins;
-    }
-
-    /**
-     * Records the run and schedules next week's, from the schedule as it is now (Akto may have edited it).
-     * Returns next week's run time (0 if the schedule is gone).
-     */
-    private static int finish(WeeklyReportSchedule schedule, Account account, int now, Status status, String error, int recipientCount) {
-        WeeklyReportSchedule current = WeeklyReportScheduleDao.instance.findOne(Filters.eq(WeeklyReportSchedule.ID, schedule.getId()));
-        if (current == null) return 0;
-        int nextRunAt = nextRunAt(current, account, sendTimes(), now, now);
-        WeeklyReportScheduleDao.instance.updateOneNoUpsert(Filters.eq(WeeklyReportSchedule.ID, schedule.getId()), Updates.combine(
-                Updates.set(WeeklyReportSchedule.NEXT_RUN_AT, nextRunAt),
-                Updates.set(WeeklyReportSchedule.FAILED_ATTEMPTS, 0),
-                Updates.set(WeeklyReportSchedule.LAST_RUN_AT, now),
-                Updates.set(WeeklyReportSchedule.LAST_STATUS, status.name()),
-                Updates.set(WeeklyReportSchedule.LAST_ERROR, error),
-                Updates.set(WeeklyReportSchedule.LAST_RECIPIENT_COUNT, recipientCount)));
-        logger.infoAndAddToDb("Weekly report " + status + " for account " + schedule.getAccountId() + ", category "
-                + schedule.getCategory() + ", recipients " + recipientCount + (error == null ? "" : ", " + error));
-        return nextRunAt;
     }
 }

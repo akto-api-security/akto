@@ -3,9 +3,11 @@ package com.akto.action;
 import com.akto.action.quick_start.QuickStartAction;
 import com.akto.dao.context.Context;
 import com.akto.dao.jobs.AccountJobDao;
+import com.akto.datadog.DatadogLlmObsClient;
 import com.akto.dto.jobs.AccountJob;
 import com.akto.dto.jobs.JobStatus;
 import com.akto.dto.jobs.ScheduleType;
+import com.akto.jobs.exception.RetryableJobException;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -50,6 +52,16 @@ public class AIAgentConnectorImportAction extends UserAction {
     private boolean newRelicImportConfigured;
     @Setter(AccessLevel.NONE)
     private List<Map<String, String>> newRelicAccounts;
+    @Getter(AccessLevel.NONE)
+    private String datadogApiKey;
+    @Getter(AccessLevel.NONE)
+    private String datadogAppKey;
+    private String datadogSite;
+    private String datadogMlApp;
+    private boolean datadogImportConfigured;
+    // Last run of the Datadog import: jobStatus, finishedAt (epoch seconds, 0 before the first run) and error
+    @Setter(AccessLevel.NONE)
+    private Map<String, Object> datadogImportStatus;
     private String jobId;
     private Integer recurringIntervalSeconds;
 
@@ -151,6 +163,9 @@ public class AIAgentConnectorImportAction extends UserAction {
             if (CONNECTOR_TYPE_NEW_RELIC.equals(connectorType)) {
                 interval = Math.max(DEFAULT_NEW_RELIC_INTERVAL_SECONDS, interval);
             }
+            if (CONNECTOR_TYPE_DATADOG.equals(connectorType)) {
+                interval = Math.max(DEFAULT_DATADOG_INTERVAL_SECONDS, interval);
+            }
 
             String jobType = getJobTypeForConnector(connectorType);
 
@@ -193,9 +208,9 @@ public class AIAgentConnectorImportAction extends UserAction {
      * Builds configuration map based on connector type.
      */
     private Map<String, String> buildConfig() {
-        boolean newRelic = CONNECTOR_TYPE_NEW_RELIC.equals(connectorType);
-        String ingestionUrl = newRelic ? trimToEmpty(dataIngestionUrl) : dataIngestionUrl;
-        if (newRelic && getDataIngestionEndpoint(ingestionUrl) == null) {
+        boolean strictUrl = CONNECTOR_TYPE_NEW_RELIC.equals(connectorType) || CONNECTOR_TYPE_DATADOG.equals(connectorType);
+        String ingestionUrl = strictUrl ? trimToEmpty(dataIngestionUrl) : dataIngestionUrl;
+        if (strictUrl && getDataIngestionEndpoint(ingestionUrl) == null) {
             addActionError("Enter a valid HTTP or HTTPS Data Ingestion Service URL without credentials, a query, or a fragment.");
             return null;
         }
@@ -251,6 +266,12 @@ public class AIAgentConnectorImportAction extends UserAction {
 
             case CONNECTOR_TYPE_NEW_RELIC:
                 if (!applyNewRelicConfig(config)) {
+                    return null;
+                }
+                break;
+
+            case CONNECTOR_TYPE_DATADOG:
+                if (!applyDatadogConfig(config)) {
                     return null;
                 }
                 break;
@@ -471,6 +492,76 @@ public class AIAgentConnectorImportAction extends UserAction {
         }
     }
 
+    public String fetchDatadogTraceImport() {
+        AccountJob job = AccountJobDao.instance.findOne(datadogJobsFilter(), Projections.include(
+                AccountJob.ID, AccountJob.JOB_STATUS, AccountJob.FINISHED_AT, AccountJob.ERROR));
+        datadogImportConfigured = job != null;
+        if (job != null) {
+            Map<String, Object> status = new HashMap<>();
+            status.put("jobStatus", job.getJobStatus() == null ? null : job.getJobStatus().name());
+            status.put("finishedAt", job.getFinishedAt());
+            status.put("error", job.getError());
+            datadogImportStatus = status;
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String removeDatadogTraceImport() {
+        AccountJobDao.instance.deleteAll(datadogJobsFilter());
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    private static Bson datadogJobsFilter() {
+        return Filters.and(Filters.eq(AccountJob.JOB_TYPE, JOB_TYPE_AI_AGENT_CONNECTOR),
+                Filters.eq(AccountJob.SUB_TYPE, CONNECTOR_TYPE_DATADOG));
+    }
+
+    /**
+     * Checks the keys with a one-span search, so a wrong key fails here and not on the first scheduled run.
+     * New data only: the cursor starts now, nothing before it is imported. Keys are never logged or echoed.
+     */
+    private boolean applyDatadogConfig(Map<String, String> config) {
+        // Two jobs would import every trace twice (and run guardrails twice), so changing keys means remove, then add
+        if (AccountJobDao.instance.findOne(datadogJobsFilter(), Projections.include(AccountJob.ID)) != null) {
+            addActionError("A Datadog import is already scheduled. Remove it before adding another.");
+            return false;
+        }
+        String apiKey = trimToEmpty(datadogApiKey);
+        String appKey = trimToEmpty(datadogAppKey);
+        String site = trimToEmpty(datadogSite).isEmpty() ? "datadoghq.com" : trimToEmpty(datadogSite);
+        String mlApp = trimToEmpty(datadogMlApp);
+        if (apiKey.isEmpty() || appKey.isEmpty()) {
+            addActionError("Enter the Datadog API key and application key.");
+            return false;
+        }
+        if (!DatadogLlmObsClient.isSupportedSite(site)) {
+            addActionError("Select a supported Datadog site.");
+            return false;
+        }
+        if (!mlApp.isEmpty() && !mlApp.matches("[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")) {
+            addActionError("The ML app name can only contain letters, digits and . _ : / -");
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        try {
+            new DatadogLlmObsClient(site, apiKey, appKey).search(now - TimeUnit.MINUTES.toMillis(1), now, mlApp, null, null, 1);
+        } catch (RetryableJobException e) {
+            addActionError("Datadog is not available right now. Try again in a few minutes.");
+            return false;
+        } catch (IOException | IllegalArgumentException e) {
+            addActionError("Could not verify access to Datadog LLM Observability. Check the keys, the site and the application key's permissions.");
+            return false;
+        }
+        config.put(CONFIG_DATADOG_API_KEY, apiKey);
+        config.put(CONFIG_DATADOG_APP_KEY, appKey);
+        config.put(CONFIG_DATADOG_SITE, site);
+        if (!mlApp.isEmpty()) {
+            config.put(CONFIG_DATADOG_ML_APP, mlApp);
+        }
+        config.put(CONFIG_DATADOG_CURSOR_MS, Long.toString(now));
+        return true;
+    }
+
     private static String trimToEmpty(String v) {
         return v == null ? "" : v.trim();
     }
@@ -479,6 +570,9 @@ public class AIAgentConnectorImportAction extends UserAction {
     static int defaultIntervalSeconds(String connectorType) {
         if (CONNECTOR_TYPE_NEW_RELIC.equals(connectorType)) {
             return DEFAULT_NEW_RELIC_INTERVAL_SECONDS;
+        }
+        if (CONNECTOR_TYPE_DATADOG.equals(connectorType)) {
+            return DEFAULT_DATADOG_INTERVAL_SECONDS;
         }
         if (CONNECTOR_TYPE_AZURE_FOUNDRY.equals(connectorType)) {
             return DEFAULT_AZURE_FOUNDRY_INTERVAL_SECONDS;
