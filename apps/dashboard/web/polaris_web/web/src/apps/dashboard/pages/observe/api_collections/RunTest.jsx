@@ -347,6 +347,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                     cleanUpTestingResources: testIdConfig?.testingRunConfig?.cleanUp ?? false,
                     runAutomatedTests: testIdConfig?.runAutomatedTests ?? false,
                     automatedTestsCustomPrompt: testIdConfig?.automatedTestsCustomPrompt ?? "",
+                    useSmartTestingMemory: testIdConfig?.useSmartTestingMemory ?? true,
                 }));
                 setTestSuiteIds(testIdConfig?.testingRunConfig?.testSuiteIds || [])
                 setTestNameSuiteModal(testIdConfig?.name||"")
