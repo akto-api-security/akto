@@ -26,6 +26,7 @@ import com.akto.dto.usage.MetricTypes;
 import com.akto.github.GithubUtils;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.mcp.JsonRpcSseResponse;
 import com.akto.metrics.AllMetrics;
 import com.akto.metrics.ModuleInfoWorker;
 import com.akto.test_editor.execution.Executor;
@@ -320,9 +321,14 @@ public class Main {
                     // the handshake's response headers, for the connection string the dashboard saves with it
                     res = WebSocketExecutor.sendImportEvent(originalRequest, url, originalRequest.getHeaders(), 60000);
                 }
+            } else if (originalRequest.getHeaders() != null
+                    && originalRequest.getHeaders().remove(JsonRpcSseResponse.MINI_TESTING_HEADER) != null) {
+                res = ApiExecutor.sendImportRequest(originalRequest, testingRunConfig);
             } else {
                 res = ApiExecutor.sendRequest(originalRequest, true, testingRunConfig, false, new ArrayList<>());
             }
+        } catch (JsonRpcSseResponse.StreamReadException e) {
+            res = new OriginalHttpResponse(new BasicDBObject("error", e.getMessage()).toJson(), new HashMap<>(), 0);
         } catch (Exception e) {
             res = new OriginalHttpResponse();
         }
