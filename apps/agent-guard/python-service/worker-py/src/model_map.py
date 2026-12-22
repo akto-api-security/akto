@@ -336,8 +336,7 @@ class ModelMapScanner:
                 )
 
     def _tripwire_record(self, result: dict[str, Any], verdict: dict[str, Any]) -> dict[str, Any]:
-        """What's stored for one Tripwire answer: its verdict next to the scan's, plus the prompt text when the
-        two disagree, so the cases where one of them may be wrong can be reviewed. Never logged."""
+        """Store both verdicts with prompt text for disagreements and joint Gemma attack flags. Never log text."""
         tripwire, scan = result.get("details") or {}, verdict.get("details") or {}
         flagged = not result.get("is_valid", True)
         if self.scanner_name == "Toxicity":
@@ -377,8 +376,14 @@ class ModelMapScanner:
         if self.scanner_name == "Toxicity":  # the settings both were judged at, and what the scan matched
             record["scan"]["matched_category"] = scan.get("matchedCategory", "")
             record["harmful_categories"] = self.config.get("harmfulCategories") or {}
-        # A failed-open verdict isn't a judgement, so Tripwire can't disagree with it.
-        if flagged != record["scan"]["blocked"] and not record["scan"]["failed_open"]:
+        decision = record["scan"]
+        joint_attack = (
+            self.scanner_name == "PromptInjection"
+            and flagged
+            and decision["blocked"]
+            and self._stem(decision["decided_by"]) == "gemma"
+        )
+        if not decision["failed_open"] and (flagged != decision["blocked"] or joint_attack):
             record["text"] = self.text
         return record
 
