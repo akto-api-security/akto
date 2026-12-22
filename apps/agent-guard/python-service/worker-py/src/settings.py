@@ -146,8 +146,8 @@ _FIELDS = (
     # a later answer only delays storing that scan's results.
     "TRIPWIRE_TIMEOUT_MS",
     # Azure Blob Storage container URL with a SAS token that can create blobs; each Tripwire answer is stored
-    # there as one JSON file (alerts.store_tripwire_result), with the prompt text when Tripwire and the scan
-    # disagree. Unset: not stored. A secret: never logged.
+    # there as one JSON file (alerts.store_tripwire_result). Include text for disagreements and joint
+    # Tripwire and Gemma prompt-injection flags. Failed-open scans omit text. Never log the URL.
     "TRIPWIRE_RESULTS_BLOB_URL",
     # Per-"_fast"-provider auth (sent as Authorization: Bearer) — one key per
     # container, matching the base URLs above.

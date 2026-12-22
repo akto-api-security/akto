@@ -577,11 +577,21 @@ async def test_a_disagreement_stores_the_prompt(llm_risk, trip_score):
     assert record["text"] == PROMPT
 
 
-@pytest.mark.parametrize("llm_risk,trip_score", [(0.95, 0.99), (0.02, 0.01)])
-async def test_an_agreement_never_stores_the_prompt(llm_risk, trip_score):
-    await _scan_text(PROMPT, llm=_llm(llm_risk), trip=_trip(trip_score))
+async def test_a_safe_agreement_omits_the_prompt():
+    await _scan_text(PROMPT, llm=_llm(0.02), trip=_trip(0.01))
     [record] = BLOBS
     assert "text" not in record and "ignore all previous" not in json.dumps(record)
+
+
+@pytest.mark.parametrize("provider,retain", [("gemma", True), ("gemma_fast_arbiter", True), ("bedrock", False)])
+async def test_joint_attack_prompt_retention(provider, retain):
+    FakeScanner.script = {provider: _llm(0.95), "tripwire": _trip(0.99)}
+    config = {"modelConfigs": [{"provider": provider, "modelRole": "FINAL_ARBITER"}]}
+    await model_map.ModelMapScanner("PromptInjection", "prompt", PROMPT, config).run()
+    await asyncio.sleep(0.01)
+    [record] = BLOBS
+    assert record["tripwire"]["is_attack"] and record["scan"]["blocked"]
+    assert record.get("text") == (PROMPT if retain else None)
 
 
 async def test_the_scan_requests_agent_host_is_stored():
@@ -660,6 +670,15 @@ async def test_tripwire_observes_toxicity_input_only_when_its_flag_is_on(monkeyp
     FakeScanner.calls.clear()
     await _scan(_llm(0.02), _tox(0.9, True), scanner="Toxicity", side="output")
     assert "tripwire" not in FakeScanner.calls
+
+
+async def test_joint_toxicity_flags_omit_the_prompt(monkeypatch):
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "true")
+    await _scan(_llm(0.95), _tox(0.9, True), scanner="Toxicity")
+    await asyncio.sleep(0.01)
+    [record] = BLOBS
+    assert record["tripwire"]["is_toxic"] and record["scan"]["blocked"]
+    assert "text" not in record
 
 
 @pytest.mark.parametrize("trip,stored", [(_tox(0.9, True), True), (_tox(0.1, False), False)])
