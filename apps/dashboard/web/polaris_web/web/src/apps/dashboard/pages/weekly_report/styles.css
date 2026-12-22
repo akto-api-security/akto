@@ -138,7 +138,9 @@
 .awr-cov-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .awr-cov-bars { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .awr-cov-track { position: relative; height: 8px; background: #EDEBF3; border-radius: 999px; }
-.awr-cov-fill { display: block; height: 100%; border-radius: 999px; }
+.awr-cov-fill { display: flex; justify-content: flex-end; height: 100%; border-radius: 999px; overflow: hidden; }
+/* min-width keeps a small weekly count visible next to the tick. */
+.awr-cov-new { flex: none; min-width: 4px; height: 100%; }
 .awr-cov-tick { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: #17151F; border-radius: 1px; }
 .awr-cov-meta { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .awr-cov-count { font-size: 13px; font-weight: 600; min-width: 28px; text-align: right; }

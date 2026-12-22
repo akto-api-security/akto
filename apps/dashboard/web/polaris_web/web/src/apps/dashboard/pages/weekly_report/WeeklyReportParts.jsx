@@ -5,6 +5,7 @@ import { SEVERITIES, fmt, fmtDate } from './shared'
 const SEVERITY_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
 const CONTACT_EMAIL = 'support@akto.io'
 const BAR_FILL = '#5B3FD6'
+const NEW_FILL = '#E5484D'
 const MAX_BAR_ROWS = 6
 const OVERFLOW_PREVIEW = 3
 
@@ -152,13 +153,17 @@ export function SeverityBoxes({ open, newThisWeek, compact, row }) {
     )
 }
 
-/** Rounded bar scaled to max, with a vertical tick marking last week's level. */
+/** Rounded bar scaled to max; a vertical tick marks last week's level, and what is beyond it is new. */
 function CountTrack({ total, lastWeek, max }) {
     const fillWidth = max > 0 ? `${(total * 100) / max}%` : '0%'
     const tickLeft = max > 0 ? `${(lastWeek * 100) / max}%` : null
     return (
         <div className="awr-cov-track">
-            <span className="awr-cov-fill" style={{ width: fillWidth, background: BAR_FILL }} />
+            <span className="awr-cov-fill" style={{ width: fillWidth, background: BAR_FILL }}>
+                {total > lastWeek && (
+                    <span className="awr-cov-new" style={{ width: `${((total - lastWeek) * 100) / total}%`, background: NEW_FILL }} />
+                )}
+            </span>
             {tickLeft !== null && (
                 <span className="awr-cov-tick" style={{ left: tickLeft }} title={`Last week: ${fmt(lastWeek)}`} />
             )}
@@ -194,6 +199,7 @@ export function AllVsWeekBars({ rows, seriesLabel, ariaLabel }) {
             })}
             <div className="awr-cov-legend">
                 <span><i style={{ background: BAR_FILL }} />{seriesLabel}</span>
+                <span><i style={{ background: NEW_FILL }} />New this week</span>
                 <span><i className="awr-cov-tick-swatch" />Last week</span>
             </div>
             {hidden.length > 0 && (
