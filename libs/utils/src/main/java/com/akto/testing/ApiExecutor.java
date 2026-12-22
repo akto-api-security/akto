@@ -15,6 +15,7 @@ import com.akto.dto.type.URLMethods;
 import com.akto.dto.type.URLMethods.Method;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.mcp.JsonRpcSseResponse;
 import com.akto.metrics.AllMetrics;
 import com.akto.testing.SseStreamingUtil.StreamingResult;
 import com.akto.util.Constants;
@@ -86,6 +87,14 @@ public class ApiExecutor {
         byte[] grpcBody = null;
         try {
             response = call.execute();
+
+            if (request.tag(JsonRpcSseResponse.class) != null) {
+                OriginalHttpResponse streamed = JsonRpcSseResponse.readIfStreamed(request, response,
+                    generateHeadersMapFromHeadersObject(response.headers()), MAX_RESPONSE_SIZE);
+                if (streamed != null) {
+                    return streamed;
+                }
+            }
 
             ResponseBody responseBody = null;
             if (nonTestingContext) {
@@ -392,6 +401,17 @@ public class ApiExecutor {
     }
 
     private static OriginalHttpResponse sendRequest(OriginalHttpRequest request, boolean followRedirects, TestingRunConfig testingRunConfig, boolean debug, List<TestingRunResult.TestLog> testLogs, boolean skipSSRFCheck, boolean jsonRpcCheck, boolean useHighTimeout, int collectionId) throws Exception {
+        return sendRequest(request, followRedirects, testingRunConfig, debug, testLogs, skipSSRFCheck, jsonRpcCheck, useHighTimeout, collectionId, null);
+    }
+
+    public static OriginalHttpResponse sendImportRequest(OriginalHttpRequest request, TestingRunConfig testingRunConfig) throws Exception {
+        JsonRpcSseResponse reader = JsonRpcSseResponse.forPost(request.getMethod(), request.getBody());
+        return sendRequest(request, true, testingRunConfig, false, new ArrayList<>(), false, reader != null, false, 0, reader);
+    }
+
+    private static OriginalHttpResponse sendRequest(OriginalHttpRequest request, boolean followRedirects, TestingRunConfig testingRunConfig,
+        boolean debug, List<TestingRunResult.TestLog> testLogs, boolean skipSSRFCheck, boolean jsonRpcCheck, boolean useHighTimeout,
+        int collectionId, JsonRpcSseResponse reader) throws Exception {
         // don't lowercase url because query params will change and will result in incorrect request
 
         // Check protocol type and route accordingly
@@ -479,6 +499,9 @@ public class ApiExecutor {
             }
         }
 
+        if (reader != null) {
+            reader.configure(builder, HttpRequestResponseUtils.getHeaderValue(request.getHeaders(), HttpRequestResponseUtils.HEADER_ACCEPT));
+        }
         String type = request.findContentType();
         URLMethods.Method method = URLMethods.Method.fromString(request.getMethod());
 
