@@ -68,6 +68,17 @@ public final class JsonRpcSseResponse {
         }
     }
 
+    public static boolean hasSuccessfulReply(String requestBody, String responseBody, String contentType) {
+        JsonNode requestId = requestId(requestBody);
+        if (requestId == null) {
+            return false;
+        }
+        JsonNode reply = StringUtils.containsIgnoreCase(contentType, HttpRequestResponseUtils.TEXT_EVENT_STREAM_CONTENT_TYPE)
+            ? findBufferedReply(requestId, responseBody) : matchingResponse(requestId, responseBody);
+        return reply != null && reply.hasNonNull("result") && !reply.hasNonNull("error")
+            && !reply.path("result").path("isError").booleanValue();
+    }
+
     JsonNode read(BufferedSource source, long remaining) throws IOException {
         StringBuilder data = new StringBuilder();
         while (remaining > 0) {
