@@ -69,6 +69,17 @@ public class RawApi {
     }
 
 
+    // a sample's responsePayload is its frame, except for a named event, whose frame is only in "events"
+    private static BasicDBObject webSocketFrame(String responsePayload, String events) {
+        if (responsePayload != null && !responsePayload.isEmpty()) {
+            BasicDBObject frame = BasicDBObject.parse(responsePayload);
+            if (frame.containsKey("direction") && frame.containsKey("payload")) return frame;
+        }
+        if (events == null || events.isEmpty()) return null;
+        BasicDBList frames = (BasicDBList) BasicDBObject.parse("{\"frames\":" + events + "}").get("frames");
+        return frames.isEmpty() ? null : (BasicDBObject) frames.get(0);
+    }
+
     public static RawApi buildFromWebSocketSamples(List<String> messages) {
         if (messages == null || messages.isEmpty()) return null;
 
@@ -83,9 +94,8 @@ public class RawApi {
                 if (!OriginalHttpRequest.WEBSOCKET_TYPE.equalsIgnoreCase(json.getString("type"))) continue;
 
                 String responsePayload = json.getString("responsePayload");
-                if (responsePayload == null || responsePayload.isEmpty()) continue;
-
-                BasicDBObject eventObj = BasicDBObject.parse(responsePayload);
+                BasicDBObject eventObj = webSocketFrame(responsePayload, json.getString("events"));
+                if (eventObj == null) continue;
                 String direction = eventObj.getString("direction");
                 String payload   = eventObj.getString("payload");
                 if (payload == null || payload.isEmpty()) continue;
