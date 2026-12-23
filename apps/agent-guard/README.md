@@ -55,19 +55,24 @@ curl -s -X POST localhost:8090/scan \
 
 **Tripwire** (`TRIPWIRE_ENABLED=true` + `TRIPWIRE_BASE_URL`): a prompt-injection classifier ([akto-api-security/Tripwire](https://github.com/akto-api-security/Tripwire)) that only observes: it never changes a verdict. It runs on every PromptInjection input scan from any source, whatever its `modelConfigs`, starting alongside the cascade, and the scan never waits for it. Its verdict is in `details.tripwire` if it answered before the verdict, and, with `storeAllResults`, in the stored model results once it answers (within `TRIPWIRE_TIMEOUT_MS` of the scan's start, default 5000 ms). With `TRIPWIRE_RESULTS_BLOB_URL` (an Azure Blob Storage container URL with a SAS token), every answer is also stored there as one JSON file: Tripwire's verdict next to the scan's, plus the prompt text when the two disagree or when Tripwire and Gemma both flag a prompt-injection attack. Failed-open scans never include prompt text. For toxicity, only disagreements include text. The container therefore holds customer prompts: keep it in the customer's region, with tight access and a lifecycle rule. It is not a `modelConfigs` provider. With `TRIPWIRE_TOXICITY_ENABLED=true` as well, Tripwire's toxicity check observes every Toxicity input scan in the same way (same URL; the Tripwire server needs its toxicity part and must send its `cutoffs`, Tripwire #11 or later). It is judged at the scan's `harmfulCategories`, each enabled category at its own sensitivity (every category at MEDIUM when none is set). At each sensitivity, the probability of the categories enabled at it or at a more sensitive one is compared with Tripwire's cutoff for that sensitivity; reaching any of them flags. Its blob records go under `toxicity/` and carry the toxic score, the enabled categories' share of it, the category, the sensitivity that flagged it, the server's flags, cutoffs and probabilities, and the scan's `harmfulCategories`, so any other rule can be checked later.
 
-**Claude Code context shadow** (inference off by default). Guardrails automatically forwards recognized
-Claude Code context on prompt injection scans. No Guardrails environment variable is required.
+**Agent context shadow** (inference off by default). Guardrails automatically forwards recognized
+agent context on prompt injection scans. No Guardrails environment variable is required.
 Set `TRIPWIRE_CONTEXT_SHADOW=true` only on Agent Guard alongside the existing Tripwire observer and blob
 settings. To stop extra inference, unset the flag on Agent Guard and restart it.
 The extra call uses the same Tripwire URL and can increase GPU load. Start with a small deployment and monitor
 baseline latency, overload responses and shadow coverage.
 
-- The gateway maps `x-claude-hook` to source and event type. Tool names and MCP server names are optional.
+- The gateway normalizes `x-<integration>-hook` events across connectors. A new connector can send
+  `user_prompt`, `tool_call`, `tool_result` or `assistant_response`. Existing aliases include Cursor’s
+  `beforeSubmitPrompt`, Codex’s `PreToolUse` and Gemini’s `BeforeTool`. Tool and MCP server names are optional.
+  Without a hook, the gateway can recognize JSON-RPC tools/call, tagged tool calls and unambiguous
+  user-only text messages. Mixed-role chat envelopes and unknown events fall back to the original scan.
+  Agent Guard stores the integration label alongside the comparison and excludes it from Qwen input.
   Session, device and user identifiers are excluded from the new fields. The event describes the channel
   and does not grant permission. No previous turn is stored or retrieved.
 - Only existing PromptInjection input scans with a successful baseline observer and configured blob storage
-  are eligible. UserPromptSubmit and PreToolUse use the original scanner text as `state.content`. Missing
-  context keeps the original path. PostToolUse and Stop are output events and do not trigger Qwen.
+  are eligible. User prompts and tool calls use the original scanner text as `state.content`. Missing
+  context keeps the original path. Tool results and assistant responses do not trigger Qwen.
   Cache hits, skipped policies and prefilters can reduce coverage. Shadow verdicts never enter the cache.
 - A background task adds `context_shadow` to the baseline blob. Compare `tripwire.is_attack` and
   `context_shadow.is_attack` only for `status=ok`. The other statuses are `busy` (two active comparisons

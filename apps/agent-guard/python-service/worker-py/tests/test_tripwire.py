@@ -737,7 +737,7 @@ async def test_context_shadow_is_independent_of_verdict_and_preserves_baseline(m
     payload = ScanRequest(
         scanner_name="PromptInjection",
         text="original",
-        context={**metadata, "integration": "claude_code_cli", "session_id": "secret", "content": "wrong"},
+        context={**metadata, "integration": "cursor", "session_id": "secret", "content": "wrong"},
         config={"modelConfigs": [{"provider": "bedrock", "modelRole": "FINAL_ARBITER"}]},
     )
     pending = []
@@ -752,6 +752,7 @@ async def test_context_shadow_is_independent_of_verdict_and_preserves_baseline(m
     if mode == "off":
         assert "context_shadow" not in record
     else:
+        assert record["context_shadow"]["integration"] == "cursor"
         assert record["context_shadow"]["status"] == mode
         if mode == "ok":
             assert record["context_shadow"]["is_attack"] is True
@@ -763,4 +764,9 @@ def test_shadow_metadata_fails_back_on_unknown_events_and_drops_untrusted_fields
     for value in (None, [], "bad", {}, {"integration": "claude_code_cli", "event_type": "tool_result"}):
         assert tripwire_shadow.prompt_metadata(value) is None
     user = {"source": "user", "event_type": "user_prompt"}
-    assert tripwire_shadow.prompt_metadata({"integration": "claude_code_cli", **user, "tool_name": "Read"}) == user
+    for name in ("claude_code_cli", "codex_cli", "future-agent", "mcp"):
+        expected = {"integration": name, **user}
+        assert tripwire_shadow.prompt_metadata({**expected, "tool_name": "Read"}) == expected
+    for invalid in (None, "", "secret@example.org", "a" * 129, {}):
+        assert tripwire_shadow.prompt_metadata({**user, "integration": invalid}) is None
+    assert tripwire_shadow.prompt_metadata({**user, "integration": "cursor", "source": "tool_output"}) is None

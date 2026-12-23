@@ -15,7 +15,10 @@ _identifier = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 
 def prompt_metadata(context: Any) -> dict[str, str] | None:
     """Only recognized input events may accompany a prompt scan. Never trust a supplied content field."""
-    if not isinstance(context, dict) or context.get("integration") != "claude_code_cli":
+    if not isinstance(context, dict):
+        return None
+    integration = context.get("integration")
+    if not isinstance(integration, str) or not _identifier.fullmatch(integration):
         return None
     event = context.get("event_type")
     source = context.get("source")
@@ -23,7 +26,7 @@ def prompt_metadata(context: Any) -> dict[str, str] | None:
         return None
     if (event, source) not in (("user_prompt", "user"), ("tool_call", "agent_message")):
         return None
-    metadata = {"source": source, "event_type": event}
+    metadata = {"integration": integration, "source": source, "event_type": event}
     if event == "tool_call":
         for key in ("tool_name", "mcp_server"):
             value = context.get(key)
@@ -34,14 +37,16 @@ def prompt_metadata(context: Any) -> dict[str, str] | None:
 
 async def store_pair(provider: TripwireProvider, record: dict, metadata: dict, text: str) -> None:
     """Store the original record even when extra inference is skipped or fails."""
-    shadow = {"integration": "claude_code_cli", **metadata, "status": "busy"}
+    # Keep connector attribution in the result, outside the model input.
+    shadow = {**metadata, "status": "busy"}
     record["context_shadow"] = shadow
     if not _slots.locked():
         async with _slots:
             started = time.perf_counter()
             try:
                 async with asyncio.timeout(int(settings.TRIPWIRE_TIMEOUT_MS or 5000) / 1000):
-                    body = await provider.detect(text, context=metadata)
+                    state = {k: v for k, v in metadata.items() if k != "integration"}
+                    body = await provider.detect(text, context=state)
                 result = parse_tripwire_result(body)
                 shadow.update(
                     status="ok",
