@@ -19,6 +19,8 @@ def prompt_metadata(context: Any) -> dict[str, str] | None:
         return None
     event = context.get("event_type")
     source = context.get("source")
+    if not isinstance(event, str) or not isinstance(source, str):
+        return None
     if (event, source) not in (("user_prompt", "user"), ("tool_call", "agent_message")):
         return None
     metadata = {"source": source, "event_type": event}
