@@ -27,6 +27,7 @@ import com.akto.dao.context.Context;
 import com.akto.dao.test_editor.CommonTemplateDao;
 import com.akto.dao.test_editor.YamlTemplateDao;
 import com.akto.dao.testing.SmartTestingEventDao;
+import com.akto.dao.testing.SmartTestingMemoryDao;
 import com.akto.dao.testing.SmartTestingMessageDao;
 import com.akto.dao.testing.SmartTestingRunDao;
 import com.akto.dao.testing.TestRolesDao;
@@ -4770,6 +4771,113 @@ public class DbAction extends ActionSupport {
             return Action.ERROR.toUpperCase();
         }
         return Action.SUCCESS.toUpperCase();
+    }
+
+    // Smart-testing memory: what the service learned about an API host, read at the start of a scan and written as it
+    // learns. Request fields reused from other endpoints: host, key, limit, updatedAfter.
+    List<String> kinds;
+    boolean includeExpired;
+    String kind;
+    List<BasicDBObject> smartTestingMemoryUpdates;
+    List<BasicDBObject> smartTestingMemory;
+    int upserted;
+    List<BasicDBObject> rejected;
+    long deleted;
+
+    public String fetchSmartTestingMemory() {
+        try {
+            if (isBlank(host)) {
+                addActionError("host is required");
+                return Action.ERROR.toUpperCase();
+            }
+            smartTestingMemory = SmartTestingMemoryDao.instance.fetch(host, kinds,
+                updatedAfter == null ? 0 : updatedAfter, includeExpired, limit, Context.now());
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in fetchSmartTestingMemory " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    // Accounts whose smart_testing_memory indexes were created or seen by this process: DaoInit.createIndices() does not
+    // run for every existing account, and without the unique index two services writing the same new fact store it twice.
+    private static final Set<Integer> smartTestingMemoryIndexesReady = ConcurrentHashMap.newKeySet();
+
+    private static void ensureSmartTestingMemoryIndexes() {
+        Integer accountId = Context.accountId.get();
+        if (accountId == null || !smartTestingMemoryIndexesReady.add(accountId)) return;
+        try {
+            SmartTestingMemoryDao.instance.createIndicesIfAbsent();
+        } catch (Exception e) {
+            smartTestingMemoryIndexesReady.remove(accountId);
+            loggerMaker.errorAndAddToDb(e, "Error creating smart_testing_memory indexes for accountId=" + accountId);
+        }
+    }
+
+    public String upsertSmartTestingMemory() {
+        try {
+            if (smartTestingMemoryUpdates != null && smartTestingMemoryUpdates.size() > SmartTestingMemoryDao.MAX_UPDATES_PER_CALL) {
+                addActionError("too many smartTestingMemoryUpdates in one request: " + smartTestingMemoryUpdates.size()
+                    + " > " + SmartTestingMemoryDao.MAX_UPDATES_PER_CALL);
+                return Action.ERROR.toUpperCase();
+            }
+            ensureSmartTestingMemoryIndexes();
+            SmartTestingMemoryDao.UpsertResult result = SmartTestingMemoryDao.instance.upsert(smartTestingMemoryUpdates, Context.now());
+            upserted = result.getUpserted();
+            rejected = result.getRejected();
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in upsertSmartTestingMemory " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public String deleteSmartTestingMemory() {
+        try {
+            String error = SmartTestingMemoryDao.deleteRequestError(host, kind, key);
+            if (error != null) {
+                addActionError(error);
+                return Action.ERROR.toUpperCase();
+            }
+            deleted = SmartTestingMemoryDao.instance.delete(host,
+                isBlank(kind) ? null : SmartTestingMemoryDao.parseKind(kind), isBlank(key) ? null : key);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb(e, "Error in deleteSmartTestingMemory " + e.toString());
+            return Action.ERROR.toUpperCase();
+        }
+        return Action.SUCCESS.toUpperCase();
+    }
+
+    public void setKinds(List<String> kinds) {
+        this.kinds = kinds;
+    }
+
+    public void setIncludeExpired(boolean includeExpired) {
+        this.includeExpired = includeExpired;
+    }
+
+    public void setKind(String kind) {
+        this.kind = kind;
+    }
+
+    public void setSmartTestingMemoryUpdates(List<BasicDBObject> smartTestingMemoryUpdates) {
+        this.smartTestingMemoryUpdates = smartTestingMemoryUpdates;
+    }
+
+    public List<BasicDBObject> getSmartTestingMemory() {
+        return smartTestingMemory;
+    }
+
+    public int getUpserted() {
+        return upserted;
+    }
+
+    public List<BasicDBObject> getRejected() {
+        return rejected;
+    }
+
+    public long getDeleted() {
+        return deleted;
     }
 
     // Tracks which accounts' dast_logs capped collection has already been verified/created in
