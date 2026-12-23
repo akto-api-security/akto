@@ -2,7 +2,8 @@ import { Badge, Box, Button, ChoiceList, Divider, HorizontalStack, Modal, Text, 
 import FlyLayout from "../../../components/layouts/FlyLayout";
 import SampleDataList from "../../../components/shared/SampleDataList";
 import SampleData from "../../../components/shared/SampleData";
-import { EvidenceBlock, HumanApprovalActions, OpenTraceButton, isHumanApprovalPending as isPendingHumanResponse } from "@/apps/dashboard/pages/guardrails/violations/ViolationFlyoutSections";
+import { skillBlockTarget } from "../../guardrails/violations/SkillBlockAction";
+import { RemediationSection, EvidenceBlock, HumanApprovalActions, OpenTraceButton, isHumanApprovalPending as isPendingHumanResponse } from "@/apps/dashboard/pages/guardrails/violations/ViolationFlyoutSections";
 import NearbyMessages from "./NearbyMessages";
 import LayoutWithTabs from "../../../components/layouts/LayoutWithTabs";
 import func from "@/util/func";
@@ -610,22 +611,21 @@ function SampleDetails(props) {
             </Box>)
     }
 
+    const skillTarget = useMemo(() => skillBlockTarget({
+        filterId: moreInfoData?.templateId,
+        url: moreInfoData?.url,
+        host: moreInfoData?.host,
+        payload: attempt?.orig || data[0]?.orig,
+        rule: moreInfoData?.ruleViolated,
+    }), [moreInfoData, attempt, data]);
+
     const remediationTab = (() => {
         const storedMarkdown = storedRemediationMarkdown(moreInfoData?.remediation);
-        if (storedMarkdown) {
+        if (storedMarkdown || liveMetadata.remediation || skillTarget) {
             return {
                 id: "remediation",
                 content: "Remediation",
-                component: (<MarkdownViewer markdown={storedMarkdown} />)
-            };
-        }
-        // Live per-event remediation (settings-scanner, skill detector) takes priority
-        // over any static template, for any event type.
-        if (liveMetadata.remediation) {
-            return {
-                id: "remediation",
-                content: "Remediation",
-                component: (<MarkdownViewer markdown={liveMetadata.remediation} />)
+                component: <RemediationSection markdown={storedMarkdown || liveMetadata.remediation} skillTarget={skillTarget} />
             };
         }
         // No live remediation for a skill event - the generic guardrailRuleDefinitions.js
