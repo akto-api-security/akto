@@ -5,7 +5,8 @@ import PageWithMultipleCards from '../../components/layouts/PageWithMultipleCard
 import SpinnerCentered from '../../components/progress/SpinnerCentered'
 import func from '@/util/func'
 import request from '@/util/request'
-import { useWeeklyReportAccess } from './useWeeklyReportAccess'
+import { useWeeklyReport } from './useWeeklyReportAccess'
+import { ACCESS_DENIED, ACCESS_FAILED } from './WeeklyReportParts'
 import { resolveWeekStart, WEEK } from './shared'
 import './styles.css'
 
@@ -43,28 +44,15 @@ async function downloadPdf(product, contextSource, fileWeek) {
 }
 
 export default function WeeklyReportView({ product, contextSource, backUrl, access, fetchReport, Pages }) {
-    const { isAdmin, featureGranted } = access
-    const allowed = useWeeklyReportAccess(contextSource, access.allowed)
     const weekStart = resolveWeekStart(null)
-    const [report, setReport] = useState(null)
-    const [error, setError] = useState(null)
+    const { status, retry, report, error } = useWeeklyReport(contextSource, access.allowed, fetchReport, weekStart)
+    const allowed = status === 'allowed'
     const [downloading, setDownloading] = useState(false)
     const mounted = useRef(true)
     useEffect(() => {
         mounted.current = true
         return () => { mounted.current = false }
     }, [])
-
-    useEffect(() => {
-        if (!allowed) return undefined
-        let cancelled = false
-        setReport(null)
-        setError(null)
-        fetchReport(weekStart)
-            .then((r) => { if (!cancelled) setReport(r) })
-            .catch((e) => { if (!cancelled) setError(e?.message || String(e)) })
-        return () => { cancelled = true }
-    }, [weekStart, allowed, fetchReport])
 
     const onDownload = async () => {
         setDownloading(true)
@@ -79,14 +67,12 @@ export default function WeeklyReportView({ product, contextSource, backUrl, acce
         }
     }
 
-    const body = !featureGranted ? (
+    const body = !access.featureGranted ? (
         <Box padding="8"><Text color="subdued">The weekly report is not enabled for this account.</Text></Box>
-    ) : !isAdmin ? (
-        <Box padding="8"><Text color="subdued">The weekly report is available to admins only.</Text></Box>
-    ) : allowed === undefined ? (
-        <Box padding="8"><SpinnerCentered /></Box>
-    ) : !allowed ? (
-        <Box padding="8"><Text color="subdued">Weekly report access is unavailable.</Text></Box>
+    ) : status === 'denied' ? (
+        <Box padding="8"><Text color="subdued">{ACCESS_DENIED}</Text></Box>
+    ) : status === 'failed' ? (
+        <Box padding="8"><Text color="subdued">{ACCESS_FAILED}</Text><Button onClick={retry}>Try again</Button></Box>
     ) : error ? (
         <Box padding="8"><Text color="critical">Could not build the report: {error}</Text></Box>
     ) : !report ? (

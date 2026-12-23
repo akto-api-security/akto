@@ -1,11 +1,10 @@
 // Data for the Argus weekly report, built only from existing dashboard APIs.
 // Every call runs as Argus: the page sets the dashboard category from ?category=AGENTIC first.
-import { testsRun, openBySeverity } from '../weekly_report/shared'
 import dashboardApi from '../dashboard/api'
 import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
-import { DAY, WEEK, SEVERITIES, settle } from '../weekly_report/shared'
+import { DAY, WEEK, SEVERITIES, settle, testsRun, openBySeverity, isHidden, whenLoaded } from '../weekly_report/shared'
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
 const RUNS_TO_SCAN = 10
@@ -13,7 +12,8 @@ const REDTEAM_DASHBOARD_CATEGORY = 'Agentic Security'
 const PROMPT_INJECTION_FILTER = { subCategory: ['PromptInjection'] }
 
 const sum = (arr) => arr.reduce((a, b) => a + (b || 0), 0)
-const guardrailTotal = (t) => (t ? (t.blocked || 0) + (t.alerted || 0) + (t.flagged || 0) : 0)
+const guardrailTotal = (resp) => (resp.total?.blocked || 0) + (resp.total?.alerted || 0) + (resp.total?.flagged || 0)
+const blockedTotal = (resp) => resp.total?.blocked ?? null
 // pass + fail. Not skip: the backend counts a result as skipped whenever it has an errors list, even an
 // empty one, so skip overlaps pass.
 
@@ -61,7 +61,13 @@ function kpiValue(summary, id) {
     return (summary?.kpis || []).find((k) => k.id === id)?.value ?? null
 }
 
-export async function fetchArgusWeeklyReport(weekStart) {
+// The posture page shows this count to people who can't open the guardrail pages. A failed count comes back as 0.
+function postureViolations(summary) {
+    const kpi = (summary.kpis || []).find((k) => k.id === 'guardrailViolations')
+    return !kpi || kpi.footnote === 'Guardrail violation data unavailable' ? null : kpi.value ?? null
+}
+
+export async function fetchArgusWeeklyReport(weekStart, canCall) {
     const weekEnd = weekStart + WEEK - 1 // Sunday 23:59:59 UTC
     const prevStart = weekStart - WEEK
     const prevEnd = weekStart - 1
@@ -74,28 +80,28 @@ export async function fetchArgusWeeklyReport(weekStart) {
     const newIssuesCalls = {}
     SEVERITIES.forEach((sev) => {
         // One row is enough: the counts come back for every status, filtered by severity and creation time.
-        newIssuesCalls['newIssues_' + sev] = () =>
-            issuesApi.fetchIssues(0, 1, ['OPEN'], [], [sev], [], 'severity', -1, weekStart, weekEnd + 1)
+        newIssuesCalls['newIssues_' + sev] = [() =>
+            issuesApi.fetchIssues(0, 1, ['OPEN'], [], [sev], [], 'severity', -1, weekStart, weekEnd + 1), 'fetchAllIssues']
     })
 
     const { data, errors } = await settle({
-        postureSummary: () => dashboardApi.fetchArgusPostureSummary(weekStart, weekEnd, null, weekEnd),
-        compliance: () => dashboardApi.fetchWeeklyReportCompliance(weekStart, weekEnd),
-        guardrailThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}),
-        guardrailLastWeek: () => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}),
-        promptInjectionThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, PROMPT_INJECTION_FILTER),
-        promptInjectionLastWeek: () => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, PROMPT_INJECTION_FILTER),
-        guardrailTrend: () => threatApi.fetchGuardrailActionCounts(trendStart, weekEnd, {}),
-        topPolicies: () => threatApi.fetchGuardrailTopPolicies(weekStart, weekEnd, {}, 0, 3),
-        redTeamThisWeek: () => testingApi.fetchCategoryWiseScores(weekStart, weekEnd, REDTEAM_DASHBOARD_CATEGORY, 'redteaming'),
-        redTeamLastWeek: () => testingApi.fetchCategoryWiseScores(prevStart, prevEnd, REDTEAM_DASHBOARD_CATEGORY, 'redteaming'),
+        postureSummary: [() => dashboardApi.fetchArgusPostureSummary(weekStart, weekEnd, null, weekEnd), 'fetchArgusPostureSummary'],
+        compliance: [() => dashboardApi.fetchWeeklyReportCompliance(weekStart, weekEnd), 'fetchWeeklyReportCompliance'],
+        guardrailThisWeek: [() => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}), 'fetchGuardrailActionCounts'],
+        guardrailLastWeek: [() => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}), 'fetchGuardrailActionCounts'],
+        promptInjectionThisWeek: [() => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, PROMPT_INJECTION_FILTER), 'fetchGuardrailActionCounts'],
+        promptInjectionLastWeek: [() => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, PROMPT_INJECTION_FILTER), 'fetchGuardrailActionCounts'],
+        guardrailTrend: [() => threatApi.fetchGuardrailActionCounts(trendStart, weekEnd, {}), 'fetchGuardrailActionCounts'],
+        topPolicies: [() => threatApi.fetchGuardrailTopPolicies(weekStart, weekEnd, {}, 0, 3), 'fetchGuardrailTopPolicies'],
+        redTeamThisWeek: [() => testingApi.fetchCategoryWiseScores(weekStart, weekEnd, REDTEAM_DASHBOARD_CATEGORY, 'redteaming'), 'fetchCategoryWiseScores'],
+        redTeamLastWeek: [() => testingApi.fetchCategoryWiseScores(prevStart, prevEnd, REDTEAM_DASHBOARD_CATEGORY, 'redteaming'), 'fetchCategoryWiseScores'],
         // Open findings found before the week ended. Their status is today's: one fixed since then is not counted.
-        openSeverity: () => testingApi.fetchSeverityInfoForIssues({ filterStatus: ['OPEN'] }, [], asOf),
-        topFindings: () => issuesApi.fetchIssues(0, TOP_FINDINGS, ['OPEN'], [], [], [], 'severity', -1, 0, asOf),
+        openSeverity: [() => testingApi.fetchSeverityInfoForIssues({ filterStatus: ['OPEN'] }, [], asOf), 'fetchSeverityInfoForIssues'],
+        topFindings: [() => issuesApi.fetchIssues(0, TOP_FINDINGS, ['OPEN'], [], [], [], 'severity', -1, 0, asOf), 'fetchAllIssues'],
         // Runs scheduled before the week ended, newest finish first; the first one that finished in time is used.
-        lastRun: () => testingApi.fetchTestingDetails(0, weekEnd, 'endTimestamp', -1, 0, RUNS_TO_SCAN, {}, null, ''),
+        lastRun: [() => testingApi.fetchTestingDetails(0, weekEnd, 'endTimestamp', -1, 0, RUNS_TO_SCAN, {}, null, ''), 'retrieveAllCollectionTests'],
         ...newIssuesCalls,
-    })
+    }, canCall)
 
     // Test names and categories for the red-team rows and the top findings.
     const subTypes = [...new Set([
@@ -104,7 +110,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
         ...(data.topFindings?.issues || []).map((i) => i.id?.testSubCategory),
     ].filter(Boolean))]
     let subCategoryMap = {}
-    if (subTypes.length > 0) {
+    if (subTypes.length > 0 && canCall('fetchSubCategoriesByTestSubTypes')) {
         try {
             const resp = await testingApi.fetchSubCategoriesByTestSubTypes(subTypes, false, 0, subTypes.length)
             ;(resp?.subCategories || []).forEach((x) => { subCategoryMap[x.name] = x })
@@ -114,15 +120,16 @@ export async function fetchArgusWeeklyReport(weekStart) {
     }
 
     // The action returns its `response` object as the JSON root.
-    const summary = data.postureSummary?.response || data.postureSummary || {}
-    const score = summary.postureScore || {}
-    const redThis = scoreRows(data.redTeamThisWeek)
-    const redLast = scoreRows(data.redTeamLastWeek)
+    const summary = whenLoaded(data.postureSummary, (resp) => resp.response || resp)
+    const kpi = (id) => whenLoaded(summary, (loaded) => kpiValue(loaded, id))
+    const redThis = whenLoaded(data.redTeamThisWeek, scoreRows)
+    const redLast = whenLoaded(data.redTeamLastWeek, scoreRows)
+    const guardrailsHidden = isHidden(data.guardrailThisWeek)
 
     const newBySeverity = {}
     SEVERITIES.forEach((sev) => {
-        const r = data['newIssues_' + sev]
-        newBySeverity[sev] = r ? (r.openIssuesCount || 0) + (r.fixedIssuesCount || 0) + (r.ignoredIssuesCount || 0) : null
+        newBySeverity[sev] = whenLoaded(data['newIssues_' + sev], (r) =>
+            (r.openIssuesCount || 0) + (r.fixedIssuesCount || 0) + (r.ignoredIssuesCount || 0))
     })
 
     const runEnd = (run) => run.endTimestamp || data.lastRun?.latestTestingRunResultSummaries?.[run.hexId || run.id]?.endTimestamp || 0
@@ -133,59 +140,53 @@ export async function fetchArgusWeeklyReport(weekStart) {
         weekEnd,
         generatedAt: now,
         // The posture score exactly as the posture page shows it: higher = more risk.
-        score: {
-            value: score.value ?? null,
-            delta: score.delta ?? null,
-            deltaTone: score.deltaTone || null,
-            trend: score.trend || [],
-            agentsScored: score.agentsScored ?? null,
-            agentsWithNoSignal: score.agentsWithNoSignal ?? null,
-        },
+        score: whenLoaded(summary, ({ postureScore }) => ({
+            value: postureScore?.value ?? null,
+            delta: postureScore?.delta ?? null,
+            deltaTone: postureScore?.deltaTone || null,
+        })),
         agents: {
-            total: kpiValue(summary, 'assets'),
-            coveragePercent: kpiValue(summary, 'protectionCoverage'),
-            highRisk: kpiValue(summary, 'highRiskAgents'),
+            total: kpi('assets'),
+            coveragePercent: kpi('protectionCoverage'),
         },
         // null when the call failed, so a failure is not reported as "no tests ran".
         redTeam: {
-            testsRun: errors.redTeamThisWeek ? null : testsRun(redThis),
-            testsRunLastWeek: errors.redTeamLastWeek ? null : testsRun(redLast),
-            failed: errors.redTeamThisWeek ? null : sum(redThis.map((r) => r.fail)),
-            categories: errors.redTeamThisWeek ? null : categoryRows(redThis, redLast, subCategoryMap),
+            testsRun: whenLoaded(redThis, testsRun),
+            testsRunLastWeek: whenLoaded(redLast, testsRun),
+            failed: whenLoaded(redThis, (rows) => sum(rows.map((r) => r.fail))),
+            categories: whenLoaded(redThis, (rows) => categoryRows(rows, redLast, subCategoryMap)),
         },
         promptInjection: {
-            blocked: data.promptInjectionThisWeek?.total?.blocked ?? null,
-            blockedLastWeek: data.promptInjectionLastWeek?.total?.blocked ?? null,
+            blocked: whenLoaded(data.promptInjectionThisWeek, blockedTotal),
+            blockedLastWeek: whenLoaded(data.promptInjectionLastWeek, blockedTotal),
         },
         guardrail: {
-            violations: data.guardrailThisWeek ? guardrailTotal(data.guardrailThisWeek.total) : null,
-            violationsLastWeek: data.guardrailLastWeek ? guardrailTotal(data.guardrailLastWeek.total) : null,
-            thisWeek: data.guardrailThisWeek?.total || null,
-            trend: data.guardrailTrend ? weeklyBlocked(data.guardrailTrend.days, weekStart) : null,
-            topPolicies: data.topPolicies?.rows || [],
+            violations: guardrailsHidden ? whenLoaded(summary, postureViolations) : whenLoaded(data.guardrailThisWeek, guardrailTotal),
+            violationsLastWeek: whenLoaded(data.guardrailLastWeek, guardrailTotal),
+            blocked: whenLoaded(data.guardrailThisWeek, blockedTotal),
+            trend: whenLoaded(data.guardrailTrend, (resp) => weeklyBlocked(resp.days, weekStart)),
+            topPolicies: whenLoaded(data.topPolicies, (resp) => resp.rows || []),
         },
         findings: {
-            open: data.openSeverity ? openBySeverity(data.openSeverity.severityInfo) : null,
-            newThisWeek: newBySeverity,
-            top: errors.topFindings ? null : (data.topFindings?.issues || []).map((issue) => {
+            open: whenLoaded(data.openSeverity, (resp) => openBySeverity(resp.severityInfo)),
+            newThisWeek: canCall('fetchAllIssues') ? newBySeverity : undefined,
+            top: whenLoaded(data.topFindings, (resp) => (resp.issues || []).map((issue) => {
                 const sc = subCategoryMap[issue.id?.testSubCategory]
                 return {
                     name: sc?.testName || issue.id?.testSubCategory,
-                    category: sc?.superCategory?.displayName || '',
                     apiCollectionId: issue.id?.apiInfoKey?.apiCollectionId,
-                    endpoint: issue.id?.apiInfoKey ? `${issue.id.apiInfoKey.method} ${issue.id.apiInfoKey.url}` : '',
                     severity: issue.severity,
                     status: issue.testRunIssueStatus,
                     openDays: issue.creationTime ? Math.max(0, Math.floor((asOf - issue.creationTime) / DAY)) : null,
                 }
-            }),
+            })),
         },
         lastRun: latestRun ? {
             name: latestRun.name,
             endTimestamp: runEnd(latestRun),
             state: latestRun.state,
         } : null,
-        compliance: errors.compliance ? null : (data.compliance?.response || data.compliance || null),
+        compliance: whenLoaded(data.compliance, (resp) => resp.response || resp),
         raw: data,
         errors,
     }

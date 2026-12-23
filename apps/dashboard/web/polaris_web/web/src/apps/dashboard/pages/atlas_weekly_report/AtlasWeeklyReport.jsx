@@ -2,16 +2,15 @@
 // Sections with nothing to show are left out.
 // Print route: /dashboard/atlas/report/weekly?category=ENDPOINT&week=YYYY-MM-DD
 // &debug=1 lists the API value behind every number.
-import { useReportReady, useWeeklyReportAccess } from '../weekly_report/useWeeklyReportAccess'
-import { useEffect, useState } from 'react'
+import { useReportReady, useWeeklyReport } from '../weekly_report/useWeeklyReportAccess'
 import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
 import {
-    ReportHeader, Footer, KpiTile, TrendSection, showTrend, AllVsWeekBars, LaterPages, splitPages, reportSection,
+    ReportHeader, Footer, KpiGrid, GlanceSection, Highlights, PrintedReport, TrendSection, showTrend, AllVsWeekBars, LaterPages, splitPages, reportSection,
     severitySection, tableHeight, barsHeight, NOTE_HEIGHT, SEVERITY_LABEL,
 } from '../weekly_report/WeeklyReportParts'
-import { fmt, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
+import { fmt, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart, isHidden, isLoaded, whenLoaded, tileValue } from '../weekly_report/shared'
 import { fetchAtlasWeeklyReport, riskLabel } from './atlasWeeklyReportData'
 import '../weekly_report/styles.css'
 
@@ -32,17 +31,17 @@ function buildGlance(r) {
     const parts = []
     if (r.endpoints.thisWeek === null) {
         parts.push('Endpoint activity for this week is unavailable.')
-    } else {
+    } else if (isLoaded(r.endpoints.thisWeek)) {
         parts.push(`${plural(r.endpoints.thisWeek, 'endpoint')} reported AI activity this week.`)
     }
-    if (r.discovery.agentsMcp !== null) {
+    if (isLoaded(r.discovery.agentsMcp)) {
         parts.push(`${plural(r.discovery.agentsMcp, 'AI agent or MCP server')} ${r.discovery.agentsMcp === 1 ? 'is' : 'are'} discovered.`)
     }
     if (r.discovery.unsanctioned > 0) {
         parts.push(`${plural(r.discovery.unsanctioned, 'unsanctioned tool')} ${r.discovery.unsanctioned === 1 ? 'needs' : 'need'} a decision.`)
     }
     const blocked = r.guardrail.blocked
-    if (blocked !== null) {
+    if (isLoaded(blocked)) {
         parts.push(`Guardrails blocked ${plural(blocked, 'policy violation')}.`)
     }
     const openCrit = r.findings.open?.CRITICAL || 0
@@ -61,11 +60,11 @@ function buildHighlights(r) {
             + (r.discovery.newMcp.risk ? ` (${r.discovery.newMcp.risk.label} risk)` : '')
             + (r.discovery.newMcp.endpoints ? ` on ${plural(r.discovery.newMcp.endpoints, 'endpoint')}` : '')
             + '.')
-    } else if (r.discovery.newlyDiscovered[0]) {
+    } else if (r.discovery.newlyDiscovered?.[0]) {
         const t = r.discovery.newlyDiscovered[0]
         items.push(`“${t.name}” (${t.type}) was newly discovered this week`
             + (t.risk ? ` at ${t.risk.label} risk` : '') + '.')
-    } else {
+    } else if (r.discovery.newlyDiscovered) {
         items.push('No new AI agents or MCP servers were discovered this week.')
     }
     if (r.discovery.unsanctioned === null) {
@@ -75,18 +74,18 @@ function buildHighlights(r) {
         items.push(`“${u.name}” is the top unsanctioned tool`
             + (u.devices > 0 ? `, used on ${plural(u.devices, 'endpoint')}` : '')
             + '.')
-    } else {
+    } else if (r.discovery.unsanctioned === 0) {
         items.push('No unsanctioned AI tools are currently detected.')
     }
     const diff = change(r.guardrail.blocked, r.guardrail.blockedLastWeek)
     if (diff !== null && r.guardrail.blockedLastWeek > 0) {
         const pct = Math.round((diff / r.guardrail.blockedLastWeek) * 100)
         items.push(`Policy violations blocked ${diff >= 0 ? 'rose' : 'fell'} ${Math.abs(pct)}% compared with last week (${fmt(r.guardrail.blockedLastWeek)} → ${fmt(r.guardrail.blocked)}).`)
-    } else if (r.score.delta !== null && r.score.delta !== undefined) {
+    } else if (isLoaded(r.score?.delta)) {
         items.push(`Your AI risk score ${r.score.delta > 0 ? 'rose' : r.score.delta < 0 ? 'fell' : 'held'}${r.score.delta !== 0 ? ` by ${Math.abs(r.score.delta)} points` : ' steady'} vs last week${r.score.delta > 0 ? ', meaning more risk' : r.score.delta < 0 ? ', meaning less risk' : ''}.`)
     } else if (r.endpoints.stale7d === null) {
         items.push('Endpoint check-in data is unavailable.')
-    } else {
+    } else if (isLoaded(r.endpoints.stale7d)) {
         items.push(`${plural(r.endpoints.stale7d, 'endpoint')} ${r.endpoints.stale7d === 1 ? 'has' : 'have'} not checked in for 7+ days.`)
     }
     return items.slice(0, 3)
@@ -140,48 +139,45 @@ function buildActions(r) {
     return actions.slice(0, 3)
 }
 
+function ScoreCard({ score }) {
+    const { value = null, delta = null } = score || {}
+    const band = riskLabel(value)
+    return (
+        <div className="awr-score-card">
+            <span className="awr-score-head">
+                <span className="awr-small awr-strong awr-muted">AI risk score</span>
+                {band && (
+                    <span className={`awr-pill awr-sev-${band.severity.toLowerCase()}`}>{band.label}</span>
+                )}
+            </span>
+            <span className="awr-score-line">
+                <span className="awr-score-value">{fmt(value)}</span>
+                <span className="awr-muted awr-16">/ 100</span>
+            </span>
+            <span className="awr-small awr-strong awr-tone-neutral">
+                {delta === null
+                    ? 'No score from last week'
+                    : `${delta > 0 ? '+' : delta < 0 ? '−' : '±'}${Math.abs(delta)} pts vs last week`}
+            </span>
+        </div>
+    )
+}
+
 function PageOne({ r, customer, period, pageCount }) {
-    const scoreDelta = r.score.delta
-    const band = riskLabel(r.score.value)
     const trendShown = showTrend(r.discovery.trend, 'discovered')
     const severity = severitySection('Open guardrail violations by severity', r.findings, { row: !trendShown })
+    const tile = (label, value, lastWeek) => ({ label, value: tileValue(value), sub: changeText(change(value, lastWeek)) })
     return (
         <div className="awr-page">
             <ReportHeader page={1} pageCount={pageCount} period={period} customer={customer} big product="Atlas"
                 title="AI usage across your workforce, this week" />
-            <section className="awr-score-row">
-                <div className="awr-score-card">
-                    <span className="awr-score-head">
-                        <span className="awr-small awr-strong awr-muted">AI risk score</span>
-                        {band && (
-                            <span className={`awr-pill awr-sev-${band.severity.toLowerCase()}`}>{band.label}</span>
-                        )}
-                    </span>
-                    <span className="awr-score-line">
-                        <span className="awr-score-value">{fmt(r.score.value)}</span>
-                        <span className="awr-muted awr-16">/ 100</span>
-                    </span>
-                    <span className="awr-small awr-strong awr-tone-neutral">
-                        {scoreDelta === null || scoreDelta === undefined
-                            ? 'No score from last week'
-                            : `${scoreDelta > 0 ? '+' : scoreDelta < 0 ? '−' : '±'}${Math.abs(scoreDelta)} pts vs last week`}
-                    </span>
-                </div>
-                <div className="awr-col awr-gap-8 awr-pt-4">
-                    <h2 className="awr-h2">This week at a glance</h2>
-                    <p className="awr-p">{buildGlance(r)}</p>
-                </div>
-            </section>
-            <section className="awr-kpi-grid">
-                <KpiTile label="Endpoints monitored" value={fmt(r.endpoints.thisWeek)}
-                    sub={changeText(change(r.endpoints.thisWeek, r.endpoints.lastWeek))} />
-                <KpiTile label="AI agents & MCP servers discovered" value={fmt(r.discovery.agentsMcp)}
-                    sub={changeText(change(r.discovery.agentsMcp, r.discovery.agentsMcpLastWeek))} />
-                <KpiTile label="Unsanctioned AI tools detected" value={fmt(r.discovery.unsanctioned)}
-                    sub={changeText(change(r.discovery.unsanctioned, r.discovery.unsanctionedLastWeek))} />
-                <KpiTile label="Policy violations blocked" value={fmt(r.guardrail.blocked)}
-                    sub={changeText(change(r.guardrail.blocked, r.guardrail.blockedLastWeek))} />
-            </section>
+            <GlanceSection scoreCard={isHidden(r.score) ? null : <ScoreCard score={r.score} />} text={buildGlance(r)} />
+            <KpiGrid tiles={[
+                tile('Endpoints monitored', r.endpoints.thisWeek, r.endpoints.lastWeek),
+                tile('AI agents & MCP servers discovered', r.discovery.agentsMcp, r.discovery.agentsMcpLastWeek),
+                tile('Unsanctioned AI tools detected', r.discovery.unsanctioned, r.discovery.unsanctionedLastWeek),
+                tile('Policy violations blocked', r.guardrail.blocked, r.guardrail.blockedLastWeek),
+            ]} />
             {(severity || trendShown) && (
                 <section className={severity && trendShown ? 'awr-two-col' : 'awr-col'}>
                     {severity?.node}
@@ -192,14 +188,7 @@ function PageOne({ r, customer, period, pageCount }) {
                     )}
                 </section>
             )}
-            <section className="awr-col awr-gap-12">
-                <h2 className="awr-h2">Key highlights</h2>
-                <ol className="awr-list">
-                    {buildHighlights(r).map((text, i) => (
-                        <li key={i}><span className="awr-num">{i + 1}</span><span className="awr-li-text">{text}</span></li>
-                    ))}
-                </ol>
-            </section>
+            <Highlights items={buildHighlights(r)} />
             <Footer customer={customer} />
         </div>
     )
@@ -247,7 +236,7 @@ function NewToolsTable({ rows }) {
 
 function laterPages(r) {
     const { compliance, findings, discovery } = r
-    const frameworks = compliance ? compliance.frameworks : null
+    const frameworks = whenLoaded(compliance, (c) => c.frameworks)
     return splitPages({
         details: [
             reportSection({
@@ -291,19 +280,19 @@ function laterPages(r) {
 
 function DebugPanel({ r }) {
     const rows = [
-        ['AI risk score', r.score.value, 'fetchPostureSummary → kpis[riskScore].value'],
-        ['Score change', r.score.delta, 'fetchPostureSummary → kpis[riskScore].delta (vs prior equal window)'],
-        ['Endpoints monitored', `${r.endpoints.thisWeek} (last week ${r.endpoints.lastWeek})`, 'fetchAtlasDevices → lastHeartbeat ≥ week start and firstSeen ≤ week end'],
+        ['AI risk score', whenLoaded(r.score, (s) => s.value), 'fetchPostureSummary → kpis[riskScore].value'],
+        ['Score change', whenLoaded(r.score, (s) => s.delta), 'fetchPostureSummary → kpis[riskScore].delta (vs prior equal window)'],
+        ['Endpoints monitored', tileValue(r.endpoints.thisWeek, (n) => `${n} (last week ${r.endpoints.lastWeek})`), 'fetchAtlasDevices → lastHeartbeat ≥ week start and firstSeen ≤ week end'],
         ['Stale endpoints (7d+)', r.endpoints.stale7d, 'fetchAtlasDevices → lastHeartbeat older than 7 days'],
-        ['Agents & MCP discovered', `${r.discovery.agentsMcp} (last week end ${r.discovery.agentsMcpLastWeek})`, 'fetchAtlasTools category agents|mcp, firstSeen ≤ week end'],
+        ['Agents & MCP discovered', tileValue(r.discovery.agentsMcp, (n) => `${n} (last week end ${r.discovery.agentsMcpLastWeek})`), 'fetchAtlasTools category agents|mcp, firstSeen ≤ week end'],
         ['Unsanctioned tools', r.discovery.unsanctioned, 'fetchAtlasTools governable UNAPPROVED with firstSeen ≤ week end'],
-        ['Policy violations blocked', `${fmt(r.guardrail.blocked)} (last week ${fmt(r.guardrail.blockedLastWeek)})`, 'fetchGuardrailActionCounts → total.blocked'],
+        ['Policy violations blocked', tileValue(r.guardrail.blocked, (n) => `${fmt(n)} (last week ${fmt(r.guardrail.blockedLastWeek)})`), 'fetchGuardrailActionCounts → total.blocked'],
         ['Open guardrail violations', JSON.stringify(r.findings.open), 'fetchCountBySeverity(ACTIVE)'],
         ['New violations this week', JSON.stringify(r.findings.newThisWeek), 'fetchCountBySeverity(week range)'],
-        ['Top open violations', (r.findings.top || []).map((f) => f.name).join(', ') || '–', 'fetchSuspectSampleData(ACTIVE, sortBySeverity)'],
-        ['8-week trend', r.discovery.trend === null ? '–' : r.discovery.trend.map((b) => b.discovered).join(', '), 'fetchAtlasTools firstSeen bucketed by week'],
-        ['Newly discovered', r.discovery.newlyDiscovered === null ? '–' : r.discovery.newlyDiscovered.map((t) => t.name).join(', '), 'fetchAtlasTools firstSeen in week, agents|mcp'],
-        ['Compliance', r.compliance ? `${fmt(r.compliance.total)} violations, ${fmt(r.compliance.thisWeek)} this week` : '–', 'fetchSuspectSampleData(ACTIVE) + loadGuardrailComplianceMap → resolveComplianceClauseMap'],
+        ['Top open violations', whenLoaded(r.findings.top, (rows) => rows.map((f) => f.name).join(', ') || '–'), 'fetchSuspectSampleData(ACTIVE, sortBySeverity)'],
+        ['8-week trend', whenLoaded(r.discovery.trend, (buckets) => buckets.map((b) => b.discovered).join(', ')), 'fetchAtlasTools firstSeen bucketed by week'],
+        ['Newly discovered', whenLoaded(r.discovery.newlyDiscovered, (rows) => rows.map((t) => t.name).join(', ')), 'fetchAtlasTools firstSeen in week, agents|mcp'],
+        ['Compliance', whenLoaded(r.compliance, (c) => `${fmt(c.total)} violations, ${fmt(c.thisWeek)} this week`), 'fetchSuspectSampleData(ACTIVE) + loadGuardrailComplianceMap → resolveComplianceClauseMap'],
     ]
     return (
         <div className="awr-debug">
@@ -317,7 +306,7 @@ function DebugPanel({ r }) {
             )}
             <table className="awr-table">
                 <thead><tr><th>Number</th><th>Value</th><th>Source</th></tr></thead>
-                <tbody>{rows.map(([a, b, c]) => <tr key={a}><td>{a}</td><td>{b === null || b === undefined ? '–' : String(b)}</td><td className="awr-muted">{c}</td></tr>)}</tbody>
+                <tbody>{rows.filter(([, value]) => !isHidden(value)).map(([a, b, c]) => <tr key={a}><td>{a}</td><td>{b === null || b === undefined ? '–' : String(b)}</td><td className="awr-muted">{c}</td></tr>)}</tbody>
             </table>
             <details>
                 <summary>Raw API responses</summary>
@@ -331,33 +320,19 @@ const AtlasWeeklyReport = () => {
     const [searchParams] = useSearchParams()
     const weekStart = resolveWeekStart(searchParams.get('week'))
     const debug = searchParams.get('debug') === '1'
-    const [report, setReport] = useState(null)
-    const [error, setError] = useState(null)
     const { allowed: eligible } = weeklyReportAccess(PRODUCT_FEATURE.ATLAS)
-
-    const allowed = useWeeklyReportAccess('ENDPOINT', eligible)
-    useEffect(() => {
-        if (!allowed) return undefined
-        setError(null)
-        let cancelled = false
-        setReport(null)
-        fetchAtlasWeeklyReport(weekStart)
-            .then((r) => { if (!cancelled) setReport(r) })
-            .catch((e) => { if (!cancelled) setError(e?.message || String(e)) })
-        return () => { cancelled = true }
-    }, [weekStart, allowed])
-
-    useReportReady(allowed, report, weekStart, error)
-    if (allowed === undefined) return null
-    if (!allowed) return <div className="awr-scroll"><p className="awr-p awr-muted">The weekly report is available to admins of accounts that have it enabled.</p></div>
-    if (error) return <div className="awr-scroll"><p className="awr-p">Could not build the report: {error}</p></div>
-    if (!report) return <div className="awr-scroll"><p className="awr-p awr-muted awr-loading">Loading report…</p></div>
+    const state = useWeeklyReport('ENDPOINT', eligible, fetchAtlasWeeklyReport, weekStart)
+    useReportReady(state)
 
     return (
-        <div className="awr-scroll" id="atlas-weekly-report" data-report-ready="true">
-            <AtlasWeeklyReportPages report={report} />
-            {debug && <DebugPanel r={report} />}
-        </div>
+        <PrintedReport id="atlas-weekly-report" state={state}>
+            {(report) => (
+                <>
+                    <AtlasWeeklyReportPages report={report} />
+                    {debug && <DebugPanel r={report} />}
+                </>
+            )}
+        </PrintedReport>
     )
 }
 

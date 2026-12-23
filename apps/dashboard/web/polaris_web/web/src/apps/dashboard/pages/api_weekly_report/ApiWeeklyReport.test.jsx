@@ -22,6 +22,7 @@ jest.mock('@/util/request', () => jest.fn())
 jest.mock('@/apps/main/PersistStore', () => jest.fn())
 jest.mock('@/apps/main/labelHelper', () => ({
     isApiSecurityCategory: jest.fn(), CATEGORY_API_SECURITY: 'API Security',
+    hasScopeAccess: jest.requireActual('@/apps/main/labelHelper').hasScopeAccess,
     getReportCategoryShortName: () => '', shortNameToCategory: {},
 }))
 jest.mock('../dashboard/api', () => ({ fetchPostureSnapshot: jest.fn(), fetchEndpointsCount: jest.fn() }))
@@ -54,7 +55,7 @@ const key = { apiCollectionId: 3, method: 'GET', url: '/orders' }
 
 beforeEach(() => {
     jest.resetAllMocks()
-    request.mockResolvedValue({ allowed: true })
+    request.mockResolvedValue({ allowed: true, featureAccess: { ISSUES: 'READ' }, deniedActions: [] })
     window.DASHBOARD_MODE = 'LOCAL_DEPLOY'
     window.IS_SAAS = 'true'
     window.SCOPE_BASE_ROLE_MAPPING = { API: 'ADMIN' }
@@ -78,12 +79,12 @@ beforeEach(() => {
     observeApi.fetchSensitiveParamsForEndpoints.mockResolvedValue({ data: { endpoints: [] } })
 })
 
-test('requires the weekly flag and API admin role, including after a product switch', () => {
+test('requires the weekly flag and an API role, including after a product switch', () => {
     expect(apiWeeklyReportAccess().allowed).toBe(true)
     expect(func.checkForFeatureSaas).toHaveBeenCalledWith('ARGUS_WEEKLY_REPORT')
     window.SCOPE_BASE_ROLE_MAPPING = { AGENTIC: 'ADMIN', ENDPOINT: 'ADMIN' }
     expect(apiWeeklyReportAccess().allowed).toBe(false)
-    window.SCOPE_BASE_ROLE_MAPPING.API = 'MEMBER'
+    window.SCOPE_BASE_ROLE_MAPPING.API = 'NO_ACCESS'
     expect(apiWeeklyReportAccess().allowed).toBe(false)
     window.SCOPE_BASE_ROLE_MAPPING = {}
     expect(apiWeeklyReportAccess().allowed).toBe(true)
@@ -96,7 +97,7 @@ test('requires the weekly flag and API admin role, including after a product swi
 
 test('uses Monday windows, all discovery statuses and the current coverage denominator', async () => {
     dashboardApi.fetchEndpointsCount.mockResolvedValueOnce({ newCount: 10, oldCount: 9 })
-    const report = await fetchApiWeeklyReport(monday)
+    const report = await fetchApiWeeklyReport(monday, () => true)
     expect(report).toMatchObject({ inventory: 10, tests: 4, coverage: 25, weekEnd: next - 1, sensitive: 1 })
     expect(testingApi.fetchCategoryWiseScores).toHaveBeenCalledWith(monday, next - 1, 'API Security', 'testing')
     expect(observeApi.loadRecentEndpoints).toHaveBeenCalledWith(monday - 1, next, 0, 4, {}, {}, '')
@@ -117,7 +118,7 @@ test('deduplicates new parameters and matches sensitive types by collection, URL
     observeApi.fetchSensitiveParamsForEndpoints.mockResolvedValue({ data: { endpoints: [
         { ...old, subType: { name: 'Payment' } }, { ...key, apiCollectionId: 4, subType: 'Other' },
     ] } })
-    const report = await fetchApiWeeklyReport(monday)
+    const report = await fetchApiWeeklyReport(monday, () => true)
     expect(observeApi.fetchEndpoint).toHaveBeenCalledTimes(1)
     expect(report.changes).toEqual([
         { ...key, change: 'New', risk: 'CRITICAL', sensitive: 'None' },
@@ -127,7 +128,7 @@ test('deduplicates new parameters and matches sensitive types by collection, URL
 
 test('only a successful zero selects the no-tests variant', async () => {
     testingApi.fetchCategoryWiseScores.mockResolvedValue([])
-    const report = await fetchApiWeeklyReport(monday)
+    const report = await fetchApiWeeklyReport(monday, () => true)
     const { container } = render(<ApiWeeklyReportPages report={report} />)
     expect(container.querySelectorAll('.awr-page')).toHaveLength(2)
     expect(screen.getByText('Schedule tests')).toBeTruthy()
@@ -137,7 +138,7 @@ test('only a successful zero selects the no-tests variant', async () => {
 test('unavailable testing or sensitive metrics never become zero', async () => {
     testingApi.fetchCategoryWiseScores.mockRejectedValue(new Error('Unavailable'))
     dashboardApi.fetchPostureSnapshot.mockResolvedValue({ actionItemCounts: { sensitiveApis: -1 } })
-    const report = await fetchApiWeeklyReport(monday)
+    const report = await fetchApiWeeklyReport(monday, () => true)
     expect(report).toMatchObject({ tests: null, sensitive: null, coverage: null })
     render(<ApiWeeklyReportPages report={report} />)
     expect(screen.queryByText('Schedule tests')).toBeNull()
@@ -166,12 +167,13 @@ test('a failed report cannot print the error page as a PDF', async () => {
     testingApi.fetchSeverityInfoForIssues.mockRejectedValue(new Error())
     dashboardApi.fetchEndpointsCount.mockRejectedValue(new Error())
     print()
-    await screen.findByText('Could not build the weekly report.')
+    await screen.findByText('Could not build the report: Weekly metrics are unavailable. Please try again.')
     expect(window.__AKTO_REPORT_READY).toBe(false)
 })
 
 test('manual download submits, polls and saves a PDF using the shared action', async () => {
-    request.mockResolvedValueOnce({ allowed: true }).mockResolvedValueOnce({ jobId: 'job', status: 'IN_PROGRESS' })
+    request.mockResolvedValueOnce({ allowed: true }).mockResolvedValueOnce({ featureAccess: { ISSUES: 'READ' }, deniedActions: [] })
+        .mockResolvedValueOnce({ jobId: 'job', status: 'IN_PROGRESS' })
         .mockResolvedValueOnce({ status: 'COMPLETED', pdf: btoa('%PDF-1.4') })
     const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     window.URL.createObjectURL = jest.fn(() => 'blob:weekly')
@@ -183,9 +185,9 @@ test('manual download submits, polls and saves a PDF using the shared action', a
     try {
         await act(async () => { fireEvent.click(button) })
         await act(async () => { jest.advanceTimersByTime(3000) })
-        expect(request.mock.calls.map(([config]) => config.contextSource)).toEqual(['API', 'API', 'API'])
+        expect(request.mock.calls.map(([config]) => config.contextSource)).toEqual(['API', 'API', 'API', 'API'])
         expect(request.mock.calls.map(([config]) => [config.url, config.data])).toEqual([
-            ['/api/weeklyReportAccess', {}],
+            ['/api/weeklyReportAccess', {}], ['/api/fetchUserPermissions', {}],
             ['/api/downloadWeeklyReportPdf', {}], ['/api/downloadWeeklyReportPdf', { jobId: 'job' }],
         ])
         expect(click.mock.instances[0].download).toMatch(/^Akto-API-Security-Weekly-Report-.*\.pdf$/)
@@ -203,7 +205,7 @@ test('a missing trend week is distinct from an empty week', async () => {
         if (args[8] === monday - WEEK) return Promise.resolve({ openIssuesCount: 0, fixedIssuesCount: 0, ignoredIssuesCount: 0 })
         return getIssues(...args)
     })
-    const report = await fetchApiWeeklyReport(monday)
+    const report = await fetchApiWeeklyReport(monday, () => true)
     expect(report.findings.trend.slice(-3).map((b) => b.value)).toEqual([null, 0, 3])
     render(<ApiWeeklyReportPages report={report} />)
     const bars = screen.getByLabelText('New vulnerabilities discovered over eight weeks').querySelectorAll('text')
@@ -215,7 +217,7 @@ test('empty inventory and no test history do not imply a measured coverage perce
     observeApi.loadRecentEndpoints.mockResolvedValue({ totalCount: 0, endpoints: [] })
     testingApi.fetchCategoryWiseScores.mockResolvedValue([])
     testingApi.fetchTestingDetails.mockResolvedValue({ testingRuns: [] })
-    const report = await fetchApiWeeklyReport(monday)
+    const report = await fetchApiWeeklyReport(monday, () => true)
     expect(report.coverage).toBeNull()
     render(<ApiWeeklyReportPages report={report} />)
     expect(screen.getByText('No APIs in inventory at week end')).toBeTruthy()
@@ -225,7 +227,7 @@ test('empty inventory and no test history do not imply a measured coverage perce
 test('a change from an unverified or newly discovered endpoint is never labeled Updated', async () => {
     observeApi.fetchRecentParams.mockResolvedValue({ data: { endpoints: [{ ...key, method: 'POST' }] } })
     observeApi.fetchEndpoint.mockResolvedValue({ id: { ...key, method: 'POST' }, discoveredTimestamp: monday })
-    const report = await fetchApiWeeklyReport(monday)
+    const report = await fetchApiWeeklyReport(monday, () => true)
     expect(report.changes.map((item) => item.change)).toEqual(['New'])
 })
 
@@ -255,7 +257,7 @@ test('combined product access respects SaaS entitlements and the local developme
     window.IS_SAAS = 'false'
     expect(apiWeeklyReportAccess().allowed).toBe(true)
     expect(weeklyReportAccess(PRODUCT_FEATURE.ARGUS).allowed).toBe(true)
-    window.SCOPE_BASE_ROLE_MAPPING.API = 'MEMBER'
+    window.SCOPE_BASE_ROLE_MAPPING.API = 'NO_ACCESS'
     expect(apiWeeklyReportAccess().allowed).toBe(false)
 })
 
@@ -286,15 +288,15 @@ test('the server can deny a scoped admin before any report data loads', async ()
 test('a failed permission lookup hides the view and download', async () => {
     request.mockRejectedValue(new Error())
     render(<ApiWeeklyReportView />)
-    await screen.findByText('Weekly report access is unavailable.')
+    await screen.findByText('Could not check what you have access to. Please try again.')
     expect(screen.queryByText('Download PDF')).toBeNull()
     expect(testingApi.fetchCategoryWiseScores).not.toHaveBeenCalled()
 })
 
 test.each([
-    ['ADMIN', 'MEMBER', 'NO_ACCESS', true, false, false],
-    ['MEMBER', 'ADMIN', 'ADMIN', false, true, true],
-    ['NO_ACCESS', 'MEMBER', 'ADMIN', false, false, true],
+    ['ADMIN', 'MEMBER', 'NO_ACCESS', true, true, false],
+    ['GUEST', undefined, 'THREAT_VIEWER', true, false, true],
+    ['NO_ACCESS', 'DEVELOPER', 'ADMIN', false, true, true],
 ])('access follows each product role (%s, %s, %s)', (AGENTIC, ENDPOINT, API, argus, atlas, api) => {
     window.SCOPE_BASE_ROLE_MAPPING = { AGENTIC, ENDPOINT, API }
     expect(weeklyReportAccess(PRODUCT_FEATURE.ARGUS).allowed).toBe(argus)

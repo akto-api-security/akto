@@ -7,7 +7,7 @@ import threatApi from '../threat_detection/api'
 import { getRiskLevel } from '../observe/agentic/agenticPageBuilders'
 import { getRecentActivityLabel, parseHostForDisplay } from '../threat_detection/utils/threatDashboardUtils'
 import { loadGuardrailComplianceMap, resolveComplianceClauseMap } from '../threat_detection/utils/formatUtils'
-import { DAY, WEEK, settle } from '../weekly_report/shared'
+import { DAY, WEEK, settle, whenLoaded } from '../weekly_report/shared'
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
 const NEW_TOOLS_ROWS = 4
@@ -129,7 +129,7 @@ function emptySeverity() {
 
 /** categoryCounts from fetchCountBySeverity: [{ subCategory|severity, count }]. */
 function severityFromCategoryCounts(resp) {
-    if (!resp || !Array.isArray(resp.categoryCounts)) return null
+    if (!Array.isArray(resp.categoryCounts)) return null
     const counts = emptySeverity()
     resp.categoryCounts.forEach((item) => {
         const sev = String(item.subCategory || item.severity || '').toUpperCase()
@@ -191,15 +191,15 @@ function mapViolation(event, asOf) {
     }
 }
 
-export async function fetchAtlasWeeklyReport(weekStart) {
+export async function fetchAtlasWeeklyReport(weekStart, canCall) {
     const weekEnd = weekStart + WEEK - 1
     const prevStart = weekStart - WEEK
     const prevEnd = weekStart - 1
     const asOf = weekEnd + 1
 
     const { data, errors } = await settle({
-        postureSummary: () => dashboardApi.fetchPostureSummary(weekStart, weekEnd),
-        compliance: async () => {
+        postureSummary: [() => dashboardApi.fetchPostureSummary(weekStart, weekEnd), 'fetchPostureSummary'],
+        compliance: [async () => {
             const [complianceMap, paged] = await Promise.all([
                 loadGuardrailComplianceMap(true, { throwOnError: true }),
                 fetchAllPagesWithTotal(async (skip, limit) => {
@@ -211,47 +211,33 @@ export async function fetchAtlasWeeklyReport(weekStart) {
                 }),
             ])
             return buildAtlasCompliance(paged.rows, complianceMap, weekStart, weekEnd, paged.total)
-        },
-        devices: () => fetchAllPages(async (skip, limit) => {
+        }, 'fetchSuspectSampleData', 'fetchGuardrailComplianceInfos', 'fetchGuardrailPolicies'],
+        devices: [() => fetchAllPages(async (skip, limit) => {
             const resp = await settingsApi.fetchAtlasDevices({ deviceScope: 'all', skip, limit, sortKey: 'lastHeartbeat', sortOrder: -1 })
             return { page: resp?.atlasRows || [], total: resp?.atlasTotal || 0 }
-        }),
-        tools: () => fetchAllPages(async (skip, limit) => {
+        }), 'fetchAtlasDevices'],
+        tools: [() => fetchAllPages(async (skip, limit) => {
             const resp = await discoveryApi.fetchAtlasTools({ deviceScope: 'all', skip, limit, sortKey: 'firstSeen', sortOrder: -1 })
             return { page: resp?.tools || [], total: resp?.total || 0 }
-        }),
-        guardrailThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}),
-        guardrailLastWeek: () => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}),
-        openSeverity: () => threatApi.fetchCountBySeverity(0, asOf, 'ACTIVE'),
-        newSeverity: () => threatApi.fetchCountBySeverity(weekStart, weekEnd),
-        topViolations: () => threatApi.fetchSuspectSampleData(
+        }), 'fetchAtlasTools'],
+        guardrailThisWeek: [() => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}), 'fetchGuardrailActionCounts'],
+        guardrailLastWeek: [() => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}), 'fetchGuardrailActionCounts'],
+        openSeverity: [() => threatApi.fetchCountBySeverity(0, asOf, 'ACTIVE'), 'fetchCountBySeverity'],
+        newSeverity: [() => threatApi.fetchCountBySeverity(weekStart, weekEnd), 'fetchCountBySeverity'],
+        topViolations: [() => threatApi.fetchSuspectSampleData(
             0, [], [], [], [], {}, 0, asOf, [], TOP_FINDINGS, 'ACTIVE',
             undefined, undefined, undefined, undefined, [], true,
-        ),
-    })
+        ), 'fetchSuspectSampleData'],
+    }, canCall)
 
-    const summary = data.postureSummary?.response || data.postureSummary || {}
-    const devicesUnavailable = Boolean(errors.devices)
-    const toolsUnavailable = Boolean(errors.tools)
-    const devices = devicesUnavailable ? null : (data.devices || [])
-    const tools = toolsUnavailable ? null : (data.tools || [])
-    const agentMcp = tools ? tools.filter((t) => AGENT_MCP_CATEGORIES.has(t.category)) : null
+    const summary = whenLoaded(data.postureSummary, (resp) => resp.response || resp)
+    const { devices, tools } = data
+    const agentMcp = whenLoaded(tools, (rows) => rows.filter((t) => AGENT_MCP_CATEGORIES.has(t.category)))
+    const unsanctioned = whenLoaded(tools, (rows) =>
+        rows.filter((t) => t.governable !== false && t.status === 'UNAPPROVED' && (t.firstSeen || 0) > 0 && t.firstSeen <= weekEnd))
 
-    const endpointsThisWeek = devices ? countReporting(devices, weekStart, weekEnd) : null
-    const endpointsLastWeek = devices ? countReporting(devices, prevStart, prevEnd) : null
-    const agentsMcpThis = agentMcp ? countDiscoveredBy(agentMcp, () => true, weekEnd) : null
-    const agentsMcpLast = agentMcp ? countDiscoveredBy(agentMcp, () => true, prevEnd) : null
-    const unsanctioned = tools
-        ? tools.filter((t) => t.governable !== false && t.status === 'UNAPPROVED' && (t.firstSeen || 0) > 0 && t.firstSeen <= weekEnd)
-        : null
-    const unsanctionedThis = unsanctioned ? unsanctioned.length : null
-    // Status is today's; vs last week approximates by firstSeen up to each week's end among today's unapproved.
-    const unsanctionedLast = unsanctioned
-        ? unsanctioned.filter((t) => t.firstSeen <= prevEnd).length
-        : null
-
-    const newlyDiscovered = agentMcp
-        ? agentMcp
+    const newlyDiscovered = whenLoaded(agentMcp, (rows) =>
+        rows
             .filter((t) => (t.firstSeen || 0) >= weekStart && t.firstSeen <= weekEnd)
             .sort((a, b) => (b.riskScore || 0) - (a.riskScore || 0) || (b.devices || 0) - (a.devices || 0))
             .slice(0, NEW_TOOLS_ROWS)
@@ -262,51 +248,47 @@ export async function fetchAtlasWeeklyReport(weekStart) {
                 endpoints: t.devices ?? null,
                 risk: toolRiskLabel(t.riskScore),
                 status: STATUS_LABEL[t.status] || t.status,
-            }))
-        : null
+            })))
 
-    const topUnapproved = unsanctioned
-        ? ([...unsanctioned].sort((a, b) => (b.devices || 0) - (a.devices || 0))[0] || null)
-        : null
-    const newMcp = newlyDiscovered ? (newlyDiscovered.find((t) => t.category === 'mcp') || null) : null
-
-    const topEvents = errors.topViolations ? null : (data.topViolations?.maliciousEvents || [])
+    const topUnapproved = [...(unsanctioned || [])].sort((a, b) => (b.devices || 0) - (a.devices || 0))[0]
+    const blockedTotal = (resp) => resp.total?.blocked ?? null
 
     return {
         weekStart,
         weekEnd,
-        score: {
-            value: kpiValue(summary, 'riskScore'),
-            delta: kpiDelta(summary, 'riskScore'),
-        },
+        score: whenLoaded(summary, (loaded) => ({
+            value: kpiValue(loaded, 'riskScore'),
+            delta: kpiDelta(loaded, 'riskScore'),
+        })),
         endpoints: {
-            thisWeek: endpointsThisWeek,
-            lastWeek: endpointsLastWeek,
-            stale7d: devices ? countStale(devices, asOf) : null,
+            thisWeek: whenLoaded(devices, (rows) => countReporting(rows, weekStart, weekEnd)),
+            lastWeek: whenLoaded(devices, (rows) => countReporting(rows, prevStart, prevEnd)),
+            stale7d: whenLoaded(devices, (rows) => countStale(rows, asOf)),
         },
         discovery: {
-            agentsMcp: agentsMcpThis,
-            agentsMcpLastWeek: agentsMcpLast,
-            unsanctioned: unsanctionedThis,
-            unsanctionedLastWeek: unsanctionedLast,
+            agentsMcp: whenLoaded(agentMcp, (rows) => countDiscoveredBy(rows, () => true, weekEnd)),
+            agentsMcpLastWeek: whenLoaded(agentMcp, (rows) => countDiscoveredBy(rows, () => true, prevEnd)),
+            unsanctioned: whenLoaded(unsanctioned, (rows) => rows.length),
+            // Status is today's; vs last week approximates by firstSeen up to each week's end among today's unapproved.
+            unsanctionedLastWeek: whenLoaded(unsanctioned, (rows) => rows.filter((t) => t.firstSeen <= prevEnd).length),
             newlyDiscovered,
-            newMcp,
+            newMcp: newlyDiscovered?.find((t) => t.category === 'mcp') || null,
             topUnapproved: topUnapproved ? {
                 name: topUnapproved.name,
                 devices: topUnapproved.devices ?? 0,
             } : null,
-            trend: tools ? toolsDiscoveredTrend(tools, weekStart) : null,
+            trend: whenLoaded(tools, (rows) => toolsDiscoveredTrend(rows, weekStart)),
         },
         guardrail: {
-            blocked: data.guardrailThisWeek?.total?.blocked ?? null,
-            blockedLastWeek: data.guardrailLastWeek?.total?.blocked ?? null,
+            blocked: whenLoaded(data.guardrailThisWeek, blockedTotal),
+            blockedLastWeek: whenLoaded(data.guardrailLastWeek, blockedTotal),
         },
         findings: {
-            open: errors.openSeverity ? null : severityFromCategoryCounts(data.openSeverity),
-            newThisWeek: errors.newSeverity ? null : severityFromCategoryCounts(data.newSeverity),
-            top: topEvents === null ? null : topEvents.map((e) => mapViolation(e, asOf)),
+            open: whenLoaded(data.openSeverity, severityFromCategoryCounts),
+            newThisWeek: whenLoaded(data.newSeverity, severityFromCategoryCounts),
+            top: whenLoaded(data.topViolations, (resp) => (resp.maliciousEvents || []).map((e) => mapViolation(e, asOf))),
         },
-        compliance: errors.compliance ? null : (data.compliance || null),
+        compliance: data.compliance,
         raw: data,
         errors,
     }
