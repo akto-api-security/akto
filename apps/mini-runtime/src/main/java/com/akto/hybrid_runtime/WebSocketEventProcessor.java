@@ -1,6 +1,7 @@
 package com.akto.hybrid_runtime;
 
 import com.akto.dto.HttpRequestParams;
+import com.akto.dto.OriginalHttpRequest;
 import com.akto.dto.HttpResponseParams;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
@@ -65,10 +66,6 @@ public class WebSocketEventProcessor {
             String status = "Switching Protocols";
             
             for (WebSocketMessageParser.WebSocketEvent event : events) {
-                // if (!isOutgoingEvent(event.originalEventJson)) {
-                //     continue;
-                // }
-
                 String wsEndpointPath = "/" + event.messageType;
                 
                 HttpRequestParams requestParams = new HttpRequestParams(
@@ -81,13 +78,20 @@ public class WebSocketEventProcessor {
                 );
                 
                 int time = resolveEventTime(event, jsonMap);
+
+                // decoded data goes on the side that sent it, so its fields are learned
+                boolean sentByClient = event.data != null && isSentByClient(event.originalEventJson);
+                String requestPayload = sentByClient ? event.data : "";
+                String responsePayload = sentByClient ? "{}" : event.data != null ? event.data : event.originalEventJson;
                 
+                requestParams.setPayload(requestPayload);
+
                 HttpResponseParams responseParams = new HttpResponseParams(
                     WEBSOCKET_TYPE,
                     statusCode,
                     status,
                     responseHeaders,
-                    event.originalEventJson,
+                    responsePayload,
                     requestParams,
                     time,
                     accountId,
@@ -255,7 +259,11 @@ public class WebSocketEventProcessor {
 
         if (event != null) {
             messageMap.put("events", WebSocketMessageParser.wrapSingleEventAsArray(event.originalEventJson));
-            if (isBlankPayload(messageMap.get("responsePayload"))) {
+            if (event.data != null) {
+                boolean sentByClient = isSentByClient(event.originalEventJson);
+                messageMap.put("requestPayload", sentByClient ? event.data : "");
+                messageMap.put("responsePayload", sentByClient ? "{}" : event.data);
+            } else if (isBlankPayload(messageMap.get("responsePayload"))) {
                 messageMap.put("responsePayload", event.originalEventJson);
             }
         }
@@ -294,16 +302,13 @@ public class WebSocketEventProcessor {
         }
     }
 
-    private static boolean isOutgoingEvent(String originalEventJson) {
+    private static boolean isSentByClient(String originalEventJson) {
         try {
-            Map<String, Object> eventMap = JSON.parseObject(originalEventJson);
-            Object direction = eventMap.get("direction");
-            if (direction == null || direction.toString().isEmpty()) {
-                return true;
-            }
-            return "outgoing".equalsIgnoreCase(direction.toString());
+            // directions are as the server sees them: it receives what the client sent
+            return OriginalHttpRequest.WS_DIRECTION_INCOMING.equalsIgnoreCase(
+                    JSON.parseObject(originalEventJson).getString("direction"));
         } catch (Exception e) {
-            return true;
+            return false;
         }
     }
 
