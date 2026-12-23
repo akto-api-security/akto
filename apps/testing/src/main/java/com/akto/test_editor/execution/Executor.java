@@ -239,7 +239,9 @@ public class Executor {
                     SmartTesting.CLIENT.executeAgenticTest(preparedForPentest, testSubType,
                             TestingConfigurations.getInstance().getAutomatedTestsCustomPrompt(),
                             TestingConfigurations.getInstance().getSmartAgentConfig(), runContext,
-                            SmartTestingInputs.forTest(testSubType, TestingConfigurations.getInstance().getAgentModels()));
+                            SmartTestingInputs.withMemoryChoice(
+                                    SmartTestingInputs.forTest(testSubType, TestingConfigurations.getInstance().getAgentModels()),
+                                    TestingConfigurations.getInstance().getUseSmartTestingMemory()));
             List<TestResult> automatedAgenticResults = pentestResult.getTestResults();
             aiSummaryTraces = pentestResult.getAiSummaryTraces();
             smartTestingSkipReason = pentestResult.getSkipReason();

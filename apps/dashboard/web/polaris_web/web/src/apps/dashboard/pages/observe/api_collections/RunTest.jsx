@@ -347,6 +347,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
                     cleanUpTestingResources: testIdConfig?.testingRunConfig?.cleanUp ?? false,
                     runAutomatedTests: testIdConfig?.runAutomatedTests ?? false,
                     automatedTestsCustomPrompt: testIdConfig?.automatedTestsCustomPrompt ?? "",
+                    useSmartTestingMemory: testIdConfig?.useSmartTestingMemory ?? true,
                 }));
                 setTestSuiteIds(testIdConfig?.testingRunConfig?.testSuiteIds || [])
                 setTestNameSuiteModal(testIdConfig?.name||"")
@@ -637,7 +638,7 @@ function RunTest({ endpoints, filtered, apiCollectionId, apiCollectionIds, disab
     async function handleRun() {
         const { startTimestamp, recurringDaily, recurringMonthly, recurringWeekly, testRunTime, maxConcurrentRequests, maxAgentTokens, overriddenTestAppUrl, testRoleId, continuousTesting, sendSlackAlert, sendMsTeamsAlert, cleanUpTestingResources, miniTestingServiceNames, slackChannel, doNotMarkIssuesAsFixed, runAutomatedTests,automatedTestsCustomPrompt, preRequestScriptId, postRequestScriptId } = testRun
         // with smart testing on, the chosen smart agent (if any) runs it; none: the default smart testing
-        const scriptSelection = { preRequestScriptId, postRequestScriptId, ...(runAutomatedTests && testRun.smartAgentProfileId ? { smartAgentProfileId: testRun.smartAgentProfileId } : {}) }
+        const scriptSelection = { preRequestScriptId, postRequestScriptId, ...(runAutomatedTests && testRun.smartAgentProfileId ? { smartAgentProfileId: testRun.smartAgentProfileId } : {}), ...(runAutomatedTests ? { useSmartTestingMemory: testRun.useSmartTestingMemory !== false } : {}) }
         let {testName} = testRun;
         const autoTicketingDetails = ticketingAvailable ? testRun.autoTicketingDetails : null;
         const collectionId = parseInt(apiCollectionId)

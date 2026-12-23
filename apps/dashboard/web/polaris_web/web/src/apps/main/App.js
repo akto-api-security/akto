@@ -52,6 +52,8 @@ import TestRolesPage from "../dashboard/pages/testing/TestRolesPage/TestRolesPag
 import TestRoleSettings from "../dashboard/pages/testing/TestRoleSettings/TestRoleSettings";
 import SmartAgentsPage from "../dashboard/pages/testing/SmartAgents/SmartAgentsPage";
 import SmartAgentDetails from "../dashboard/pages/testing/SmartAgents/SmartAgentDetails";
+import SmartTestingMemoryPage from "../dashboard/pages/testing/SmartTestingMemory/SmartTestingMemoryPage";
+import SmartTestingMemoryHost from "../dashboard/pages/testing/SmartTestingMemory/SmartTestingMemoryHost";
 import UserConfig from "../dashboard/pages/testing/user_config/UserConfig";
 import AuthTypes from "../dashboard/pages/settings/auth_types/AuthTypes";
 import DefaultPayloads from "../dashboard/pages/settings/default_payloads/DefaultPayloads";
@@ -257,6 +259,14 @@ const router = createBrowserRouter([
                             {
                                 path: "smart-agents/details",
                                 element: <SmartAgentDetails/>
+                            },
+                            {
+                                path: "smart-testing-memory",
+                                element: <SmartTestingMemoryPage/>
+                            },
+                            {
+                                path: "smart-testing-memory/details",
+                                element: <SmartTestingMemoryHost/>
                             },
                             {
                                 path: "roles/access-matrix",

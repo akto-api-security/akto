@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <!--
+        Smart testing memory: one fact per host, kind and key. Mirrors SmartTestingMemoryDao.createIndicesIfAbsent;
+        the names match it, so these are no-ops where the DAO already built them.
+    -->
+
+    <changeSet id="052-account-smart-testing-memory-host-kind-key-index" author="akto">
+        <mongodb:createIndex collectionName="smart_testing_memory">
+            <mongodb:keys>{ "host": 1, "kind": 1, "key": 1 }</mongodb:keys>
+            <mongodb:options>{ "name": "host-kind-key_1", "unique": true }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="smart_testing_memory">
+                <mongodb:keys>{ "host": 1, "kind": 1, "key": 1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="052-account-smart-testing-memory-host-updated-index" author="akto">
+        <mongodb:createIndex collectionName="smart_testing_memory">
+            <mongodb:keys>{ "host": 1, "updatedTs": -1 }</mongodb:keys>
+            <mongodb:options>{ "name": "host_1_updatedTs_-1" }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="smart_testing_memory">
+                <mongodb:keys>{ "host": 1, "updatedTs": -1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>
