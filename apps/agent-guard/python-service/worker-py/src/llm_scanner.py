@@ -256,7 +256,10 @@ async def scan_with_model_map(
     store_fn: Any | None = None,
     schedule_fn: Any | None = None,
     agent_host: str = "",
+    context: Any = None,
 ) -> dict[str, Any]:
     from model_map import ModelMapScanner
 
-    return await ModelMapScanner(scanner_name, scanner_type, text, config, store_fn, schedule_fn, agent_host).run()
+    return await ModelMapScanner(
+        scanner_name, scanner_type, text, config, store_fn, schedule_fn, agent_host, context
+    ).run()

@@ -138,6 +138,7 @@ _FIELDS = (
     # every PromptInjection input scan (POST {TRIPWIRE_BASE_URL}/v1/detect). The server has no auth of its
     # own, so the URL must be internal only.
     "TRIPWIRE_ENABLED",
+    "TRIPWIRE_CONTEXT_SHADOW",
     "TRIPWIRE_BASE_URL",
     # With TRIPWIRE_ENABLED also on, Tripwire's toxicity check observes every Toxicity input scan too (same URL;
     # the server needs its toxicity part, so not TOXICITY=0). Off by default.
@@ -225,6 +226,7 @@ class Settings:
     GEMMA_VLLM_BASE_URL: str
     GEMMA_VLLM_ARBITER_BASE_URL: str
     TRIPWIRE_ENABLED: str
+    TRIPWIRE_CONTEXT_SHADOW: str
     TRIPWIRE_BASE_URL: str
     TRIPWIRE_TOXICITY_ENABLED: str
     TRIPWIRE_TIMEOUT_MS: str
