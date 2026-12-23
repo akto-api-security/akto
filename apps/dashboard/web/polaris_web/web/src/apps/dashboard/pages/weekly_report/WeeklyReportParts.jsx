@@ -1,6 +1,9 @@
 // Shared building blocks for product weekly reports (Argus, Atlas, API Security).
 import { Fragment } from 'react'
-import { SEVERITIES, fmt, fmtDate } from './shared'
+import { SEVERITIES, fmt, fmtDate, isHidden } from './shared'
+
+export const ACCESS_DENIED = 'You don’t have access to this weekly report.'
+export const ACCESS_FAILED = 'Could not check what you have access to. Please try again.'
 
 const SEVERITY_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
 const CONTACT_EMAIL = 'support@akto.io'
@@ -75,7 +78,14 @@ export function Footer({ customer }) {
     )
 }
 
-export function KpiTile({ label, value, sub }) {
+/** The tiles this person can see; the row fits any number of them. */
+export function KpiGrid({ tiles }) {
+    const visible = tiles.filter((tile) => !isHidden(tile.value))
+    if (visible.length === 0) return null
+    return <section className="awr-kpi-grid">{visible.map((tile) => <KpiTile key={tile.label} {...tile} />)}</section>
+}
+
+function KpiTile({ label, value, sub }) {
     return (
         <div className="awr-kpi">
             <span className="awr-kpi-label">{label}</span>
@@ -85,8 +95,57 @@ export function KpiTile({ label, value, sub }) {
     )
 }
 
-/** False only when the trend loaded and every week is zero; a failed trend still shows as unavailable. */
-export const showTrend = (buckets, valueKey) => buckets === null || buckets.some((b) => b[valueKey] > 0)
+/** False when the trend is hidden, or loaded with every week zero; a failed trend still shows as unavailable. */
+export const showTrend = (buckets, valueKey) => buckets === null || Boolean(buckets?.some((b) => b[valueKey] > 0))
+
+/** The posture score card beside the summary; either one alone fills the row. */
+export function GlanceSection({ scoreCard, text }) {
+    if (!scoreCard && !text) return null
+    return (
+        <section className={scoreCard && text ? 'awr-score-row' : 'awr-col'}>
+            {scoreCard}
+            {text && (
+                <div className="awr-col awr-gap-8 awr-pt-4">
+                    <h2 className="awr-h2">This week at a glance</h2>
+                    <p className="awr-p">{text}</p>
+                </div>
+            )}
+        </section>
+    )
+}
+
+export function Highlights({ items, gap = 12 }) {
+    if (items.length === 0) return null
+    return (
+        <section className={`awr-col awr-gap-${gap}`}>
+            <h2 className="awr-h2">Key highlights</h2>
+            <ol className="awr-list">
+                {items.map((text, i) => (
+                    <li key={text}><span className="awr-num">{i + 1}</span><span className="awr-li-text">{text}</span></li>
+                ))}
+            </ol>
+        </section>
+    )
+}
+
+/** Print pages: the report, or why there is none. state comes from useWeeklyReport. */
+export function PrintedReport({ id, state, children }) {
+    const { status, retry, report, error } = state
+    if (status === 'checking') return null
+    const message = status === 'denied' ? ACCESS_DENIED
+        : status === 'failed' ? ACCESS_FAILED
+            : error ? `Could not build the report: ${error}`
+                : !report ? 'Loading report…' : null
+    if (message) {
+        return (
+            <div className="awr-scroll">
+                <p className={`awr-p awr-muted${status === 'allowed' && !error ? ' awr-loading' : ''}`}>{message}</p>
+                {status === 'failed' && <button type="button" className="awr-btn-secondary" onClick={retry}>Try again</button>}
+            </div>
+        )
+    }
+    return <div className="awr-scroll" id={id} data-report-ready="true">{children(report)}</div>
+}
 
 /** The 8-week trend with its heading. wide fills the page width at the same height. */
 export function TrendSection({ buckets, wide, ...chart }) {
@@ -144,7 +203,7 @@ export function SeverityBoxes({ open, newThisWeek, compact, row }) {
                 <div key={sev} className={`awr-sev awr-sev-${sev.toLowerCase()}${fourAcross ? ' awr-sev-compact' : ''}`}>
                     <span className="awr-col awr-gap-2">
                         <span className="awr-sev-label">{SEVERITY_LABEL[sev]}</span>
-                        {!compact && <span className="awr-small awr-ink">{fmt(newThisWeek?.[sev])} new this week</span>}
+                        {!compact && newThisWeek && <span className="awr-small awr-ink">{fmt(newThisWeek?.[sev])} new this week</span>}
                     </span>
                     <span className="awr-sev-count">{fmt(open?.[sev])}</span>
                 </div>
@@ -213,11 +272,12 @@ export function AllVsWeekBars({ rows, seriesLabel, ariaLabel }) {
 }
 
 /**
- * One report section, or null when there is nothing to show.
+ * One report section, or null when there is nothing to show or the person can't see it.
  * data is null when its request failed: the section then stays and says so.
  * height is only needed for sections passed to splitPages.
  */
 export function reportSection({ title, data, isEmpty = (rows) => rows.length === 0, height = 0, intro, unavailable, render }) {
+    if (isHidden(data)) return null
     const failed = data === null
     if (!failed && isEmpty(data)) return null
     const introText = failed ? null : intro
@@ -242,7 +302,7 @@ export function severitySection(title, { open, newThisWeek }, { row }) {
     return reportSection({
         title,
         data: open,
-        isEmpty: () => SEVERITIES.every((sev) => open[sev] === 0 && newThisWeek?.[sev] === 0),
+        isEmpty: () => SEVERITIES.every((sev) => open[sev] === 0 && (isHidden(newThisWeek) || newThisWeek[sev] === 0)),
         unavailable: 'Severity counts are unavailable.',
         render: () => <SeverityBoxes open={open} newThisWeek={newThisWeek} row={row} />,
     })
@@ -250,7 +310,7 @@ export function severitySection(title, { open, newThisWeek }, { row }) {
 
 /** Next steps and the contact box, which close every report. */
 function closingSections(actions, dashboardPath) {
-    return [{
+    return [actions.length > 0 && {
         key: 'next-steps',
         height: NEXT_STEPS_HEIGHT,
         node: (
@@ -271,12 +331,13 @@ function closingSections(actions, dashboardPath) {
         key: 'contact',
         height: CONTACT_HEIGHT,
         node: <ReportContact dashboardUrl={`${window.location.origin}${dashboardPath}`} />,
-    }]
+    }].filter(Boolean)
 }
 
-function closingTitle(details, compliance) {
-    if (details.length > 0) return 'Details & next steps'
-    return compliance.length > 0 ? 'Compliance & next steps' : 'Next steps'
+function closingTitle(details, compliance, actions) {
+    const topic = details.length > 0 ? 'Details' : compliance.length > 0 ? 'Compliance' : null
+    if (actions.length === 0) return topic || 'Contact'
+    return topic ? `${topic} & next steps` : 'Next steps'
 }
 
 /**
@@ -288,7 +349,7 @@ export function splitPages({ details, compliance, actions, dashboardPath }) {
     const complianceSections = compliance.filter(Boolean)
     const closing = closingSections(actions, dashboardPath)
     const closingPage = (moved) => ({
-        title: closingTitle(moved, complianceSections),
+        title: closingTitle(moved, complianceSections, actions),
         sections: [...moved, ...complianceSections, ...closing],
     })
 

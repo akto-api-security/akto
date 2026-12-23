@@ -1,20 +1,16 @@
 import { CATEGORY_API_SECURITY, isApiSecurityCategory } from '@/apps/main/labelHelper'
-import { DAY, WEEK, SEVERITIES, apiWeeklyReportFeatureGranted } from '../weekly_report/shared'
+import {
+    DAY, WEEK, SEVERITIES, apiWeeklyReportFeatureGranted, reportAccess, isHidden, whenLoaded, openBySeverity, testsRun,
+} from '../weekly_report/shared'
 import dashboardApi from '../dashboard/api'
 import issuesApi from '../issues/api'
 import observeApi from '../observe/api'
 import testingApi from '../testing/api'
-import { openBySeverity, testsRun } from '../weekly_report/shared'
 
 export function apiWeeklyReportAccess() {
-    // USER_ROLE may describe a different product after switching dashboards.
-    const base = window.SCOPE_BASE_ROLE_MAPPING || {}
-    const roles = window.SCOPE_ROLE_MAPPING || {}
-    const scoped = Object.keys(base).length > 0 || Object.keys(roles).length > 0
-    const role = scoped ? (base.API || roles.API) : window.USER_ROLE
-    const isAdmin = isApiSecurityCategory() && role === 'ADMIN'
-    const featureGranted = apiWeeklyReportFeatureGranted()
-    return { isAdmin, featureGranted, allowed: isAdmin && featureGranted }
+    const access = reportAccess('API', apiWeeklyReportFeatureGranted())
+    const hasRole = isApiSecurityCategory() && access.hasRole
+    return { ...access, hasRole, allowed: hasRole && access.allowed }
 }
 
 const count = (n) => Number.isFinite(n) && n >= 0 ? n : null
@@ -69,11 +65,11 @@ async function discoveryTrend(weekStart) {
     }
 }
 
-async function topFindings(end) {
+async function topFindings(end, canCall) {
     const result = await issuesApi.fetchIssues(0, 5, ['OPEN'], [], [], [], 'severity', -1, 0, end)
     if (!Array.isArray(result?.issues)) return null
     const types = [...new Set(result.issues.map((i) => i.id?.testSubCategory).filter(Boolean))]
-    const metadata = types.length && await optional(() =>
+    const metadata = types.length && canCall('fetchSubCategoriesByTestSubTypes') && await optional(() =>
         testingApi.fetchSubCategoriesByTestSubTypes(types, false, 0, types.length))
     const names = new Map((metadata?.subCategories || []).map((s) => [s.name, s.testName]))
     return result.issues.map(({ id, creationTime, severity, testRunIssueStatus }) => ({
@@ -100,7 +96,7 @@ function risk(score) {
     return score >= 2.5 ? 'MEDIUM' : 'LOW'
 }
 
-async function inventoryChanges(start, recent) {
+async function inventoryChanges(start, recent, showSensitiveTypes) {
     const params = await optional(() => observeApi.fetchRecentParams(start, start + WEEK - 1))
     const rows = new Map()
     for (const api of recent?.endpoints || []) {
@@ -124,7 +120,7 @@ async function inventoryChanges(start, recent) {
     if (!selected.length) {
         return recent?.endpoints && params?.data?.endpoints && updates.every((api) => api?.discoveredTimestamp > 0) ? [] : null
     }
-    const sensitive = await optional(() => observeApi.fetchSensitiveParamsForEndpoints([...new Set(selected.map((r) => r.url))]))
+    const sensitive = showSensitiveTypes && await optional(() => observeApi.fetchSensitiveParamsForEndpoints([...new Set(selected.map((r) => r.url))]))
     const fields = sensitive?.data?.endpoints
     return selected.map((row) => {
         const labels = fields?.filter((p) => endpointKey(p) === endpointKey(row))
@@ -133,38 +129,49 @@ async function inventoryChanges(start, recent) {
     })
 }
 
-export async function fetchApiWeeklyReport(weekStart) {
+export async function fetchApiWeeklyReport(weekStart, canCall) {
+    // Calls this person can't make are not sent, and their values stay undefined (hidden).
+    const load = async (fetchValue, ...actions) => (canCall(...actions) ? (await optional(fetchValue)) ?? null : undefined)
     const end = weekStart + WEEK // exclusive Monday boundary in UTC
     const weekEnd = end - 1
     const now = Math.floor(Date.now() / 1000)
     // The inventory table uses strict lower and upper bounds, while score and parameter APIs include both.
     const recent = (start, limit) => observeApi.loadRecentEndpoints(start - 1, start + WEEK, 0, limit, {}, {}, '')
     const [tests, previousTests, inventory, current, snapshot, added, previous, open, top] = await Promise.all([
-        optional(() => testCount(weekStart)), optional(() => testCount(weekStart - WEEK)),
-        optional(() => dashboardApi.fetchEndpointsCount(weekStart - 1, weekEnd)),
-        optional(() => dashboardApi.fetchEndpointsCount(weekEnd, now)),
-        optional(() => posture(now)), optional(() => recent(weekStart, 4)), optional(() => recent(weekStart - WEEK, 1)),
-        optional(() => testingApi.fetchSeverityInfoForIssues({ filterStatus: ['OPEN'] }, [], end)),
-        optional(() => topFindings(end)),
+        load(() => testCount(weekStart), 'fetchCategoryWiseScores'),
+        load(() => testCount(weekStart - WEEK), 'fetchCategoryWiseScores'),
+        load(() => dashboardApi.fetchEndpointsCount(weekStart - 1, weekEnd), 'fetchEndpointsCount'),
+        load(() => dashboardApi.fetchEndpointsCount(weekEnd, now), 'fetchEndpointsCount'),
+        load(() => posture(now), 'fetchPostureSnapshot'),
+        load(() => recent(weekStart, 4), 'loadRecentEndpoints'),
+        load(() => recent(weekStart - WEEK, 1), 'loadRecentEndpoints'),
+        load(() => testingApi.fetchSeverityInfoForIssues({ filterStatus: ['OPEN'] }, [], end), 'fetchSeverityInfoForIssues'),
+        load(() => topFindings(end, canCall), 'fetchAllIssues'),
     ])
-    if (tests === null && count(inventory?.newCount) === null && !open?.severityInfo) {
+    const newCount = whenLoaded(inventory, (resp) => count(resp.newCount))
+    const openCounts = whenLoaded(open, (resp) => (resp.severityInfo ? openBySeverity(resp.severityInfo) : null))
+    const visible = [tests, newCount, openCounts].filter((value) => !isHidden(value))
+    if (visible.length > 0 && visible.every((value) => value === null)) {
         throw new Error('Weekly metrics are unavailable. Please try again.')
     }
     const total = count(current?.newCount) ?? count(snapshot?.apiStatsEnd?.totalAPIs)
     const tested = count(snapshot?.apiStatsEnd?.apisTestedInLookBackPeriod)
+    const showSensitiveTypes = canCall('fetchSensitiveParamsForEndpoints')
     const [findings, changes, lastRun] = await Promise.all([
-        tests === 0 ? {} : discoveryTrend(weekStart),
-        optional(() => inventoryChanges(weekStart, added)),
-        tests === 0 ? optional(() => lastTest(weekEnd)) : null,
+        tests === 0 || !canCall('fetchAllIssues') ? {} : discoveryTrend(weekStart),
+        load(() => inventoryChanges(weekStart, added, showSensitiveTypes), 'loadRecentEndpoints', 'fetchRecentParams', 'getSingleEndpoint'),
+        tests === 0 ? load(() => lastTest(weekEnd), 'retrieveAllCollectionTests') : null,
     ])
     return {
         weekStart, weekEnd, tests, previousTests, lastRun,
-        inventory: count(inventory?.newCount), previousInventory: count(inventory?.oldCount),
-        added: count(added?.totalCount), previousAdded: count(previous?.totalCount),
-        sensitive: count(snapshot?.actionItemCounts?.sensitiveApis),
-        coverage: total && tested !== null ? Number(Math.min(100, 100 * tested / total).toFixed(2)) : null,
+        inventory: newCount, previousInventory: whenLoaded(inventory, (resp) => count(resp.oldCount)),
+        added: whenLoaded(added, (resp) => count(resp.totalCount)), previousAdded: whenLoaded(previous, (resp) => count(resp.totalCount)),
+        sensitive: whenLoaded(snapshot, (resp) => count(resp.actionItemCounts?.sensitiveApis)),
+        coverage: isHidden(snapshot) ? undefined
+            : total && tested !== null ? Number(Math.min(100, 100 * tested / total).toFixed(2)) : null,
         coverageTotal: total,
-        findings: { ...findings, open: open?.severityInfo ? openBySeverity(open.severityInfo) : null, top },
+        findings: { ...findings, open: openCounts, top },
+        showSensitiveTypes,
         changes,
     }
 }

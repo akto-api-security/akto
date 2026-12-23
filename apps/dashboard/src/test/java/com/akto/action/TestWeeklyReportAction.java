@@ -27,10 +27,12 @@ import org.junit.Test;
 import org.mockito.MockedStatic;
 
 import com.akto.ApiRequest;
+import com.akto.MongoBasedTest;
 import com.akto.billing.UsageMetricUtils;
 import com.akto.dao.RBACDao;
 import com.akto.dao.RbacCacheVersionDao;
 import com.akto.dao.context.Context;
+import com.akto.dao.reports.WeeklyReportPdfJobDao;
 import com.akto.dto.Config.WeeklyReportConfig;
 import com.akto.dto.RBAC;
 import com.akto.dto.User;
@@ -43,8 +45,11 @@ import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.akto.utils.weekly_report.WeeklyReportPolicy;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.mongodb.BasicDBObject;
 
-public class TestWeeklyReportAction {
+public class TestWeeklyReportAction extends MongoBasedTest {
+
+    private static final String ACCESS = "access";
 
     private MockedStatic<RBACDao> roles;
     private MockedStatic<RbacCacheVersionDao> cache;
@@ -57,6 +62,11 @@ public class TestWeeklyReportAction {
         user.setLogin("report-admin");
         user.setAccounts(Collections.singletonMap("1000000", new UserAccountEntry(1_000_000)));
         return user;
+    }
+
+    private void saveJob(String id, WeeklyReportCategory category) {
+        WeeklyReportPdfJobDao.instance.deleteAll(new BasicDBObject());
+        WeeklyReportPdfJobDao.instance.start(id, admin().getId(), category.name(), ACCESS);
     }
 
     private WeeklyReportAction actionForAdmin() {
@@ -78,7 +88,9 @@ public class TestWeeklyReportAction {
         roles = mockStatic(RBACDao.class);
         roles.when(() -> RBACDao.getCurrentRoleForUser(7, 1_000_000)).thenReturn(RBAC.Role.ADMIN);
         cache = mockStatic(RbacCacheVersionDao.class);
-        policy = mockStatic(WeeklyReportPolicy.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        // RBACDao is mocked here, so the fingerprint is fixed; TestWeeklyReportPdfJob covers the real one
+        policy = mockStatic(WeeklyReportPolicy.class, call ->
+                "accessFingerprint".equals(call.getMethod().getName()) ? ACCESS : call.callRealMethod());
         policy.when(WeeklyReportPolicy::load).thenReturn(config);
         Context.accountId.set(1_000_000);
         Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
@@ -162,6 +174,7 @@ public class TestWeeklyReportAction {
         WeeklyReportAction action = actionForAdmin();
         String id = "0123456789abcdef0123abcdef123456";
         action.setJobId(id);
+        saveJob(id, WeeklyReportCategory.AGENTIC);
         String message = "Report navigation failed: 403 /dashboard/argus/report/weekly";
         var pending = JsonNodeFactory.instance.objectNode().put("status", "IN_PROGRESS");
         var failed = JsonNodeFactory.instance.objectNode().put("status", "FAILED").put("message", message);
@@ -206,13 +219,13 @@ public class TestWeeklyReportAction {
     }
 
     @Test
-    public void apiSecurityRequiresItsOwnAdminRoleForSubmitAndPoll() {
+    public void apiSecurityRequiresItsOwnRoleForSubmitAndPoll() {
         Context.contextSource.set(CONTEXT_SOURCE.API);
         WeeklyReportAction action = actionForAdmin();
         User user = admin();
         action.setSession(Collections.singletonMap("user", user));
         try (MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
-            roles.when(() -> RBACDao.getCurrentRoleForUser(user.getId(), 1_000_000)).thenReturn(RBAC.Role.MEMBER);
+            roles.when(() -> RBACDao.getCurrentRoleForUser(user.getId(), 1_000_000)).thenReturn(RBAC.Role.NO_ACCESS);
             assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
             action.setJobId("0123456789abcdef0123abcdef123456");
             assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
@@ -248,6 +261,7 @@ public class TestWeeklyReportAction {
         User user = admin();
         action.setSession(Collections.singletonMap("user", user));
         action.setJobId("0123456789abcdef0123abcdef123456");
+        saveJob("0123456789abcdef0123abcdef123456", WeeklyReportCategory.API);
         try (MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
              MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
             grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(1_000_000, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))

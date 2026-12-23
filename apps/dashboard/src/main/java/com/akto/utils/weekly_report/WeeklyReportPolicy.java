@@ -1,13 +1,17 @@
 package com.akto.utils.weekly_report;
 
+import com.akto.action.UserPermissionsAction;
 import com.akto.dao.ConfigsDao;
 import com.akto.dao.RBACDao;
 import com.akto.dao.RbacCacheVersionDao;
+import com.akto.dao.UsersDao;
 import com.akto.dto.Config.WeeklyReportConfig;
 import com.akto.dto.RBAC;
 import com.akto.dto.User;
+import com.akto.dto.rbac.UsersCollectionsList;
 import com.mongodb.ReadPreference;
 import com.mongodb.client.model.Filters;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Arrays;
@@ -16,6 +20,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 /** The whitelist restricts access in addition to ordinary product permissions. Never expose the login to the client. */
 public final class WeeklyReportPolicy {
@@ -66,11 +72,27 @@ public final class WeeklyReportPolicy {
         return user != null && user.getAccounts() != null && user.getAccounts().containsKey(String.valueOf(accountId));
     }
 
-    /** Context source must be set to the requested category before resolving the role. */
+    /**
+     * Any role in the product may open the report; the report's APIs decide what it shows.
+     * Context source must be set to the requested category before resolving the role.
+     */
     public static boolean canView(User user, int accountId, WeeklyReportCategory category) {
         if (!productAvailable(accountId, category) || !member(user, accountId)) return false;
         RbacCacheVersionDao.syncIfChanged(accountId);
-        return RBACDao.getCurrentRoleForUser(user.getId(), accountId) == RBAC.Role.ADMIN
+        return RBACDao.getCurrentRoleForUser(user.getId(), accountId) != RBAC.Role.NO_ACCESS
                 && category.isEnabledFor(accountId) && permits(load(), user);
+    }
+
+    /**
+     * Changes whenever what the user can see in the current product changes, and only then.
+     * Null once they are no longer in the account: the user in their session can be out of date.
+     */
+    public static String accessFingerprint(User user, int accountId) {
+        RbacCacheVersionDao.syncIfChanged(accountId);
+        if (!member(UsersDao.instance.findOne(Filters.eq("_id", user.getId())), accountId)) return null;
+        List<Integer> collections = UsersCollectionsList.getAssignedCollectionIds(user.getId(), accountId);
+        return DigestUtils.sha256Hex(RBACDao.getCurrentRoleForUser(user.getId(), accountId)
+                + "|" + new TreeMap<>(UserPermissionsAction.featureAccess(user, accountId))
+                + "|" + (collections == null ? "all" : new TreeSet<>(collections)));
     }
 }
