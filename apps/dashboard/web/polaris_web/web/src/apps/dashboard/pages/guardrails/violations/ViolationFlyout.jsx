@@ -52,6 +52,7 @@ import {
     RemediationSection,
     isHumanApprovalPending,
 } from "./ViolationFlyoutSections";
+import { skillBlockTarget } from "./SkillBlockAction";
 import { buildFallbackDetail, buildViolationChatContext } from "./violationsData";
 import "../../../components/layouts/style.css";
 
@@ -485,6 +486,14 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
         return buildFallbackDetail(enrichedPayload ? { ...violation, payload: enrichedPayload } : violation);
     }, [violation, enrichedPayload]);
 
+    const skillTarget = useMemo(() => violation && skillBlockTarget({
+        filterId: violation.filterId,
+        url: violation.url,
+        host: violation.host,
+        payload: enrichedPayload || violation.payload,
+        rule: violation.violation,
+    }), [violation, enrichedPayload]);
+
     const chatMetadata = useMemo(() => {
         if (!violation || !detail) return null;
         return buildAgenticObserveChatMetadata("violation", buildViolationChatContext(violation, detail));
@@ -513,11 +522,11 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
         let middle = null;
         if (!isHumanApprovalEvent) {
             // While the event loads we don't know yet whether it has remediation guidance, so the tab is shown with a loader.
-            if (!isVulnerableAppsEvent && (detail?.remediation || payloadLoading)) tabs.push({ id: "remediation", content: "Remediation" });
+            if (!isVulnerableAppsEvent && (detail?.remediation || skillTarget || payloadLoading)) tabs.push({ id: "remediation", content: "Remediation" });
             tabs.push(hasCase ? { id: "case", content: "Review case" } : { id: "timeline", content: "Timeline" });
         }
         return { tabs, middle };
-    }, [detail, violation, isHumanApprovalEvent, isVulnerableAppsEvent, hasCase, payloadLoading]);
+    }, [detail, violation, isHumanApprovalEvent, isVulnerableAppsEvent, hasCase, payloadLoading, skillTarget]);
 
     // Tabs are picked by position, but the last tab changes between Case and Timeline with the event's status:
     // keep the tab the user is on when the list changes under them (marking for review turns Timeline into Case).
@@ -607,7 +616,7 @@ export default function ViolationFlyout({ violation: rowViolation, toAttemptRow,
                     onSaved={(fields) => onStatusUpdate?.(fields)}
                 />
             );
-            case "remediation": return <RemediationSection markdown={detail?.remediation} />;
+            case "remediation": return <RemediationSection markdown={detail?.remediation} skillTarget={skillTarget} />;
             case "timeline":    return <ActivityTracker latestActivity={timelineActivity} />;
             default:            return null;
         }

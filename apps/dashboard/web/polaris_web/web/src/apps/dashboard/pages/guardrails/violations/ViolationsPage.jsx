@@ -654,6 +654,7 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
     return {
         id: event.id,
         apiCollectionId: event.apiCollectionId,
+        url: event.url,
         // Only link the asset when its collection actually resolves - events can carry ids that
         // aren't in api_collections, and the inventory page spins forever on those.
         assetLinkable: !!collectionsMap?.[event.apiCollectionId],
