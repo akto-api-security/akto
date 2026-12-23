@@ -31,7 +31,8 @@ import alerts
 import metrics_push
 from constants import observes
 from providers import FallbackProvider, build_provider_from_config, tripwire_provider
-from settings import settings
+from settings import is_on, settings
+from tripwire_shadow import prompt_metadata, store_pair
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +113,9 @@ def _fire_store(store_fn: Any | None, completed: list[dict[str, Any]], scanner_n
 
 
 class ModelMapScanner:
-    def __init__(self, scanner_name, scanner_type, text, config, store_fn=None, schedule_fn=None, agent_host=""):
+    def __init__(
+        self, scanner_name, scanner_type, text, config, store_fn=None, schedule_fn=None, agent_host="", context=None
+    ):
         self.scanner_name = scanner_name
         self.scanner_type = scanner_type
         self.text = text
@@ -123,6 +126,7 @@ class ModelMapScanner:
         self.schedule = schedule_fn or _spawn
         self.completed_all: list[dict[str, Any]] = []
         self.tripwire_observes = False
+        self.context = context
 
     # ── Public entry point ──────────────────────────────────────────────────
 
@@ -325,7 +329,15 @@ class ModelMapScanner:
                 continue
             self.completed_all.append(result)
             if settings.TRIPWIRE_RESULTS_BLOB_URL:
-                self.schedule(alerts.store_tripwire_result(self._tripwire_record(result, winner)))
+                record = self._tripwire_record(result, winner)
+                metadata = None
+                if self.scanner_name == "PromptInjection" and is_on(settings.TRIPWIRE_CONTEXT_SHADOW):
+                    metadata = prompt_metadata(self.context)
+                provider = tripwire_provider() if metadata else None
+                if provider and metadata:
+                    self.schedule(store_pair(provider, record, metadata, self.text))
+                else:
+                    self.schedule(alerts.store_tripwire_result(record))
             if (winner.get("details") or {}).get("error"):
                 continue  # the cascade failed open, so it has no verdict to disagree with
             if result.get("is_valid", True) != winner.get("is_valid", True):

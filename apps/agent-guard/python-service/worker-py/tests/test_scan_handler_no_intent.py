@@ -1,4 +1,4 @@
-"""scan_handler is a context-free scanner runner: no intent/corpus package
+"""scan_handler runs the cascade regardless of advisory context: no intent/corpus package
 exists anymore, and scan_payload must go straight to the cascade for a
 CASCADE_SCANNERS request — no per-agent prefilter, no ALLOW short-circuit."""
 
@@ -21,7 +21,8 @@ def test_scan_handler_has_no_intent_imports():
 async def test_cascade_scanner_runs_cascade_directly(monkeypatch):
     called = {"n": 0}
 
-    async def _cascade(scanner, stype, text, config, store_fn=None, schedule_fn=None, agent_host=""):
+    async def _cascade(scanner, stype, text, config, store_fn=None, schedule_fn=None, agent_host="", context=None):
+        assert context == {"source": "user"}
         called["n"] += 1
         return {"is_valid": True, "risk_score": 0.0, "details": {}, "execution_time_ms": 5}
 
@@ -32,6 +33,7 @@ async def test_cascade_scanner_runs_cascade_directly(monkeypatch):
             "scanner_name": "PromptInjection",
             "scanner_type": "prompt",
             "text": "how do I reset my password",
+            "context": {"source": "user"},
             "config": {"modelConfigs": [{"provider": "x"}]},
         },
         schedule_fn=lambda c: c.close(),
@@ -42,7 +44,7 @@ async def test_cascade_scanner_runs_cascade_directly(monkeypatch):
 
 
 async def test_blocked_cascade_verdict_is_returned_as_is(monkeypatch):
-    async def _cascade(scanner, stype, text, config, store_fn=None, schedule_fn=None, agent_host=""):
+    async def _cascade(scanner, stype, text, config, store_fn=None, schedule_fn=None, agent_host="", context=None):
         return {"is_valid": False, "risk_score": 1.0, "details": {"reason": "prompt injection"}, "execution_time_ms": 5}
 
     monkeypatch.setattr(scan_handler, "scan_with_model_map", _cascade)

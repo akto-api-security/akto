@@ -1080,6 +1080,7 @@ class TripwireProvider(LLMProvider):
     def __init__(self, base_url: str):
         self.base_url = base_url.rstrip("/")
         self._http: httpx.AsyncClient | None = None
+        self._shadow_http: httpx.AsyncClient | None = None
         logger.info(f"[Tripwire] base_url={self.base_url}")
 
     def _client(self) -> httpx.AsyncClient:
@@ -1089,12 +1090,26 @@ class TripwireProvider(LLMProvider):
             )
         return self._http
 
-    async def detect(self, text: str, check: str = "attack") -> dict[str, Any]:
-        """One Tripwire check ("attack" or "toxicity"). The attack request is sent as before, without "checks"."""
-        resp = await self._client().post(
+    async def detect(
+        self, text: str, check: str = "attack", *, context: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Tripwire prefers text over state, so a contextual request must omit text."""
+        payload: dict[str, Any] = {"text": text}
+        if check != "attack":
+            payload["checks"] = [check]
+        elif context:
+            payload = {"state": {**context, "content": text}}
+        # Use a cancellable pool so shadow timeouts release their slots and never occupy baseline connections.
+        if "state" in payload:
+            if self._shadow_http is None or self._shadow_http.is_closed:
+                self._shadow_http = httpx.AsyncClient()
+            client = self._shadow_http
+        else:
+            client = self._client()
+        resp = await client.post(
             f"{self.base_url}/v1/detect",
             headers=dict(_IDENTITY, **{"Content-Type": "application/json"}),
-            json={"text": text} if check == "attack" else {"text": text, "checks": [check]},
+            json=payload,
         )
         resp.raise_for_status()
         return resp.json()

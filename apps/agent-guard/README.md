@@ -55,6 +55,26 @@ curl -s -X POST localhost:8090/scan \
 
 **Tripwire** (`TRIPWIRE_ENABLED=true` + `TRIPWIRE_BASE_URL`): a prompt-injection classifier ([akto-api-security/Tripwire](https://github.com/akto-api-security/Tripwire)) that only observes: it never changes a verdict. It runs on every PromptInjection input scan from any source, whatever its `modelConfigs`, starting alongside the cascade, and the scan never waits for it. Its verdict is in `details.tripwire` if it answered before the verdict, and, with `storeAllResults`, in the stored model results once it answers (within `TRIPWIRE_TIMEOUT_MS` of the scan's start, default 5000 ms). With `TRIPWIRE_RESULTS_BLOB_URL` (an Azure Blob Storage container URL with a SAS token), every answer is also stored there as one JSON file: Tripwire's verdict next to the scan's, plus the prompt text when the two disagree or when Tripwire and Gemma both flag a prompt-injection attack. Failed-open scans never include prompt text. For toxicity, only disagreements include text. The container therefore holds customer prompts: keep it in the customer's region, with tight access and a lifecycle rule. It is not a `modelConfigs` provider. With `TRIPWIRE_TOXICITY_ENABLED=true` as well, Tripwire's toxicity check observes every Toxicity input scan in the same way (same URL; the Tripwire server needs its toxicity part and must send its `cutoffs`, Tripwire #11 or later). It is judged at the scan's `harmfulCategories`, each enabled category at its own sensitivity (every category at MEDIUM when none is set). At each sensitivity, the probability of the categories enabled at it or at a more sensitive one is compared with Tripwire's cutoff for that sensitivity; reaching any of them flags. Its blob records go under `toxicity/` and carry the toxic score, the enabled categories' share of it, the category, the sensitivity that flagged it, the server's flags, cutoffs and probabilities, and the scan's `harmfulCategories`, so any other rule can be checked later.
 
+**Claude Code context shadow** (off by default). Build Guardrails with the gateway module that implements
+`ScanContext`. Set `TRIPWIRE_CONTEXT_SHADOW=true` on both Guardrails and Agent Guard, alongside the existing
+Tripwire observer and blob settings. Disable on Agent Guard to stop the extra inference immediately on restart.
+The extra call uses the same Tripwire URL and can increase GPU load. Start with a small deployment and monitor
+baseline latency, overload responses and shadow coverage.
+
+- The gateway maps `x-claude-hook` to source and event type. Tool names and MCP server names are optional.
+  Session, device and user identifiers are excluded from the new fields. The event describes the channel
+  and does not grant permission. No previous turn is stored or retrieved.
+- Only existing PromptInjection input scans with a successful baseline observer and configured blob storage
+  are eligible. UserPromptSubmit and PreToolUse use the original scanner text as `state.content`. Missing
+  context keeps the original path. PostToolUse and Stop are output events and do not trigger Qwen.
+  Cache hits, skipped policies and prefilters can reduce coverage. Shadow verdicts never enter the cache.
+- A background task adds `context_shadow` to the baseline blob. Compare `tripwire.is_attack` and
+  `context_shadow.is_attack` only for `status=ok`. The other statuses are `busy` (two active comparisons
+  per process), `timeout` and `error`. Blob upload can be delayed by one extra Tripwire timeout.
+  No additional prompt text is retained on a shadow-only disagreement. Review labeled examples to measure
+  accuracy. Agreement with the production scanner alone does not establish correctness.
+
+
 **Multilingual anonymization** is opt-in. Set `ANONYMIZER_MULTILINGUAL_ENABLED=true` on the anonymizer and restart it. Use the updated worker and anonymizer together. For `Anonymize`, pass a language hint such as `"config":{"language":"ja"}` or omit it for local detection. English and uncertain inputs retain the existing spaCy path. Presidio pattern recognizers still run for every language.
 
 The image builds [Davlan XLM-R NER](https://huggingface.co/Davlan/xlm-roberta-base-ner-hrl/tree/253f557bd8249b8515114cfd7f71974fe5fa4d2f) as INT8 ONNX with external weights. Each enabled worker loads the model once. Size memory limits for both models. For local tests, run `python build_model.py /path/to/model` from the anonymizer directory with the Dockerfile builder dependencies and set `ANONYMIZER_MODEL_DIR` to that directory.

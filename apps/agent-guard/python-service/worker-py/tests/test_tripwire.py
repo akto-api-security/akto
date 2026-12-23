@@ -14,6 +14,8 @@ import llm_scanner
 import model_map
 import providers
 import scan_handler
+import tripwire_shadow
+from app import ScanRequest
 from llm_scanner import LLMScanner
 from providers import (
     TripwireProvider,
@@ -711,3 +713,54 @@ async def test_a_toxicity_answer_is_stored_with_the_settings_it_was_judged_at(mo
     }
     assert record["harmful_categories"] == {"insults": "MEDIUM"}
     assert ("text" in record) is stored  # the prompt only when Tripwire flagged what the scan allowed
+
+
+@pytest.mark.parametrize("mode", ["ok", "error", "timeout", "busy", "off"])
+async def test_context_shadow_is_independent_of_verdict_and_preserves_baseline(monkeypatch, mode):
+    monkeypatch.setattr(settings, "TRIPWIRE_CONTEXT_SHADOW", "false" if mode == "off" else "true")
+    monkeypatch.setattr(settings, "TRIPWIRE_TIMEOUT_MS", "100")
+    if mode == "busy":
+        monkeypatch.setattr(tripwire_shadow, "_slots", asyncio.Semaphore(0))
+    sent = []
+
+    async def handle(request):
+        sent.append(json.loads(request.content))
+        if mode == "timeout":
+            await asyncio.sleep(1)
+        return httpx.Response(503 if mode == "error" else 200, json={"attack_score": 0.96, "is_attack": True})
+
+    provider = TripwireProvider("http://test")
+    provider._shadow_http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(model_map, "tripwire_provider", lambda: provider)
+    FakeScanner.script = {"bedrock": _llm(0.02), "tripwire": _trip(0.03)}
+    metadata = {"source": "agent_message", "event_type": "tool_call", "tool_name": "Grep"}
+    payload = ScanRequest(
+        scanner_name="PromptInjection",
+        text="original",
+        context={**metadata, "integration": "claude_code_cli", "session_id": "secret", "content": "wrong"},
+        config={"modelConfigs": [{"provider": "bedrock", "modelRole": "FINAL_ARBITER"}]},
+    )
+    pending = []
+    result = await scan_handler.scan_payload(payload.model_dump(), schedule_fn=pending.append)
+    assert result["is_valid"] and not sent and "context_shadow" not in result["details"]
+    while pending:
+        await pending.pop(0)
+    [record] = BLOBS
+    assert record["tripwire"]["is_attack"] is False and "text" not in record
+    assert "secret" not in json.dumps(record)
+    assert sent == ([] if mode in ("busy", "off") else [{"state": {**metadata, "content": "original"}}])
+    if mode == "off":
+        assert "context_shadow" not in record
+    else:
+        assert record["context_shadow"]["status"] == mode
+        if mode == "ok":
+            assert record["context_shadow"]["is_attack"] is True
+        else:
+            assert "is_attack" not in record["context_shadow"]
+
+
+def test_shadow_metadata_fails_back_on_unknown_events_and_drops_untrusted_fields():
+    for value in (None, [], "bad", {}, {"integration": "claude_code_cli", "event_type": "tool_result"}):
+        assert tripwire_shadow.prompt_metadata(value) is None
+    user = {"source": "user", "event_type": "user_prompt"}
+    assert tripwire_shadow.prompt_metadata({"integration": "claude_code_cli", **user, "tool_name": "Read"}) == user
