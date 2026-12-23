@@ -115,7 +115,7 @@ def build_akto_request(
     model: Optional[str] = None,
     session_metadata: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    tags = {"gen-ai": "Gen AI"}
+    tags = {"gen-ai": "Gen AI", "event_type": "user_prompt"}
     if MODE == "atlas":
         tags["ai-agent"] = "geminicli"
         tags["source"] = "ENDPOINT"
