@@ -64,7 +64,7 @@ export default function ArgusTraceFlyout({ trace, onClose }) {
 
         // If a real traceId exists, fetch span-level rows for richer detail
         if (trace.traceId) {
-            api.fetchTraceDetail(trace.traceId).then(spans => {
+            (trace.spans ? Promise.resolve(trace.spans) : api.fetchTraceDetail(trace.traceId)).then(spans => {
                 if (cancelled || !spans?.length) return;
                 const msgs = [];
                 spans.forEach(span => {

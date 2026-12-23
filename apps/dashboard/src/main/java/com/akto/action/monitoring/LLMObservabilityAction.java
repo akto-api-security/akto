@@ -186,7 +186,7 @@ public class LLMObservabilityAction extends UserAction {
             if (!client.isConfigured()) return SUCCESS.toUpperCase();
             // Users limited to specific collections only see stats of their own agents
             Map<String, List<String>> ownAgentFilters = null;
-            if (ArgusCollectionScope.isLimited(getSUser())) {
+            if (ArgusCollectionScope.getRestrictedCollectionIds(getSUser(), true) != null) {
                 ownAgentFilters = new HashMap<>();
                 List<String> services = buildMultiFilters(false).get(AgentQueryRecord.F_SERVICE_ID_KW);
                 ownAgentFilters.put(AgentQueryRecord.F_SERVICE_ID_KW, services);
@@ -232,12 +232,18 @@ public class LLMObservabilityAction extends UserAction {
             spans = client.fetchTraceDetail(accountId, traceId, atlasFilter);
 
             // Users limited to specific collections only see traces of their own agents
-            Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser());
+            Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser(), true);
             if (allowedHosts != null && spans != null) {
-                boolean ownTrace = spans.stream().anyMatch(span -> span.get(AgentQueryRecord.F_SERVICE_ID) != null)
-                    && spans.stream().allMatch(span -> span.get(AgentQueryRecord.F_SERVICE_ID) == null
-                        || allowedHosts.contains(span.get(AgentQueryRecord.F_SERVICE_ID).toString()));
-                if (!ownTrace) spans = new ArrayList<>();
+                if (Boolean.TRUE.equals(atlasFilter)) {
+                    Map<String, List<String>> devices = SearchClient.atlasDevicesByService(allowedHosts);
+                    spans = spans.stream().filter(span -> devices.getOrDefault(span.get(AgentQueryRecord.F_SERVICE_ID), Collections.emptyList())
+                            .contains(span.get(AgentQueryRecord.F_DEVICE_ID))).collect(java.util.stream.Collectors.toList());
+                } else {
+                    boolean ownTrace = spans.stream().anyMatch(span -> span.get(AgentQueryRecord.F_SERVICE_ID) != null)
+                        && spans.stream().allMatch(span -> span.get(AgentQueryRecord.F_SERVICE_ID) == null
+                            || allowedHosts.contains(span.get(AgentQueryRecord.F_SERVICE_ID).toString()));
+                    if (!ownTrace) spans = new ArrayList<>();
+                }
             }
         } catch (Exception e) {
             spans = new ArrayList<>();
@@ -269,7 +275,7 @@ public class LLMObservabilityAction extends UserAction {
         }
 
         // Users limited to specific collections (Argus): users and devices are not attributable to their collections
-        if (ArgusCollectionScope.isLimited(getSUser())) {
+        if (ArgusCollectionScope.getRestrictedCollectionIds(getSUser(), true) != null) {
             userActivity = emptyActivity();
             return SUCCESS.toUpperCase();
         }
@@ -315,8 +321,9 @@ public class LLMObservabilityAction extends UserAction {
 
             // Users limited to specific collections only get filter values of their own agents.
             // Users and devices cannot be narrowed by agent here, so they are not offered.
-            Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser());
+            Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser(), true);
             if (allowedHosts != null && filterChoices != null) {
+                if (resolveContextAtlasFilter()) allowedHosts = SearchClient.atlasDevicesByService(allowedHosts).keySet();
                 List<String> services = filterChoices.getOrDefault(AgentQueryRecord.F_SERVICE_ID, new ArrayList<>());
                 filterChoices.put(AgentQueryRecord.F_SERVICE_ID,
                     services.stream().filter(allowedHosts::contains).collect(java.util.stream.Collectors.toList()));
@@ -412,8 +419,10 @@ public class LLMObservabilityAction extends UserAction {
         if (services.isEmpty() && serviceId != null && !serviceId.trim().isEmpty())
             services = Collections.singletonList(serviceId.trim());
         // Users limited to specific collections only see traces of their own agents
-        Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser());
-        if (allowedHosts != null) {
+        Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser(), true);
+        if (allowedHosts != null && resolveContextAtlasFilter()) {
+            f.put(SearchClient.ATLAS_COLLECTION_HOSTS, new ArrayList<>(allowedHosts));
+        } else if (allowedHosts != null) {
             services = ArgusCollectionScope.scopeValues(services, allowedHosts);
             // nothing visible: filter on a value no trace has, so the query returns nothing
             if (services.isEmpty()) services = Collections.singletonList(NO_ACCESS_SERVICE_ID);

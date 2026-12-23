@@ -76,7 +76,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -3088,13 +3089,16 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             // and only pay the slowest one instead of the sum of all six.
             List<Integer> monthBoundaries = new ArrayList<>();
             for (MonthSlot s : slots) monthBoundaries.add(s.boundary);
-            CompletableFuture<List<Integer>> overallTrendFuture = CompletableFuture.supplyAsync(
-                    () -> fetchViolationsMonthlyTotals(startTimestamp, endTimestamp, monthBoundaries, null));
-            List<CompletableFuture<List<Integer>>> topViolTrendFutures = new ArrayList<>();
+            ForkJoinTask<List<Integer>> overallTrendFuture = ForkJoinPool.commonPool().submit(Context.withContext(
+                    Context.accountId.get(), Context.userId.get(), Context.contextSource.get(),
+                    () -> fetchViolationsMonthlyTotals(startTimestamp, endTimestamp, monthBoundaries, null)));
+            List<ForkJoinTask<List<Integer>>> topViolTrendFutures = new ArrayList<>();
             for (Map.Entry<GroupSummary, Integer> entry : topViolPage) {
                 GroupSummary g = entry.getKey();
-                topViolTrendFutures.add(CompletableFuture.supplyAsync(() -> fetchViolationsMonthlyTotals(
-                        startTimestamp, endTimestamp, monthBoundaries, new ArrayList<>(g.hostNames))));
+                topViolTrendFutures.add(ForkJoinPool.commonPool().submit(Context.withContext(
+                        Context.accountId.get(), Context.userId.get(), Context.contextSource.get(),
+                        () -> fetchViolationsMonthlyTotals(
+                                startTimestamp, endTimestamp, monthBoundaries, new ArrayList<>(g.hostNames)))));
             }
 
             List<Integer> monthlyViolations = overallTrendFuture.join();

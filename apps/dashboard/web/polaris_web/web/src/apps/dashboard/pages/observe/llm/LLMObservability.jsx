@@ -101,6 +101,7 @@ export default function LLMObservability() {
                 const spans = await api.fetchTraceDetail(initialTraceId);
                 if (cancelled) return;
                 const span = (spans || []).find(s => s.sessionIdentifier);
+                if (!span && spans?.length) { setSelectedTrace({ traceId: initialTraceId, spans }); return; }
                 if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
                 const { sessionIdentifier, userName, serviceId, deviceId } = span;
                 setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier });
@@ -410,7 +411,7 @@ export default function LLMObservability() {
                     ),
                 ]}
             />
-            {isArgus && (
+            {(isArgus || selectedTrace?.spans) && (
                 <ArgusTraceFlyout
                     trace={selectedTrace}
                     onClose={() => setSelectedTrace(null)}

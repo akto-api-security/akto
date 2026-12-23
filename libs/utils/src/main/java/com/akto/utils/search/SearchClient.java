@@ -24,6 +24,19 @@ import java.util.function.Consumer;
  * is fastest/exact for its own engine.
  */
 public abstract class SearchClient {
+    // Internal filter, never an index field. Keep devices paired with their services.
+    public static final String ATLAS_COLLECTION_HOSTS = "atlasCollectionHosts";
+
+    public static Map<String, List<String>> atlasDevicesByService(Iterable<String> hosts) {
+        Map<String, List<String>> devices = new HashMap<>();
+        for (String host : hosts) {
+            String[] parts = host.split("\\.", 3);
+            if (parts.length < 2 || parts[0].isEmpty() || parts[1].isEmpty()) continue;
+            devices.computeIfAbsent(parts[1], k -> new ArrayList<>()).add(parts[0]);
+        }
+        return devices;
+    }
+
 
     // ── Shared row-shape keys ────────────────────────────────────────────────────
     // Both backends must produce identical Map<String,Object> row shapes for the same

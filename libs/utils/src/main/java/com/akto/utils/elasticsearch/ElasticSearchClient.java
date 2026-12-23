@@ -959,18 +959,25 @@ public class ElasticSearchClient extends SearchClient {
         String tid = traceId.trim();
         try {
             String sessionId = resolveSessionForTraceId(accountId, tid, atlasTrafficFilter);
-            if (sessionId == null || sessionId.isEmpty()) return spans;
+            // A guardrail can link directly to an Atlas trace without a session.
+            boolean standalone = sessionId == null || sessionId.isEmpty();
+            if (standalone && !Boolean.TRUE.equals(atlasTrafficFilter)) return spans;
 
             Map<String, List<String>> sessionFilter = new HashMap<>();
-            sessionFilter.put(AgentQueryRecord.F_SESSION_IDENTIFIER_KW, java.util.Collections.singletonList(sessionId));
+            sessionFilter.put(standalone ? AgentQueryRecord.F_TRACE_ID_KW : AgentQueryRecord.F_SESSION_IDENTIFIER_KW,
+                    java.util.Collections.singletonList(standalone ? tid : sessionId));
             JSONObject query = buildQuery(accountId, 0L, Long.MAX_VALUE, sessionFilter, null, atlasTrafficFilter);
             List<Map<String, Object>> docs = fetchRawDocsDescByTime(query, RAW_FETCH_CAP, "fetchTraceDetail", accountId);
             java.util.Collections.reverse(docs); // ascending — carry-forward needs chronological order
 
-            Map<String, String> effectiveTraceIdByGroup = new HashMap<>();
-            LinkedHashMap<String, List<Map<String, Object>>> groups = resolveGroups(docs, effectiveTraceIdByGroup);
-            List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
-            spans = matched != null ? matched : new ArrayList<>();
+            if (standalone) {
+                spans = docs;
+            } else {
+                Map<String, String> effectiveTraceIdByGroup = new HashMap<>();
+                LinkedHashMap<String, List<Map<String, Object>>> groups = resolveGroups(docs, effectiveTraceIdByGroup);
+                List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
+                spans = matched != null ? matched : new ArrayList<>();
+            }
             if (spans.size() > TRACE_DETAIL_SIZE) spans = capPreservingGuardrailHits(spans, TRACE_DETAIL_SIZE);
             spans.forEach(ElasticSearchClient::decodeImportedSpan);
         } catch (Exception e) {
@@ -1436,6 +1443,18 @@ public class ElasticSearchClient extends SearchClient {
         if (filters != null) {
             for (Map.Entry<String, List<String>> e : filters.entrySet()) {
                 List<String> vals = e.getValue();
+                if (ATLAS_COLLECTION_HOSTS.equals(e.getKey())) {
+                    JSONArray pairs = new JSONArray();
+                    for (Map.Entry<String, List<String>> pair : atlasDevicesByService(vals).entrySet()) {
+                        JSONArray both = new JSONArray()
+                            .put(new JSONObject().put("term", new JSONObject().put(AgentQueryRecord.F_SERVICE_ID_KW, pair.getKey())))
+                            .put(new JSONObject().put("terms", new JSONObject().put(AgentQueryRecord.F_DEVICE_ID_KW, new JSONArray(pair.getValue()))));
+                        pairs.put(new JSONObject().put("bool", new JSONObject().put("filter", both)));
+                    }
+                    must.put(pairs.length() == 0 ? new JSONObject().put("match_none", new JSONObject())
+                        : new JSONObject().put("bool", new JSONObject().put("should", pairs).put("minimum_should_match", 1)));
+                    continue;
+                }
                 if (vals == null || vals.isEmpty()) continue;
                 JSONArray arr = new JSONArray();
                 // guardrailViolated is mapped as a boolean field — a "true"/"false" string in a

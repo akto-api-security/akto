@@ -685,7 +685,7 @@ public class ThreatUtils {
     public static final Bson ACTIVITY_GROUP_INDEX_KEYS = Indexes.ascending("groupKey", "detectedAt");
     private static final String BEDROCK_IDENTITY_ARN_HEADER = "bedrock-identity-arn";
     private static final Set<String> GROUPED_ACTIVITY_ACCOUNTS = parseAccountList(
-        System.getenv().getOrDefault("AKTO_GROUPED_ACTIVITY_ACCOUNTS", "1703087742"));
+        System.getenv().getOrDefault("AKTO_GROUPED_ACTIVITY_ACCOUNTS", "1703087742,1726615470"));
 
     private static Set<String> parseAccountList(String csv) {
         Set<String> accounts = new HashSet<>();
