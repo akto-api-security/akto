@@ -125,6 +125,10 @@ public class TestModuleInfoEnvOverrides extends MongoBasedTest {
     @Test
     public void restorableKeyRules() {
         assertTrue(ModuleInfoConstants.isRestorableEndpointShieldEnvKey("ENABLE_PROMPT_HOOKS_CODEX"));
+        for (String tool : Arrays.asList("CLAUDE", "CURSOR", "GEMINI", "CODEX", "GITHUB_CLI", "VSCODE_COPILOT", "KIRO_CLI", "OPENCODE", "PI")) {
+            assertTrue(tool, ModuleInfoConstants.isRestorableEndpointShieldEnvKey("ENABLE_PROMPT_HOOKS_" + tool));
+            assertTrue(tool, ModuleInfoConstants.isRestorableEndpointShieldEnvKey("ENABLE_MCP_HOOKS_" + tool));
+        }
         assertTrue(ModuleInfoConstants.isRestorableEndpointShieldEnvKey("ENABLE_WSL"));
         assertFalse(ModuleInfoConstants.isRestorableEndpointShieldEnvKey("AKTO_API_TOKEN"));
         assertFalse(ModuleInfoConstants.isRestorableEndpointShieldEnvKey("AKTO_API_BASE_URL"));
