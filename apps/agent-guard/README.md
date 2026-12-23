@@ -62,14 +62,14 @@ settings. To stop extra inference, unset the flag on Agent Guard and restart it.
 The extra call uses the same Tripwire URL and can increase GPU load. Start with a small deployment and monitor
 baseline latency, overload responses and shadow coverage.
 
-- The gateway normalizes `x-<integration>-hook` events across connectors. A new connector can send
-  `user_prompt`, `tool_call`, `tool_result` or `assistant_response`. Existing aliases include Cursor’s
-  `beforeSubmitPrompt`, Codex’s `PreToolUse` and Gemini’s `BeforeTool`. Tool and MCP server names are optional.
-  Without a hook, the gateway can recognize JSON-RPC tools/call, tagged tool calls and unambiguous
-  user-only text messages. Mixed-role chat envelopes and unknown events fall back to the original scan.
-  Agent Guard stores the integration label alongside the comparison and excludes it from Qwen input.
-  Session, device and user identifiers are excluded from the new fields. The event describes the channel
-  and does not grant permission. No previous turn is stored or retrieved.
+- Argus and endpoint traffic share one context format. The gateway takes the integration label from
+  `saas-agent`, `mcp-client`, `ai-agent`, a connector-specific `source` or the hook header.
+  Connector names are used only for attribution in storage. Qwen receives the event, source and optional
+  tool and MCP server names. Session identifiers and prior prompts are excluded.
+- For example, a connector sending plain text can use `{"ai-agent":"example","event_type":"user_prompt"}`
+  in the request tags. The gateway also understands existing hook events, JSON-RPC tools/call, tagged tool
+  calls, user input fields and user-only messages. It captures metadata before field extraction.
+  A connector name alone does not establish a user role. Ambiguous model inputs keep the text-only path.
 - Only existing PromptInjection input scans with a successful baseline observer and configured blob storage
   are eligible. User prompts and tool calls use the original scanner text as `state.content`. Missing
   context keeps the original path. Tool results and assistant responses do not trigger Qwen.

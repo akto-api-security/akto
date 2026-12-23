@@ -2473,6 +2473,9 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	// Create validation context with full request metadata (matching batch flow)
 	valCtx := s.validationContextFromParams(params, sessionID, payloadBare, params.ResponsePayload, "ValidateRequest", mcpAllowedHostList, compiledRules)
 	s.preparePrompt(valCtx, params.RequestPayload, true)
+	if payloadBare != params.RequestPayload {
+		valCtx.CaptureRequestScanContext(params.RequestPayload)
+	}
 
 	// Narrow to the policies that apply to this server/device/user (or that the request names)
 	// so all subsequent checks only fire for rules that belong to them.
@@ -3163,6 +3166,9 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 				zap.String("payload", data.RequestPayload))
 
 			reqPayload := s.extractPayloadForValidation(data.RequestPayload, data.Method, data.Path, true)
+			if reqPayload != data.RequestPayload {
+				valCtx.CaptureRequestScanContext(data.RequestPayload)
+			}
 
 			// Personal-account guardrail — shared with ValidateRequest via
 			// resolvePersonalAccountBlock so the inline and ingest paths enforce it
