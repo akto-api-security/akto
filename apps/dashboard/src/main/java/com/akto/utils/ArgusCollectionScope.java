@@ -76,8 +76,8 @@ public class ArgusCollectionScope {
         if (collectionIds == null) {
             return null;
         }
-        // Keyed by the collection ids, so a change in the user's collections is never served from the cache
-        String key = Context.accountId.get() + "|" + new TreeSet<>(collectionIds);
+        // Collection metadata is filtered by product as well as by the assigned IDs.
+        String key = Context.accountId.get() + "|" + Context.contextSource.get() + "|" + new TreeSet<>(collectionIds);
         Pair<Set<String>, Integer> cached = hostsCache.get(key);
         if (cached == null || Context.now() - cached.getSecond() > HOSTS_EXPIRY_TIME) {
             Set<String> hosts = new LinkedHashSet<>();

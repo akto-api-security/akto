@@ -1,5 +1,7 @@
 package com.akto.action.monitoring;
 
+import static com.akto.interceptor.RoleAccessInterceptor.FORBIDDEN;
+
 import com.akto.action.UserAction;
 import com.akto.audit_logs_util.Audit;
 import com.akto.dao.RBACDao;
@@ -153,13 +155,13 @@ public class LLMObservabilityAction extends UserAction {
     // ── Session-level aggregated stats (accurate cardinality + token sums) ──────
 
     public String fetchSessionAggStats() {
+        if (!resolveContextAtlasFilter()) return FORBIDDEN;
+
         try {
             SearchClient client = SearchClientFactory.instance();
             if (!client.isConfigured()) return SUCCESS.toUpperCase();
             int accountId = Context.accountId.get();
 
-            // Sessions view always reports Atlas (endpoint) traffic, independent of the
-            // ambient request context.
             SearchClient.SessionAggStats stats = client.fetchSessionAggStats(
                 accountId, startMs(), endMs(), buildMultiFilters(true), Boolean.TRUE);
 
@@ -181,12 +183,14 @@ public class LLMObservabilityAction extends UserAction {
     // ── Argus aggregated stats (total spans + token sums + top apps/traces + sparklines) ──
 
     public String fetchArgusStats() {
+        if (!ArgusCollectionScope.isArgusContext()) return FORBIDDEN;
+
         try {
             SearchClient client = SearchClientFactory.instance();
             if (!client.isConfigured()) return SUCCESS.toUpperCase();
             // Users limited to specific collections only see stats of their own agents
             Map<String, List<String>> ownAgentFilters = null;
-            if (ArgusCollectionScope.getRestrictedCollectionIds(getSUser(), true) != null) {
+            if (ArgusCollectionScope.isLimited(getSUser())) {
                 ownAgentFilters = new HashMap<>();
                 List<String> services = buildMultiFilters(false).get(AgentQueryRecord.F_SERVICE_ID_KW);
                 ownAgentFilters.put(AgentQueryRecord.F_SERVICE_ID_KW, services);

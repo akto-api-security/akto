@@ -23,6 +23,7 @@ import org.junit.Test;
 import com.akto.MongoBasedTest;
 import com.akto.action.AuditDataAction;
 import com.akto.action.GuardrailPoliciesAction;
+import com.akto.action.monitoring.LLMObservabilityAction;
 import com.akto.action.user.AzureSsoAction;
 import com.akto.action.ApiCollectionsAction;
 import com.akto.dao.ApiCollectionsDao;
@@ -66,6 +67,18 @@ public class TestArgusCollectionScope extends ArgusScopeTestBase {
         assertEquals(2, devices.size());
         assertEquals(Collections.singletonList("device1"), devices.get("geminicli"));
         assertEquals(Collections.singletonList("device2"), devices.get("claudecli"));
+    }
+
+    @Test
+    public void tracesStatsRejectRequestsForTheOtherProduct() {
+        LLMObservabilityAction action = new LLMObservabilityAction();
+        action.setSession(session(TEAM_A));
+
+        as(TEAM_A, CONTEXT_SOURCE.ENDPOINT);
+        assertEquals(RoleAccessInterceptor.FORBIDDEN, action.fetchArgusStats());
+
+        as(TEAM_A, CONTEXT_SOURCE.AGENTIC);
+        assertEquals(RoleAccessInterceptor.FORBIDDEN, action.fetchSessionAggStats());
     }
 
     // ── Who is limited ─────────────────────────────────────────────────────────
@@ -116,7 +129,7 @@ public class TestArgusCollectionScope extends ArgusScopeTestBase {
 
         as(viewer, CONTEXT_SOURCE.ENDPOINT);
         assertNull(ArgusCollectionScope.getRestrictedHosts(user(viewer)));
-        assertEquals(Collections.singleton(OWN_HOST), ArgusCollectionScope.getRestrictedHosts(user(viewer), true));
+        assertTrue(ArgusCollectionScope.getRestrictedHosts(user(viewer), true).isEmpty());
         filters.clear();
         assertTrue(ArgusCollectionScope.scopeActivityFilters(user(viewer), filters));
         assertTrue(filters.isEmpty());
