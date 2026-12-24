@@ -2,7 +2,7 @@ import { assetIconSrc } from "../observe/agentic/AssetIcon";
 import MCPIcon from "@/assets/MCP_Icon.svg";
 import { osLabel } from "../observe/atlas/devices_employees/peopleConstants";
 import { deviceIcon } from "../observe/atlas/devices_employees/transform";
-import { agentDisplayName, agentServiceOf, awsIdentityDetails, awsIdentityLabel, awsResourceName, isAwsIdentity, isMcpCredential, mcpServerOf, osKeyOf, ownerOf, statusOf } from "./identityModel";
+import { agentDisplayName, agentServiceOf, awsIdentityDetails, awsIdentityLogo, awsIdentitySummary, awsTargetLogo, bedrockLogo, awsResourceName, isAwsIdentity, isMcpCredential, mcpServerOf, osKeyOf, ownerOf, statusOf } from "./identityModel";
 
 // Footprint of one identity, in the AI Inventory's column layout, read as a sentence: the OS user on
 // this device uses this AI agent (signed in with its account), which holds this identity, which reaches
@@ -34,18 +34,18 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
     const standaloneGateway = cloud && meta.discovery?.resourceType === "GATEWAY";
     const iamUser = cloud && meta.discovery?.resourceType === "IAM_USER";
     if (iamUser && meta.keyIdSuffix) add("IAM user", { id: "user", category: "external", label: agent, sub: "AWS IAM" });
-    if (identity.agentName && !standaloneGateway && !iamUser) add("AI agent", { id: "agent", category: "agent", label: agent, sub: cloud ? meta.discovery?.resourceType || "AWS" : account ? `Signed in as ${account}` : "AI agent", iconSrc: assetIconSrc(null, identity.agentName) || undefined });
+    if (identity.agentName && !standaloneGateway && !iamUser) add("AI agent", { id: "agent", category: "agent", label: agent, sub: cloud ? meta.discovery?.resourceType || "AWS" : account ? `Signed in as ${account}` : "AI agent", iconSrc: cloud ? bedrockLogo : assetIconSrc(null, identity.agentName) || undefined });
     if (cloud && meta.runtime && meta.discovery?.resourceType !== "RUNTIME") {
-        add("Runtime", { id: "runtime", category: "agent", label: meta.runtime, sub: "AgentCore Runtime", tooltip: meta.discovery?.runtimeArn });
+        add("Runtime", { id: "runtime", category: "agent", label: meta.runtime, sub: "AgentCore Runtime", iconSrc: bedrockLogo, tooltip: meta.discovery?.runtimeArn });
     }
     if (cloud && (meta.gateway || standaloneGateway)) {
         add("Gateway", { id: "gateway", category: "mcp", label: meta.gateway || agent, sub: isMcpCredential(identity) ? "AgentCore MCP gateway" : "AgentCore Gateway", tooltip: meta.gatewayArn, iconSrc: MCPIcon });
     }
 
     const status = statusOf(identity);
-    const credentialSub = [cloud ? awsIdentityLabel(identity) : identity.identityType, meta.scope].filter(Boolean).join(" · ");
+    const credentialSub = [cloud ? awsIdentitySummary(identity) : identity.identityType, meta.scope].filter(Boolean).join(" · ");
     const issuedBy = [meta.issuer && `issued by ${meta.issuer}`, meta.clientId && `to client ${meta.clientId}`].filter(Boolean).join(" ");
-    add("Identity", { id: "identity", category: "tool", label: identity.identityName, sub: credentialSub, tooltip: [identity.identityName, issuedBy].filter(Boolean).join(", "), status: status === "Active" ? undefined : "bad" });
+    add("Identity", { id: "identity", category: "tool", label: identity.identityName, iconSrc: cloud ? awsIdentityLogo(identity) : undefined, sub: credentialSub, tooltip: [identity.identityName, issuedBy].filter(Boolean).join(", "), status: status === "Active" ? undefined : "bad" });
 
     if (cloud) {
         if (iamUser && identity.identityType !== "IAM access key") {
@@ -55,14 +55,14 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
             columns.push(meta.targets.map((t, i) => {
                 const id = `target-${i}`;
                 edges.push({ source: "identity", target: id });
-                return { id, category: "external", label: t.target, sub: t.tools, tooltip: [t.authentication, t.selectors, t.mcpHost].filter(Boolean).join(" · ") };
+                return { id, category: "external", label: t.target, iconSrc: awsTargetLogo(t) || MCPIcon, sub: t.tools, tooltip: [t.authentication, t.selectors, t.mcpHost].filter(Boolean).join(" · ") };
             }));
             const functions = [];
             meta.targets.forEach((t, i) => {
                 if (!t.functionArn) return;
                 const id = `function-${i}`;
                 edges.push({ source: `target-${i}`, target: id });
-                functions.push({ id, category: "tool", label: awsResourceName(t.functionArn), sub: "AWS Lambda", tooltip: t.functionArn });
+                functions.push({ id, category: "tool", label: awsResourceName(t.functionArn), sub: "AWS Lambda", iconSrc: "/public/aws_lambda.svg", tooltip: t.functionArn });
             });
             if (functions.length) {
                 heads.push("Function");

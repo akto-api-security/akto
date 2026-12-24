@@ -1,3 +1,4 @@
+import { assetIconSrc } from "../observe/agentic/AssetIcon";
 import formatDisplayName, { getDomainForFavicon, resolveClientKey } from "../observe/agentic/mcpClientHelper";
 
 // Shared shaping of an NHI identity for the Identities page, its flyout and footprint. Agent and MCP
@@ -135,6 +136,24 @@ export function awsIdentityLabel(identity) {
     return meta.gatewayArn ? "Gateway workload identity" : meta.runtimeArn ? "Runtime workload identity" : identity.identityType;
 }
 
+export const bedrockLogo = "/public/aws_bedrock.svg";
+
+export function awsIdentitySummary(identity) {
+    const storage = storageOf(identity).label;
+    return [awsIdentityLabel(identity), storage !== "Unknown" && storage].filter(Boolean).join(" · ");
+}
+
+export function awsTargetLogo(target) {
+    return assetIconSrc(null, target?.serviceHost) || assetIconSrc(null, target?.target) || assetIconSrc(null, target?.mcpHost);
+}
+
+export function awsIdentityLogo(identity) {
+    if (identity.identityType === "IAM role") return "/public/aws.svg";
+    if (identity.identityType === "Workload identity") return bedrockLogo;
+    const { targets } = awsIdentityDetails(identity);
+    return (targets.length === 1 && awsTargetLogo(targets[0])) || bedrockLogo;
+}
+
 const expiryDateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 export function awsExpiry(identity) {
@@ -143,7 +162,7 @@ export function awsExpiry(identity) {
     const embedded = accessTokenExpiry(identity);
     const seconds = reported || embedded || Date.parse(meta.declaredExpiry) / 1000;
     if (!(seconds > 0) || seconds > 253402300799) {
-        return [["IAM user", "IAM role", "Workload identity"].includes(identity.identityType) ? "Not applicable" : "Not reported"];
+        return ["-"];
     }
     const source = reported ? expiryText(seconds) : embedded ? meta.expirySource || "Token expiry" : "Declared expiry";
     return [expiryDateFormat.format(seconds * 1000), source];

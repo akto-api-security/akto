@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { produce } from "immer";
-import { Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Link, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
-import { KeyMajor, SearchMinor } from "@shopify/polaris-icons";
+import { Avatar, Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Link, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
+import { SearchMinor } from "@shopify/polaris-icons";
 import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCards";
 import Dropdown from "../../components/layouts/Dropdown";
 import DateRangeFilter from "../../components/layouts/DateRangeFilter";
@@ -13,6 +13,7 @@ import { isAgenticSecurityCategory } from "@/apps/main/labelHelper";
 import values from "@/util/values";
 import AgenticStatsCard from "../observe/agentic/AgenticStatsCard";
 import AgenticTopListCard from "../observe/agentic/AgenticTopListCard";
+import AgentLogo from "../observe/agent_discovery/inventory/AgentLogo";
 import { inventoryAgentPath } from "../observe/agent_discovery/inventory/inventoryUtils";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import observeRequests from "../observe/api";
@@ -21,7 +22,7 @@ import { ViolationBubbles } from "./nhiViolationsData";
 import AgGridRow from "@/apps/dashboard/components/tables/rows/AgGridRow";
 import { OsIcon } from "../observe/agentic/DeviceEndpoints";
 import { OS_ICON_KEYS } from "../observe/atlas/devices_employees/peopleConstants";
-import { ageText, agentDisplayName, agentServiceOf, awsAttribution, awsExpiry, awsIdentityDetails, awsIdentityLabel, awsUsage, expiryText, fingerprintOf, isAwsIdentity, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
+import { ageText, agentDisplayName, agentServiceOf, awsAttribution, awsExpiry, awsIdentityDetails, awsIdentityLogo, awsIdentitySummary, awsTargetLogo, bedrockLogo, awsUsage, expiryText, fingerprintOf, isAwsIdentity, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
 
@@ -72,9 +73,10 @@ const twoLine = (icon, title, sub, bold) => (
 const OWNER_CATEGORY_LABELS = Object.fromEntries(OWNER_CATEGORIES.map((c) => [c.key, c.label]));
 
 // What it is: credential type and fingerprint, with the agent holding it underneath.
+const logo = source => <Avatar source={source} shape="square" size="extraSmall" />;
 const identityCell = ({ data }) => {
     if (!data) return null;
-    if (isAwsIdentity(data)) return twoLine(<Icon source={KeyMajor} />, data.identityName, awsIdentityLabel(data), true);
+    if (isAwsIdentity(data)) return twoLine(logo(awsIdentityLogo(data)), data.identityName, awsIdentitySummary(data), true);
     return twoLine(<AssetIcon assetTagValue={data.agentName} />, [data.identityType || "Credential", fingerprintOf(data)].filter(Boolean).join(" · "),
         data.agentName ? `held by ${agentDisplayName(data.agentName)}` : "", true);
 };
@@ -87,7 +89,8 @@ const accessCell = ({ data }) => {
     if (!data) return null;
     if (isAwsIdentity(data)) {
         const [first, ...more] = awsUsage(data);
-        return twoLine(null, first[0], more.length ? `+${more.length} more in details` : first[1]);
+        const target = awsIdentityDetails(data).targets[0];
+        return twoLine(logo(awsTargetLogo(target) || awsIdentityLogo(data)), first[0], more.length ? `+${more.length} more in details` : first[1]);
     }
     const service = data.usedFor === "MCP_SERVER" ? data.mcpServer : agentServiceOf(data.agentName);
     if (!service) return twoLine(null, USED_FOR_LABELS[data.usedFor] || "-", scopeText(data));
@@ -142,9 +145,10 @@ const usedByCell = ({ data }) => {
     return (
         <VerticalStack gap="0">
             {links.map(({ id, name }) => (
-                <Text key={id} as="span" variant="bodyMd" truncate>
-                    <Link url={inventoryAgentPath(id)}>{name}</Link>
-                </Text>
+                <HorizontalStack key={id} gap="1" blockAlign="center" wrap={false}>
+                    <AgentLogo id={id} name={name} />
+                    <Text as="span" variant="bodyMd" truncate><Link url={inventoryAgentPath(id)}>{name}</Link></Text>
+                </HorizontalStack>
             ))}
             {gateway && <Text as="span" variant="bodySm" color="subdued" truncate>via {gateway}</Text>}
         </VerticalStack>
@@ -152,7 +156,7 @@ const usedByCell = ({ data }) => {
 };
 
 const ARGUS_COLUMNS = [
-    { ...COL_DEFS.find(c => c.field === "identityName"), flex: 1 },
+    { ...COL_DEFS.find(c => c.field === "identityName"), minWidth: 300, flex: 1, headerTooltip: "Identity name, credential type and where AWS manages it." },
     { field: "agentName", headerName: "Used by", minWidth: 180, flex: 1,
         headerTooltip: "Open a discovered workload that references this identity. Configuration alone does not prove runtime use.",
         autoHeight: true, cellRenderer: usedByCell },
@@ -162,7 +166,7 @@ const ARGUS_COLUMNS = [
         headerTooltip: "An owner is responsible for the identity or workload. A creator set it up. A dash means neither was reported.",
         cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsAttribution(data)) : ownerCell({ data })) },
     { field: "expiryDate", headerName: "Expires", width: 158,
-        headerTooltip: "Dates are in UTC. Not reported means no expiry was found. IAM users, roles and workload identities have no token expiry of their own.",
+        headerTooltip: "Dates are in UTC. A dash means no expiry date is available.",
         cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsExpiry(data)) : expiresCell({ data })) },
     COL_DEFS.find(c => c.field === "violations"),
 ];
@@ -369,6 +373,7 @@ export default function IdentitiesPage() {
                 title={isArgus ? "Top workloads" : "Top AI agents"}
                 columns={[{ label: isArgus ? "Workload" : "AI agent" }, { label: "Identities" }]}
                 rows={topAgentRows}
+                renderIcon={isArgus ? () => logo(bedrockLogo) : undefined}
                 emptyStateText="No identities yet."
             />
             <Card padding="0">

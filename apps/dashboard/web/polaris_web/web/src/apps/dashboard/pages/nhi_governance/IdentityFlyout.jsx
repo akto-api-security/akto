@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Badge, Box, Divider, HorizontalStack, Spinner, Tabs, Text, VerticalStack } from "@shopify/polaris";
+import { Avatar, Badge, Box, Divider, HorizontalStack, Spinner, Tabs, Text, VerticalStack } from "@shopify/polaris";
 import DetailPanelHeader from "@/apps/dashboard/components/shared/DetailPanelHeader";
 import SummaryCardInfo from "@/apps/dashboard/components/shared/SummaryCardInfo";
 import TooltipText from "@/apps/dashboard/components/shared/TooltipText";
@@ -11,7 +11,7 @@ import DetailGrid from "../observe/agentic/DetailGrid";
 import observeRequests from "../observe/api";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import { formatRelativeTime } from "./nhiUtils";
-import { accessTokenExpiry, agentDisplayName, awsIdentityDetails, awsIdentityLabel, awsUsage, knownOwner, expiryText, fingerprintOf, isAwsIdentity, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
+import { accessTokenExpiry, agentDisplayName, awsIdentityDetails, awsExpiry, awsIdentityLogo, awsIdentitySummary, awsUsage, knownOwner, expiryText, fingerprintOf, isAwsIdentity, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
 import { buildIdentityFootprint, IDENTITY_FOOTPRINT_LEGEND } from "./identityFootprint";
 import "../../components/layouts/style.css";
 
@@ -76,6 +76,7 @@ function detailsOf(identity, technical = false) {
             { label: "Identity creator tag", value: meta.declaredCreator },
             { label: "Runtime ARN", value: discovery.runtimeArn },
             { label: "MCP host", value: mcpServerOf(identity) },
+            { label: "Inbound authentication", value: meta.gateways.map(g => g.inboundAuth).filter(Boolean).join(", ") },
             { label: "Gateway owner", value: meta.gateways.map(g => knownOwner(g.gatewayOwner)).filter(Boolean).join(", ") },
             { label: "Credential type", value: meta.credentialType },
             { label: "Vendor", value: meta.vendor },
@@ -85,6 +86,9 @@ function detailsOf(identity, technical = false) {
             { label: "Secret owner", value: knownOwner(meta.secretOwner) },
             { label: "Secret rotation", value: meta.rotationEnabled == null ? null : meta.rotationEnabled ? "Enabled" : "Disabled" },
             { label: "Secret last rotated", value: meta.lastRotated },
+            { label: "Next rotation", value: meta.nextRotation },
+            { label: "Secret versions", value: meta.versionCount },
+            { label: "Current version created", value: meta.currentVersionCreated },
             { label: "Secret last accessed", value: meta.secretLastAccessed },
             { label: "Policy references", value: meta.policySecretReferences?.map(s => s.secretArn).join(", ") },
             { label: "IAM statements", value: meta.identityStatements?.map(s => [s.effect, s.actions?.join(", "), s.resources?.join(", ")].filter(Boolean).join(" · ")).join(" | ") },
@@ -163,8 +167,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
     const tabs = useMemo(() => [
         { id: "overview", content: "Overview" },
         { id: "violations", content: total == null ? "Violations" : `Violations (${total})` },
-        ...(cloud ? [{ id: "technical", content: "AWS details" }] : []),
-    ], [total, cloud]);
+    ], [total]);
 
     if (!identity) return null;
     const status = statusOf(identity);
@@ -172,7 +175,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
     const header = (
         <>
             <DetailPanelHeader
-                icon={<AssetIcon assetTagValue={identity.agentName} />}
+                icon={cloud ? <Avatar source={awsIdentityLogo(identity)} shape="square" size="small" /> : <AssetIcon assetTagValue={identity.agentName} />}
                 title={identity.identityName}
                 badge={cloud ? null : (
                     <HorizontalStack gap="2" blockAlign="center">
@@ -180,7 +183,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                         {usedForLabel(identity) && <Badge>{`For ${usedForLabel(identity)}`}</Badge>}
                     </HorizontalStack>
                 )}
-                subtitle={[isAwsIdentity(identity) ? awsIdentityLabel(identity) : identity.identityType || "Identity", isAwsIdentity(identity) ? identity.agentName : agentDisplayName(identity.agentName)]}
+                subtitle={[cloud ? awsIdentitySummary(identity) : identity.identityType || "Identity", cloud ? identity.metadata?.workloads?.map(link => link.name).join(", ") || identity.agentName : agentDisplayName(identity.agentName)]}
                 onClose={onClose}
             />
             <Box paddingInlineStart="1" paddingInlineEnd="1">
@@ -193,6 +196,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
     const stats = isAwsIdentity(identity) ? [
         { title: "AWS account", data: identity.metadata?.accountId || "-" },
         { title: "Region", data: identity.metadata?.region || "-" },
+        { title: "Expires", data: awsExpiry(identity)[0] },
         { title: "Last seen", data: identity.lastSeenAt ? formatRelativeTime(identity.lastSeenAt) : "-" },
     ] : [
         { title: "Agent account", data: truncated(ownerOf(identity) || "-"), isComp: true },
@@ -212,12 +216,12 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                             <Section title="Details">
                                 <DetailGrid items={detailsOf(identity)} labelWidth="160px" valueMaxWidth="460px" valueWeight="regular" />
                             </Section>
+                            {cloud && (
+                                <Section title="AWS details">
+                                    <DetailGrid items={detailsOf(identity, true)} labelWidth="160px" valueMaxWidth="460px" valueWeight="regular" />
+                                </Section>
+                            )}
                         </VerticalStack>
-                    </Box>
-                )}
-                {cloud && selectedTab === 2 && (
-                    <Box padding="5">
-                        <DetailGrid items={detailsOf(identity, true)} labelWidth="160px" valueMaxWidth="460px" valueWeight="regular" />
                     </Box>
                 )}
                 {selectedTab === 1 && (
