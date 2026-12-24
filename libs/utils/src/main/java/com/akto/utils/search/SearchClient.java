@@ -408,22 +408,13 @@ public abstract class SearchClient {
 
     // ── Shared, backend-agnostic helpers ───────────────────────────────────────
 
-    /**
-     * Mirrors GroupByTimeRange.groupByAllRange logic for sparkline bucketing.
-     * ≤ 12 days → fine-grained (actual range / 12, min 1 h)
-     * ≤ 84 days → weekly (7 d)
-     * > 84 days → monthly (30 d)
-     * Returns interval in milliseconds; caller computes histStart = endMs - 12*interval.
-     */
     protected static long sparklineIntervalMs(long startMs, long endMs) {
-        long daysBetween = (endMs - startMs) / (24 * 3600 * 1000L);
-        if (daysBetween <= 12) {
-            return Math.max(3_600_000L, (endMs - startMs) / 12);
-        } else if (daysBetween <= 84) {
-            return 7L * 24 * 3600 * 1000;   // 1 week
-        } else {
-            return 30L * 24 * 3600 * 1000;  // ~1 month
-        }
+        long span = endMs - startMs;
+        long day = 86_400_000L;
+        long days = span / day;
+        long minimum = days <= 12 ? 3_600_000L : days <= 84 ? 7 * day : 30 * day;
+        // The chart keeps 12 aligned buckets. Their first and last starts are 11 intervals apart.
+        return Math.max(minimum, (span + 10) / 11);
     }
 
     @SuppressWarnings("unchecked")
