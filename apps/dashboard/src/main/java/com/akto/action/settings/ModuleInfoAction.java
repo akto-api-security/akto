@@ -444,7 +444,9 @@ public class ModuleInfoAction extends UserAction {
     private AtlasPeopleService.Snapshot loadAtlasSnapshot() {
         int now = Context.now();
         InsightContext ctx = buildInsightContext();
-        String cacheKey = ctx.bundleCacheKey() + "_" + deviceScope + "_" + startTimestamp + "_" + endTimestamp;
+        Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser(), true);
+        String cacheKey = ctx.bundleCacheKey() + "_" + deviceScope + "_" + startTimestamp + "_" + endTimestamp
+                + "_" + (allowedHosts == null ? "all" : new java.util.TreeSet<>(allowedHosts));
         return atlasPeopleService.getOrBuild(cacheKey, () -> {
             List<Document> rows = loadEndpointShieldDeviceRows(now);
             InsightDataBundle bundle = null;
@@ -453,7 +455,7 @@ public class ModuleInfoAction extends UserAction {
             } catch (Exception e) {
                 statsLogger.error("atlas snapshot insights bundle failed: " + e.getMessage());
             }
-            return atlasPeopleService.build(rows, bundle, loadLatestVersionByOs(), now, startTimestamp, endTimestamp);
+            return atlasPeopleService.build(rows, bundle, loadLatestVersionByOs(), now, startTimestamp, endTimestamp, allowedHosts);
         });
     }
 

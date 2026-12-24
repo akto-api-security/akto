@@ -234,8 +234,18 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
       filter.put("matchClaudeConfig", this.matchClaudeConfig);
     }
 
-    // Users limited to specific collections only see activity of their own agents
-    if (!ArgusCollectionScope.scopeActivityFilters(getSUser(), filter)) {
+    // Atlas detail rows must use the same exact collection hosts as the severity counts.
+    // Loose device matches are ORed with hosts and could include another collection.
+    Set<String> allowedHosts = Context.contextSource.get() == CONTEXT_SOURCE.ENDPOINT
+        ? ArgusCollectionScope.getRestrictedHosts(getSUser(), true) : null;
+    if (allowedHosts != null) {
+      scopedHosts = ArgusCollectionScope.scopeValues(scopedHosts, allowedHosts);
+      filter.put("hosts", scopedHosts);
+      filter.remove("looseHostKeys");
+      filter.remove("claudeDeviceIds");
+      filter.remove("matchClaudeConfig");
+    }
+    if (allowedHosts != null ? scopedHosts.isEmpty() : !ArgusCollectionScope.scopeActivityFilters(getSUser(), filter)) {
       this.maliciousEvents = new ArrayList<>();
       this.total = 0;
       return SUCCESS.toUpperCase();
