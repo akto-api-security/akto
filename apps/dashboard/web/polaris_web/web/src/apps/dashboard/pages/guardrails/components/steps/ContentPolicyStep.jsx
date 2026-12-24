@@ -15,6 +15,7 @@ import { PlusMinor, EditMinor, DeleteMinor, ChevronDownMinor, ChevronUpMinor } f
 import OwaspTag from "../OwaspTag";
 import RuleLabelWithTag from "../RuleLabelWithTag";
 import ControlInfoIcon from "../ControlInfoIcon";
+import UserIntentSetting from "../UserIntentSetting";
 import { RULE_OWASP_THREATS } from "../owaspConfig";
 import { GENERAL_BLOCKS, GENERAL_BLOCK_GROUPS } from "../../generalBlocks";
 import { CONTENT_POLICY_DESCRIPTIONS, GENERAL_BLOCK_EXAMPLES, HARMFUL_CATEGORY_INFO } from "../../guardrailDescriptions";
@@ -49,6 +50,8 @@ const ContentPolicyStep = ({
     // Prompt attacks
     enablePromptAttacks,
     setEnablePromptAttacks,
+    storeRawPrompt,
+    setStoreRawPrompt,
     // Context poisoning (demo only)
     enableContextPoisoning,
     setEnableContextPoisoning,
@@ -499,6 +502,11 @@ const ContentPolicyStep = ({
                         onChange={setEnablePromptAttacks}
                         helpText="Detect and block user inputs attempting to override system instructions."
                     />
+                    {enablePromptAttacks && (
+                        <Box paddingBlockStart="2" style={{ paddingLeft: '28px' }}>
+                            <UserIntentSetting storeRawPrompt={storeRawPrompt} setStoreRawPrompt={setStoreRawPrompt} />
+                        </Box>
+                    )}
                 </Box>
 
                 {/* Context poisoning (demo only) */}

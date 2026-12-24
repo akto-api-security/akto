@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,26 +9,69 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
+var sessionIDHeaders = []string{
+	"X-Akto-Installer-Akto_session_id", "x-akto-installer-akto_session_id", // Akto CLI hooks
+	"x-session-id", "X-Session-Id",
+}
+
+var conversationIDHeaders = []string{"x-conversation-id", "X-Conversation-Id"}
+
+var userIDHeaders = []string{"x-user-id", "X-User-Id"}
+
 // ExtractSessionID extracts session ID from headers with fallback chain
 func ExtractSessionID(headers map[string]string) string {
-	candidates := []string{
-		"X-Akto-Installer-Akto_session_id", "x-akto-installer-akto_session_id", // Akto CLI hooks
-		"x-session-id", "X-Session-Id",
-		"x-conversation-id", "X-Conversation-Id",
-		"x-user-id", "X-User-Id",
-	}
+	return firstSessionID(headers, slices.Concat(sessionIDHeaders, conversationIDHeaders, userIDHeaders))
+}
 
-	for _, key := range candidates {
+func firstSessionID(headers map[string]string, keys []string) string {
+	for _, key := range keys {
 		if val, ok := headers[key]; ok && val != "" {
 			return sanitizeSessionID(val)
 		}
 	}
 	return ""
+}
+
+// ExtractConversationID prefers a conversation ID, as one session can hold several, and never uses the user ID.
+func ExtractConversationID(r *http.Request, requestHeadersJSON string) string {
+	outer := firstHeaderValues(r.Header)
+	var inner map[string]string
+	if json.Unmarshal([]byte(requestHeadersJSON), &inner) != nil {
+		inner = nil
+	}
+	for _, keys := range [][]string{conversationIDHeaders, sessionIDHeaders} {
+		if id := cmp.Or(firstSessionID(outer, keys), firstSessionID(inner, keys)); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func firstHeaderValues(h http.Header) map[string]string {
+	headers := make(map[string]string, len(h))
+	for key, values := range h {
+		if len(values) > 0 {
+			headers[key] = values[0]
+		}
+	}
+	return headers
+}
+
+// FromHook reports whether an Akto agent hook sent the request (x-<agent>-hook header).
+func FromHook(headers map[string]string) bool {
+	for key := range headers {
+		key = strings.ToLower(key)
+		if strings.HasPrefix(key, "x-") && strings.HasSuffix(key, "-hook") {
+			return true
+		}
+	}
+	return false
 }
 
 var installerUserEmailHeaders = []string{
@@ -105,12 +149,7 @@ func ExtractSessionIDsFromRequest(r *http.Request, requestHeadersJSON, correlati
 		return "", ""
 	}
 
-	headers := make(map[string]string)
-	for key, values := range r.Header {
-		if len(values) > 0 {
-			headers[key] = values[0]
-		}
-	}
+	headers := firstHeaderValues(r.Header)
 
 	sessionID = ExtractSessionID(headers)
 	requestID = ExtractRequestID(headers)

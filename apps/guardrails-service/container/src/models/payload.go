@@ -106,6 +106,8 @@ type ValidateRequestParams struct {
 	ActivityID string `json:"activityId,omitempty"`
 	// FullRequest is the raw request from endpoint shield, used for account-type detection.
 	FullRequest string `json:"fullRequest,omitempty"`
+	// ConversationID is set from the headers; empty when the client sends none.
+	ConversationID string `json:"-"`
 }
 
 // EffectiveSkipThreat returns skip threat reporting bypass: false when nil or unset.

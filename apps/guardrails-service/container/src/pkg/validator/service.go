@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/akto-api-security/akto-endpoint-shield/mcp"
+	"github.com/akto-api-security/akto-endpoint-shield/mcp/guardcache"
 	"github.com/akto-api-security/akto-endpoint-shield/mcp/localization"
 	"github.com/akto-api-security/akto-endpoint-shield/mcp/types"
 	"github.com/akto-api-security/guardrails-service/models"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
 	"github.com/akto-api-security/guardrails-service/pkg/config"
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
+	"github.com/akto-api-security/guardrails-service/pkg/intent"
 	"github.com/akto-api-security/guardrails-service/pkg/session"
 	"github.com/akto-api-security/guardrails-service/pkg/threatapi"
 	"github.com/google/uuid"
@@ -108,6 +110,9 @@ type Service struct {
 	redactionCache *mcp.RedactionCache
 	// displayRedactor masks one payload; mcp.RedactForDisplay, replaceable in tests.
 	displayRedactor func(ctx context.Context, payload string) mcp.DisplayRedaction
+	// intentStore keeps first-prompt records; nil without Redis.
+	intentStore     *intent.Store
+	intentExtractor *intent.Extractor
 }
 
 // NewService creates a new validator service
@@ -191,6 +196,11 @@ func NewService(cfg *config.Config, logger *zap.Logger) (*Service, error) {
 		schemaFetcher:       schemaFetcher,
 		skipPaths:           skipPaths,
 		threatAPIClient:     threatapi.NewClient(),
+		intentStore:         intent.NewStore(guardcache.GetRedisClient()),
+		intentExtractor:     intent.NewExtractor(),
+	}
+	if svc.intentStore == nil {
+		logger.Warn("First prompt evaluation disabled: no Redis URL configured")
 	}
 	if cfg.LocalizationEnabled {
 		svc.messages = localization.New(localization.NewLingua(), dbClient, localization.AgentGuardTranslator{})
@@ -2312,6 +2322,7 @@ func (s *Service) validateWithSessionPass(
 	sessCtx := *valCtx
 	sessCtx.SessionID = sessionID
 	sessCtx.SkipThreat = true
+	sessCtx.FirstPrompt = nil // the summary is not the user's prompt
 	// Keeps request-side redaction results on ProcessResult.PendingThreatReports
 	// instead of sending them, so a winning session pass can report them exactly.
 	sessCtx.DeferRequestThreatReport = true
@@ -2566,6 +2577,8 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 		zap.Int("reqHeadersCount", len(valCtx.RequestHeaders)),
 		zap.Int("respHeadersCount", len(valCtx.ResponseHeaders)))
 
+	firstPrompt := s.startFirstPrompt(ctx, params, valCtx, policies, payloadBare)
+
 	processStart := time.Now()
 	procCtx, cancelProc := s.withValidationDeadline(ctx)
 	defer cancelProc()
@@ -2680,6 +2693,7 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 		s.upgradeBrowserAttachmentVerdict(result, params, sessionID)
 		s.applyBlockedMessage(procCtx, result, policies, valCtx, payloadBare, false)
 	}
+	s.finishFirstPrompt(ctx, firstPrompt, params, valCtx, payloadBare, sessionID, result)
 	if activityID == "" && session.ShouldGenerateRequestSummary(result) {
 		if text := session.RequestSummaryInput(payload, finalPayload, result); text != "" {
 			session.GenerateSummaryAsync(s.sessionMgr, s.logger, sessionID, text, true)
