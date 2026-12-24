@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { produce } from "immer";
-import { Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
+import { Badge, Box, Card, Checkbox, Divider, HorizontalGrid, HorizontalStack, Icon, Modal, Select, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
 import { KeyMajor, SearchMinor } from "@shopify/polaris-icons";
 import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCards";
 import DateRangeFilter from "../../components/layouts/DateRangeFilter";
@@ -132,12 +132,17 @@ const COL_DEFS = [
         headerTooltip: "Reported: when the device last sent this credential (it sends only when the credential changes)." },
 ];
 
+const usedByCell = ({ data }) => {
+    if (!data) return null;
+    const gateway = isAwsIdentity(data) && data.metadata?.discovery?.resourceType !== "GATEWAY" && awsIdentityDetails(data).gateway;
+    return twoLine(<AssetIcon assetTagValue={data.agentName} />, data.agentName || "—", gateway ? `via ${gateway}` : "");
+};
+
 const ARGUS_COLUMNS = [
     { ...COL_DEFS.find(c => c.field === "identityName"), flex: 1 },
     { field: "agentName", headerName: "Used by", minWidth: 180, flex: 1,
         headerTooltip: "The workload or IAM user linked to this identity in discovery. A gateway appears below the workload when applicable.",
-        cellRenderer: ({ data }) =>
-        data && twoLine(<AssetIcon assetTagValue={data.agentName} />, data.agentName || "—", data.metadata?.gatewayArn && data.metadata?.discovery?.resourceType !== "GATEWAY" ? awsIdentityDetails(data).gateway : "") },
+        cellRenderer: usedByCell },
     { field: "access", headerName: "Configured use", minWidth: 260, flex: 1.4, cellRenderer: accessCell,
         headerTooltip: "Tools and roles from configuration. This does not confirm runtime activity or granted permissions." },
     { field: "ownerEmail", headerName: "Owner / Creator", minWidth: 180, flex: 1,
@@ -165,6 +170,8 @@ export default function IdentitiesPage() {
     const isArgus = isAgenticSecurityCategory();
     const gridRef = useRef(null);
     const [stats, setStats] = useState(null);
+    const [source, setSource] = useState("");
+    const [search, setSearch] = useState("");
     const [usedForTab, setUsedForTab] = useState(isArgus ? "all" : "AI_AGENT");
     const [lifecycle, setLifecycle] = useState(null);
     const [typeFilter, setTypeFilter] = useState(null);
@@ -218,10 +225,22 @@ export default function IdentitiesPage() {
     }));
 
 
+    const sources = useMemo(() => {
+        const names = (stats?.bySource || []).map(s => s._id).filter(Boolean).sort();
+        const options = [{ label: "All sources", value: "" }];
+        const aws = names.filter(name => name.startsWith("AWS_"));
+        if (aws.length > 1) options.push({ label: "All AWS", value: "group:aws", types: aws });
+        for (const name of names) {
+            const label = name === "AWS_AGENTCORE" ? "AWS AgentCore" : name === "AWS_BEDROCK" ? "AWS Bedrock" : name.replaceAll("_", " ");
+            options.push({ label, value: name, types: [name] });
+        }
+        return options;
+    }, [stats?.bySource]);
+    const selectedSource = sources.find(option => option.value === source) || sources[0];
     const tabs = useMemo(() => [
         { id: "all", content: "All", badge: String(stats?.total || 0) },
-        ...USED_FOR_TABS.map((t) => ({ id: t.id, content: isArgus ? (t.id === "MCP_SERVER" ? "MCP-linked" : "Agent-linked") : t.content, badge: String(usedForCounts[t.id] || 0) })),
-    ], [stats, usedForCounts, isArgus]);
+        ...USED_FOR_TABS.map((t) => ({ id: t.id, content: t.content, badge: String(usedForCounts[t.id] || 0) })),
+    ], [stats, usedForCounts]);
     const selectedTab = Math.max(0, tabs.findIndex((t) => t.id === usedForTab));
 
     const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
@@ -234,9 +253,10 @@ export default function IdentitiesPage() {
             lifecycle: lifecycle || undefined,
             identityType: typeFilter || undefined,
             ownerCategory: ownerCategory || undefined,
+            sourceTypes: isArgus ? selectedSource.types : undefined,
             usedFor: usedForTab === "all" ? undefined : usedForTab,
         }).then((res) => ({ value: (res.identities || []).map((i) => shapeRow(i, res.violationCounts[i.hexId])), total: res.total || 0 }));
-    }, [startTimestamp, endTimestamp, lifecycle, typeFilter, ownerCategory, usedForTab]);
+    }, [startTimestamp, endTimestamp, lifecycle, typeFilter, ownerCategory, usedForTab, isArgus, selectedSource]);
 
     const handleSelectionChanged = useCallback((e) => {
         const rows = [];
@@ -284,6 +304,10 @@ export default function IdentitiesPage() {
                         onClearButtonClick={() => onChange("")}
                     />
                 </Box>
+                {isArgus && <>
+                    <Select label="Source" labelHidden options={sources} value={selectedSource.value} onChange={setSource} />
+                    <Checkbox label="MCP connections only" checked={usedForTab === "MCP_SERVER"} onChange={checked => setUsedForTab(checked ? "MCP_SERVER" : "all")} />
+                </>}
                 {!isArgus && <FilterToggleButtons
                     options={LIFECYCLE.map((l) => l.label)}
                     selected={lifecycle ? [LIFECYCLE.find((l) => l.key === lifecycle).label] : []}
@@ -292,7 +316,7 @@ export default function IdentitiesPage() {
                 />}
             </HorizontalStack>
         </Box>
-    ), [lifecycle, isArgus]);
+    ), [lifecycle, isArgus, sources, selectedSource, usedForTab]);
 
     const summaryCards = !stats ? (
         <Card key="summary-cards"><SpinnerCentered /></Card>
@@ -368,9 +392,9 @@ export default function IdentitiesPage() {
             <Box paddingInlineStart="4" paddingInlineEnd="4" paddingBlockStart="4">
                 <Text as="h2" variant="headingMd">Inventory</Text>
             </Box>
-            <Tabs tabs={tabs} selected={selectedTab} onSelect={(i) => setUsedForTab(tabs[i]?.id || "all")} />
+            {!isArgus && <Tabs tabs={tabs} selected={selectedTab} onSelect={(i) => setUsedForTab(tabs[i]?.id || "all")} />}
             <AgGridTable
-                key={`nhi-identities-${startTimestamp}-${endTimestamp}-${usedForTab}-${lifecycle}-${typeFilter}-${ownerCategory}-${refreshKey}`}
+                key={`nhi-identities-${startTimestamp}-${endTimestamp}-${selectedSource.value}-${usedForTab}-${lifecycle}-${typeFilter}-${ownerCategory}-${refreshKey}`}
                 gridRef={gridRef}
                 columnDefs={isArgus ? ARGUS_COLUMNS : COL_DEFS}
                 defaultColDef={DEFAULT_COL_DEF}
@@ -379,7 +403,9 @@ export default function IdentitiesPage() {
                 domLayout="normal"
                 rowHeight={56}
                 headerHeight={40}
-                searchPlaceholder="Filter by identity or AI agent"
+                searchValue={isArgus ? search : undefined}
+                onSearchChange={isArgus ? setSearch : undefined}
+                searchPlaceholder={isArgus ? "Search by identity or workload" : "Filter by identity or AI agent"}
                 renderSearch={renderSearch}
                 themeParams={THEME_PARAMS}
                 onRowClicked={(e) => e.data && setFlyout(e.data)}
@@ -414,7 +440,7 @@ export default function IdentitiesPage() {
         <>
             <PageWithMultipleCards
                 title={title}
-                subtitle={isArgus ? "Each row shows an identity and the workload configured to use it. MCP-linked counts identities associated with MCP, including gateway credentials." : "Non-human identities your AI agents hold on your devices: who owns them, where they live and what they reach."}
+                subtitle={isArgus ? "See which workloads are configured to use each identity. Filter by source or MCP connection." : "Non-human identities your AI agents hold on your devices: who owns them, where they live and what they reach."}
                 isFirstPage
                 secondaryActions={
                     <DateRangeFilter

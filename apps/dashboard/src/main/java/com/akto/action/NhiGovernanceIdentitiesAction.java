@@ -61,6 +61,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     @Setter private String queryValue;  // search on identityName / agentName
     @Setter private String status;      // "Active" / "Expired" / "Disabled" / null-or-"All"
     @Setter private String identityType; // e.g. "OAuth Token"; null = all types
+    @Setter private List<String> sourceTypes;
     @Setter private String usedFor;      // tab filter: AI_AGENT / MCP_SERVER; null = all
     @Setter private String lifecycle;    // EXPIRED / EXPIRING_SOON / NO_EXPIRY / HEALTHY; null = all
     @Setter private String ownerCategory; // enterprise / personal / unknown (no owner email or unclassified); null = all
@@ -78,6 +79,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     @Getter private long statDisabled;
     @Getter private long statWithViolations;
     @Getter private List<BasicDBObject> statByType;   // [{_id: identityType, count}]
+    @Getter private List<BasicDBObject> statBySource;
     @Getter private List<BasicDBObject> statByUsedFor; // [{_id: usedFor, count}]
     @Getter private List<BasicDBObject> statTopAgents; // [{_id: agentName, count}], top 5
     @Getter private long statExpiringSoon;            // expires within EXPIRING_SOON_SECONDS
@@ -176,6 +178,9 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     public String fetchAllNhiIdentities() {
         try {
             List<Bson> matchConditions = buildIdentityMatchConditions();
+            if (Context.contextSource.get() == GlobalEnums.CONTEXT_SOURCE.AGENTIC && sourceTypes != null && !sourceTypes.isEmpty()) {
+                matchConditions.add(Filters.in(NhiIdentity.SOURCE_TYPE, sourceTypes));
+            }
             if (StringUtils.isNotBlank(usedFor)) {
                 matchConditions.add(Filters.eq(NhiIdentity.USED_FOR, usedFor));
             }
@@ -323,6 +328,9 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             }
 
             statByType = countBy(baseFilter, NhiIdentity.IDENTITY_TYPE, 0);
+            if (Context.contextSource.get() == GlobalEnums.CONTEXT_SOURCE.AGENTIC) {
+                statBySource = countBy(baseFilter, NhiIdentity.SOURCE_TYPE, 0);
+            }
             statByUsedFor = countBy(baseFilter, NhiIdentity.USED_FOR, 0);
             statTopAgents = countBy(baseFilter, NhiIdentity.AGENT_NAME, TOP_LIST_SIZE);
 
