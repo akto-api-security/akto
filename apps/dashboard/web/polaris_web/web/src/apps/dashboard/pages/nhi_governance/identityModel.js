@@ -8,6 +8,41 @@ export const EXPIRING_SOON_DAYS = 30;
 
 export const agentDisplayName = (agentName) => (agentName ? formatDisplayName(resolveClientKey(agentName)) : "-");
 
+export const isAwsIdentity = (identity) =>
+    identity?.contextSource === "AGENTIC" && ["AWS_AGENTCORE", "AWS_BEDROCK"].includes(identity?.sourceType);
+
+export const awsResourceName = (arn) => arn?.split(/[/:]/).pop() || "";
+
+export function awsIdentityDetails(identity) {
+    const meta = identity.metadata || {};
+    const discovery = meta.discovery || {};
+    const bindings = meta.bindings?.length ? meta.bindings : [meta];
+    const gateways = (discovery.gateways || []).filter(g => bindings.some(b => b.gatewayArn === g.gatewayArn));
+    const targets = (discovery.gatewayTargets || []).filter(t => bindings.some(b =>
+        b.gatewayArn === t.gatewayArn && (b.targetId ? b.targetId === t.targetId :
+            t.authentication?.split(", ").includes("GATEWAY_IAM_ROLE") && gateways.some(g => g.gatewayArn === t.gatewayArn && g.gatewayRole === identity.source))));
+    const values = items => [...new Set(items.filter(Boolean))].join(", ");
+    return {
+        ...meta,
+        gateways,
+        targets,
+        runtime: discovery.runtimeIdentity === identity.source || bindings.some(b => b.runtimeArn) || meta.evidence === "Runtime role"
+            ? awsResourceName(discovery.runtimeArn || meta.runtimeArn) : "",
+        model: discovery.foundationModel || meta.model,
+        executionRole: discovery.executionRoleArn || meta.executionRole,
+        gateway: values(gateways.map(g => g.gateway)) || meta.gateway,
+        gatewayRole: values(gateways.map(g => g.gatewayRole)) || meta.gatewayRole,
+        gatewayArn: values(gateways.map(g => g.gatewayArn)) || meta.gatewayArn,
+        target: values(targets.map(t => t.target)) || meta.target,
+        authentication: values(targets.map(t => t.authentication)) || meta.authentication,
+        tools: values(targets.map(t => t.tools)) || meta.tools,
+        selectors: values(targets.map(t => t.selectors)),
+        functionArn: values(targets.map(t => t.functionArn)) || meta.functionArn,
+        scope: values(bindings.map(b => b.scope)) || meta.scope,
+        evidence: values(bindings.map(b => b.evidence)) || meta.evidence,
+    };
+}
+
 // What a credential gives access to, as stored by the backend (usedFor).
 export const USED_FOR_LABELS = { AI_AGENT: "AI agent", MCP_SERVER: "MCP server", OTHER: "Other" };
 export const usedForLabel = (identity) => USED_FOR_LABELS[identity?.usedFor] || "";
@@ -57,6 +92,9 @@ export function scopeText(identity) {
 // Where the agent keeps the credential: a macOS Keychain item (source "<home>#keychain:<service>"), or a
 // plain-text file at identity.source.
 export function storageOf(identity) {
+    if (isAwsIdentity(identity)) {
+        return { label: identity.metadata?.storage || identity.metadata?.provider || "AWS", detail: awsResourceName(identity.metadata?.secretArn || identity.source) };
+    }
     const source = identity?.source || "";
     const keychain = source.match(/(?:^|#)keychain:(.+)$/);
     if (keychain) return { label: "macOS Keychain", detail: keychain[1] };
@@ -69,8 +107,49 @@ export function isExpiringSoon(expiryDate) {
 }
 
 // The account the agent is signed in with (e.g. the Claude account email), not the OS user.
-export const ownerOf = (identity) => identity?.owner?.email || "";
+export const knownOwner = value => value && value !== "Unknown" ? value : "";
+
+export const ownerOf = (identity) => isAwsIdentity(identity)
+    ? knownOwner(identity?.owner?.email) || knownOwner(identity?.owner?.name) || knownOwner(identity?.metadata?.owner)
+    : identity?.owner?.email || "";
 
 // deviceOs is Go's runtime.GOOS; the Devices tab's OS keys (peopleConstants OS_ICON_KEYS, osLabel) call macOS "macos".
 const OS_KEYS = { darwin: "macos", linux: "linux", windows: "windows" };
 export const osKeyOf = (identity) => OS_KEYS[identity?.deviceOs] || "";
+
+export function awsAttribution(identity) {
+    const meta = identity.metadata || {};
+    const discovery = meta.discovery || {};
+    return [
+        [ownerOf(identity), "Identity owner"],
+        [knownOwner(discovery.ownership?.owner), "Workload owner"],
+        [meta.declaredCreator, "Identity creator tag"],
+        [discovery.ownership?.declaredCreator, "Workload creator tag"],
+        [discovery.creator?.principal, "Workload creator · CloudTrail"],
+    ].find(([value]) => value) || ["—", discovery.discoveryWarnings?.length ? "Partial discovery" : ""];
+}
+
+export function awsIdentityLabel(identity) {
+    if (identity.identityType !== "Workload identity") return identity.identityType;
+    const meta = identity.metadata || {};
+    return meta.gatewayArn ? "Gateway workload identity" : meta.runtimeArn ? "Runtime workload identity" : identity.identityType;
+}
+
+export function awsUsage(identity) {
+    const meta = awsIdentityDetails(identity);
+    if (meta.discovery?.resourceType === "IAM_USER") {
+        if (identity.identityType === "IAM user") return [["Amazon Bedrock", meta.evidence]];
+        if (identity.identityType === "Bedrock API key") return [["Amazon Bedrock", [meta.credentialStatus, meta.credentialExpiry?.slice(0, 10)].filter(Boolean).join(" · ")]];
+        return [["AWS access key", [meta.credentialStatus, meta.lastUsedService && meta.lastUsedService !== "N/A" ? `Last used with ${meta.lastUsedService}` : "Usage unconfirmed"].filter(Boolean).join(" · ")]];
+    }
+    if (meta.targets.length) return meta.targets.map(t => {
+        const target = [t.target, t.tools !== "Unknown" && t.tools].filter(Boolean).join(" · ");
+        return t.functionArn && t.authentication === "GATEWAY_IAM_ROLE"
+            ? [target, "Gateway invokes Lambda using this role"]
+            : [target, t.selectors === "No explicit match" ? "No matching tool selector" : meta.scope || ""];
+    });
+    if (meta.gateway) return [[meta.gateway, identity.identityType === "Workload identity" ? "Identifies the gateway" : "Gateway service role"]];
+    if (meta.runtime) return [[meta.runtime, identity.identityType === "Workload identity" ? "Identifies the runtime" : "Runtime execution role"]];
+    if (identity.source === meta.executionRole) return [["Execution role", "Grants AWS permissions"]];
+    return [[meta.target || meta.evidence || "—", meta.tools || meta.scope || ""]];
+}

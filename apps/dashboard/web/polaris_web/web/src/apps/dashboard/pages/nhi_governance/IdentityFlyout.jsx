@@ -11,7 +11,7 @@ import DetailGrid from "../observe/agentic/DetailGrid";
 import observeRequests from "../observe/api";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import { formatRelativeTime } from "./nhiUtils";
-import { accessTokenExpiry, agentDisplayName, expiryText, fingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
+import { accessTokenExpiry, agentDisplayName, awsIdentityDetails, awsIdentityLabel, awsUsage, knownOwner, expiryText, fingerprintOf, isAwsIdentity, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
 import { buildIdentityFootprint, IDENTITY_FOOTPRINT_LEGEND } from "./identityFootprint";
 import "../../components/layouts/style.css";
 
@@ -43,8 +43,70 @@ function Section({ title, children }) {
     );
 }
 
-function detailsOf(identity) {
-    const meta = identity.metadata || {};
+function detailsOf(identity, technical = false) {
+    const meta = isAwsIdentity(identity) ? awsIdentityDetails(identity) : identity.metadata || {};
+    if (isAwsIdentity(identity)) {
+        const discovery = meta.discovery || {};
+        if (!technical) return [
+            { label: discovery.resourceType === "IAM_USER" ? "IAM user" : "Used by", value: identity.agentName },
+            { label: "AWS key status", value: meta.credentialStatus },
+            { label: "Key expires", value: meta.credentialExpiry },
+            { label: "Key last used", value: meta.lastUsedAt },
+            { label: "Last service", value: meta.lastUsedService },
+            { label: "Key association", value: identity.identityType === "IAM access key" && "This key belongs to the IAM user. It may be used by other AWS services." },
+            { label: "Via gateway", value: meta.gateway !== identity.agentName && meta.gateway },
+            ...awsUsage(identity).map(([name, detail], index) => ({
+                label: index ? `Use ${index + 1}` : "Configured use", value: [name, detail].filter(Boolean).join(" · ")
+            })),
+            { label: "Downstream access", value: meta.targets.some(t => t.functionArn && t.authentication === "GATEWAY_IAM_ROLE") && "The role authorizes the Lambda invocation. Credentials used inside the function are outside this discovery record." },
+            { label: "Identity owner", value: ownerOf(identity) },
+            { label: "Workload owner", value: knownOwner(discovery.ownership?.owner) },
+            { label: "Workload creator tag", value: discovery.ownership?.declaredCreator },
+            { label: "Created by (CloudTrail)", value: discovery.creator?.principal },
+            { label: "Secret stored in", value: meta.secretArn && meta.storage },
+            { label: "Declared type", value: meta.declaredCredentialType },
+            { label: "Requested scopes", value: meta.scope },
+            { label: "Token expiry", value: accessTokenExpiry(identity) ? func.prettifyEpoch(accessTokenExpiry(identity)) : null },
+            { label: "Expiry source", value: meta.expirySource },
+            { label: "Declared expiry", value: meta.declaredExpiry },
+            { label: "Partial discovery", value: discovery.discoveryWarnings?.join(", ") || meta.discoveryWarnings?.join(", ") },
+        ].filter(({ value }) => value);
+        return [
+            { label: "Workload ARN", value: discovery.resourceArn || identity.deviceId },
+            { label: "Identity creator tag", value: meta.declaredCreator },
+            { label: "Runtime ARN", value: discovery.runtimeArn },
+            { label: "MCP host", value: mcpServerOf(identity) },
+            { label: "Gateway owner", value: meta.gateways.map(g => knownOwner(g.gatewayOwner)).filter(Boolean).join(", ") },
+            { label: "Credential type", value: meta.credentialType },
+            { label: "Vendor", value: meta.vendor },
+            { label: "Grant type", value: meta.grantType },
+            { label: "Credential source", value: meta.credentialSource },
+            { label: "Secret ARN", value: meta.secretArn },
+            { label: "Secret owner", value: knownOwner(meta.secretOwner) },
+            { label: "Secret rotation", value: meta.rotationEnabled == null ? null : meta.rotationEnabled ? "Enabled" : "Disabled" },
+            { label: "Secret last rotated", value: meta.lastRotated },
+            { label: "Secret last accessed", value: meta.secretLastAccessed },
+            { label: "Policy references", value: meta.policySecretReferences?.map(s => s.secretArn).join(", ") },
+            { label: "IAM statements", value: meta.identityStatements?.map(s => [s.effect, s.actions?.join(", "), s.resources?.join(", ")].filter(Boolean).join(" · ")).join(" | ") },
+            { label: "Action groups", value: discovery.actionGroups?.map(g => [g.name, g.executor, g.functionArn].filter(Boolean).join(" · ")).join(", ") },
+            { label: "Identity ARN", value: !meta.keyIdSuffix && identity.source },
+            { label: "Harness", value: meta.harnessArn },
+            { label: "Model", value: meta.model },
+            { label: "Execution role", value: meta.executionRole },
+            { label: "Gateway", value: meta.gatewayArn },
+            { label: "Direct MCP servers", value: discovery.remoteMcpServers?.map(s => [s.name, s.host, s.selectors?.join(", ")].filter(Boolean).join(" · ")).join(" | ") },
+            { label: "Gateway role", value: meta.gatewayRole },
+            { label: "Target", value: meta.target },
+            { label: "Gateway to target", value: meta.authentication },
+            { label: "Tools", value: meta.tools },
+            { label: "Tool selectors", value: meta.selectors },
+            { label: "Lambda function", value: meta.functionArn },
+            { label: "Lambda role", value: meta.functionRole },
+            { label: "Discovery evidence", value: meta.evidence },
+            { label: "First seen", value: identity.firstSeenAt && func.prettifyEpoch(identity.firstSeenAt) },
+            { label: "Last seen", value: identity.lastSeenAt && func.prettifyEpoch(identity.lastSeenAt) },
+        ].filter(({ value }) => value);
+    }
     const fingerprint = fingerprintOf(identity);
     return [
         { label: "Used for", value: usedForLabel(identity) },
@@ -97,10 +159,12 @@ export default function IdentityFlyout({ identity, show, onClose }) {
         window.location.href = NHI_VIOLATIONS_PATH;
     }, [onClose]);
 
+    const cloud = isAwsIdentity(identity);
     const tabs = useMemo(() => [
         { id: "overview", content: "Overview" },
         { id: "violations", content: total == null ? "Violations" : `Violations (${total})` },
-    ], [total]);
+        ...(cloud ? [{ id: "technical", content: "AWS details" }] : []),
+    ], [total, cloud]);
 
     if (!identity) return null;
     const status = statusOf(identity);
@@ -110,13 +174,13 @@ export default function IdentityFlyout({ identity, show, onClose }) {
             <DetailPanelHeader
                 icon={<AssetIcon assetTagValue={identity.agentName} />}
                 title={identity.identityName}
-                badge={(
+                badge={cloud ? null : (
                     <HorizontalStack gap="2" blockAlign="center">
                         <Badge status={STATUS_BADGE[status]}>{status}</Badge>
                         {usedForLabel(identity) && <Badge>{`For ${usedForLabel(identity)}`}</Badge>}
                     </HorizontalStack>
                 )}
-                subtitle={[identity.identityType || "Identity", agentDisplayName(identity.agentName)]}
+                subtitle={[isAwsIdentity(identity) ? awsIdentityLabel(identity) : identity.identityType || "Identity", isAwsIdentity(identity) ? identity.agentName : agentDisplayName(identity.agentName)]}
                 onClose={onClose}
             />
             <Box paddingInlineStart="1" paddingInlineEnd="1">
@@ -126,7 +190,11 @@ export default function IdentityFlyout({ identity, show, onClose }) {
         </>
     );
 
-    const stats = [
+    const stats = isAwsIdentity(identity) ? [
+        { title: "AWS account", data: identity.metadata?.accountId || "-" },
+        { title: "Region", data: identity.metadata?.region || "-" },
+        { title: "Last seen", data: identity.lastSeenAt ? formatRelativeTime(identity.lastSeenAt) : "-" },
+    ] : [
         { title: "Agent account", data: truncated(ownerOf(identity) || "-"), isComp: true },
         { title: "OS user · device", data: truncated([identity.osUser, identity.deviceLabel].filter(Boolean).join(" · ") || "-"), isComp: true },
         { title: "Refresh token expires", data: expiryText(identity.expiryDate) },
@@ -140,11 +208,16 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                     <Box padding="5">
                         <VerticalStack gap="5">
                             <SummaryCardInfo summaryItems={stats} />
-                            <FootprintGraph key={identity.hexId} title="Identity footprint" buildModel={buildFootprint} legend={IDENTITY_FOOTPRINT_LEGEND} />
+                            <FootprintGraph key={identity.hexId} title={isAwsIdentity(identity) ? "Configured access" : "Identity footprint"} buildModel={buildFootprint} legend={IDENTITY_FOOTPRINT_LEGEND} />
                             <Section title="Details">
                                 <DetailGrid items={detailsOf(identity)} labelWidth="160px" valueMaxWidth="460px" valueWeight="regular" />
                             </Section>
                         </VerticalStack>
+                    </Box>
+                )}
+                {cloud && selectedTab === 2 && (
+                    <Box padding="5">
+                        <DetailGrid items={detailsOf(identity, true)} labelWidth="160px" valueMaxWidth="460px" valueWeight="regular" />
                     </Box>
                 )}
                 {selectedTab === 1 && (

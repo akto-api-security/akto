@@ -1,6 +1,8 @@
 package com.akto.action;
 
+import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.context.Context;
+import com.akto.util.enums.GlobalEnums;
 import com.akto.dao.nhi_governance.NhiIdentityDao;
 import com.akto.dao.nhi_governance.NhiViolationDao;
 import com.akto.dto.nhi_governance.NhiIdentity;
@@ -18,6 +20,7 @@ import com.opensymphony.xwork2.Action;
 import lombok.Getter;
 import lombok.Setter;
 import org.apache.commons.lang3.StringUtils;
+import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.bson.types.ObjectId;
 
@@ -106,6 +109,33 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
         return conditions.size() == 1 ? conditions.get(0) : Filters.and(conditions);
     }
 
+    private static void joinDiscovery(List<Bson> pipeline, boolean details) {
+        if (Context.contextSource.get() != GlobalEnums.CONTEXT_SOURCE.AGENTIC) return;
+        Document fields = new Document("resourceName", 1).append("resourceArn", 1);
+        if (details) {
+            for (String field : Arrays.asList("ownership", "creator", "foundationModel", "executionRoleArn", "gatewayTargets",
+                    "gateways", "runtimeArn", "actionGroups", "remoteMcpServers", "resourceType", "discoveryWarnings")) {
+                fields.append(field, 1);
+            }
+        }
+        Document lookup = new Document("from", ApiCollectionsDao.instance.getCollName())
+                .append("let", new Document("collection", "$agentCollectionId").append("resource", "$deviceId"))
+                .append("pipeline", Arrays.asList(
+                        new Document("$match", new Document("$expr", new Document("$eq", Arrays.asList("$_id", "$$collection")))),
+                        new Document("$project", new Document("details", new Document("$mergeObjects",
+                                Arrays.asList("$awsDiscovery", "$awsDiscoveryPartial")))),
+                        new Document("$match", new Document("$expr", new Document("$eq", Arrays.asList("$details.resourceArn", "$$resource")))),
+                        new Document("$replaceRoot", new Document("newRoot", "$details")),
+                        new Document("$project", fields)))
+                .append("as", "joinedDiscovery");
+        pipeline.add(new Document("$lookup", lookup));
+        Document additions = new Document(NhiIdentity.AGENT_NAME, new Document("$ifNull", Arrays.asList(
+                new Document("$arrayElemAt", Arrays.asList("$joinedDiscovery.resourceName", 0)), "$agentName")));
+        if (details) additions.append("metadata.discovery", new Document("$arrayElemAt", Arrays.asList("$joinedDiscovery", 0)));
+        pipeline.add(new Document("$addFields", additions));
+        pipeline.add(new Document("$project", new Document("joinedDiscovery", 0)));
+    }
+
     private static String mapIdentitySortField(String key) {
         if (key == null) return NhiIdentity.CREATED_AT;
         switch (key) {
@@ -123,7 +153,10 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     public String fetchNhiIdentities() {
         try {
             Bson filter = combineIdentityMatch(buildIdentityMatchConditions());
-            identities = NhiIdentityDao.instance.findAll(filter);
+            List<Bson> pipeline = new ArrayList<>();
+            pipeline.add(Aggregates.match(filter));
+            joinDiscovery(pipeline, false);
+            identities = NhiIdentityDao.instance.getMCollection().aggregate(pipeline).into(new ArrayList<>());
             return Action.SUCCESS.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error fetching NHI identities: " + e.getMessage());
@@ -171,26 +204,36 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
                     matchConditions.add(Filters.eq(NhiIdentity.STATUS, "INACTIVE"));
                 }
             }
+            Bson search = null;
             if (StringUtils.isNotBlank(queryValue)) {
                 String q = Pattern.quote(queryValue.trim());
-                matchConditions.add(Filters.or(
-                        Filters.regex(NhiIdentity.IDENTITY_NAME, q, "i"),
-                        Filters.regex(NhiIdentity.AGENT_NAME, q, "i")
-                ));
+                search = Filters.or(Filters.regex(NhiIdentity.IDENTITY_NAME, q, "i"),
+                        Filters.regex(NhiIdentity.AGENT_NAME, q, "i"));
             }
+            boolean searchDiscovery = search != null && Context.contextSource.get() == GlobalEnums.CONTEXT_SOURCE.AGENTIC;
+            if (search != null && !searchDiscovery) matchConditions.add(search);
             Bson matchFilter = combineIdentityMatch(matchConditions);
-
-            total = NhiIdentityDao.instance.count(matchFilter);
+            List<Bson> pipeline = new ArrayList<>();
+            pipeline.add(Aggregates.match(matchFilter));
+            if (searchDiscovery) {
+                joinDiscovery(pipeline, false);
+                pipeline.add(Aggregates.match(search));
+                List<Bson> counts = new ArrayList<>(pipeline);
+                counts.add(Aggregates.count());
+                Document count = NhiIdentityDao.instance.getMCollection().aggregate(counts, Document.class).first();
+                total = count == null ? 0 : ((Number) count.get("count")).intValue();
+            } else {
+                total = NhiIdentityDao.instance.count(matchFilter);
+            }
 
             String sortField = mapIdentitySortField(sortKey);
             int lim = (limit <= 0) ? 50 : Math.min(limit, 500);
             int sk = Math.max(skip, 0);
 
-            List<Bson> pipeline = new ArrayList<>();
-            pipeline.add(Aggregates.match(matchFilter));
             pipeline.add(Aggregates.sort((sortOrder < 0) ? Sorts.descending(sortField) : Sorts.ascending(sortField)));
             pipeline.add(Aggregates.skip(sk));
             pipeline.add(Aggregates.limit(lim));
+            joinDiscovery(pipeline, true);
 
             MongoCursor<NhiIdentity> cursor = NhiIdentityDao.instance.getMCollection()
                     .aggregate(pipeline, NhiIdentity.class).cursor();
@@ -344,6 +387,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     private static List<BasicDBObject> countBy(Bson filter, String field, int limit) {
         List<Bson> pipeline = new ArrayList<>();
         pipeline.add(Aggregates.match(filter));
+        if (NhiIdentity.AGENT_NAME.equals(field)) joinDiscovery(pipeline, false);
         pipeline.add(Aggregates.group("$" + field, Accumulators.sum("count", 1)));
         pipeline.add(Aggregates.sort(Sorts.descending("count")));
         if (limit > 0) pipeline.add(Aggregates.limit(limit));
