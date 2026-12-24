@@ -32,6 +32,7 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1044,8 +1045,8 @@ public class SentinelOneExecutor extends AccountJobExecutor {
         for (Map<String, Object> agent : agentList) {
             String agentId = agent.get("id").toString();
             String agentName = getStringOrDefault(agent, "computerName", "unknown");
-            String osType = getStringOrDefault(agent, "osType", "").toLowerCase();
-            String osName = getStringOrDefault(agent, "osName", "").toLowerCase();
+            String osType = getStringOrDefault(agent, "osType", "").toLowerCase(Locale.ROOT);
+            String osName = getStringOrDefault(agent, "osName", "").toLowerCase(Locale.ROOT);
             
             agentNames.put(agentId, agentName);
             
