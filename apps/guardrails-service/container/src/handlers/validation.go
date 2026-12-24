@@ -16,6 +16,7 @@ import (
 	"github.com/akto-api-security/guardrails-service/pkg/metrics"
 	"github.com/akto-api-security/guardrails-service/pkg/session"
 	"github.com/akto-api-security/guardrails-service/pkg/slack"
+	"github.com/akto-api-security/guardrails-service/pkg/tokenusage"
 	"github.com/akto-api-security/guardrails-service/pkg/validator"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -217,7 +218,9 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 	// Measure only the guardrail validation work for the P95 metric, excluding
 	// JSON binding, session extraction and logging overhead captured by `start`.
 	valStart := time.Now()
-	result, activityID, err := h.validatorService.ValidateRequest(c.Request.Context(), &req, sessionID, requestID)
+	usageCtx, usage := tokenusage.Collect(c.Request.Context())
+	result, activityID, err := h.validatorService.ValidateRequest(usageCtx, &req, sessionID, requestID)
+	usage.WriteHeaders(c.Writer.Header())
 	valLatency := time.Since(valStart)
 	if err != nil {
 		if h.metrics != nil && req.AktoAccountID != "" {
@@ -487,7 +490,9 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 	// Measure only the guardrail validation work for the P95 metric, excluding
 	// JSON binding, session extraction and logging overhead captured by `start`.
 	valStart := time.Now()
-	result, activityID, err := h.validatorService.ValidateResponse(c.Request.Context(), &req, responseBody, sessionID, requestID)
+	usageCtx, usage := tokenusage.Collect(c.Request.Context())
+	result, activityID, err := h.validatorService.ValidateResponse(usageCtx, &req, responseBody, sessionID, requestID)
+	usage.WriteHeaders(c.Writer.Header())
 	valLatency := time.Since(valStart)
 	if err != nil {
 		if h.metrics != nil && req.AktoAccountID != "" {

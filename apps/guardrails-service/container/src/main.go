@@ -26,6 +26,7 @@ import (
 	"github.com/akto-api-security/guardrails-service/pkg/metrics"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi/source/endpointshield"
+	"github.com/akto-api-security/guardrails-service/pkg/tokenusage"
 	"github.com/akto-api-security/guardrails-service/pkg/validator"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -34,6 +35,7 @@ import (
 
 func main() {
 	cfg := config.LoadConfig()
+	tokenusage.Instrument(scannerAPIURL(), mcp.GetGlobalAPIClient(), mcp.GetGlobalLLMClient())
 
 	logClient := dbabstractor.NewLogClient()
 	logSink := logsink.NewAsyncSink(logClient)
