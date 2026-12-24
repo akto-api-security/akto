@@ -242,11 +242,16 @@ public class Executor {
                     apiInfoKey != null ? apiInfoKey.getApiCollectionId() : null,
                     apiInfoKey != null && apiInfoKey.getMethod() != null ? apiInfoKey.getMethod().name() : null,
                     apiInfoKey != null ? apiInfoKey.getUrl() : null);
+            // what the template's execute block built, so smart testing can use it whatever the block does
+            List<RawApi> templateRequests = new ArrayList<>();
+            for (RawApi testReq : testRawApis) {
+                templateRequests.add(applyPreRequestScript(testReq, testingRunConfig));
+            }
             PentestExecutionResult pentestResult =
                     automatedAgenticTestExecutor.executeAgenticTest(preparedForPentest, testSubType,
                             TestingConfigurations.getInstance().getAutomatedTestsCustomPrompt(),
                             TestingConfigurations.getInstance().getSmartAgentConfig(), runContext,
-                            TestingConfigurations.getInstance().getUseSmartTestingMemory());
+                            TestingConfigurations.getInstance().getUseSmartTestingMemory(), templateRequests);
             List<TestResult> automatedAgenticResults = pentestResult.getTestResults();
             aiSummaryTraces = pentestResult.getAiSummaryTraces();
             smartTestingSkipReason = pentestResult.getSkipReason();
