@@ -71,7 +71,7 @@ public class RawApi {
 
     // a sample's responsePayload is its frame, except for a named event, whose frame is only in "events"
     private static BasicDBObject webSocketFrame(String responsePayload, String events) {
-        if (responsePayload != null && !responsePayload.isEmpty()) {
+        if (responsePayload != null && responsePayload.startsWith("{")) {
             BasicDBObject frame = BasicDBObject.parse(responsePayload);
             if (frame.containsKey("direction") && frame.containsKey("payload")) return frame;
         }

@@ -40,13 +40,24 @@ public class WebSocketConnection {
     /** Response headers of the accepted handshake (101); empty until connected. */
     private volatile Map<String, List<String>> handshakeHeaders = new HashMap<>();
     private volatile String failureMessage;
-    // Engine.IO requires EIO= in the URL; such a server takes no event until the client has connected
+    // Socket.IO runs over Engine.IO; these are the protocol's packet codes a client must send or answer
+    private static final String ENGINE_IO_URL_PARAM = "EIO=";   // required in every Engine.IO handshake URL
+    private static final String ENGINE_IO_OPEN = "0";
+    private static final String ENGINE_IO_PING = "2";
+    private static final String ENGINE_IO_PONG = "3";
+    private static final String ENGINE_IO_NOOP = "6";
+    private static final String SOCKET_IO_CONNECT = "40";
+    private static final String SOCKET_IO_DISCONNECT = "41";
+    private static final String SOCKET_IO_EVENT = "42";
+    private static final String SOCKET_IO_CONNECT_ERROR = "44";
+
+    // a Socket.IO server takes no event until the client has connected
     private final boolean socketIo;
     private volatile boolean socketIoConnected = false;
 
     public WebSocketConnection(String url, Map<String, List<String>> headers, String subcategoryId) {
         this.url = url;
-        this.socketIo = url != null && url.contains("EIO=");
+        this.socketIo = url != null && url.contains(ENGINE_IO_URL_PARAM);
         this.headers = headers != null ? new HashMap<>(headers) : new HashMap<>();
         this.subcategoryId = subcategoryId;
     }
@@ -70,6 +81,10 @@ public class WebSocketConnection {
         // Stamp before the actual send so any message with receivedAt < lastSentAt
         // is definitively a pre-send frame (e.g. connection-open event) and will be skipped.
         lastSentAt = System.currentTimeMillis();
+        // an event saved as ["name",data] goes out as an event packet
+        if (socketIo && payload.trim().startsWith("[")) {
+            payload = SOCKET_IO_EVENT + payload.trim();
+        }
         boolean sent = webSocket.send(payload);
         if (!sent) {
             throw new Exception("Failed to send message: " + payload);
@@ -181,23 +196,23 @@ public class WebSocketConnection {
         if (!socketIo || text.isEmpty()) {
             return false;
         }
-        if (text.startsWith("0")) {          // open: ask to join the default namespace
-            webSocket.send("40");
-        } else if (text.startsWith("40")) {  // joined
+        if (text.startsWith(ENGINE_IO_OPEN)) {               // open: ask to join the default namespace
+            webSocket.send(SOCKET_IO_CONNECT);
+        } else if (text.startsWith(SOCKET_IO_CONNECT)) {     // joined
             synchronized (lock) {
                 socketIoConnected = true;
                 lock.notifyAll();
             }
-        } else if (text.startsWith("2")) {   // ping, unanswered it drops the connection
-            webSocket.send("3");
-        } else if (text.startsWith("44")) {  // the server refused the connect
+        } else if (text.startsWith(ENGINE_IO_PING)) {        // unanswered, the server drops the connection
+            webSocket.send(ENGINE_IO_PONG);
+        } else if (text.startsWith(SOCKET_IO_DISCONNECT) || text.startsWith(SOCKET_IO_CONNECT_ERROR)) {
             synchronized (lock) {
-                failureMessage = "Socket.IO connect refused: " + text.substring(2);
+                failureMessage = "Socket.IO server disconnected: " + text;
                 isClosed = true;
                 lock.notifyAll();
             }
         } else {
-            return text.startsWith("3") || text.startsWith("6");
+            return text.startsWith(ENGINE_IO_PONG) || text.startsWith(ENGINE_IO_NOOP);
         }
         return true;
     }
