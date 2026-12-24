@@ -27,11 +27,13 @@ import com.akto.action.monitoring.LLMObservabilityAction;
 import com.akto.action.settings.ModuleInfoAction;
 import com.akto.dao.GuardrailPoliciesDao;
 import com.akto.dao.McpAuditInfoDao;
+import com.akto.dao.RBACDao;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dao.tracing.SpanDao;
 import com.akto.dao.tracing.TraceDao;
 import com.akto.dto.GuardrailPolicies;
 import com.akto.dto.McpAuditInfo;
+import com.akto.dto.RBAC;
 import com.akto.dto.User;
 import com.akto.dto.monitoring.ModuleInfo;
 import com.akto.dto.monitoring.ModuleInfo.ModuleType;
@@ -364,4 +366,23 @@ public class TestArgusScopedActions extends ArgusScopeTestBase {
         assertEquals(SUCCESS, insights.fetchInsightDetail());
         assertNull(insights.getInsight());
     }
+
+    @Test
+    public void atlasCollectionReviewerCannotReadAccountWideInsights() {
+        int reviewer = 110;
+        RBACDao.instance.insertOne(new RBAC(reviewer, null, ACCOUNT_ID,
+                Map.of(CONTEXT_SOURCE.ENDPOINT.name(), "TEAM_A_MEMBER")));
+        as(reviewer, CONTEXT_SOURCE.ENDPOINT);
+
+        InsightsAction insights = new InsightsAction();
+        insights.setSession(session(reviewer));
+        assertEquals(SUCCESS, insights.fetchInsightsList());
+        assertTrue(insights.getInsights().isEmpty());
+        insights.setInsightId("ANY");
+        assertEquals(SUCCESS, insights.fetchInsightDetail());
+        assertNull(insights.getInsight());
+        assertEquals(SUCCESS, insights.refreshInsightNarrative());
+        assertNull(insights.getInsight());
+    }
+
 }
