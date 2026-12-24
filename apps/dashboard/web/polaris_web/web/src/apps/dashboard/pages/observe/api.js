@@ -323,10 +323,11 @@ export default {
     async fetchAgenticAssetsSummary({ skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, attributeViolations, skillViolationsByName, aiInventory, firstSeenStart, firstSeenEnd } = {}) {
         const resp = await request({
             url: '/api/fetchAgenticAssetsSummary',
+            suppressErrorToast: !!aiInventory,
             method: 'post',
             data: { skip, limit, sortKey, sortOrder, queryValue, trafficMap, riskScoreMap, sensitiveMap, startTimestamp, endTimestamp, filters, violationsByCollectionId, attributeViolations, skillViolationsByName, aiInventory, firstSeenStart, firstSeenEnd },
         })
-        return { rows: resp?.rows || [], total: resp?.total || 0, distinctUsernames: resp?.distinctUsernames || [] }
+        return { rows: resp?.rows || [], total: resp?.total || 0, categoryCounts: resp?.categoryCounts, distinctUsernames: resp?.distinctUsernames || [] }
     },
     // Lazy per-asset detail (hostNames/collectionIds/skillCount/mcpServers/mcpServerCollectionIds/
     // deviceCount+deviceSample) for exactly ONE group — fetched only when a user opens that asset's flyout, not

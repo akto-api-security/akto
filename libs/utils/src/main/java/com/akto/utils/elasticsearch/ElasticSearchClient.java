@@ -120,7 +120,7 @@ public class ElasticSearchClient extends SearchClient {
     @Override
     public SessionsResult fetchSessions(int accountId, long startMs, long endMs, String searchString,
                                          Map<String, List<String>> filters, Boolean atlasTrafficFilter,
-                                         int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent) {
+                                         int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent, int userSortOrder) {
         List<Map<String, Object>> sessions = new ArrayList<>();
         String nextAfterKey = null;
         long totalSessions = 0;
@@ -207,7 +207,11 @@ public class ElasticSearchClient extends SearchClient {
                     try { pageOffset = Integer.parseInt(sessionsAfterKey.trim()); }
                     catch (NumberFormatException ignored) {}
                 }
-                int fetchSize = Math.min(pageOffset + pageSize, 10_000);
+                pageOffset = Math.max(0, Math.min(pageOffset, MAX_PAGE_SIZE));
+                if (userSortOrder != 0) {
+                    return fetchSessionsByUser(filteredQuery, subAggs, pageOffset, pageSize, userSortOrder);
+                }
+                int fetchSize = Math.min(pageOffset + pageSize, MAX_PAGE_SIZE);
 
                 JSONObject aggs = new JSONObject()
                     .put(AGG_GROUPS, new JSONObject()
@@ -246,6 +250,48 @@ public class ElasticSearchClient extends SearchClient {
             sessions = new ArrayList<>();
         }
         return new SessionsResult(sessions, nextAfterKey, totalSessions);
+    }
+
+    private SessionsResult fetchSessionsByUser(JSONObject query, JSONObject fullSubAggs, int offset,
+                                               int limit, int direction) throws JSONException {
+        // Fetch just the user from the same representative hit used in the table, then load the
+        // expensive session aggregates for the requested page only.
+        JSONObject ownerHit = new JSONObject(fullSubAggs.getJSONObject(AGG_FIRST_HIT).toString());
+        ownerHit.getJSONObject("aggs").getJSONObject("hit").getJSONObject("top_hits")
+                .put("_source", new JSONArray().put(AgentQueryRecord.F_USER_NAME));
+        JSONObject ownersResponse = aggregate(query, new JSONObject()
+                .put(AGG_GROUPS, new JSONObject()
+                        .put("terms", new JSONObject().put("field", AgentQueryRecord.F_SESSION_IDENTIFIER_KW)
+                                .put("size", MAX_PAGE_SIZE).put("order", new JSONObject().put(KEY_LATEST_TS, "desc")))
+                        .put("aggs", new JSONObject().put(AGG_FIRST_HIT, ownerHit)
+                                .put(KEY_LATEST_TS, fullSubAggs.getJSONObject(KEY_LATEST_TS))))
+                .put(AGG_TOTAL_SESSIONS, new JSONObject()
+                        .put("cardinality", new JSONObject().put("field", AgentQueryRecord.F_SESSION_IDENTIFIER_KW))));
+        if (ownersResponse == null) return new SessionsResult(new ArrayList<>(), null, 0);
+        long total = subAggLong(ownersResponse, AGG_TOTAL_SESSIONS);
+        JSONArray buckets = ownersResponse.getJSONObject(AGG_GROUPS).getJSONArray("buckets");
+        Map<String, String> owners = new HashMap<>();
+        for (int i = 0; i < buckets.length(); i++) {
+            JSONObject bucket = buckets.getJSONObject(i);
+            JSONObject hit = firstHitSource(bucket);
+            owners.put(bucket.getString("key"), hit == null ? "" : hit.optString(AgentQueryRecord.F_USER_NAME, ""));
+        }
+        List<String> ids = new ArrayList<>(owners.keySet());
+        ids.sort(sessionUserOrder(owners, direction));
+        if (offset >= ids.size()) return new SessionsResult(new ArrayList<>(), null, total);
+
+        int end = Math.min(offset + limit, ids.size());
+        List<String> page = ids.subList(offset, end);
+        query.getJSONObject("bool").getJSONArray("must").put(new JSONObject().put("terms",
+                new JSONObject().put(AgentQueryRecord.F_SESSION_IDENTIFIER_KW, new JSONArray(page))));
+        JSONObject details = aggregate(query, new JSONObject().put(AGG_GROUPS, new JSONObject()
+                .put("terms", new JSONObject().put("field", AgentQueryRecord.F_SESSION_IDENTIFIER_KW).put("size", page.size()))
+                .put("aggs", fullSubAggs)));
+        List<Map<String, Object>> sessions = parseBuckets(details, AgentQueryRecord.F_SESSION_IDENTIFIER);
+        java.util.Comparator<String> order = sessionUserOrder(owners, direction);
+        sessions.sort((left, right) -> order.compare(
+                String.valueOf(left.get(AgentQueryRecord.F_SESSION_IDENTIFIER)), String.valueOf(right.get(AgentQueryRecord.F_SESSION_IDENTIFIER))));
+        return new SessionsResult(sessions, end < ids.size() ? String.valueOf(end) : null, total);
     }
 
     /**
@@ -959,18 +1005,25 @@ public class ElasticSearchClient extends SearchClient {
         String tid = traceId.trim();
         try {
             String sessionId = resolveSessionForTraceId(accountId, tid, atlasTrafficFilter);
-            if (sessionId == null || sessionId.isEmpty()) return spans;
+            // A guardrail can link directly to an Atlas trace without a session.
+            boolean standalone = sessionId == null || sessionId.isEmpty();
+            if (standalone && !Boolean.TRUE.equals(atlasTrafficFilter)) return spans;
 
             Map<String, List<String>> sessionFilter = new HashMap<>();
-            sessionFilter.put(AgentQueryRecord.F_SESSION_IDENTIFIER_KW, java.util.Collections.singletonList(sessionId));
+            sessionFilter.put(standalone ? AgentQueryRecord.F_TRACE_ID_KW : AgentQueryRecord.F_SESSION_IDENTIFIER_KW,
+                    java.util.Collections.singletonList(standalone ? tid : sessionId));
             JSONObject query = buildQuery(accountId, 0L, Long.MAX_VALUE, sessionFilter, null, atlasTrafficFilter);
             List<Map<String, Object>> docs = fetchRawDocsDescByTime(query, RAW_FETCH_CAP, "fetchTraceDetail", accountId);
             java.util.Collections.reverse(docs); // ascending — carry-forward needs chronological order
 
-            Map<String, String> effectiveTraceIdByGroup = new HashMap<>();
-            LinkedHashMap<String, List<Map<String, Object>>> groups = resolveGroups(docs, effectiveTraceIdByGroup);
-            List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
-            spans = matched != null ? matched : new ArrayList<>();
+            if (standalone) {
+                spans = docs;
+            } else {
+                Map<String, String> effectiveTraceIdByGroup = new HashMap<>();
+                LinkedHashMap<String, List<Map<String, Object>>> groups = resolveGroups(docs, effectiveTraceIdByGroup);
+                List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
+                spans = matched != null ? matched : new ArrayList<>();
+            }
             if (spans.size() > TRACE_DETAIL_SIZE) spans = capPreservingGuardrailHits(spans, TRACE_DETAIL_SIZE);
             spans.forEach(ElasticSearchClient::decodeImportedSpan);
         } catch (Exception e) {
@@ -1193,11 +1246,12 @@ public class ElasticSearchClient extends SearchClient {
     // ── Filter choices (distinct values for column filters) ───────────────────
 
     @Override
-    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs, Boolean atlasTrafficFilter) {
+    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs,
+            Map<String, List<String>> filters, Boolean atlasTrafficFilter) {
         Map<String, List<String>> filterChoices = new HashMap<>();
         if (!isConfigured()) return filterChoices;
         try {
-            JSONObject query = buildQuery(accountId, startMs, endMs, null, null, atlasTrafficFilter);
+            JSONObject query = buildQuery(accountId, startMs, endMs, filters, null, atlasTrafficFilter);
             JSONObject aggs = new JSONObject()
                 .put(AgentQueryRecord.F_USER_NAME,  new JSONObject().put("terms", new JSONObject().put("field", AgentQueryRecord.F_USER_NAME_KW).put("size", 500)))
                 .put(AgentQueryRecord.F_DEVICE_ID,  new JSONObject().put("terms", new JSONObject().put("field", AgentQueryRecord.F_DEVICE_ID_KW).put("size", 500)))
@@ -1436,6 +1490,18 @@ public class ElasticSearchClient extends SearchClient {
         if (filters != null) {
             for (Map.Entry<String, List<String>> e : filters.entrySet()) {
                 List<String> vals = e.getValue();
+                if (ATLAS_COLLECTION_HOSTS.equals(e.getKey())) {
+                    JSONArray pairs = new JSONArray();
+                    for (Map.Entry<String, List<String>> pair : atlasDevicesByService(vals).entrySet()) {
+                        JSONArray both = new JSONArray()
+                            .put(new JSONObject().put("term", new JSONObject().put(AgentQueryRecord.F_SERVICE_ID_KW, pair.getKey())))
+                            .put(new JSONObject().put("terms", new JSONObject().put(AgentQueryRecord.F_DEVICE_ID_KW, new JSONArray(pair.getValue()))));
+                        pairs.put(new JSONObject().put("bool", new JSONObject().put("filter", both)));
+                    }
+                    must.put(pairs.length() == 0 ? new JSONObject().put("match_none", new JSONObject())
+                        : new JSONObject().put("bool", new JSONObject().put("should", pairs).put("minimum_should_match", 1)));
+                    continue;
+                }
                 if (vals == null || vals.isEmpty()) continue;
                 JSONArray arr = new JSONArray();
                 // guardrailViolated is mapped as a boolean field — a "true"/"false" string in a

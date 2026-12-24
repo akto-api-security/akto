@@ -40,9 +40,15 @@ public class ArgusCollectionScope {
 
     /** Collection ids the user is limited to, or null if the user is not limited. */
     public static List<Integer> getRestrictedCollectionIds(User user) {
+        return getRestrictedCollectionIds(user, false);
+    }
+
+    public static List<Integer> getRestrictedCollectionIds(User user, boolean includeAtlas) {
         Integer accountId = Context.accountId.get();
         // Same as roleAccessInterceptor: roles are only enforced on metered (SaaS / on-prem) dashboards with the RBAC feature
-        if (accountId == null || user == null || !isArgusContext() || !DashboardMode.isMetered()
+        if (accountId == null || user == null
+                || (!isArgusContext() && !(includeAtlas && Context.contextSource.get() == CONTEXT_SOURCE.ENDPOINT))
+                || !DashboardMode.isMetered()
                 || !UsageMetricCalculator.isRbacFeatureAvailable(accountId)) {
             return null;
         }
@@ -62,12 +68,16 @@ public class ArgusCollectionScope {
 
     /** Host names of the collections the user is limited to (can be empty), or null if the user is not limited. */
     public static Set<String> getRestrictedHosts(User user) {
-        List<Integer> collectionIds = getRestrictedCollectionIds(user);
+        return getRestrictedHosts(user, false);
+    }
+
+    public static Set<String> getRestrictedHosts(User user, boolean includeAtlas) {
+        List<Integer> collectionIds = getRestrictedCollectionIds(user, includeAtlas);
         if (collectionIds == null) {
             return null;
         }
-        // Keyed by the collection ids, so a change in the user's collections is never served from the cache
-        String key = Context.accountId.get() + "|" + new TreeSet<>(collectionIds);
+        // Collection metadata is filtered by product as well as by the assigned IDs.
+        String key = Context.accountId.get() + "|" + Context.contextSource.get() + "|" + new TreeSet<>(collectionIds);
         Pair<Set<String>, Integer> cached = hostsCache.get(key);
         if (cached == null || Context.now() - cached.getSecond() > HOSTS_EXPIRY_TIME) {
             Set<String> hosts = new LinkedHashSet<>();

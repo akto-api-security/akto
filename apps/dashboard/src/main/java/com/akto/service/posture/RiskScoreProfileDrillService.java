@@ -427,6 +427,21 @@ final class RiskScoreProfileDrillService {
         if (events.isEmpty()) {
             result.addDataGap(new InsightResult.Gap(PostureService.GAP_THREAT_BACKEND, PostureService.REASON_NO_ROWS,
                     "No activity recorded for this device in this window."));
+        } else {
+            Set<String> hosts = new LinkedHashSet<>();
+            Set<String> policies = new LinkedHashSet<>();
+            for (DashboardMaliciousEvent event : events) {
+                hosts.add(event.getHost());
+                if (event.getCategory() != null) policies.add(event.getCategory());
+            }
+            Map<String, Object> filters = new LinkedHashMap<>();
+            filters.put("since", bundle.ctx.getStartTs());
+            filters.put("until", bundle.ctx.getEndTs());
+            filters.put("host", String.join(",", hosts));
+            if (!policies.isEmpty()) filters.put("policy", String.join(",", policies));
+            if (events.size() == 1) filters.put("refId", events.get(0).getRefId());
+            result.getCtas().add(new InsightResult.Cta("openFullView", "Open in Guardrail violations", "NAVIGATE",
+                    InsightRoutes.GUARDRAIL_VIOLATIONS, filters, false));
         }
         return result;
     }
@@ -438,10 +453,7 @@ final class RiskScoreProfileDrillService {
             if (e == null || e.getHost() == null) continue;
             if (deviceId.equals(AgenticObserveUtil.extractEndpointId(e.getHost()))) deviceEvents.add(e);
         }
-        PostureDrillResult result = deviceProfileDrill(bundle, deviceEvents, "DLP incidents", "dlpIncidents", deviceId);
-        result.getCtas().add(new InsightResult.Cta("openFullView", "Open in Guardrail violations", "NAVIGATE",
-                InsightRoutes.GUARDRAIL_VIOLATIONS, null, false));
-        return result;
+        return deviceProfileDrill(bundle, deviceEvents, "DLP incidents", "dlpIncidents", deviceId);
     }
 
     static PostureDrillResult threatDeviceProfileDrill(InsightDataBundle bundle, List<DashboardMaliciousEvent> windowEvents,
@@ -452,8 +464,6 @@ final class RiskScoreProfileDrillService {
             if (deviceId.equals(AgenticObserveUtil.extractEndpointId(e.getHost()))) deviceEvents.add(e);
         }
         PostureDrillResult result = deviceProfileDrill(bundle, deviceEvents, "Threat activity", "threatActivity", deviceId);
-        result.getCtas().add(new InsightResult.Cta("openFullView", "Open in Guardrail violations", "NAVIGATE",
-                InsightRoutes.GUARDRAIL_VIOLATIONS, null, false));
 
         long critical = 0, high = 0, medium = 0, low = 0;
         for (HostSeverityCount c : PostureService.safe(bundle.hostSeverityCounts)) {

@@ -68,4 +68,28 @@ public class TestAtlasPeopleSource {
         String name = names.iterator().next();
         assertEquals(name.toLowerCase(), name);
     }
+
+    @Test
+    public void agentDeviceCountMatchesTheCategoryDrilldown() {
+        AtlasPeopleService service = new AtlasPeopleService();
+        AtlasPeopleService.Snapshot snapshot = new AtlasPeopleService.Snapshot();
+        for (String name : Arrays.asList("unknown-os", "compliance", "hook")) {
+            AtlasPeopleService.DeviceRow device = new AtlasPeopleService.DeviceRow();
+            device.name = name;
+            device.key = name;
+            device.compliance = "compliance".equals(name);
+            device.hook = "hook".equals(name);
+            device.toolsByCategory.put(AtlasPeopleService.CAT_AGENTS, 1);
+            if (device.hook) snapshot.hookDevicesByLowerName.put(name, device);
+            else snapshot.devices.add(device);
+        }
+        AtlasPeopleService.PeopleQuery query = new AtlasPeopleService.PeopleQuery();
+        query.categories = Collections.singletonList(AtlasPeopleService.CAT_AGENTS);
+        long[] total = new long[1];
+        query.limit = 0;
+        service.pageDevices(snapshot, query, total);
+        Map<?, ?> totals = (Map<?, ?>) service.overview(snapshot).get("categoryTotals");
+        assertEquals(3L, total[0]);
+        assertEquals(3, totals.get(AtlasPeopleService.CAT_AGENTS));
+    }
 }

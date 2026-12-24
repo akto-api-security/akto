@@ -101,6 +101,7 @@ export default function LLMObservability() {
                 const spans = await api.fetchTraceDetail(initialTraceId);
                 if (cancelled) return;
                 const span = (spans || []).find(s => s.sessionIdentifier);
+                if (!span && spans?.length) { setSelectedTrace({ traceId: initialTraceId, spans }); return; }
                 if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
                 const { sessionIdentifier, userName, serviceId, deviceId } = span;
                 setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier });
@@ -323,6 +324,7 @@ export default function LLMObservability() {
                     <Box className="agentic-stats-card-item">
                         <AgenticStatsCard
                             title="Total sessions"
+                            titleTooltip="The total counts each session once. The chart counts a session in every time period in which it was active."
                             total={totalDisplaySessions}
                             sparklineCounts={sessionSpark}
                             sparklineColor="#9642FC"
@@ -410,7 +412,7 @@ export default function LLMObservability() {
                     ),
                 ]}
             />
-            {isArgus && (
+            {(isArgus || selectedTrace?.spans) && (
                 <ArgusTraceFlyout
                     trace={selectedTrace}
                     onClose={() => setSelectedTrace(null)}

@@ -319,7 +319,7 @@ public class SearchClientUnifiedMergeTest {
         @Override
         public SessionsResult fetchSessions(int accountId, long startMs, long endMs, String searchString,
                 Map<String, List<String>> filters, Boolean atlasTrafficFilter,
-                int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent) {
+                int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent, int userSortOrder) {
             if (sessionsThrow) throw new IllegalStateException("boom");
             if (sessionsDelayMs > 0) {
                 try { Thread.sleep(sessionsDelayMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
@@ -372,7 +372,7 @@ public class SearchClientUnifiedMergeTest {
                 int a, long s, long e, int t, int st) { return new HashMap<>(); }
         @Override public List<Map<String, Object>> fetchTraceDetail(int a, String t, Boolean f) {
             return new ArrayList<>(); }
-        @Override public Map<String, List<String>> fetchPromptFilters(int a, long s, long e, Boolean atlasTrafficFilter) {
+        @Override public Map<String, List<String>> fetchPromptFilters(int a, long s, long e, Map<String, List<String>> filters, Boolean atlasTrafficFilter) {
             return new HashMap<>(); }
         @Override public void scrollQueryData(int a, long s, long e, int p, int m,
                 Consumer<AgentQueryRecord> h) { }

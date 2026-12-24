@@ -24,6 +24,19 @@ import java.util.function.Consumer;
  * is fastest/exact for its own engine.
  */
 public abstract class SearchClient {
+    // Internal filter, never an index field. Keep devices paired with their services.
+    public static final String ATLAS_COLLECTION_HOSTS = "atlasCollectionHosts";
+
+    public static Map<String, List<String>> atlasDevicesByService(Iterable<String> hosts) {
+        Map<String, List<String>> devices = new HashMap<>();
+        for (String host : hosts) {
+            String[] parts = host.split("\\.", 3);
+            if (parts.length < 2 || parts[0].isEmpty() || parts[1].isEmpty()) continue;
+            devices.computeIfAbsent(parts[1], k -> new ArrayList<>()).add(parts[0]);
+        }
+        return devices;
+    }
+
 
     // ── Shared row-shape keys ────────────────────────────────────────────────────
     // Both backends must produce identical Map<String,Object> row shapes for the same
@@ -94,10 +107,24 @@ public abstract class SearchClient {
      *  - sessionsLimit == 0: top-500-by-latest-activity summary, used by summary cards.
      *  - sessionsLimit  > 0: cursor-paginated (sessionsAfterKey), used by the sessions table.
      */
+    public SessionsResult fetchSessions(
+        int accountId, long startMs, long endMs, String searchString,
+        Map<String, List<String>> filters, Boolean atlasTrafficFilter,
+        int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent) {
+        return fetchSessions(accountId, startMs, endMs, searchString, filters, atlasTrafficFilter,
+                sessionsLimit, sessionsAfterKey, includeTracesContent, 0);
+    }
+
     public abstract SessionsResult fetchSessions(
         int accountId, long startMs, long endMs, String searchString,
         Map<String, List<String>> filters, Boolean atlasTrafficFilter,
-        int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent);
+        int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent, int userSortOrder);
+
+    protected static java.util.Comparator<String> sessionUserOrder(Map<String, String> owners, int direction) {
+        return java.util.Comparator.comparing((String id) -> owners.getOrDefault(id, "").toLowerCase(java.util.Locale.ROOT),
+                direction < 0 ? java.util.Comparator.naturalOrder() : java.util.Comparator.reverseOrder())
+                .thenComparing(java.util.Comparator.naturalOrder());
+    }
 
     public abstract List<Map<String, Object>> fetchMessages(
         int accountId, long startMs, long endMs,
@@ -157,7 +184,7 @@ public abstract class SearchClient {
         int accountId, String traceId, Boolean atlasTrafficFilter);
 
     public abstract Map<String, List<String>> fetchPromptFilters(
-        int accountId, long startMs, long endMs, Boolean atlasTrafficFilter);
+        int accountId, long startMs, long endMs, Map<String, List<String>> filters, Boolean atlasTrafficFilter);
 
     public abstract SearchResult searchPrompts(
         int accountId, long startMs, long endMs, int skip, int limit,
@@ -381,22 +408,13 @@ public abstract class SearchClient {
 
     // ── Shared, backend-agnostic helpers ───────────────────────────────────────
 
-    /**
-     * Mirrors GroupByTimeRange.groupByAllRange logic for sparkline bucketing.
-     * ≤ 12 days → fine-grained (actual range / 12, min 1 h)
-     * ≤ 84 days → weekly (7 d)
-     * > 84 days → monthly (30 d)
-     * Returns interval in milliseconds; caller computes histStart = endMs - 12*interval.
-     */
     protected static long sparklineIntervalMs(long startMs, long endMs) {
-        long daysBetween = (endMs - startMs) / (24 * 3600 * 1000L);
-        if (daysBetween <= 12) {
-            return Math.max(3_600_000L, (endMs - startMs) / 12);
-        } else if (daysBetween <= 84) {
-            return 7L * 24 * 3600 * 1000;   // 1 week
-        } else {
-            return 30L * 24 * 3600 * 1000;  // ~1 month
-        }
+        long span = endMs - startMs;
+        long day = 86_400_000L;
+        long days = span / day;
+        long minimum = days <= 12 ? 3_600_000L : days <= 84 ? 7 * day : 30 * day;
+        // The chart keeps 12 aligned buckets. Their first and last starts are 11 intervals apart.
+        return Math.max(minimum, (span + 10) / 11);
     }
 
     @SuppressWarnings("unchecked")

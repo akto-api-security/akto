@@ -215,6 +215,7 @@ export default function AgGridTable({
     domLayout = "autoHeight",
     height,
     onServerFetch,
+    onFetchError,
     renderSearch,
     searchValue: searchValueProp,
     onSearchChange,
@@ -344,6 +345,8 @@ export default function AgGridTable({
     }, [isServerMode, useSSRM, pageKey]);
 
     // ── SSRM datasource — AG Grid calls getRows itself on page/sort/filter change ──
+    const onFetchErrorRef = useRef(onFetchError);
+    onFetchErrorRef.current = onFetchError;
     const onServerFetchRef = useRef(onServerFetch);
     onServerFetchRef.current = onServerFetch;
 
@@ -379,7 +382,10 @@ export default function AgGridTable({
                 const groupKeys = params.request.groupKeys || [];
                 Promise.resolve(onServerFetchRef.current({ filters, sortKey, sortOrder, skip, limit, searchString, groupKeys }))
                     .then(r => params.success({ rowData: r?.value || [], rowCount: r?.total ?? undefined }))
-                    .catch(() => params.fail());
+                    .catch(error => {
+                        params.fail();
+                        onFetchErrorRef.current?.(error);
+                    });
             },
         };
     }, [useSSRM, paginationPageSize, skipMinSearchLength]);

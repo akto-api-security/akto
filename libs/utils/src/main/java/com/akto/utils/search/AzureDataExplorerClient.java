@@ -110,7 +110,7 @@ public class AzureDataExplorerClient extends SearchClient {
     @Override
     public SessionsResult fetchSessions(int accountId, long startMs, long endMs, String searchString,
                                          Map<String, List<String>> filters, Boolean atlasTrafficFilter,
-                                         int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent) {
+                                         int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent, int userSortOrder) {
         List<Map<String, Object>> sessions = new ArrayList<>();
         String nextAfterKey = null;
         long totalSessions = 0;
@@ -127,7 +127,8 @@ public class AzureDataExplorerClient extends SearchClient {
                     try { pageOffset = Integer.parseInt(sessionsAfterKey.trim()); }
                     catch (NumberFormatException ignored) {}
                 }
-                fetchSize = Math.min(pageOffset + pageSize, SESSIONS_PAGINATED_CAP);
+                pageOffset = Math.max(0, Math.min(pageOffset, SESSIONS_PAGINATED_CAP));
+                fetchSize = userSortOrder != 0 ? SESSIONS_PAGINATED_CAP : Math.min(pageOffset + pageSize, SESSIONS_PAGINATED_CAP);
             } else {
                 fetchSize = SESSIONS_SUMMARY_SIZE;
             }
@@ -151,18 +152,27 @@ public class AzureDataExplorerClient extends SearchClient {
                 }
             }
 
-            attachFilteredFirstHit(where, groupField, rows.keySet(), rows, includeTracesContent);
-            attachTopicHierarchy(where, groupField, rows.keySet(), rows);
-
-            List<Map<String, Object>> allSessions = new ArrayList<>(rows.values());
+            List<String> orderedIds = new ArrayList<>(rows.keySet());
+            if (sessionsLimit > 0 && userSortOrder != 0) {
+                attachFilteredFirstHit(where, groupField, rows.keySet(), rows, false);
+                Map<String, String> owners = new HashMap<>();
+                rows.forEach((id, row) -> owners.put(id, (String) row.getOrDefault(AgentQueryRecord.F_USER_NAME, "")));
+                owners.values().removeIf(java.util.Objects::isNull);
+                orderedIds.sort(sessionUserOrder(owners, userSortOrder));
+            }
             if (sessionsLimit > 0) {
-                int fromIdx = Math.min(pageOffset, allSessions.size());
-                int toIdx   = Math.min(pageOffset + pageSize, allSessions.size());
-                sessions = new ArrayList<>(allSessions.subList(fromIdx, toIdx));
-                nextAfterKey = toIdx < allSessions.size() ? String.valueOf(toIdx) : null;
+                int fromIdx = Math.min(pageOffset, orderedIds.size());
+                int toIdx   = Math.min(pageOffset + pageSize, orderedIds.size());
+                List<String> page = orderedIds.subList(fromIdx, toIdx);
+                attachFilteredFirstHit(where, groupField, page, rows, includeTracesContent);
+                attachTopicHierarchy(where, groupField, page, rows);
+                for (String id : page) sessions.add(rows.get(id));
+                nextAfterKey = toIdx < orderedIds.size() ? String.valueOf(toIdx) : null;
                 totalSessions = countDistinct(where, groupField);
             } else {
-                sessions = allSessions;
+                attachFilteredFirstHit(where, groupField, rows.keySet(), rows, includeTracesContent);
+                attachTopicHierarchy(where, groupField, rows.keySet(), rows);
+                sessions = new ArrayList<>(rows.values());
                 totalSessions = sessions.size();
             }
         } catch (Exception e) {
@@ -775,20 +785,27 @@ public class AzureDataExplorerClient extends SearchClient {
         String tid = traceId.trim();
         try {
             String sessionId = resolveSessionForTraceId(accountId, tid, atlasTrafficFilter);
-            if (sessionId == null || sessionId.isEmpty()) return spans;
+            // A guardrail can link directly to an Atlas trace without a session.
+            boolean standalone = sessionId == null || sessionId.isEmpty();
+            if (standalone && !Boolean.TRUE.equals(atlasTrafficFilter)) return spans;
 
             Map<String, List<String>> sessionFilter = new HashMap<>();
-            sessionFilter.put(AgentQueryRecord.F_SESSION_IDENTIFIER_KW, Collections.singletonList(sessionId));
+            sessionFilter.put(standalone ? AgentQueryRecord.F_TRACE_ID_KW : AgentQueryRecord.F_SESSION_IDENTIFIER_KW,
+                    Collections.singletonList(standalone ? tid : sessionId));
             String where = buildWhereConditions(accountId, 0L, Long.MAX_VALUE, sessionFilter, atlasTrafficFilter);
             String kql = ADX_TABLE + " | where " + where
                 + " | order by " + AgentQueryRecord.F_TIMESTAMP + " desc | take " + RAW_FETCH_CAP;
             List<Map<String, Object>> docs = fetchRawDocsForGrouping(kql);
             Collections.reverse(docs); // ascending — carry-forward needs chronological order
 
-            Map<String, String> effectiveTraceIdByGroup = new HashMap<>();
-            LinkedHashMap<String, List<Map<String, Object>>> groups = resolveGroups(docs, effectiveTraceIdByGroup);
-            List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
-            spans = matched != null ? matched : new ArrayList<>();
+            if (standalone) {
+                spans = docs;
+            } else {
+                Map<String, String> effectiveTraceIdByGroup = new HashMap<>();
+                LinkedHashMap<String, List<Map<String, Object>>> groups = resolveGroups(docs, effectiveTraceIdByGroup);
+                List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
+                spans = matched != null ? matched : new ArrayList<>();
+            }
             if (spans.size() > TRACE_DETAIL_SIZE) spans = capPreservingGuardrailHits(spans, TRACE_DETAIL_SIZE);
         } catch (Exception e) {
             logger.error("fetchTraceDetail error for accountId=" + accountId + ": " + e.getMessage());
@@ -864,17 +881,18 @@ public class AzureDataExplorerClient extends SearchClient {
     // ── Filter choices (distinct values for column filters) ───────────────────────
 
     @Override
-    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs, Boolean atlasTrafficFilter) {
+    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs,
+            Map<String, List<String>> filters, Boolean atlasTrafficFilter) {
         Map<String, List<String>> filterChoices = new HashMap<>();
         if (!isConfigured()) return filterChoices;
         try {
-            String where = buildWhereConditions(accountId, startMs, endMs, null, atlasTrafficFilter);
+            String where = buildWhereConditions(accountId, startMs, endMs, filters, atlasTrafficFilter);
             filterChoices.put(AgentQueryRecord.F_USER_NAME,  distinctValues(where, AgentQueryRecord.F_USER_NAME, 500));
             filterChoices.put(AgentQueryRecord.F_DEVICE_ID,  distinctValues(where, AgentQueryRecord.F_DEVICE_ID, 500));
             filterChoices.put(AgentQueryRecord.F_SERVICE_ID, distinctValues(where, AgentQueryRecord.F_SERVICE_ID, 500));
             // topic/subTopic live only in the Mongo mapping under this backend, not on ADX rows.
-            filterChoices.put("topic",    AgentQueryTopicMappingDao.instance.distinctTopics(100));
-            filterChoices.put("subTopic", AgentQueryTopicMappingDao.instance.distinctSubTopics(200));
+            filterChoices.put("topic",    filters == null ? AgentQueryTopicMappingDao.instance.distinctTopics(100) : Collections.emptyList());
+            filterChoices.put("subTopic", filters == null ? AgentQueryTopicMappingDao.instance.distinctSubTopics(200) : Collections.emptyList());
             filterChoices.put(AgentQueryRecord.F_GUARDRAIL_POLICY, distinctValues(where, AgentQueryRecord.F_GUARDRAIL_POLICY, 100));
         } catch (Exception e) {
             return new HashMap<>();
@@ -1102,6 +1120,16 @@ public class AzureDataExplorerClient extends SearchClient {
             List<String> topics = null, subTopics = null;
             for (Map.Entry<String, List<String>> e : filters.entrySet()) {
                 List<String> vals = e.getValue();
+                if (ATLAS_COLLECTION_HOSTS.equals(e.getKey())) {
+                    sb.append(" and (false");
+                    for (Map.Entry<String, List<String>> pair : atlasDevicesByService(vals).entrySet()) {
+                        sb.append(" or (").append(AgentQueryRecord.F_SERVICE_ID).append(" in (")
+                            .append(quotedList(Collections.singletonList(pair.getKey()))).append(") and ")
+                            .append(AgentQueryRecord.F_DEVICE_ID).append(" in (").append(quotedList(pair.getValue())).append("))");
+                    }
+                    sb.append(")");
+                    continue;
+                }
                 if (vals == null || vals.isEmpty()) continue;
                 if (AgentQueryRecord.F_TOPIC_KW.equals(e.getKey())) { topics = vals; continue; }
                 if (AgentQueryRecord.F_SUB_TOPIC_KW.equals(e.getKey())) { subTopics = vals; continue; }

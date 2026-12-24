@@ -25,18 +25,25 @@ import com.akto.action.TraceAction;
 import com.akto.action.monitoring.EndpointShieldAgentAction;
 import com.akto.action.monitoring.LLMObservabilityAction;
 import com.akto.action.settings.ModuleInfoAction;
+import com.akto.action.threat_detection.HostSeverityCount;
+import com.akto.action.threat_detection.ThreatApiAction;
+import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.GuardrailPoliciesDao;
 import com.akto.dao.McpAuditInfoDao;
+import com.akto.dao.RBACDao;
 import com.akto.dao.monitoring.ModuleInfoDao;
 import com.akto.dao.tracing.SpanDao;
 import com.akto.dao.tracing.TraceDao;
+import com.akto.dto.ApiCollection;
 import com.akto.dto.GuardrailPolicies;
 import com.akto.dto.McpAuditInfo;
+import com.akto.dto.RBAC;
 import com.akto.dto.User;
 import com.akto.dto.monitoring.ModuleInfo;
 import com.akto.dto.monitoring.ModuleInfo.ModuleType;
 import com.akto.dto.tracing.model.Span;
 import com.akto.dto.tracing.model.Trace;
+import com.akto.dto.traffic.CollectionTags;
 import com.akto.interceptor.RoleAccessInterceptor;
 import com.akto.util.Constants;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
@@ -363,5 +370,52 @@ public class TestArgusScopedActions extends ArgusScopeTestBase {
         insights.setInsightId("ANY");
         assertEquals(SUCCESS, insights.fetchInsightDetail());
         assertNull(insights.getInsight());
+    }
+
+    @Test
+    public void atlasCollectionReviewerCannotReadAccountWideInsights() {
+        int reviewer = 110;
+        RBACDao.instance.insertOne(new RBAC(reviewer, null, ACCOUNT_ID,
+                Map.of(CONTEXT_SOURCE.ENDPOINT.name(), "TEAM_A_MEMBER")));
+        as(reviewer, CONTEXT_SOURCE.ENDPOINT);
+
+        InsightsAction insights = new InsightsAction();
+        insights.setSession(session(reviewer));
+        assertEquals(SUCCESS, insights.fetchInsightsList());
+        assertTrue(insights.getInsights().isEmpty());
+        insights.setInsightId("ANY");
+        assertEquals(SUCCESS, insights.fetchInsightDetail());
+        assertNull(insights.getInsight());
+        assertEquals(SUCCESS, insights.refreshInsightNarrative());
+        assertNull(insights.getInsight());
+    }
+
+    @Test
+    public void atlasSeverityCountsOnlyIncludeAssignedCollections() {
+        int reviewer = 111;
+        as(reviewer, CONTEXT_SOURCE.ENDPOINT);
+        ApiCollection collection = ApiCollection.createManualCollection(4, "Assigned Atlas collection");
+        collection.setHostName(OWN_HOST);
+        CollectionTags endpoint = new CollectionTags();
+        endpoint.setKeyName(Constants.AKTO_ENDPOINT_SOURCE_TAG);
+        endpoint.setValue(Constants.AKTO_ENDPOINT_SOURCE_VALUE);
+        collection.setTagsList(Collections.singletonList(endpoint));
+        ApiCollectionsDao.instance.insertOne(collection);
+
+        RBAC role = new RBAC(reviewer, null, ACCOUNT_ID, Map.of("ENDPOINT", "MEMBER"));
+        role.setApiCollectionsId(Collections.singletonList(4));
+        RBACDao.instance.insertOne(role);
+
+        HostSeverityCount assigned = new HostSeverityCount(OWN_HOST, 0, 0, 4, 0);
+        HostSeverityCount other = new HostSeverityCount(OTHER_HOST, 0, 0, 59426, 0);
+        ThreatApiAction action = new ThreatApiAction() {
+            @Override
+            protected List<HostSeverityCount> fetchHostSeverityCounts(int startTimestamp, int endTimestamp) {
+                return Arrays.asList(assigned, other);
+            }
+        };
+        action.setSession(session(reviewer));
+        assertEquals(SUCCESS, action.fetchHostSeverityCounts());
+        assertEquals(Collections.singletonList(assigned), action.getHostSeverityCounts());
     }
 }

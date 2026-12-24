@@ -334,6 +334,13 @@ public class AtlasPeopleService {
         public final Map<String, DeviceRow> complianceByHostLabel = new HashMap<>();
         public final List<EmployeeRow> employees = new ArrayList<>();
         public final Map<String, String> latestVersionByOs = new HashMap<>();
+        // Null is unrestricted. An empty assignment result must match no hosts.
+        Set<String> allowedViolationHosts;
+
+        private boolean allowsViolation(String host) {
+            return allowedViolationHosts == null || allowedViolationHosts.contains(host);
+        }
+
         public int violationStartTimestamp;
         public int violationEndTimestamp;
         public boolean toolsAvailable = true;
@@ -386,6 +393,7 @@ public class AtlasPeopleService {
     public Map<String, Map<String, Integer>> violationsByDeviceKey(Snapshot snapshot, List<HostSeverityCount> hostCounts) {
         Map<String, Map<String, Integer>> byKey = new HashMap<>();
         for (HostSeverityCount counts : hostCounts) {
+            if (!snapshot.allowsViolation(counts.getHost())) continue;
             DeviceRow device = deviceForHost(counts.getHost(), snapshot.devicesByLowerName, snapshot.devicesByHost, snapshot.complianceByHostLabel);
             if (device != null) addSeverityCounts(byKey.computeIfAbsent(device.key, key -> emptySeverityCounts()), counts);
         }
@@ -410,8 +418,9 @@ public class AtlasPeopleService {
 
     // Joins module_info rows with collections (tools), risk, guardrail modes and violations into one snapshot.
     public Snapshot build(List<Document> moduleRows, InsightDataBundle bundle, Map<String, String> latestVersionByOs,
-                          int now, int startTs, int endTs) {
+                          int now, int startTs, int endTs, Set<String> allowedHosts) {
         Snapshot snapshot = new Snapshot();
+        snapshot.allowedViolationHosts = allowedHosts;
         if (bundle != null) {
             snapshot.violationStartTimestamp = bundle.ctx.getStartTs();
             snapshot.violationEndTimestamp = bundle.ctx.getEndTs();
@@ -466,7 +475,7 @@ public class AtlasPeopleService {
                 snapshot.riskAvailable = false;
             }
             snapshot.violationsAvailable = bundle.threatBackendAvailable;
-            if (snapshot.violationsAvailable) addViolations(joinable, snapshot.devicesByHost, snapshot.complianceByHostLabel, bundle);
+            if (snapshot.violationsAvailable) addViolations(snapshot, joinable, bundle.hostSeverityCounts);
         }
 
         shareDataAcrossSameNameDevices(snapshot.devicesByLowerName);
@@ -856,9 +865,10 @@ public class AtlasPeopleService {
     }
 
     // Adds threat-backend severity counts per host (last VIOLATION_WINDOW_SECONDS) to the matching device.
-    private static void addViolations(Map<String, DeviceRow> devicesByLowerName, Map<String, DeviceRow> devicesByHost, Map<String, DeviceRow> complianceByHostLabel, InsightDataBundle bundle) {
-        for (HostSeverityCount counts : bundle.hostSeverityCounts) {
-            DeviceRow device = deviceForHost(counts.getHost(), devicesByLowerName, devicesByHost, complianceByHostLabel);
+    static void addViolations(Snapshot snapshot, Map<String, DeviceRow> devicesByLowerName, List<HostSeverityCount> hostCounts) {
+        for (HostSeverityCount counts : hostCounts) {
+            if (!snapshot.allowsViolation(counts.getHost())) continue;
+            DeviceRow device = deviceForHost(counts.getHost(), devicesByLowerName, snapshot.devicesByHost, snapshot.complianceByHostLabel);
             if (device != null) {
                 addSeverityCounts(device.violationsBySeverity, counts);
                 device.violationHosts.add(counts.getHost());
@@ -1031,7 +1041,13 @@ public class AtlasPeopleService {
         for (String state : Arrays.asList(HEALTH_HEALTHY, HEALTH_OUTDATED, HEALTH_OFFLINE)) health.put(state, 0);
         for (String mode : Arrays.asList(MODE_ENFORCE, MODE_MONITOR, MODE_NONE)) modes.put(mode, 0);
         Map<String, Integer> categoryTotals = new LinkedHashMap<>();
-        for (String category : CATEGORIES) categoryTotals.put(category, 0);
+        for (String category : CATEGORIES) {
+            PeopleQuery query = new PeopleQuery();
+            query.categories = Collections.singletonList(category);
+            long count = java.util.stream.Stream.concat(snapshot.devices.stream(), snapshot.hookDevicesByLowerName.values().stream())
+                    .filter(device -> matchesDeviceFilters(device, query)).count();
+            categoryTotals.put(category, (int) count);
+        }
         Map<String, Map<String, Object>> osMatrix = new LinkedHashMap<>();
         for (String os : OS_ORDER) osMatrix.put(os, matrixRow("os", os));
         Map<String, Map<String, Object>> browserMatrix = new LinkedHashMap<>();
@@ -1057,7 +1073,6 @@ public class AtlasPeopleService {
             for (String category : CATEGORIES) {
                 int hasCategory = device.toolsByCategory.get(category) > 0 ? 1 : 0;
                 categoryCounts.merge(category, hasCategory, Integer::sum);
-                if (device.extension || !OS_UNKNOWN.equals(device.os)) categoryTotals.merge(category, hasCategory, Integer::sum);
             }
         }
 
@@ -1070,7 +1085,6 @@ public class AtlasPeopleService {
             if (device.toolCount() > 0) hookRow.put("devicesWithTools", (Integer) hookRow.get("devicesWithTools") + 1);
             for (String category : CATEGORIES) {
                 if (device.toolsByCategory.get(category) > 0) {
-                    categoryTotals.merge(category, 1, Integer::sum);
                     hookCategoryCounts.merge(category, 1, Integer::sum);
                 }
             }

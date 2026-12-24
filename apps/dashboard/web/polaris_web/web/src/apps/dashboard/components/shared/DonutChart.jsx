@@ -12,7 +12,7 @@ const CAP_HEIGHT = 0.72
 const SUBTITLE_SIZE = 12
 const LINE_GAP = 8
 
-function DonutChart({data, title, size,type,navUrl, isRequest, pieInnerSize, subtitle, navUrlBuilder, invertTextSizes, onSegmentClick, titleColor, titleFontWeight, sliceBorderWidth, centered, titleFontSize}) {
+function DonutChart({data, title, size,type,navUrl, isRequest, pieInnerSize, subtitle, navUrlBuilder, invertTextSizes, onSegmentClick, titleColor, titleFontWeight, sliceBorderWidth, centered, titleFontSize, exportingDisabled}) {
     const chartComponentRef = useRef(null)
     const navigate = useNavigate()
     const filtersMap = PersistStore(state => state.filtersMap)
@@ -27,6 +27,7 @@ function DonutChart({data, title, size,type,navUrl, isRequest, pieInnerSize, sub
     }
 
     const chartOptions = {
+        ...(exportingDisabled ? { exporting: { enabled: false } } : {}),
         chart:{
             type: 'pie',
             height: size + 10,

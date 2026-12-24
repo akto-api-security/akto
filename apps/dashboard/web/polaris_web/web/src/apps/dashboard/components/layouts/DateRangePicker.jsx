@@ -1,5 +1,5 @@
 import { Box, Button, ButtonGroup, DatePicker, HorizontalGrid, HorizontalStack, Icon, OptionList, Popover, Scrollable, Select, TextField, VerticalStack, useBreakpoints } from "@shopify/polaris";
-import {useRef, useState } from "react";
+import { useState } from "react";
 import { CalendarMinor, ArrowRightMinor } from "@shopify/polaris-icons"
 import func from "@/util/func"
 
@@ -20,7 +20,6 @@ function DateRangePicker(props) {
         year: props.initialDispatch.period.since.getFullYear(),
       });
 
-      const datePickerRef = useRef(null);
       const VALID_YYYY_MM_DD_DATE_REGEX = /^\d{4}-\d{1,2}-\d{1,2}/;
 
       function isDate(date) {
@@ -51,24 +50,6 @@ function DateRangePicker(props) {
       function formatDate(date) {
         return formatDateToYearMonthDayDateString(date);
       }
-      function nodeContainsDescendant(rootNode, descendant) {
-        if (rootNode === descendant) {
-          return true;
-        }
-        let parent = descendant.parentNode;
-        while (parent != null) {
-          if (parent === rootNode) {
-            return true;
-          }
-          parent = parent.parentNode;
-        }
-        return false;
-      }
-      function isNodeWithinPopover(node) {
-        return datePickerRef?.current
-          ? nodeContainsDescendant(datePickerRef.current, node)
-          : false;
-      }
       function handleStartInputValueChange(value) {
         setInputValues((prevState) => {
           return { ...prevState, since: value };
@@ -80,10 +61,7 @@ function DateRangePicker(props) {
               prevState.period && newSince <= prevState.period.until
                 ? { since: newSince, until: prevState.period.until }
                 : { since: newSince, until: newSince };
-            return {
-              ...prevState,
-              period: newPeriod,
-            };
+            return { alias: "custom", title: "Custom", period: newPeriod };
           });
         }
       }
@@ -96,20 +74,14 @@ function DateRangePicker(props) {
               prevState.period && newUntil >= prevState.period.since
                 ? { since: prevState.period.since, until: newUntil }
                 : { since: newUntil, until: newUntil };
-            return {
-              ...prevState,
-              period: newPeriod,
-            };
+            return { alias: "custom", title: "Custom", period: newPeriod };
           });
         }
       }
-      function handleInputBlur({ relatedTarget }) {
-        const isRelatedTargetWithinPopover =
-          relatedTarget != null && isNodeWithinPopover(relatedTarget);
-        if (isRelatedTargetWithinPopover) {
-          return;
-        }
-        props.setPopoverState(false);
+      function chooseRange(range) {
+        if (!range) return;
+        setActiveDateRange(range);
+        setInputValues({ since: formatDate(range.period.since), until: formatDate(range.period.until) });
       }
       function handleMonthChange(month, year) {
         setDate({ month, year });
@@ -167,7 +139,7 @@ function DateRangePicker(props) {
                       const result = ranges.find(
                         ({ title, alias }) => title === value || alias === value
                       );
-                      setActiveDateRange(result);
+                      chooseRange(result);
                     }}
                     value={activeDateRange?.title || activeDateRange?.alias || ""}
                     options={ranges.map(({ alias, title }) => title || alias)}
@@ -181,9 +153,7 @@ function DateRangePicker(props) {
                       }))}
                       selected={activeDateRange.alias}
                       onChange={(value) => {
-                        setActiveDateRange(
-                          ranges.find((range) => range.alias === value[0])
-                        );
+                        chooseRange(ranges.find((range) => range.alias === value[0]));
                       }}
                     />
                   </Scrollable>
@@ -200,7 +170,6 @@ function DateRangePicker(props) {
                         prefix={<Icon source={CalendarMinor} />}
                         value={inputValues.since}
                         onChange={handleStartInputValueChange}
-                        onBlur={handleInputBlur}
                         autoComplete="off"
                       />
                     </div>
@@ -213,7 +182,6 @@ function DateRangePicker(props) {
                         prefix={<Icon source={CalendarMinor} />}
                         value={inputValues.until}
                         onChange={handleEndInputValueChange}
-                        onBlur={handleInputBlur}
                         autoComplete="off"
                       />
                     </div>

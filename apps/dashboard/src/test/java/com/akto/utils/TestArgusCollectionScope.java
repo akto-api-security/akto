@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.akto.utils.search.SearchClient;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,6 +23,7 @@ import org.junit.Test;
 import com.akto.MongoBasedTest;
 import com.akto.action.AuditDataAction;
 import com.akto.action.GuardrailPoliciesAction;
+import com.akto.action.monitoring.LLMObservabilityAction;
 import com.akto.action.user.AzureSsoAction;
 import com.akto.action.ApiCollectionsAction;
 import com.akto.dao.ApiCollectionsDao;
@@ -57,6 +59,27 @@ import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 
 public class TestArgusCollectionScope extends ArgusScopeTestBase {
 
+
+    @Test
+    public void atlasScopeKeepsApplicationsPairedWithTheirDevices() {
+        Map<String, List<String>> devices = SearchClient.atlasDevicesByService(Arrays.asList(
+            "device1.geminicli.example.com", "device2.claudecli.example.com", "invalid"));
+        assertEquals(2, devices.size());
+        assertEquals(Collections.singletonList("device1"), devices.get("geminicli"));
+        assertEquals(Collections.singletonList("device2"), devices.get("claudecli"));
+    }
+
+    @Test
+    public void tracesStatsRejectRequestsForTheOtherProduct() {
+        LLMObservabilityAction action = new LLMObservabilityAction();
+        action.setSession(session(TEAM_A));
+
+        as(TEAM_A, CONTEXT_SOURCE.ENDPOINT);
+        assertEquals(RoleAccessInterceptor.FORBIDDEN, action.fetchArgusStats());
+
+        as(TEAM_A, CONTEXT_SOURCE.AGENTIC);
+        assertEquals(RoleAccessInterceptor.FORBIDDEN, action.fetchSessionAggStats());
+    }
 
     // ── Who is limited ─────────────────────────────────────────────────────────
 
@@ -106,6 +129,7 @@ public class TestArgusCollectionScope extends ArgusScopeTestBase {
 
         as(viewer, CONTEXT_SOURCE.ENDPOINT);
         assertNull(ArgusCollectionScope.getRestrictedHosts(user(viewer)));
+        assertTrue(ArgusCollectionScope.getRestrictedHosts(user(viewer), true).isEmpty());
         filters.clear();
         assertTrue(ArgusCollectionScope.scopeActivityFilters(user(viewer), filters));
         assertTrue(filters.isEmpty());

@@ -18,6 +18,8 @@ import { DUMMY_RISK_SCORE_TREND } from './securityPostureDummyData'
 import dashboardApi from './api'
 import func from '@/util/func'
 import { ctaHref } from './agenticPosture/agentDetail/cta'
+import LocalStore from '@/apps/main/LocalStorageStore'
+import { goToGuardrailViolations } from '../threat_detection/utils/threatDashboardUtils'
 
 // How many times to re-poll a PENDING narrative before giving up silently (no more network
 // calls, but the "Generating summary…" line stays as-is rather than flipping to an error state —
@@ -631,7 +633,21 @@ function PostureDrillFlyout({ drillState, onNavigate, onClose, riskScoreKpi, sta
         ).then((resp) => ({ value: resp?.rows || [], total: resp?.total || 0 }))
     }, [drillState?.drillId, drillState?.path, startTimestamp, endTimestamp, fetchDrill, pageSize])
 
+    const openCta = (cta) => {
+        if (drillState?.drillId === 'dataLeaving') LocalStore.getState().setGuardrailViolationsNewLayout(true)
+        navigate(ctaHref(cta))
+    }
+
     const handleRowClicked = useCallback((e) => {
+        if (drillState?.drillId === 'dataLeaving' && e.data?.refId) {
+            goToGuardrailViolations(navigate, {
+                refId: e.data.refId,
+                latestAttack: e.data.filterId,
+                startTimestamp,
+                endTimestamp,
+            })
+            return
+        }
         if (!drill?.drillable || e?.data?.id === undefined || e?.data?.id === null) return
         // highRiskAgents has no nested category level (unlike riskScoreBreakdown's category/agentId
         // path) — every root-level row click already resolves to a bare agent id, so send it to
@@ -653,7 +669,7 @@ function PostureDrillFlyout({ drillState, onNavigate, onClose, riskScoreKpi, sta
         }
         const nextPath = drillState.path ? `${drillState.path}/${e.data.id}` : String(e.data.id)
         onNavigate({ drillId: drillState.drillId, path: nextPath })
-    }, [drill?.drillable, drillState, onNavigate, navigate])
+    }, [drill?.drillable, drillState, onNavigate, navigate, startTimestamp, endTimestamp])
 
     const handleSubScoreClick = useCallback((subScoreId) => {
         if (!drillState) return
@@ -710,7 +726,7 @@ function PostureDrillFlyout({ drillState, onNavigate, onClose, riskScoreKpi, sta
         <Box padding="4" borderBlockStartWidth="1" borderColor="border-subdued" background="bg">
             <HorizontalStack gap="3">
                 {ctas.map((cta) => (
-                    <Button key={cta.id} primary={cta.primary} onClick={() => navigate(ctaHref(cta))}>
+                    <Button key={cta.id} primary={cta.primary} onClick={() => openCta(cta)}>
                         {cta.label}
                     </Button>
                 ))}
@@ -761,7 +777,7 @@ function PostureDrillFlyout({ drillState, onNavigate, onClose, riskScoreKpi, sta
                                                 {ctas.length > 0 && (
                                                     <HorizontalStack gap="2">
                                                         {ctas.map((cta) => (
-                                                            <Button key={cta.id} size="slim" onClick={() => navigate(ctaHref(cta))}>{cta.label}</Button>
+                                                            <Button key={cta.id} size="slim" onClick={() => openCta(cta)}>{cta.label}</Button>
                                                         ))}
                                                     </HorizontalStack>
                                                 )}
@@ -781,7 +797,7 @@ function PostureDrillFlyout({ drillState, onNavigate, onClose, riskScoreKpi, sta
                             {isRiskScoreRoot ? (
                                 <RiskScoreRootBody kpi={mergedRiskScoreKpi} onSubScoreClick={handleSubScoreClick} />
                             ) : isProfileLayout ? (
-                                <DrillProfileBody drill={drill} onCtaClick={(cta) => navigate(ctaHref(cta))} />
+                                <DrillProfileBody drill={drill} onCtaClick={openCta} />
                             ) : drill.total === 0 && drill.emptyMessage ? (
                                 <Box padding="8">
                                     <VerticalStack inlineAlign="center">
@@ -797,8 +813,8 @@ function PostureDrillFlyout({ drillState, onNavigate, onClose, riskScoreKpi, sta
                                     defaultColDef={{ sortable: false, resizable: true, filter: false }}
                                     onServerFetch={onServerFetch}
                                     serverSideRowModel
-                                    onRowClicked={drill.drillable ? handleRowClicked : undefined}
-                                    getRowStyle={drill.drillable ? () => ({ cursor: 'pointer' }) : undefined}
+                                    onRowClicked={handleRowClicked}
+                                    getRowStyle={({ data }) => drill.drillable || (drillState.drillId === 'dataLeaving' && data?.refId) ? { cursor: 'pointer' } : undefined}
                                     noOuterBorder
                                     domLayout="autoHeight"
                                     paginationPageSize={pageSize}

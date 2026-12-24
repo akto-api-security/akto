@@ -109,6 +109,8 @@ message ListMaliciousRequestsRequest {
       repeated string behaviours = 25;  // block, alert, flag — read from the event metadata
       repeated string case_owners = 26;  // case owner logins; "__unassigned__" matches events with no owner
       optional bool has_case_notes = 27;  // true: only events with case notes; false: only events without
+      // Atlas free text matches these users' hosts OR the payload. Explicit host filters still apply.
+      repeated string search_user_hosts = 28;
     }
 
     // The number of alerts to return

@@ -27,6 +27,16 @@ public class MaliciousEventServiceFilterTest {
   }
 
   @Test
+  void atlasUserSearchAlsoMatchesPayloadWithinSelectedHosts() {
+    ListMaliciousRequestsRequest.Filter filter = ListMaliciousRequestsRequest.Filter.newBuilder()
+        .addHosts("selected").addSearchUserHosts("alice-device").setSearchText("alice@example.test").build();
+    String json = service.buildListFilterQuery("1000", filter, "ENDPOINT").toJson();
+    assertTrue(json.contains("selected") && json.contains("alice-device"), json);
+    assertTrue(json.contains("latestApiOrig") && json.contains("$or") && json.contains("$and"), json);
+    assertFalse(query(filter.toBuilder()).contains("alice-device"));
+  }
+
+  @Test
   void filterFieldsBecomeTheirMongoConditions() {
     String json = query(ListMaliciousRequestsRequest.Filter.newBuilder()
         .addLatestAttack("Block prompt attacks")

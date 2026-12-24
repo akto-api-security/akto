@@ -41,6 +41,27 @@ public class TestAtlasAllTimeViolations {
     }
 
     @Test
+    public void onlyAssignedHostsContributeToRowsDetailsAndSeverityDrilldown() {
+        AtlasPeopleService.Snapshot snapshot = snapshotWith("mac-1", "mac-2");
+        String assigned = "mac-1.ai-agent.claude";
+        snapshot.allowedViolationHosts = Collections.singleton(assigned);
+        List<HostSeverityCount> counts = Arrays.asList(
+                new HostSeverityCount(assigned, 0, 0, 4, 0),
+                new HostSeverityCount("mac-1.cursor.notion-mcp", 0, 1, 1, 0),
+                new HostSeverityCount("mac-2.ai-agent.claude", 0, 1, 3, 0));
+
+        AtlasPeopleService.addViolations(snapshot, snapshot.devicesByLowerName, counts);
+        assertEquals(Collections.singleton(assigned), snapshot.devices.get(0).violationHosts);
+        assertEquals(Integer.valueOf(4), snapshot.devices.get(0).violationsBySeverity.get("medium"));
+        assertEquals(Integer.valueOf(0), snapshot.devices.get(0).violationsBySeverity.get("high"));
+        assertTrue(snapshot.devices.get(1).violationHosts.isEmpty());
+        assertEquals(Collections.singletonMap("mac-1", snapshot.devices.get(0).violationsBySeverity),
+                service.violationsByDeviceKey(snapshot, counts));
+        snapshot.allowedViolationHosts = Collections.emptySet();
+        assertTrue(service.violationsByDeviceKey(snapshot, counts).isEmpty());
+    }
+
+    @Test
     public void testFailedLoadIsNotCached() {
         String key = UUID.randomUUID().toString();
         try {

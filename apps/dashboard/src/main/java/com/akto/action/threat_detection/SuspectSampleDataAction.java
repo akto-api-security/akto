@@ -113,7 +113,8 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
   // ---- Agentic Assets flyout Violations tab server-side pagination/search ----
   @Getter @Setter String refId;
   @Getter @Setter String traceId;
-  @Getter @Setter String searchText; // free-text match across filterId/host/actor
+  @Getter @Setter String searchText;
+  @Getter @Setter List<String> searchUserHosts;
   @Getter @Setter List<String> looseHostKeys; // "<firstSegment> <lastSegment>" — see ViolationsTab.jsx's looseHostSet
   @Getter @Setter List<String> claudeDeviceIds;
   @Getter @Setter Boolean matchClaudeConfig;
@@ -216,6 +217,9 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
 
     if (this.searchText != null && !this.searchText.isEmpty()) {
       filter.put("searchText", this.searchText);
+      if (searchUserHosts != null && !searchUserHosts.isEmpty()) {
+        filter.put("searchUserHosts", searchUserHosts);
+      }
     }
 
     if (this.looseHostKeys != null && !this.looseHostKeys.isEmpty()) {
@@ -230,8 +234,18 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
       filter.put("matchClaudeConfig", this.matchClaudeConfig);
     }
 
-    // Users limited to specific collections only see activity of their own agents
-    if (!ArgusCollectionScope.scopeActivityFilters(getSUser(), filter)) {
+    // Atlas detail rows must use the same exact collection hosts as the severity counts.
+    // Loose device matches are ORed with hosts and could include another collection.
+    Set<String> allowedHosts = Context.contextSource.get() == CONTEXT_SOURCE.ENDPOINT
+        ? ArgusCollectionScope.getRestrictedHosts(getSUser(), true) : null;
+    if (allowedHosts != null) {
+      scopedHosts = ArgusCollectionScope.scopeValues(scopedHosts, allowedHosts);
+      filter.put("hosts", scopedHosts);
+      filter.remove("looseHostKeys");
+      filter.remove("claudeDeviceIds");
+      filter.remove("matchClaudeConfig");
+    }
+    if (allowedHosts != null ? scopedHosts.isEmpty() : !ArgusCollectionScope.scopeActivityFilters(getSUser(), filter)) {
       this.maliciousEvents = new ArrayList<>();
       this.total = 0;
       return SUCCESS.toUpperCase();
