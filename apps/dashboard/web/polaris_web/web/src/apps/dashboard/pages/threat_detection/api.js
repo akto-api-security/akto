@@ -56,6 +56,7 @@ const threatDetectionRequests = {
                 ...(riskScoreFilterValue != null && riskScoreFilterValue !== "" ? { riskScoreFilterValue } : {}),
                 ...(humanResponseFilter ? { humanResponse: humanResponseFilter } : {}),
                 ...(ungroupActivities ? { ungroupActivities: true } : {}),
+                ...(extraFilters.searchUserHosts?.length ? { searchUserHosts: extraFilters.searchUserHosts, searchText: extraFilters.searchText } : {}),
                 ...(extraFilters.atlasToolKey ? { atlasToolKey: extraFilters.atlasToolKey } : {}),
                 ...(extraFilters.agenticTypes?.length ? { agenticTypes: extraFilters.agenticTypes } : {}),
                 ...(extraFilters.behaviours?.length ? { behaviours: extraFilters.behaviours } : {}),
