@@ -5014,6 +5014,24 @@ public class DbLayer {
         return ApiCollectionsDao.instance.getMCollection().updateOne(filter, update).getMatchedCount() == 1;
     }
 
+    private static Map<?, ?> lastStsIssuance(Map<String, Object> metadata) {
+        if (metadata == null) return null;
+        Object saved = metadata.get("lastStsIssuance");
+        Map<?, ?> latest = saved instanceof Map ? (Map<?, ?>) saved : null;
+        Object bindings = metadata.get("bindings");
+        if (bindings instanceof List) {
+            for (Object item : (List<?>) bindings) {
+                if (!(item instanceof Map)) continue;
+                Map<?, ?> binding = (Map<?, ?>) item;
+                if ("STS issuance".equals(binding.get("evidence")) && (latest == null ||
+                        String.valueOf(binding.get("createdAt")).compareTo(String.valueOf(latest.get("createdAt"))) > 0)) {
+                    latest = binding;
+                }
+            }
+        }
+        return latest;
+    }
+
     /**
      * Upsert one NHI identity record. Natural key: (deviceId, source, identityName).
      *
@@ -5134,6 +5152,15 @@ public class DbLayer {
                         }
                     });
                     metadata = merged;
+                }
+                if ("IAM role".equals(identity.getIdentityType()) && existing != null) {
+                    Map<?, ?> prior = lastStsIssuance(existing.getMetadata());
+                    Map<?, ?> current = lastStsIssuance(metadata);
+                    if (prior != null && (current == null || String.valueOf(prior.get("createdAt"))
+                            .compareTo(String.valueOf(current.get("createdAt"))) > 0)) {
+                        metadata = new HashMap<>(metadata);
+                        metadata.put("lastStsIssuance", prior);
+                    }
                 }
                 String owner = (String) metadata.get("owner");
                 if (StringUtils.isNotBlank(owner) && !"Unknown".equalsIgnoreCase(owner)) {
