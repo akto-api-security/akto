@@ -121,7 +121,7 @@ public class ProviderGuardrailAction extends ActionSupport {
                 : Collections.<ParsedRequest.ToolCall>singletonList(null);
         for (ParsedRequest.ToolCall call : calls) {
             Map<String, Object> requestData = buildEnvelope(frame, call,
-                    toJson(requestPayload(frame, call, mcpTarget(call))), EMPTY_JSON, toolCallTraceId(frame));
+                    requestPayload(frame, call, mcpTarget(call)), EMPTY_JSON, toolCallTraceId(frame));
             if (call == null) {
                 requestData.put(Gateway.GUARDRAILS_REQUEST_PAYLOAD, toJson(Collections.singletonMap("body", frame.prompt)));
             }
@@ -138,9 +138,9 @@ public class ProviderGuardrailAction extends ActionSupport {
         if (hasSession(frame) && frame.userTurns > 0) {
             SESSION_TURNS.put(frame.sessionId, frame.userTurns);
         }
-        Object input = frame.input != null ? frame.input : Collections.singletonMap("body", frame.prompt);
+        Map<String, Object> input = frame.input != null ? frame.input : Collections.singletonMap("body", frame.prompt);
         Map<String, Object> requestData = buildEnvelope(frame, null,
-                toJson(input), EMPTY_JSON, turnTraceId(frame, frame.userTurns));
+                input, EMPTY_JSON, turnTraceId(frame, frame.userTurns));
         String judged = frame.verdictPrompt != null ? frame.verdictPrompt : frame.prompt;
         requestData.put(Gateway.GUARDRAILS_REQUEST_PAYLOAD, toJson(Collections.singletonMap("body", judged)));
         Map<String, Object> verdict = judge(requestData);
@@ -164,7 +164,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         ParsedRequest.Step step = frame.step;
         String traceId = turnTraceId(frame, step.turn);
         Map<String, Object> requestData = buildEnvelope(frame, null,
-                toJson(step.request), toJson(step.response), traceId);
+                step.request, toJson(step.response), traceId);
         if (frame.lastResponse != null) {
             requestData.put(Gateway.GUARDRAILS_RESPONSE_PAYLOAD,
                     toJson(Collections.singletonMap("body", frame.lastResponse)));
@@ -179,7 +179,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         for (ParsedRequest.ToolCall call : step.toolCalls) {
             String[] mcp = mcpTarget(call);
             Map<String, Object> toolData = buildEnvelope(frame, call,
-                    toJson(requestPayload(frame, call, mcp)), toJson(toolResponse(call, mcp)), traceId);
+                    requestPayload(frame, call, mcp), toJson(toolResponse(call, mcp)), traceId);
             toolData.put("ingest_data", "true");
             gateway.processHttpProxy(toolData);
         }
@@ -299,13 +299,26 @@ public class ProviderGuardrailAction extends ActionSupport {
         return frame.sessionId != null && !frame.sessionId.trim().isEmpty();
     }
 
+    // A prompt webhook can also carry tool output. Only attribute unambiguous text to the user.
+    private static boolean isUserPrompt(Map<String, Object> input) {
+        if (input == null || (input.containsKey("role") && !"user".equals(input.get("role")))) {
+            return false;
+        }
+        Object results = input.get("tool_results");
+        if (results != null && (!(results instanceof List) || !((List<?>) results).isEmpty())) {
+            return false;
+        }
+        Object text = input.getOrDefault("text", input.get("body"));
+        return text instanceof String && !((String) text).trim().isEmpty();
+    }
+
     /**
      * Build the flat Akto envelope for processHttpProxy. Host names the collection
      * (one per provider); important metadata (webhook/request id, session, tenant,
      * model, actor) is carried through so it is recorded and available to policies.
      */
-    private Map<String, Object> buildEnvelope(ParsedRequest frame, ParsedRequest.ToolCall call,
-                                              String requestPayload, String responsePayload, String traceId) {
+    Map<String, Object> buildEnvelope(ParsedRequest frame, ParsedRequest.ToolCall call,
+                                      Map<String, Object> requestPayload, String responsePayload, String traceId) {
         String[] mcp = mcpTarget(call);
         String app = normalizeApp(frame.application);
         String host = mcp != null
@@ -326,9 +339,15 @@ public class ProviderGuardrailAction extends ActionSupport {
         tag.put("source", "ENDPOINT");
         tag.put(Constants.AKTO_GUARDRAIL_MODE, Constants.AKTO_GUARDRAIL_MODE_INLINE);
         tag.put(INFERENCE_HOOKS_TAG, provider.toLowerCase());
+        if (call != null || TOOL_CALL_EVENT.equals(frame.eventType)) {
+            tag.put("event_type", TOOL_CALL_EVENT);
+        } else if (isUserPrompt(requestPayload)) {
+            tag.put("event_type", "user_prompt");
+        }
         if (mcp != null) {
             tag.put(Constants.AKTO_MCP_SERVER_TAG, MCP_SERVER_TAG_VALUE);
             tag.put("mcp-client", agentTagValue(app));
+            tag.put("mcp_server_name", mcp[0]);
         } else {
             tag.put("gen-ai", "Gen AI");
             tag.put("ai-agent", agentTagValue(app));
@@ -385,7 +404,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         envelope.put("akto_connector", provider.toLowerCase());
         envelope.put("path", path);
         envelope.put("method", "POST");
-        envelope.put("requestPayload", requestPayload);
+        envelope.put("requestPayload", toJson(requestPayload));
         envelope.put("responsePayload", responsePayload);
         envelope.put("requestHeaders", toJson(requestHeaders));
         envelope.put("responseHeaders", toJson(responseHeaders));
