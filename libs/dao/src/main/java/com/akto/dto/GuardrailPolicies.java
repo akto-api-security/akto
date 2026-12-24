@@ -173,6 +173,9 @@ public class GuardrailPolicies {
     // Skip this policy for enterprise (work email) accounts.
     private boolean skipEnterpriseAccounts;
 
+    // Keep the raw first prompt with the conversation's intent record; off by default.
+    private boolean storeRawPrompt;
+
     public String getHexId() {
         if (this.id != null) {
             return this.id.toHexString();
