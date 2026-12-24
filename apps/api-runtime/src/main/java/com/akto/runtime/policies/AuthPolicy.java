@@ -25,7 +25,7 @@ public class AuthPolicy {
         }
 
         // Matches variations: x-api-key, x_api_key, api_key, api-key, apiKey, x-pass-key
-        String normalized = headerName.toLowerCase().replace("_", "").replace("-", "");
+        String normalized = headerName.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "");
         return normalized.contains("apikey") || normalized.contains("passkey");
     }
 
