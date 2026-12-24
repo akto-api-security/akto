@@ -1409,6 +1409,9 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                         samlGroupsComplete = true;
                     }
                 }
+                if (configType == ConfigType.ONELOGIN) {
+                    samlGroups = OneLoginOidc.splitGroups(samlGroups);
+                }
                 // over 150 groups Azure AD sends a link instead of the groups, so the list is not complete
                 for (String attribute : attributes.keySet()) {
                     if (attribute.endsWith("groups.link")) {
