@@ -90,8 +90,16 @@ public class AutomatedAgenticTestExecutor {
     /** useMemory: the run's choice about memory of earlier scans; null sends nothing (smart testing's default). */
     public PentestExecutionResult executeAgenticTest(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
                                                      Map<String, Object> runContext, Boolean useMemory) {
+        return executeAgenticTest(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory, null);
+    }
+
+    /**
+     * templateRequests: the requests the template's execute block built from testReq; null or empty sends none.
+     */
+    public PentestExecutionResult executeAgenticTest(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
+                                                     Map<String, Object> runContext, Boolean useMemory, List<RawApi> templateRequests) {
         try {
-            String body = buildRequestBody(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory);
+            String body = buildRequestBody(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory, templateRequests);
             RequestBody requestBody = RequestBody.create(body, MediaType.parse("application/json"));
 
             Request.Builder requestBuilder = new Request.Builder()
@@ -244,21 +252,13 @@ public class AutomatedAgenticTestExecutor {
     }
 
     private String buildRequestBody(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent) throws Exception {
-        return buildRequestBody(testReq, testSubType, userPrompt, smartAgent, null, null);
+        return buildRequestBody(testReq, testSubType, userPrompt, smartAgent, null, null, null);
     }
 
     private String buildRequestBody(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
-                                    Map<String, Object> runContext, Boolean useMemory) throws Exception {
+                                    Map<String, Object> runContext, Boolean useMemory, List<RawApi> templateRequests) throws Exception {
         OriginalHttpRequest req = testReq.getRequest();
         OriginalHttpResponse resp = testReq.getResponse();
-
-        Map<String, Object> requestMap = new HashMap<>();
-        requestMap.put("method", req.getMethod());
-        requestMap.put("url", req.getUrl());
-        requestMap.put("headers", flattenHeaders(req.getHeaders()));
-        requestMap.put("body", parseBodyToObject(req.getBody()));
-        requestMap.put("type", req.getType());
-        requestMap.put("queryParams", req.getQueryParams());
 
         Map<String, Object> responseMap = new HashMap<>();
         if (resp != null) {
@@ -269,17 +269,12 @@ public class AutomatedAgenticTestExecutor {
 
         Map<String, Object> payload = new HashMap<>();
         payload.put("testSubType", testSubType != null ? testSubType : "");
-        payload.put("request", requestMap);
+        payload.put("request", requestOf(req));
         payload.put("response", responseMap);
 
         // Digest credentials are kept outside the headers map (see DigestAuthParam): the Authorization
         // header only exists after the server's 401 challenge, so the service runs that exchange itself.
-        if (req.getDigestAuthUsername() != null && req.getDigestAuthPassword() != null) {
-            Map<String, String> digestAuth = new HashMap<>();
-            digestAuth.put("username", req.getDigestAuthUsername());
-            digestAuth.put("password", req.getDigestAuthPassword());
-            payload.put("digestAuth", digestAuth);
-        }
+        putDigestAuth(payload, req);
         if (userPrompt != null && !userPrompt.trim().isEmpty()) {
             payload.put("userPrompt", userPrompt.trim());
         }
@@ -292,8 +287,36 @@ public class AutomatedAgenticTestExecutor {
         if (useMemory != null) {
             payload.put("useMemory", useMemory);
         }
+        if (templateRequests != null && !templateRequests.isEmpty()) {
+            List<Map<String, Object>> requests = new ArrayList<>();
+            for (RawApi built : templateRequests) {
+                Map<String, Object> request = requestOf(built.getRequest());
+                putDigestAuth(request, built.getRequest());
+                requests.add(request);
+            }
+            payload.put("templateRequests", requests);
+        }
 
         return objectMapper.writeValueAsString(payload);
+    }
+
+    private Map<String, Object> requestOf(OriginalHttpRequest req) {
+        Map<String, Object> requestMap = new HashMap<>();
+        requestMap.put("method", req.getMethod());
+        requestMap.put("url", req.getUrl());
+        requestMap.put("headers", flattenHeaders(req.getHeaders()));
+        requestMap.put("body", parseBodyToObject(req.getBody()));
+        requestMap.put("type", req.getType());
+        requestMap.put("queryParams", req.getQueryParams());
+        return requestMap;
+    }
+
+    private static void putDigestAuth(Map<String, Object> target, OriginalHttpRequest req) {
+        if (req.getDigestAuthUsername() == null || req.getDigestAuthPassword() == null) return;
+        Map<String, String> digestAuth = new HashMap<>();
+        digestAuth.put("username", req.getDigestAuthUsername());
+        digestAuth.put("password", req.getDigestAuthPassword());
+        target.put("digestAuth", digestAuth);
     }
 
     private static Map<String, Object> smartAgentOf(SmartAgentConfig agent) {

@@ -229,6 +229,23 @@ class AutomatedAgenticTestExecutorTest {
     }
 
     @Test
+    void theRequestsTheTemplateBuiltAreSentOnlyWhenThereAreAny() throws Exception {
+        RawApi built = captured();
+        built.getRequest().getHeaders().put("authorization", Collections.singletonList("Bearer low"));
+        executor().executeAgenticTest(captured(), "X", null, null, null, null, Collections.singletonList(built));
+        JsonNode requests = sent().get("templateRequests");
+        assertEquals(1, requests.size());
+        assertEquals("GET", requests.get(0).get("method").asText());
+        assertEquals("Bearer low", requests.get(0).get("headers").get("authorization").asText());
+        assertFalse(sent().get("request").get("headers").has("authorization"));
+
+        executor().executeAgenticTest(captured(), "X", null, null, null, null, Collections.emptyList());
+        assertFalse(sent().has("templateRequests"));
+        executor().executeAgenticTest(captured(), "X", null, null, null);
+        assertFalse(sent().has("templateRequests"));
+    }
+
+    @Test
     void theDefaultExecutorUsesTheConfiguredService() {
         // only builds the client; nothing is sent
         assertNotNull(new AutomatedAgenticTestExecutor());
