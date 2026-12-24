@@ -77,6 +77,22 @@ func (m chatMessage) fromUser() bool {
 	return role == "user" || role == "human"
 }
 
+// text joins the text parts only: a user message can also carry tool results and images.
+func (m chatMessage) text() string {
+	parts, ok := m.Content.([]any)
+	if !ok {
+		text, _ := m.Content.(string)
+		return text
+	}
+	parts = slices.DeleteFunc(slices.Clone(parts), func(part any) bool {
+		fields, _ := part.(map[string]any)
+		kind, typed := fields["type"]
+		return typed && kind != "text" && kind != "input_text"
+	})
+	text, _ := coerceValueToString(parts)
+	return text
+}
+
 type chatEnvelope struct {
 	Text, Prompt, Response string
 	Messages               []chatMessage
@@ -112,7 +128,7 @@ func parseChat(raw string, response bool) (body chatEnvelope, ok bool) {
 	return body, true
 }
 
-// userText returns the newest user message, or the conversation's first one.
+// userText returns the newest user message with text, or the conversation's first one.
 func (e chatEnvelope) userText(first bool) string {
 	if e.Text != "" {
 		return e.Text
@@ -121,9 +137,10 @@ func (e chatEnvelope) userText(first bool) string {
 	if !first {
 		slices.Reverse(messages)
 	}
-	if i := slices.IndexFunc(messages, chatMessage.fromUser); i >= 0 {
-		text, _ := coerceValueToString(messages[i].Content)
-		return text
+	for _, m := range messages {
+		if text := m.text(); m.fromUser() && strings.TrimSpace(text) != "" {
+			return text
+		}
 	}
 	for _, field := range []any{e.Prompt, e.UserInput, e.ChatInput, e.UserPrompt} {
 		if text, ok := coerceValueToString(field); ok {
