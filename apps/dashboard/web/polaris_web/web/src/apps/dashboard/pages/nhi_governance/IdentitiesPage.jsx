@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { produce } from "immer";
-import { Badge, Box, Card, Checkbox, Divider, HorizontalGrid, HorizontalStack, Icon, Modal, Select, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
+import { Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Link, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
 import { KeyMajor, SearchMinor } from "@shopify/polaris-icons";
 import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCards";
+import Dropdown from "../../components/layouts/Dropdown";
 import DateRangeFilter from "../../components/layouts/DateRangeFilter";
 import SpinnerCentered from "../../components/progress/SpinnerCentered";
 import AgGridTable from "@/apps/dashboard/components/tables/AgGridTable";
@@ -12,6 +13,7 @@ import { isAgenticSecurityCategory } from "@/apps/main/labelHelper";
 import values from "@/util/values";
 import AgenticStatsCard from "../observe/agentic/AgenticStatsCard";
 import AgenticTopListCard from "../observe/agentic/AgenticTopListCard";
+import { inventoryAgentPath } from "../observe/agent_discovery/inventory/inventoryUtils";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import observeRequests from "../observe/api";
 import { formatRelativeTime } from "./nhiUtils";
@@ -134,15 +136,26 @@ const COL_DEFS = [
 
 const usedByCell = ({ data }) => {
     if (!data) return null;
-    const gateway = isAwsIdentity(data) && data.metadata?.discovery?.resourceType !== "GATEWAY" && awsIdentityDetails(data).gateway;
-    return twoLine(<AssetIcon assetTagValue={data.agentName} />, data.agentName || "—", gateway ? `via ${gateway}` : "");
+    const links = data.metadata?.workloads || [];
+    if (!links.length) return data.agentName || "—";
+    const gateway = links.length === 1 && isAwsIdentity(data) && awsIdentityDetails(data).gateway;
+    return (
+        <VerticalStack gap="0">
+            {links.map(({ id, name }) => (
+                <Text key={id} as="span" variant="bodyMd" truncate>
+                    <Link url={inventoryAgentPath(id)}>{name}</Link>
+                </Text>
+            ))}
+            {gateway && <Text as="span" variant="bodySm" color="subdued" truncate>via {gateway}</Text>}
+        </VerticalStack>
+    );
 };
 
 const ARGUS_COLUMNS = [
     { ...COL_DEFS.find(c => c.field === "identityName"), flex: 1 },
     { field: "agentName", headerName: "Used by", minWidth: 180, flex: 1,
-        headerTooltip: "The workload or IAM user linked to this identity in discovery. A gateway appears below the workload when applicable.",
-        cellRenderer: usedByCell },
+        headerTooltip: "Open a discovered workload that references this identity. Configuration alone does not prove runtime use.",
+        autoHeight: true, cellRenderer: usedByCell },
     { field: "access", headerName: "Configured use", minWidth: 260, flex: 1.4, cellRenderer: accessCell,
         headerTooltip: "Tools and roles from configuration. This does not confirm runtime activity or granted permissions." },
     { field: "ownerEmail", headerName: "Owner / Creator", minWidth: 180, flex: 1,
@@ -254,7 +267,7 @@ export default function IdentitiesPage() {
             identityType: typeFilter || undefined,
             ownerCategory: ownerCategory || undefined,
             sourceTypes: isArgus ? selectedSource.types : undefined,
-            usedFor: usedForTab === "all" ? undefined : usedForTab,
+            usedFor: isArgus || usedForTab === "all" ? undefined : usedForTab,
         }).then((res) => ({ value: (res.identities || []).map((i) => shapeRow(i, res.violationCounts[i.hexId])), total: res.total || 0 }));
     }, [startTimestamp, endTimestamp, lifecycle, typeFilter, ownerCategory, usedForTab, isArgus, selectedSource]);
 
@@ -277,7 +290,8 @@ export default function IdentitiesPage() {
     const handleDelete = async () => {
         setDeleting(true);
         try {
-            await observeRequests.deleteNhiIdentities(selectedRows.map((r) => r.hexId));
+            await observeRequests.deleteNhiIdentities(selectedRows.flatMap(row => isAwsIdentity(row) && row.metadata?.workloads?.length
+                ? row.metadata.workloads.map(link => link.identityId) : [row.hexId]));
             func.setToast(true, false, `${selectedRows.length} identit${selectedRows.length > 1 ? "ies" : "y"} deleted`);
             setShowDeleteModal(false);
             refresh();
@@ -304,10 +318,11 @@ export default function IdentitiesPage() {
                         onClearButtonClick={() => onChange("")}
                     />
                 </Box>
-                {isArgus && <>
-                    <Select label="Source" labelHidden options={sources} value={selectedSource.value} onChange={setSource} />
-                    <Checkbox label="MCP connections only" checked={usedForTab === "MCP_SERVER"} onChange={checked => setUsedForTab(checked ? "MCP_SERVER" : "all")} />
-                </>}
+                {isArgus && (
+                    <Box width="220px">
+                        <Dropdown id="nhi-source" menuItems={sources} initial={selectedSource.value} selected={setSource} />
+                    </Box>
+                )}
                 {!isArgus && <FilterToggleButtons
                     options={LIFECYCLE.map((l) => l.label)}
                     selected={lifecycle ? [LIFECYCLE.find((l) => l.key === lifecycle).label] : []}
@@ -316,7 +331,7 @@ export default function IdentitiesPage() {
                 />}
             </HorizontalStack>
         </Box>
-    ), [lifecycle, isArgus, sources, selectedSource, usedForTab]);
+    ), [lifecycle, isArgus, sources, selectedSource]);
 
     const summaryCards = !stats ? (
         <Card key="summary-cards"><SpinnerCentered /></Card>
@@ -408,7 +423,7 @@ export default function IdentitiesPage() {
                 searchPlaceholder={isArgus ? "Search by identity or workload" : "Filter by identity or AI agent"}
                 renderSearch={renderSearch}
                 themeParams={THEME_PARAMS}
-                onRowClicked={(e) => e.data && setFlyout(e.data)}
+                onRowClicked={(e) => e.data && !e.event?.target?.closest?.("a") && setFlyout(e.data)}
                 getRowStyle={() => ({ cursor: "pointer" })}
                 rowSelection={ROW_SELECTION}
                 selectionColumnDef={SELECTION_COLUMN_DEF}
@@ -440,7 +455,7 @@ export default function IdentitiesPage() {
         <>
             <PageWithMultipleCards
                 title={title}
-                subtitle={isArgus ? "See which workloads are configured to use each identity. Filter by source or MCP connection." : "Non-human identities your AI agents hold on your devices: who owns them, where they live and what they reach."}
+                subtitle={isArgus ? "See which workloads are configured to use each identity. Filter by discovery source." : "Non-human identities your AI agents hold on your devices: who owns them, where they live and what they reach."}
                 isFirstPage
                 secondaryActions={
                     <DateRangeFilter
@@ -463,7 +478,7 @@ export default function IdentitiesPage() {
                 secondaryActions={[{ content: "Cancel", onAction: () => setShowDeleteModal(false) }]}
             >
                 <Modal.Section>
-                    <Text variant="bodyMd">The selected identities will be deleted. This cannot be undone.</Text>
+                    <Text variant="bodyMd">{isArgus ? "Deleting an identity removes its records for all workloads shown in Used by. This cannot be undone." : "The selected identities will be deleted. This cannot be undone."}</Text>
                 </Modal.Section>
             </Modal>
         </>

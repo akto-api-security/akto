@@ -48,7 +48,7 @@ function detailsOf(identity, technical = false) {
     if (isAwsIdentity(identity)) {
         const discovery = meta.discovery || {};
         if (!technical) return [
-            { label: discovery.resourceType === "IAM_USER" ? "IAM user" : "Used by", value: identity.agentName },
+            { label: "Used by", value: meta.workloads?.map(link => link.name).join(", ") || identity.agentName },
             { label: "AWS key status", value: meta.credentialStatus },
             { label: "Key expires", value: meta.credentialExpiry },
             { label: "Key last used", value: meta.lastUsedAt },

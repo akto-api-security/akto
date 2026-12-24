@@ -2,6 +2,8 @@ package com.akto.action;
 
 import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.context.Context;
+import com.akto.dto.ApiCollection;
+import com.akto.util.Constants;
 import com.akto.util.enums.GlobalEnums;
 import com.akto.dao.nhi_governance.NhiIdentityDao;
 import com.akto.dao.nhi_governance.NhiViolationDao;
@@ -13,6 +15,7 @@ import com.mongodb.client.MongoCursor;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Accumulators;
 import com.mongodb.client.model.Aggregates;
+import com.mongodb.client.model.Facet;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
@@ -113,7 +116,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
 
     private static void joinDiscovery(List<Bson> pipeline, boolean details) {
         if (Context.contextSource.get() != GlobalEnums.CONTEXT_SOURCE.AGENTIC) return;
-        Document fields = new Document("resourceName", 1).append("resourceArn", 1);
+        Document fields = new Document("resourceName", 1).append("resourceArn", 1).append("resourceType", 1);
         if (details) {
             for (String field : Arrays.asList("ownership", "creator", "foundationModel", "executionRoleArn", "gatewayTargets",
                     "gateways", "runtimeArn", "actionGroups", "remoteMcpServers", "resourceType", "discoveryWarnings")) {
@@ -121,21 +124,44 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             }
         }
         Document lookup = new Document("from", ApiCollectionsDao.instance.getCollName())
-                .append("let", new Document("collection", "$agentCollectionId").append("resource", "$deviceId"))
+                .append("let", new Document("collection", "$agentCollectionId").append("resource", "$deviceId").append("seen", "$metadata.observedAt"))
                 .append("pipeline", Arrays.asList(
-                        new Document("$match", new Document("$expr", new Document("$eq", Arrays.asList("$_id", "$$collection")))),
-                        new Document("$project", new Document("details", new Document("$mergeObjects",
+                        new Document("$match", new Document("$expr", new Document("$eq", Arrays.asList("$_id", "$$collection")))
+                                .append(ApiCollection._DEACTIVATED, new Document("$ne", true))
+                                .append(ApiCollection._TYPE, new Document("$ne", ApiCollection.Type.API_GROUP.name()))
+                                .append("tagsList.keyName", new Document("$in", Arrays.asList(Constants.AKTO_GEN_AI_TAG, Constants.AKTO_MCP_SERVER_TAG)))
+                                .append("tagsList", new Document("$not", new Document("$elemMatch", new Document("keyName",
+                                        Constants.AKTO_ENDPOINT_SOURCE_TAG).append("value", Constants.AKTO_ENDPOINT_SOURCE_VALUE))))),
+                        new Document("$project", new Document("awsDiscovery.observedAt", 1).append("details", new Document("$mergeObjects",
                                 Arrays.asList("$awsDiscovery", "$awsDiscoveryPartial")))),
-                        new Document("$match", new Document("$expr", new Document("$eq", Arrays.asList("$details.resourceArn", "$$resource")))),
+                        new Document("$match", new Document("details.resourceType", new Document("$in", Arrays.asList("AGENT", "HARNESS", "RUNTIME")))
+                                .append("$expr", new Document("$and", Arrays.asList(
+                                        new Document("$eq", Arrays.asList("$details.resourceArn", "$$resource")),
+                                        new Document("$gte", Arrays.asList("$$seen", "$awsDiscovery.observedAt")))))),
                         new Document("$replaceRoot", new Document("newRoot", "$details")),
                         new Document("$project", fields)))
                 .append("as", "joinedDiscovery");
         pipeline.add(new Document("$lookup", lookup));
+        pipeline.add(Aggregates.match(Filters.or(
+                Filters.nin(NhiIdentity.SOURCE_TYPE, "AWS_BEDROCK", "AWS_AGENTCORE"),
+                Filters.exists("joinedDiscovery.0"))));
         Document additions = new Document(NhiIdentity.AGENT_NAME, new Document("$ifNull", Arrays.asList(
                 new Document("$arrayElemAt", Arrays.asList("$joinedDiscovery.resourceName", 0)), "$agentName")));
         if (details) additions.append("metadata.discovery", new Document("$arrayElemAt", Arrays.asList("$joinedDiscovery", 0)));
         pipeline.add(new Document("$addFields", additions));
         pipeline.add(new Document("$project", new Document("joinedDiscovery", 0)));
+    }
+
+    private static void groupWorkloadLinks(List<Bson> pipeline) {
+        Document key = new Document("$cond", Arrays.asList(
+                new Document("$in", Arrays.asList("$sourceType", Arrays.asList("AWS_BEDROCK", "AWS_AGENTCORE"))),
+                "$source", "$_id"));
+        pipeline.add(Aggregates.sort(Sorts.ascending("_id")));
+        pipeline.add(Aggregates.group(key, Accumulators.first("row", "$$ROOT"),
+                Accumulators.push("links", new Document("id", "$agentCollectionId").append("name", "$agentName")
+                        .append("identityId", new Document("$toString", "$_id")))));
+        pipeline.add(new Document("$set", new Document("row.metadata.workloads", "$links")));
+        pipeline.add(new Document("$replaceRoot", new Document("newRoot", "$row")));
     }
 
     private static String mapIdentitySortField(String key) {
@@ -209,20 +235,21 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
                     matchConditions.add(Filters.eq(NhiIdentity.STATUS, "INACTIVE"));
                 }
             }
+            boolean argus = Context.contextSource.get() == GlobalEnums.CONTEXT_SOURCE.AGENTIC;
             Bson search = null;
             if (StringUtils.isNotBlank(queryValue)) {
                 String q = Pattern.quote(queryValue.trim());
                 search = Filters.or(Filters.regex(NhiIdentity.IDENTITY_NAME, q, "i"),
-                        Filters.regex(NhiIdentity.AGENT_NAME, q, "i"));
+                        Filters.regex(argus ? "metadata.workloads.name" : NhiIdentity.AGENT_NAME, q, "i"));
             }
-            boolean searchDiscovery = search != null && Context.contextSource.get() == GlobalEnums.CONTEXT_SOURCE.AGENTIC;
-            if (search != null && !searchDiscovery) matchConditions.add(search);
+            if (search != null && !argus) matchConditions.add(search);
             Bson matchFilter = combineIdentityMatch(matchConditions);
             List<Bson> pipeline = new ArrayList<>();
             pipeline.add(Aggregates.match(matchFilter));
-            if (searchDiscovery) {
+            if (argus) {
                 joinDiscovery(pipeline, false);
-                pipeline.add(Aggregates.match(search));
+                groupWorkloadLinks(pipeline);
+                if (search != null) pipeline.add(Aggregates.match(search));
                 List<Bson> counts = new ArrayList<>(pipeline);
                 counts.add(Aggregates.count());
                 Document count = NhiIdentityDao.instance.getMCollection().aggregate(counts, Document.class).first();
@@ -269,6 +296,9 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
         try {
             List<Bson> baseConditions = buildIdentityMatchConditions();
             Bson baseFilter = combineIdentityMatch(baseConditions);
+            if (Context.contextSource.get() == GlobalEnums.CONTEXT_SOURCE.AGENTIC) {
+                return workloadStats(baseFilter);
+            }
             statTotal = NhiIdentityDao.instance.count(baseFilter);
 
             int nowEpoch = (int) (System.currentTimeMillis() / 1000);
@@ -328,9 +358,6 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             }
 
             statByType = countBy(baseFilter, NhiIdentity.IDENTITY_TYPE, 0);
-            if (Context.contextSource.get() == GlobalEnums.CONTEXT_SOURCE.AGENTIC) {
-                statBySource = countBy(baseFilter, NhiIdentity.SOURCE_TYPE, 0);
-            }
             statByUsedFor = countBy(baseFilter, NhiIdentity.USED_FOR, 0);
             statTopAgents = countBy(baseFilter, NhiIdentity.AGENT_NAME, TOP_LIST_SIZE);
 
@@ -348,6 +375,83 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             addActionError(e.getMessage());
             return Action.ERROR.toUpperCase();
         }
+    }
+
+    private static List<BasicDBObject> buckets(Document stats, String key) {
+        List<BasicDBObject> rows = new ArrayList<>();
+        for (Document bucket : stats.getList(key, Document.class)) rows.add(new BasicDBObject(bucket));
+        return rows;
+    }
+
+    private static long countFacet(Document stats, String key) {
+        List<Document> rows = stats.getList(key, Document.class);
+        return rows.isEmpty() ? 0 : ((Number) rows.get(0).get("count")).longValue();
+    }
+
+    private String workloadStats(Bson filter) {
+        int now = Context.now();
+        List<Bson> pipeline = new ArrayList<>();
+        pipeline.add(Aggregates.match(filter));
+        joinDiscovery(pipeline, false);
+        groupWorkloadLinks(pipeline);
+        List<Facet> facets = new ArrayList<>();
+        for (String field : Arrays.asList(NhiIdentity.IDENTITY_TYPE, NhiIdentity.SOURCE_TYPE, NhiIdentity.USED_FOR)) {
+            facets.add(new Facet(field, Aggregates.sortByCount("$" + field)));
+        }
+        facets.add(new Facet("agents", Aggregates.unwind("$metadata.workloads"),
+                Aggregates.sortByCount("$metadata.workloads.name"), Aggregates.limit(TOP_LIST_SIZE)));
+        facets.add(new Facet("owners", Aggregates.sortByCount("$" + NhiIdentity.OWNER_EMAIL_CATEGORY)));
+        facets.add(new Facet("disabled", Aggregates.match(Filters.eq(NhiIdentity.STATUS, "INACTIVE")), Aggregates.count()));
+        facets.add(new Facet("total", Aggregates.count()));
+        for (String state : LIFECYCLE_STATES) {
+            facets.add(new Facet(state, Aggregates.match(lifecycleFilter(state, now)), Aggregates.count()));
+        }
+        Bson soon = Aggregates.match(Filters.and(lifecycleFilter("EXPIRING_SOON", now), Filters.ne(NhiIdentity.STATUS, "INACTIVE")));
+        facets.add(new Facet("soon", soon, Aggregates.count()));
+        facets.add(new Facet("violating", Aggregates.match(Filters.in("metadata.workloads.identityId",
+                violatingIdentityIds == null ? new ArrayList<String>() : violatingIdentityIds)), Aggregates.count()));
+        List<Bson> violations = new ArrayList<>();
+        violations.add(Aggregates.unwind("$metadata.workloads"));
+        violations.add(new Document("$set", new Document("linkId", new Document("$toObjectId", "$metadata.workloads.identityId"))));
+        violations.add(Aggregates.lookup(NhiViolationDao.instance.getCollName(), "linkId", "identities._id", "issues"));
+        violations.add(Aggregates.unwind("$issues"));
+        violations.add(Aggregates.match(Filters.and(Filters.eq("issues.contextSource", "AGENTIC"), Filters.ne("issues.status", "Fixed"))));
+        if (startTimestamp > 0 && endTimestamp > 0) {
+            violations.add(Aggregates.match(Filters.and(Filters.gte("issues.discoveredAt", startTimestamp),
+                    Filters.lte("issues.discoveredAt", endTimestamp))));
+        }
+        violations.add(Aggregates.group("$issues._id", Accumulators.first("severity", "$issues.severity")));
+        violations.add(Aggregates.sortByCount("$severity"));
+        facets.add(new Facet("issues", violations));
+        List<Bson> statsPipeline = new ArrayList<>(pipeline);
+        statsPipeline.add(Aggregates.facet(facets));
+        Document stats = NhiIdentityDao.instance.getMCollection().aggregate(statsPipeline, Document.class).first();
+        statTotal = countFacet(stats, "total");
+        statDisabled = countFacet(stats, "disabled");
+        statWithViolations = countFacet(stats, "violating");
+        statByType = buckets(stats, NhiIdentity.IDENTITY_TYPE);
+        statBySource = buckets(stats, NhiIdentity.SOURCE_TYPE);
+        statByUsedFor = buckets(stats, NhiIdentity.USED_FOR);
+        statTopAgents = buckets(stats, "agents");
+        statViolationsBySeverity = buckets(stats, "issues");
+        statOwnerCategories = new HashMap<>();
+        for (BasicDBObject row : buckets(stats, "owners")) {
+            String category = row.getString("_id");
+            if (!"enterprise".equals(category) && !"personal".equals(category)) category = "unknown";
+            statOwnerCategories.merge(category, row.getLong("count"), Long::sum);
+        }
+        statLifecycle = new HashMap<>();
+        for (String state : LIFECYCLE_STATES) statLifecycle.put(state, countFacet(stats, state));
+        statExpired = statLifecycle.get("EXPIRED");
+        statExpiringSoon = countFacet(stats, "soon");
+        expiringSoon = new ArrayList<>();
+        if (statExpiringSoon > 0) {
+            pipeline.add(soon);
+            pipeline.add(Aggregates.sort(Sorts.ascending(NhiIdentity.EXPIRY_DATE)));
+            pipeline.add(Aggregates.limit(TOP_LIST_SIZE));
+            NhiIdentityDao.instance.getMCollection().aggregate(pipeline).into(expiringSoon);
+        }
+        return Action.SUCCESS.toUpperCase();
     }
 
     private static final String[] LIFECYCLE_STATES = {"EXPIRED", "EXPIRING_SOON", "NO_EXPIRY", "HEALTHY"};
@@ -395,7 +499,6 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     private static List<BasicDBObject> countBy(Bson filter, String field, int limit) {
         List<Bson> pipeline = new ArrayList<>();
         pipeline.add(Aggregates.match(filter));
-        if (NhiIdentity.AGENT_NAME.equals(field)) joinDiscovery(pipeline, false);
         pipeline.add(Aggregates.group("$" + field, Accumulators.sum("count", 1)));
         pipeline.add(Aggregates.sort(Sorts.descending("count")));
         if (limit > 0) pipeline.add(Aggregates.limit(limit));
