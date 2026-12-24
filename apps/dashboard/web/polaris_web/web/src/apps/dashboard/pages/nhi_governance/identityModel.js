@@ -156,16 +156,39 @@ export function awsIdentityLogo(identity) {
 
 const expiryDateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
+export function awsSecretStatus(identity) {
+    const { identityType, metadata: meta = {} } = identity;
+    if (identityType === "IAM role") return ["N/A", "IAM roles use temporary session credentials. The role itself has no static token."];
+    if (identityType === "Workload identity") return ["N/A", "AgentCore issues short-lived tokens for this identity. Each session has its own expiry."];
+    if (meta.inspection === "Provider access denied" || meta.inspection === "Provider lookup failed") {
+        return ["Unknown", meta.inspection];
+    }
+    if (identityType === "OAuth provider") {
+        return ["Unknown", "The provider stores OAuth client configuration. User access tokens expire separately."];
+    }
+    if (meta.expirySource === "No embedded expiry") return ["Unknown", "Secret read successfully. No supported expiry was found in the value."];
+    if (meta.expirySource === "Access denied") return ["Unknown", "AWS denied the secret read. Check Secrets Manager and KMS permissions."];
+    if (meta.expirySource === "Inspection disabled") return ["Unknown", "Secret inspection was disabled or outside the configured scope."];
+    if (accessTokenExpiry(identity)) return ["Read", meta.expirySource || "Token expiry"];
+    return ["Unknown", meta.expirySource || (meta.secretArn ? "Secret referenced. No inspection result was reported." : "No secret reference was reported.")];
+}
+
 export function awsExpiry(identity) {
     const meta = identity.metadata || {};
-    const reported = Number(identity.expiryDate) || Date.parse(meta.credentialExpiry) / 1000;
+    const [status] = awsSecretStatus(identity);
+    if (status === "N/A") return [status];
     const embedded = accessTokenExpiry(identity);
-    const seconds = reported || embedded || Date.parse(meta.declaredExpiry) / 1000;
-    if (!(seconds > 0) || seconds > 253402300799) {
-        return ["-"];
-    }
-    const source = reported ? expiryText(seconds) : embedded ? meta.expirySource || "Token expiry" : "Declared expiry";
-    return [expiryDateFormat.format(seconds * 1000), source];
+    const candidates = [
+        [Number(identity.expiryDate), ""],
+        [Date.parse(meta.credentialExpiry) / 1000, ""],
+        [embedded, meta.expirySource || "Token expiry"],
+        [Date.parse(meta.declaredExpiry) / 1000, "Declared expiry"],
+    ];
+    const match = candidates.find(([seconds]) => seconds > 0 && seconds <= 253402300799);
+    if (match) return [expiryDateFormat.format(match[0] * 1000), match[1] || expiryText(match[0])];
+    if (identity.identityType === "OAuth provider") return ["Unknown", meta.inspection || "Session-specific"];
+    const reason = meta.expirySource === "No embedded expiry" ? "No embedded date" : meta.expirySource || meta.inspection;
+    return ["Unknown", reason || "No expiry reported"];
 }
 
 export function awsUsage(identity) {

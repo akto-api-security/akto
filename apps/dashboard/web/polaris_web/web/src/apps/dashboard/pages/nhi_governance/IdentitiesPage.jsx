@@ -166,7 +166,7 @@ const ARGUS_COLUMNS = [
         headerTooltip: "An owner is responsible for the identity or workload. A creator set it up. A dash means neither was reported.",
         cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsAttribution(data)) : ownerCell({ data })) },
     { field: "expiryDate", headerName: "Expires", width: 158,
-        headerTooltip: "Dates are in UTC. A dash means no expiry date is available.",
+        headerTooltip: "Dates are in UTC. N/A means the identity has no fixed token. Unknown means a credential expiry could not be determined.",
         cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsExpiry(data)) : expiresCell({ data })) },
     COL_DEFS.find(c => c.field === "violations"),
 ];

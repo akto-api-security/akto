@@ -11,7 +11,7 @@ import DetailGrid from "../observe/agentic/DetailGrid";
 import observeRequests from "../observe/api";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import { formatRelativeTime } from "./nhiUtils";
-import { accessTokenExpiry, agentDisplayName, awsIdentityDetails, awsExpiry, awsIdentityLogo, awsIdentitySummary, awsUsage, knownOwner, expiryText, fingerprintOf, isAwsIdentity, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
+import { accessTokenExpiry, agentDisplayName, awsIdentityDetails, awsExpiry, awsIdentityLogo, awsIdentitySummary, awsSecretStatus, awsUsage, knownOwner, expiryText, fingerprintOf, isAwsIdentity, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
 import { buildIdentityFootprint, IDENTITY_FOOTPRINT_LEGEND } from "./identityFootprint";
 import "../../components/layouts/style.css";
 
@@ -63,11 +63,12 @@ function detailsOf(identity, technical = false) {
             { label: "Workload owner", value: knownOwner(discovery.ownership?.owner) },
             { label: "Workload creator tag", value: discovery.ownership?.declaredCreator },
             { label: "Created by (CloudTrail)", value: discovery.creator?.principal },
-            { label: "Secret stored in", value: meta.secretArn && meta.storage },
+            { label: "Credential storage", value: meta.secretArn && meta.storage },
+            { label: "Secret purpose", value: meta.secretPurpose },
+            { label: "Token / secret", value: awsSecretStatus(identity)[1] },
             { label: "Declared type", value: meta.declaredCredentialType },
             { label: "Requested scopes", value: meta.scope },
             { label: "Token expiry", value: accessTokenExpiry(identity) ? func.prettifyEpoch(accessTokenExpiry(identity)) : null },
-            { label: "Expiry source", value: meta.expirySource },
             { label: "Declared expiry", value: meta.declaredExpiry },
             { label: "Partial discovery", value: discovery.discoveryWarnings?.join(", ") || meta.discoveryWarnings?.join(", ") },
         ].filter(({ value }) => value);
