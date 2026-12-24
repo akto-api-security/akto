@@ -115,6 +115,11 @@
 
     <dependencies>
         <dependency>
+            <groupId>com.knuddels</groupId>
+            <artifactId>jtokkit</artifactId>
+            <version>1.1.0</version>
+        </dependency>
+        <dependency>
             <groupId>org.apache.struts</groupId>
             <artifactId>struts2-core</artifactId>
             <!-- Struts 6.x (javax line, runs on Java 8+): clears the 2.5.33 Critical/High CVEs.

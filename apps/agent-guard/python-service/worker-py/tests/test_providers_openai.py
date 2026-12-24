@@ -8,6 +8,7 @@ import pytest
 import providers
 from providers import AnthropicProvider, FallbackProvider, GemmaFastProvider, OpenAIProvider
 from settings import settings
+from token_usage import collect_usage
 
 US = "https://us.api.openai.com/v1"
 B64 = "iVBORw0KGgo="
@@ -151,3 +152,22 @@ async def test_anthropic_primary_failure_falls_back_to_openai(fake, monkeypatch)
     assert await fb.complete("hi") == "SAFE"
     [call] = client.calls
     assert call["url"] == f"{US}/chat/completions" and call["json"]["store"] is False
+
+
+async def test_openai_usage_is_recorded_once(fake):
+    fake({**_openai_reply("SAFE"), "usage": {"prompt_tokens": 12, "completion_tokens": 1}})
+    with collect_usage() as usage:
+        assert await OpenAIProvider("sk-test", "gpt-6-luna", base_url=US).complete("hi") == "SAFE"
+    assert usage.headers() == {
+        "X-Akto-Input-Tokens": "12",
+        "X-Akto-Output-Tokens": "1",
+        "X-Akto-Model-Calls": "1",
+        "X-Akto-Model-Calls-With-Usage": "1",
+    }
+
+
+async def test_missing_usage_still_counts_the_call(fake):
+    fake(_openai_reply("SAFE"))
+    with collect_usage() as usage:
+        await OpenAIProvider("sk-test", "gpt-6-luna", base_url=US).complete("hi")
+    assert usage.headers() == {"X-Akto-Model-Calls": "1", "X-Akto-Model-Calls-With-Usage": "0"}

@@ -19,6 +19,7 @@ import (
 	"github.com/akto-api-security/guardrails-service/pkg/filecache"
 	"github.com/akto-api-security/guardrails-service/pkg/fileprocessor"
 	"github.com/akto-api-security/guardrails-service/pkg/session"
+	"github.com/akto-api-security/guardrails-service/pkg/tokenusage"
 	"github.com/akto-api-security/guardrails-service/pkg/validator"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -152,7 +153,7 @@ func (h *ValidationHandler) ValidateFile(c *gin.Context) {
 		Source:         "file",
 	}
 
-	ctx := c.Request.Context()
+	ctx, usage := tokenusage.Collect(c.Request.Context())
 	cacheScope := h.fileCacheScope(c, meta)
 	var fileResults []*fileResult
 
@@ -175,6 +176,7 @@ func (h *ValidationHandler) ValidateFile(c *gin.Context) {
 		zap.Int("fileCount", len(inputs)),
 		zap.Int("allowedCount", allowedCount),
 		zap.String("sessionID", sessionID))
+	usage.WriteHeaders(c.Writer.Header())
 	h.writeMultiFileResponse(c, fileResults, dropped)
 }
 
