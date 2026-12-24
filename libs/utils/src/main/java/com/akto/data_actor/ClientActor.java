@@ -5333,7 +5333,7 @@ public class ClientActor extends DataActor {
             BasicDBObject responseObj = BasicDBObject.parse(responseBody);
             Object urlObj = responseObj.get("connectionUrl");
             if (urlObj != null) {
-                return urlObj.toString();
+                return withCapturedQuery(urlObj.toString(), collectionId, responseObj);
             }
             loggerMaker.errorAndAddToDb("fetchWebSocketConnectionUrl: connectionUrl not found in response body: " + responseBody, LoggerMaker.LogDb.TESTING);
         } catch (Exception e) {
@@ -5341,6 +5341,30 @@ public class ClientActor extends DataActor {
             throw e;
         }
         return null;
+    }
+
+    /**
+     * An API's URL is stored without its query, but a handshake often needs it: a Socket.IO server refuses one
+     * without EIO=, and sessions and tokens are often passed there. It is taken from the connection's latest sample.
+     */
+    private String withCapturedQuery(String connectionUrl, int collectionId, BasicDBObject connection) {
+        String apiUrl = connection.getString("url");
+        String method = connection.getString("method");
+        if (connectionUrl.indexOf('?') >= 0 || apiUrl == null || method == null) {
+            return connectionUrl;
+        }
+        SampleData sampleData = fetchSampleDataById(collectionId, apiUrl, URLMethods.Method.fromString(method));
+        List<String> samples = sampleData != null ? sampleData.getSamples() : null;
+        if (samples == null || samples.isEmpty()) {
+            loggerMaker.infoAndAddToDb("fetchWebSocketConnectionUrl: no sample to take the query from, collectionId: " + collectionId, LoggerMaker.LogDb.TESTING);
+            return connectionUrl;
+        }
+        return appendQuery(connectionUrl, BasicDBObject.parse(samples.get(samples.size() - 1)).getString("path"));
+    }
+
+    static String appendQuery(String connectionUrl, String samplePath) {
+        int query = samplePath == null ? -1 : samplePath.indexOf('?');
+        return query < 0 ? connectionUrl : connectionUrl + samplePath.substring(query);
     }
     
     public List<AgentQueryRecord> fetchAgentQueryRecords(String messageId) {

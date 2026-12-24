@@ -1,17 +1,18 @@
 package com.akto.testing;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.concurrent.TimeoutException;
 import okhttp3.WebSocket;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 public class WebSocketConnectionSocketIoTest {
 
@@ -70,5 +71,26 @@ public class WebSocketConnectionSocketIoTest {
         WebSocket socket = mock(WebSocket.class);
         open("wss://host/ws", socket).onClosing(socket, 1008, "policy");
         verify(socket).close(1008, null);
+    }
+
+    @Test
+    public void savedEventIsSentAsAnEventPacketAndADisconnectIsNotAReply() throws Exception {
+        WebSocket socket = mock(WebSocket.class);
+        when(socket.send(anyString())).thenReturn(true);
+        WebSocketConnection connection = open("wss://h/socket.io/?EIO=4&transport=websocket", socket);
+        connection.onMessage("40{}");
+        connection.sendMessage("[\"processInput\",{}]");
+        verify(socket).send("42[\"processInput\",{}]");
+        connection.onMessage("41");
+        assertThrows(WebSocketConnection.ClosedException.class, () -> connection.collectReplies(1000, 10));
+    }
+
+    @Test
+    public void socketIoIsRecognisedByItsRequiredUrlParameterOnly() throws Exception {
+        WebSocket socket = mock(WebSocket.class);
+        WebSocketConnection connection = open("wss://h/socket.io/", socket);
+        connection.waitForConnection(20);
+        connection.onMessage("0{}");
+        verify(socket, never()).send(anyString());
     }
 }
