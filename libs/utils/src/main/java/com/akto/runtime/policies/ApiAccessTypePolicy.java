@@ -160,7 +160,9 @@ public class ApiAccessTypePolicy {
                 /*
                  * matches ipv4 and ipv6 CIDR and subnet ranges.
                  */
-                return CoreHTTPClient.ipContains(cidr, ip);
+                if (CoreHTTPClient.ipContains(cidr, ip)) {
+                    return true;
+                }
             } catch (Exception e) {
                 logger.error("Error checking IP in CIDR range: " + e.getMessage());
             }
