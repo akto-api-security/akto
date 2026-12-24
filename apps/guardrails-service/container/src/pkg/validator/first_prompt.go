@@ -152,11 +152,6 @@ func (c *firstPromptCheck) complete(extraction intent.Extraction, verdict mcp.In
 	return record
 }
 
-func firstPromptText(payload string, first bool) string {
-	body, _ := parseChat(payload, false)
-	return strings.TrimSpace(body.userText(first))
-}
-
 func checksPromptInjection(policies []types.Policy) bool {
 	for _, policy := range policies {
 		for _, rule := range policy.Filters.RequestPayload {
