@@ -62,13 +62,13 @@ const ROW_SELECTION = { mode: "multiRow", checkboxes: true, headerCheckbox: true
 const SELECTION_COLUMN_DEF = { pinned: "left" };
 
 // Name with a second line, like the AI Inventory's name cell.
-const twoLine = (icon, title, sub, bold) => (
+const twoLine = (icon, title, sub, bold, color) => (
     <Box width="100%" minWidth="0">
         <HorizontalStack gap="2" blockAlign="center" wrap={false}>
             {icon}
             <Box minWidth="0" width="100%">
                 <VerticalStack gap="0">
-                    <TooltipText text={title} tooltip={title} textProps={{ variant: "bodyMd", fontWeight: bold ? "medium" : undefined }} />
+                    <TooltipText text={title} tooltip={title} textProps={{ variant: "bodyMd", color, fontWeight: bold ? "medium" : undefined }} />
                     {sub && <TooltipText text={sub} tooltip={sub} textProps={{ variant: "bodySm", color: "subdued" }} />}
                 </VerticalStack>
             </Box>
@@ -176,7 +176,11 @@ const ARGUS_COLUMNS = [
         cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsAttribution(data)) : ownerCell({ data })) },
     { field: "expiryDate", headerName: "Expires", width: 178,
         headerTooltip: "Shows credential expiry or the latest observed STS session expiry. A session ending does not expire the role.",
-        cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsExpiry(data)) : expiresCell({ data })) },
+        cellRenderer: ({ data }) => {
+            if (!data || !isAwsIdentity(data)) return data && expiresCell({ data });
+            const [title, detail, color] = awsExpiry(data);
+            return twoLine(null, title, detail, false, color);
+        } },
     COL_DEFS.find(c => c.field === "violations"),
 ];
 

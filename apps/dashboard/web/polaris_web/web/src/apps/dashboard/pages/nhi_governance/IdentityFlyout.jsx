@@ -52,8 +52,9 @@ function detailsOf(identity, technical = false) {
             ...(meta.workloads?.length ? meta.workloads.map((link, index) => ({
                 label: meta.principal ? "Linked workload" : index ? "Also used by" : "Used by", value: link.name, href: inventoryAgentPath(link.id), external: false
             })) : [{ label: "Used by", value: identity.agentName }]),
+            { label: "Last session issued", value: meta.latestSession?.createdAt },
             { label: "STS issuance window", value: meta.sessionWindow },
-            { label: "Session coverage", value: meta.history && "Latest regional issuance found among up to 50 role events in seven days, including expired sessions. Activity covers the preceding 24 hours." },
+            { label: "Session coverage", value: meta.history && "The last recorded issuance is kept after the lookup window closes. Each scan checks up to 50 regional role events. Activity covers the preceding 24 hours." },
             ...meta.knowledgeBases.flatMap(kb => [
                 { label: "Knowledge base", value: [kb.name, kb.state, kb.agentVersion].filter(Boolean).join(" · ") },
                 { label: "Knowledge base ARN", value: kb.arn },
@@ -222,10 +223,11 @@ export default function IdentityFlyout({ identity, show, onClose }) {
         </>
     );
 
-    const stats = isAwsIdentity(identity) ? [
+    const [expiry, , expiryColor] = cloud ? awsExpiry(identity) : [];
+    const stats = cloud ? [
         { title: "AWS account", data: identity.metadata?.accountId || "-" },
         { title: "Region", data: identity.metadata?.region || "-" },
-        { title: identity.identityType === "IAM role" ? "Session expiry" : "Expires", data: identity.identityType === "IAM role" ? "Per session" : awsExpiry(identity)[0] },
+        { title: identity.identityType === "IAM role" ? "Session expiry" : "Expires", data: expiry, color: expiryColor },
         { title: "Last seen", data: identity.lastSeenAt ? formatRelativeTime(identity.lastSeenAt) : "-" },
     ] : [
         { title: "Agent account", data: truncated(ownerOf(identity) || "-"), isComp: true },

@@ -44,7 +44,7 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
         }));
     } else if (identity.agentName && !standaloneGateway && !iamUser) add("AI agent", { id: "agent", category: "agent", label: agent, sub: cloud ? meta.discovery?.resourceType || "AWS" : account ? `Signed in as ${account}` : "AI agent", iconSrc: cloud ? bedrockLogo : assetIconSrc(null, identity.agentName) || undefined });
     if (cloud && !shared && meta.principal && meta.keyIdSuffix) {
-        add("IAM user", { id: "iam-user", category: "external", label: awsResourceName(meta.principal),
+        add("IAM user", { id: "iam-user", category: "iam-user", label: awsResourceName(meta.principal),
             sub: meta.eventName ? "Observed caller" : "Declared link", tooltip: meta.principal });
     }
     if (cloud && !shared && meta.runtime && meta.discovery?.resourceType !== "RUNTIME") {
@@ -63,7 +63,7 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
             const id = "kb-" + i;
             if (chain.length) edges.push({ source: chain[chain.length - 1], target: id });
             edges.push({ source: id, target: "identity" });
-            return { id, category: "external", label: kb.name || awsResourceName(kb.arn), sub: kb.state, tooltip: kb.arn };
+            return { id, category: "tool", label: kb.name || awsResourceName(kb.arn), sub: kb.state, tooltip: kb.arn };
         }));
         chain.length = 0;
     }
@@ -82,16 +82,16 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
             columns.push(stores.map((store, i) => {
                 const id = "store-" + i;
                 edges.push({ source: "identity", target: id });
-                return { id, category: "external", label: awsResourceName(store.arn), sub: store.label, tooltip: store.arn };
+                return { id, category: "tool", label: awsResourceName(store.arn), sub: store.label, tooltip: store.arn };
             }));
         } else if (iamUser && identity.identityType !== "IAM access key") {
-            add("Service", { id: "service", category: "external", label: "Amazon Bedrock", sub: meta.credentialStatus || meta.evidence });
+            add("Service", { id: "service", category: "tool", label: "Amazon Bedrock", sub: meta.credentialStatus || meta.evidence });
         } else if (!meta.functionRole && meta.targets.length) {
             heads.push("Target");
             columns.push(meta.targets.map((t, i) => {
                 const id = `target-${i}`;
                 edges.push({ source: "identity", target: id });
-                return { id, category: "external", label: t.target, iconSrc: awsTargetLogo(t) || MCPIcon, sub: t.tools, tooltip: [t.authentication, t.selectors, t.mcpHost].filter(Boolean).join(" · ") };
+                return { id, category: "mcp", label: t.target, iconSrc: awsTargetLogo(t) || MCPIcon, sub: t.tools, tooltip: [t.authentication, t.selectors, t.mcpHost].filter(Boolean).join(" · ") };
             }));
             const functions = [];
             meta.targets.forEach((t, i) => {
@@ -105,7 +105,7 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
                 columns.push(functions);
             }
         } else if (!meta.functionRole && meta.target) {
-            add("Target", { id: "target", category: "external", label: meta.target, sub: meta.tools });
+            add("Target", { id: "target", category: "tool", label: meta.target, sub: meta.tools });
         }
     } else if (isMcpCredential(identity)) {
         const server = mcpServerOf(identity);
@@ -133,7 +133,7 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
             const id = "role-event-" + i;
             const session = meta.sessions.find(s => s.id === event.id);
             edges.push({ source: session?.id || "identity", target: id });
-            return { id, category: "external", label: awsResourceName(event.arn),
+            return { id, category: "tool", label: awsResourceName(event.arn),
                 sub: [event.status, event.eventName].join(" · "), tooltip: [event.arn, event.time].join(" · ") };
         }));
     }

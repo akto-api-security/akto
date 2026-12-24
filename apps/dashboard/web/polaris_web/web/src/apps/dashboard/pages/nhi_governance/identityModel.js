@@ -20,11 +20,14 @@ export function awsIdentityDetails(identity) {
     const bindings = meta.bindings?.length ? meta.bindings : [meta];
     const roleEvents = bindings.filter(b => b.evidence === "CloudTrail" && b.arn && b.eventName && b.time);
     const history = bindings.find(b => b.evidence === "STS history");
-    const issuance = bindings.find(b => b.evidence === "STS issuance");
+    const issued = bindings.find(b => b.evidence === "STS issuance");
+    const saved = meta.lastStsIssuance;
+    const issuance = saved && (!issued || Date.parse(saved.createdAt) > Date.parse(issued.createdAt))
+        ? { ...saved, id: "sts-saved" } : issued;
     const sessions = new Map();
     if (identity.identityType === "IAM role") {
         for (const event of [issuance, ...roleEvents].filter(Boolean)) {
-            if (!/^sts-[0-9]+$/.test(event.id) || !/^[A-Z0-9]{4}$/.test(event.keyIdSuffix) || sessions.has(event.id)) continue;
+            if (!/^sts-(?:[0-9]+|saved)$/.test(event.id) || !/^[A-Z0-9]{4}$/.test(event.keyIdSuffix) || sessions.has(event.id)) continue;
             sessions.set(event.id, {
                 id: event.id, label: "ASIA••••" + event.keyIdSuffix,
                 created: sessionTime(event.createdAt), expiry: sessionTime(event.credentialExpiry),
@@ -42,7 +45,8 @@ export function awsIdentityDetails(identity) {
         ...meta,
         roleEvents,
         sessions: [...sessions.values()],
-        latestSession: issuance || roleEvents[0],
+        latestSession: roleEvents.reduce((latest, event) =>
+            !latest || Date.parse(event.createdAt) > Date.parse(latest.createdAt) ? event : latest, issuance),
         history,
         sessionWindow: history && [history.status, sessionTime(history.createdAt), "to", sessionTime(history.time)].join(" "),
         knowledgeBases: configured.map(b => b.knowledgeBase).filter(Boolean),
@@ -217,7 +221,8 @@ function relativeExpiry(seconds, detail) {
     const unit = absolute >= DAY ? "day" : absolute >= 3600 ? "hour" : "minute";
     const count = Math.max(1, Math.floor(absolute / (unit === "day" ? DAY : unit === "hour" ? 3600 : 60)));
     const interval = absolute < 60 ? "<1 minute" : count + " " + unit + (count === 1 ? "" : "s");
-    return [diff > 0 ? "Expires in " + interval : "Expired " + interval + " ago", detail || expiryDateFormat.format(seconds * 1000)];
+    const color = diff <= 0 ? "critical" : isExpiringSoon(seconds) ? "warning" : "success";
+    return [diff > 0 ? "Expires in " + interval : "Expired " + interval + " ago", detail || expiryDateFormat.format(seconds * 1000), color];
 }
 
 export function awsExpiry(identity) {
@@ -228,12 +233,12 @@ export function awsExpiry(identity) {
         const expiry = Date.parse(latestSession?.credentialExpiry) / 1000;
         if (expiry > 0) return relativeExpiry(expiry, "Latest session");
         if (latestSession) return ["—", "Expiry unavailable"];
-        if (!history) return ["—", "No session data"];
-        return ["—", history.status === "Checked" ? "None found in 7 days" :
+        if (!history) return ["N/A", "No session data"];
+        return ["N/A", history.status === "Checked" ? "No session recorded" :
             history.status === "Partial" ? "Partial history" : "History unavailable"];
     }
     if (status === "Long-term") return ["No fixed expiry", meta.credentialStatus];
-    if (status === "N/A" || status === "User") return ["—"];
+    if (status === "N/A" || status === "User") return ["N/A"];
     const embedded = accessTokenExpiry(identity);
     const candidates = [
         [Number(identity.expiryDate), ""],
