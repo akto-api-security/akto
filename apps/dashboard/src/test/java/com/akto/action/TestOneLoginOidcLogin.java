@@ -221,6 +221,8 @@ public class TestOneLoginOidcLogin extends MongoBasedTest {
         assertEquals(java.util.Arrays.asList("Admins", "Devs"),
                 OneLoginOidc.groups(Collections.singletonMap("groups", java.util.Arrays.asList("Admins", "Devs"))));
         assertEquals(java.util.Arrays.asList("Admins", "Devs"), OneLoginOidc.groups(Collections.singletonMap("groups", "Admins; Devs;")));
+        assertEquals(java.util.Arrays.asList("Admins", "Devs"),
+                OneLoginOidc.groups(Collections.singletonMap("groups", Collections.singletonList("Admins;Devs"))));
         assertNull(OneLoginOidc.groups(Collections.singletonMap("email", "jane@" + DOMAIN)));
     }
 
