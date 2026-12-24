@@ -1,8 +1,10 @@
 package validator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/akto-api-security/akto-endpoint-shield/mcp"
@@ -54,53 +56,100 @@ func (s *Service) applyBlockedMessage(ctx context.Context, result *mcp.Validatio
 
 // Extract chat text only. The gateway handles tool arguments separately.
 func messageText(raw string, response bool) string {
+	body, ok := parseChat(raw, response)
+	if !ok || !response || body.Text != "" {
+		return body.userText(false)
+	}
+	if len(body.Choices) > 0 {
+		text, _ := coerceValueToString(body.Choices[0].Message.Content)
+		return text
+	}
+	return body.Response
+}
+
+type chatMessage struct {
+	Role, Type string
+	Content    any
+}
+
+func (m chatMessage) fromUser() bool {
+	role := cmp.Or(m.Role, m.Type)
+	return role == "user" || role == "human"
+}
+
+type chatEnvelope struct {
+	Text, Prompt, Response string
+	Messages               []chatMessage
+	Choices                []struct{ Message chatMessage }
+	Body                   any
+	UserInput              any    `json:"userInput"`
+	ChatInput              any    `json:"chatInput"`
+	UserPrompt             any    `json:"user_prompt"`
+	RequestBody            string `json:"request_body"`
+	ResponseBody           string `json:"response_body"`
+}
+
+// parseChat reads plain text as the message itself; ok is false for JSON it cannot read.
+func parseChat(raw string, response bool) (body chatEnvelope, ok bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw[0] != '{' && raw[0] != '[' {
-		return raw
+		return chatEnvelope{Text: raw}, true
 	}
-	type message struct {
-		Role    string
-		Content any
-	}
-	type envelope struct {
-		Text, Prompt, Body, Response string
-		Messages                     []message
-		Choices                      []struct{ Message message }
-		RequestBody                  string `json:"request_body"`
-		ResponseBody                 string `json:"response_body"`
-	}
-	var body envelope
 	if json.Unmarshal([]byte(raw), &body) != nil {
-		return ""
+		return chatEnvelope{}, false
 	}
 	nested := body.RequestBody
 	if response {
 		nested = body.ResponseBody
 	}
-	if nested != "" {
-		body = envelope{}
-		if json.Unmarshal([]byte(nested), &body) != nil {
-			return ""
-		}
+	if nested == "" {
+		return body, true
 	}
-	if body.Text != "" {
-		return body.Text
+	body = chatEnvelope{}
+	if json.Unmarshal([]byte(nested), &body) != nil {
+		return chatEnvelope{}, false
 	}
-	if response {
-		if len(body.Choices) > 0 {
-			text, _ := coerceValueToString(body.Choices[0].Message.Content)
+	return body, true
+}
+
+// userText returns the newest user message, or the conversation's first one.
+func (e chatEnvelope) userText(first bool) string {
+	if e.Text != "" {
+		return e.Text
+	}
+	messages := slices.Clone(e.Messages)
+	if !first {
+		slices.Reverse(messages)
+	}
+	if i := slices.IndexFunc(messages, chatMessage.fromUser); i >= 0 {
+		text, _ := coerceValueToString(messages[i].Content)
+		return text
+	}
+	for _, field := range []any{e.Prompt, e.UserInput, e.ChatInput, e.UserPrompt} {
+		if text, ok := coerceValueToString(field); ok {
 			return text
 		}
-		return body.Response
 	}
-	for i := len(body.Messages) - 1; i >= 0; i-- {
-		if body.Messages[i].Role == "user" {
-			text, _ := coerceValueToString(body.Messages[i].Content)
-			return text
-		}
+	return e.bodyText(first)
+}
+
+// bodyText unwraps a chat body, sent as an object or encoded as a string.
+func (e chatEnvelope) bodyText(first bool) string {
+	if e.Body == nil {
+		return ""
 	}
-	if body.Prompt != "" {
-		return body.Prompt
+	text, isText := e.Body.(string)
+	encoded := []byte(text)
+	if !isText {
+		encoded, _ = json.Marshal(e.Body)
 	}
-	return body.Body
+	var inner chatEnvelope
+	if json.Unmarshal(encoded, &inner) != nil {
+		return text
+	}
+	inner.Body = nil
+	if isText {
+		inner.Text, inner.Prompt = "", "" // more likely JSON the user pasted
+	}
+	return cmp.Or(inner.userText(first), text)
 }

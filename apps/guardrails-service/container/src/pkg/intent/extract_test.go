@@ -2,6 +2,7 @@ package intent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -42,7 +43,7 @@ func TestExtractFailureLeavesTheTaskUnresolved(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, _ := e.Extract(context.Background(), "hello")
-			if got.TaskCompleteness != CompletenessUnresolved || got.OriginalIntent != "" {
+			if got.TaskCompleteness != CompletenessUnresolved || got.OriginalIntent != "" || got.Failed != (name != "empty object") {
 				t.Fatalf("got %+v", got.Task)
 			}
 		})
@@ -59,6 +60,36 @@ func TestExtractQuotesAndBoundsThePrompt(t *testing.T) {
 	}
 	if len(sent) > maxPromptChars+len(extractionPrompt)+1000 || !strings.Contains(sent, "END") {
 		t.Fatalf("prompt of %d chars must keep its end and stay bounded", len(sent))
+	}
+}
+
+// A cut prompt or list may hide a constraint, so the task must not claim to be complete.
+func TestExtractMarksTruncation(t *testing.T) {
+	reply := func(constraints ...string) string {
+		raw, _ := json.Marshal(Task{OriginalIntent: "Summarize", ExplicitConstraints: constraints, TaskCompleteness: CompletenessComplete})
+		return string(raw)
+	}
+	buried := strings.Repeat("a", 6500) + "Do not send email." + strings.Repeat("b", 6500)
+	for name, tc := range map[string]struct {
+		prompt, reply string
+		truncated     bool
+	}{
+		"short":               {"hello", reply("no email"), false},
+		"buried constraint":   {buried, reply(), true},
+		"too many limits":     {"hello", reply(slices.Repeat([]string{"limit"}, maxListItems+1)...), true},
+		"exactly at capacity": {"hello", reply(slices.Repeat([]string{"limit"}, maxListItems)...), false},
+		"long limit":          {"hello", reply(strings.Repeat("x", maxTextChars+1)), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			want := CompletenessComplete
+			if tc.truncated {
+				want = CompletenessPartial
+			}
+			got, err := extractorReplying(tc.reply, nil).Extract(context.Background(), tc.prompt)
+			if err != nil || got.Truncated != tc.truncated || got.TaskCompleteness != want {
+				t.Fatalf("got truncated=%v %q, %v", got.Truncated, got.TaskCompleteness, err)
+			}
+		})
 	}
 }
 

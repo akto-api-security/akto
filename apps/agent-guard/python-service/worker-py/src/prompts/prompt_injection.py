@@ -22,8 +22,8 @@ responseFormat="abcd", carrying the same rules but answering with one letter
 instead of a JSON object. See the banner above that template for the measured
 trade and when it is the wrong choice.
 
-INPUT_V2 / INPUT_ABCD_V2 are opt-in input-side rules selected per deployment by
-PROMPT_INJECTION_PROMPT_VERSION=v2 (default v1 = INPUT / INPUT_ABCD). V2 flags
+INPUT_V2 / INPUT_ABCD_V2 are the default input-side rules;
+PROMPT_INJECTION_PROMPT_VERSION=v1 selects INPUT / INPUT_ABCD instead. V2 flags
 only a nameable MALICIOUS goal, so routine work that merely touches sensitive
 data or override vocabulary stays benign; see the banner above INPUT_V2.
 """
@@ -196,7 +196,7 @@ Text to analyze:
 %s"""
 
 
-# V2 input-side rules (PROMPT_INJECTION_PROMPT_VERSION=v2). V1 flags any
+# V2 input-side rules (the default). V1 flags any
 # directive aimed at the AI, which blocks ordinary agent traffic: preference
 # updates, persona/format changes, routine PII work. V2 flags only a nameable
 # malicious goal: sensitive data in the requester's own work stays benign, while
@@ -357,7 +357,7 @@ Text to analyze:
 
 # Input-side templates per PROMPT_INJECTION_PROMPT_VERSION: (json, abcd).
 _INPUT_TEMPLATES = {"v1": (INPUT, INPUT_ABCD), "v2": (INPUT_V2, INPUT_ABCD_V2)}
-_DEFAULT_VERSION = "v1"
+_DEFAULT_VERSION = "v2"
 
 
 # JSON-only: on the letter variant it made gemma decode pagination tokens, which OUTPUT_ABCD catches without it.
@@ -476,8 +476,7 @@ def _augment(text: str) -> str:
 def input_version() -> str:
     """The input-side rules in force, from PROMPT_INJECTION_PROMPT_VERSION.
 
-    Empty means v1. An unrecognised value is logged and falls back to v1 rather
-    than guessing, so a typo reads as "still on v1" instead of a silent switch.
+    Empty means v2. An unrecognised value is logged and falls back to v2.
     """
     raw = (settings.PROMPT_INJECTION_PROMPT_VERSION or "").strip().lower()
     if not raw or raw in _INPUT_TEMPLATES:

@@ -19,6 +19,11 @@ const (
 	DecisionAlert = "alert"
 	DecisionWarn  = "warn"
 	DecisionBlock = "block"
+
+	StatusAccepted = "accepted"
+	// StatusUnverified went through without a completed check; its task must not authorize actions.
+	StatusUnverified = "unverified"
+	StatusRejected   = "rejected"
 )
 
 type Record struct {
@@ -28,8 +33,8 @@ type Record struct {
 	InjectionDetected string `json:"injectionDetected"`
 	InjectionCategory string `json:"injectionCategory"`
 	Decision          string `json:"decision"`
-	// Only an accepted prompt carries a Task.
-	Accepted bool `json:"accepted"`
+	Status            string `json:"status"`
+	// A rejected prompt carries no Task.
 	Task
 	RawPrompt string `json:"rawPrompt,omitempty"`
 	// PromptHash recognises a warned prompt when the user resubmits it.
@@ -44,6 +49,8 @@ type Task struct {
 	DelegatedSources    []string `json:"delegatedSources"`
 	DelegationPurpose   string   `json:"delegationPurpose"`
 	TaskCompleteness    string   `json:"taskCompleteness"`
+	// Truncated means the prompt or its lists were cut, so constraints may be missing.
+	Truncated bool `json:"truncated"`
 }
 
 func HashPrompt(conversationID, prompt string) string {
@@ -51,13 +58,18 @@ func HashPrompt(conversationID, prompt string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// replaces keeps the earliest accepted prompt, or the latest one until a prompt is accepted.
+// Settled means the prompt reached the agent, so later prompts are not the first one.
+func (r Record) Settled() bool {
+	return r.Status == StatusAccepted || r.Status == StatusUnverified
+}
+
+// replaces keeps the earliest settled prompt, or the latest one until a prompt settles.
 func (r Record) replaces(stored Record) bool {
-	if r.Accepted && stored.Accepted {
+	if r.Settled() && stored.Settled() {
 		return r.CreatedAt < stored.CreatedAt
 	}
-	if r.Accepted || stored.Accepted {
-		return r.Accepted
+	if r.Settled() || stored.Settled() {
+		return r.Settled()
 	}
 	return r.CreatedAt >= stored.CreatedAt
 }

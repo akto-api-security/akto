@@ -1,6 +1,7 @@
 package validator
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"time"
@@ -31,17 +32,19 @@ func (s *Service) startFirstPrompt(ctx context.Context, params *models.ValidateR
 		valCtx.IsToolCall || !checksPromptInjection(policies) || !valCtx.IsUserPrompt() {
 		return nil
 	}
-	text := strings.TrimSpace(messageText(payload, false))
-	if text == "" {
-		return nil
-	}
 	key := intent.Key(params.AktoAccountID, params.ConversationID)
 	previous, err := s.intentStore.Get(ctx, key)
 	if err != nil {
 		s.logger.Warn("First prompt - record lookup failed, skipping", zap.Error(err))
 		return nil
 	}
-	if previous != nil && previous.Accepted {
+	if previous != nil && previous.Settled() {
+		return nil
+	}
+	// After a rejected prompt the history still starts with it, so take the newest message.
+	first := previous == nil
+	text := cmp.Or(firstPromptText(params.RequestPayload, first), firstPromptText(payload, first))
+	if text == "" {
 		return nil
 	}
 	check := &firstPromptCheck{
@@ -81,13 +84,13 @@ func (s *Service) finishFirstPrompt(ctx context.Context, check *firstPromptCheck
 	if check == nil {
 		return
 	}
-	for _, alert := range check.injection.Verdict().Alerts {
-		s.reportGuardThreat(params, valCtx, payload, sessionID, alert, string(mcp.BehaviourAlert))
-	}
 	allowed, behaviour := result.Allowed, mcp.ParseBehaviour(result.Behaviour)
 	go func() {
-		extraction := <-check.extraction
-		record := check.complete(extraction, check.injection.Verdict(), allowed, behaviour)
+		verdict := check.injection.Verdict()
+		for _, alert := range verdict.Alerts {
+			s.reportGuardThreat(params, valCtx, payload, sessionID, alert, string(mcp.BehaviourAlert))
+		}
+		record := check.complete(<-check.extraction, verdict, allowed, behaviour)
 		saved, err := s.intentStore.Save(context.WithoutCancel(ctx), check.key, record)
 		if err != nil {
 			s.logger.Warn("First prompt - record not saved", zap.Error(err))
@@ -96,7 +99,7 @@ func (s *Service) finishFirstPrompt(ctx context.Context, check *firstPromptCheck
 		s.logger.Info("First prompt - evaluated",
 			zap.Bool("saved", saved),
 			zap.String("decision", record.Decision),
-			zap.Bool("accepted", record.Accepted),
+			zap.String("status", record.Status),
 			zap.String("injectionDetected", record.InjectionDetected),
 			zap.String("injectionCategory", record.InjectionCategory),
 			zap.String("taskCompleteness", record.TaskCompleteness))
@@ -126,11 +129,20 @@ func (c *firstPromptCheck) complete(extraction intent.Extraction, verdict mcp.In
 	if verdict.Grade != "" {
 		record.InjectionCategory = strings.Join(extraction.InjectionCategories, ", ")
 	}
+	proceeded := record.Decision == intent.DecisionAllow || record.Decision == intent.DecisionAlert ||
+		(record.Decision == intent.DecisionWarn && c.resubmitted)
+	// The answer can go out before a verdict that would have stopped the prompt.
+	missedStop := allowed && verdict.Grade != "" && verdict.Behaviour != mcp.BehaviourAlert
+	switch {
 	// A confirmed injection is never the user's intent, whatever the policy's behaviour.
-	record.Accepted = record.InjectionDetected != intent.InjectionYes &&
-		(record.Decision == intent.DecisionAllow || record.Decision == intent.DecisionAlert ||
-			(record.Decision == intent.DecisionWarn && c.resubmitted))
-	if record.Accepted {
+	case !proceeded || record.InjectionDetected == intent.InjectionYes:
+		record.Status = intent.StatusRejected
+	case !verdict.Scanned || missedStop || extraction.Failed:
+		record.Status = intent.StatusUnverified
+	default:
+		record.Status = intent.StatusAccepted
+	}
+	if record.Settled() {
 		record.Task = extraction.Task
 		record.PromptHash = ""
 		if c.storeRaw {
@@ -138,6 +150,11 @@ func (c *firstPromptCheck) complete(extraction intent.Extraction, verdict mcp.In
 		}
 	}
 	return record
+}
+
+func firstPromptText(payload string, first bool) string {
+	body, _ := parseChat(payload, false)
+	return strings.TrimSpace(body.userText(first))
 }
 
 func checksPromptInjection(policies []types.Policy) bool {

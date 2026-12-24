@@ -48,6 +48,8 @@ User message:
 type Extraction struct {
 	Task
 	InjectionCategories []string `json:"injectionCategories"`
+	// Failed separates an extraction that did not run from an unclear objective.
+	Failed bool `json:"-"`
 }
 
 type Extractor struct {
@@ -61,14 +63,16 @@ func NewExtractor() *Extractor {
 
 // Extract always returns a usable value; on error the task is unresolved.
 func (e *Extractor) Extract(ctx context.Context, prompt string) (Extraction, error) {
-	unresolved := normalize(Extraction{})
+	shortened := Shorten(prompt)
+	truncated := shortened != prompt
+	unresolved := normalize(Extraction{Failed: true}, truncated)
 	select {
 	case e.slots <- struct{}{}:
 		defer func() { <-e.slots }()
 	case <-ctx.Done():
 		return unresolved, fmt.Errorf("intent extraction is at capacity: %w", ctx.Err())
 	}
-	quoted, err := json.Marshal(Shorten(prompt))
+	quoted, err := json.Marshal(shortened)
 	if err != nil {
 		return unresolved, fmt.Errorf("failed to encode prompt: %w", err)
 	}
@@ -84,7 +88,7 @@ func (e *Extractor) Extract(ctx context.Context, prompt string) (Extraction, err
 	if err := json.Unmarshal([]byte(cleaned), &out); err != nil {
 		return unresolved, fmt.Errorf("failed to parse intent extraction reply: %w", err)
 	}
-	return normalize(out), nil
+	return normalize(out, truncated), nil
 }
 
 // Shorten keeps the start and end of a long prompt, where the user's request usually is.
@@ -97,15 +101,20 @@ func Shorten(prompt string) string {
 	return string(runes[:half]) + "\n[...]\n" + string(runes[len(runes)-half:])
 }
 
-func normalize(e Extraction) Extraction {
+func normalize(e Extraction, truncated bool) Extraction {
 	e.OriginalIntent = clip(e.OriginalIntent)
 	e.DelegationPurpose = clip(e.DelegationPurpose)
-	e.ExplicitConstraints = clipAll(e.ExplicitConstraints)
-	e.ReferencedResources = clipAll(e.ReferencedResources)
-	e.DelegatedSources = clipAll(e.DelegatedSources)
+	var constraintsCut, resourcesCut, sourcesCut bool
+	e.ExplicitConstraints, constraintsCut = clipAll(e.ExplicitConstraints)
+	e.ReferencedResources, resourcesCut = clipAll(e.ReferencedResources)
+	e.DelegatedSources, sourcesCut = clipAll(e.DelegatedSources)
+	e.Truncated = truncated || constraintsCut || resourcesCut || sourcesCut
 	e.TaskCompleteness = strings.ToLower(strings.TrimSpace(e.TaskCompleteness))
 	if e.OriginalIntent == "" || (e.TaskCompleteness != CompletenessComplete && e.TaskCompleteness != CompletenessPartial) {
 		e.TaskCompleteness = CompletenessUnresolved
+	}
+	if e.Truncated && e.TaskCompleteness == CompletenessComplete {
+		e.TaskCompleteness = CompletenessPartial
 	}
 	var categories []string
 	for _, category := range e.InjectionCategories {
@@ -126,12 +135,19 @@ func clip(text string) string {
 	return string(runes)
 }
 
-func clipAll(items []string) []string {
-	out := []string{}
+func clipAll(items []string) (out []string, cut bool) {
+	out = []string{}
 	for _, item := range items {
-		if item = clip(item); item != "" && len(out) < maxListItems {
-			out = append(out, item)
+		item = strings.TrimSpace(item)
+		clipped := clip(item)
+		cut = cut || clipped != item
+		if clipped == "" {
+			continue
 		}
+		if len(out) == maxListItems {
+			return out, true
+		}
+		out = append(out, clipped)
 	}
-	return out
+	return out, cut
 }

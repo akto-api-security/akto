@@ -12,21 +12,23 @@ import (
 )
 
 func TestRecordReplaces(t *testing.T) {
-	record := func(accepted bool, createdAt int64) Record {
-		return Record{Accepted: accepted, CreatedAt: createdAt}
+	record := func(status string, createdAt int64) Record {
+		return Record{Status: status, CreatedAt: createdAt}
 	}
 	for name, tc := range map[string]struct {
 		incoming, stored Record
 		want             bool
 	}{
-		"later prompt after the first":        {record(true, 2), record(true, 1), false},
-		"first prompt that finished late":     {record(true, 1), record(true, 2), true},
-		"blocked after accepted":              {record(false, 2), record(true, 1), false},
-		"accepted after blocked":              {record(true, 2), record(false, 1), true},
-		"accepted despite a newer blocked":    {record(true, 1), record(false, 2), true},
-		"newer blocked":                       {record(false, 2), record(false, 1), true},
-		"older blocked that finished late":    {record(false, 1), record(false, 2), false},
-		"same accepted prompt processed once": {record(true, 1), record(true, 1), false},
+		"later prompt after the first":        {record(StatusAccepted, 2), record(StatusAccepted, 1), false},
+		"first prompt that finished late":     {record(StatusAccepted, 1), record(StatusAccepted, 2), true},
+		"blocked after accepted":              {record(StatusRejected, 2), record(StatusAccepted, 1), false},
+		"accepted after blocked":              {record(StatusAccepted, 2), record(StatusRejected, 1), true},
+		"accepted despite a newer blocked":    {record(StatusAccepted, 1), record(StatusRejected, 2), true},
+		"newer blocked":                       {record(StatusRejected, 2), record(StatusRejected, 1), true},
+		"older blocked that finished late":    {record(StatusRejected, 1), record(StatusRejected, 2), false},
+		"unverified first prompt stays":       {record(StatusAccepted, 2), record(StatusUnverified, 1), false},
+		"unverified after blocked":            {record(StatusUnverified, 2), record(StatusRejected, 1), true},
+		"same accepted prompt processed once": {record(StatusAccepted, 1), record(StatusAccepted, 1), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := tc.incoming.replaces(tc.stored); got != tc.want {
@@ -57,14 +59,18 @@ func TestStoreConcurrentSaves(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			if _, err := store.Save(ctx, key, Record{Accepted: i%2 == 0, CreatedAt: int64(i + 1)}); err != nil {
+			status := StatusAccepted
+			if i%2 == 1 {
+				status = StatusRejected
+			}
+			if _, err := store.Save(ctx, key, Record{Status: status, CreatedAt: int64(i + 1)}); err != nil {
 				t.Error(err)
 			}
 		})
 	}
 	wg.Wait()
 	got, err := store.Get(ctx, key)
-	if err != nil || !got.Accepted || got.CreatedAt != 1 {
+	if err != nil || got.Status != StatusAccepted || got.CreatedAt != 1 {
 		t.Fatalf("got %+v, %v; want the earliest accepted record", got, err)
 	}
 	if ttl := client.TTL(ctx, key).Val(); ttl <= 0 || ttl > recordTTL {

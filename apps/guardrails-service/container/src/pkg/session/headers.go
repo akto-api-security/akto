@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,25 +9,24 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-var conversationIDHeaders = []string{
+var sessionIDHeaders = []string{
 	"X-Akto-Installer-Akto_session_id", "x-akto-installer-akto_session_id", // Akto CLI hooks
 	"x-session-id", "X-Session-Id",
-	"x-conversation-id", "X-Conversation-Id",
 }
+
+var conversationIDHeaders = []string{"x-conversation-id", "X-Conversation-Id"}
 
 var userIDHeaders = []string{"x-user-id", "X-User-Id"}
 
 // ExtractSessionID extracts session ID from headers with fallback chain
 func ExtractSessionID(headers map[string]string) string {
-	if id := firstSessionID(headers, conversationIDHeaders); id != "" {
-		return id
-	}
-	return firstSessionID(headers, userIDHeaders)
+	return firstSessionID(headers, slices.Concat(sessionIDHeaders, conversationIDHeaders, userIDHeaders))
 }
 
 func firstSessionID(headers map[string]string, keys []string) string {
@@ -38,16 +38,19 @@ func firstSessionID(headers map[string]string, keys []string) string {
 	return ""
 }
 
-// ExtractConversationID skips the per-user fallback of ExtractSessionID.
+// ExtractConversationID prefers a conversation ID, as one session can hold several, and never uses the user ID.
 func ExtractConversationID(r *http.Request, requestHeadersJSON string) string {
-	if id := firstSessionID(firstHeaderValues(r.Header), conversationIDHeaders); id != "" {
-		return id
+	outer := firstHeaderValues(r.Header)
+	var inner map[string]string
+	if json.Unmarshal([]byte(requestHeadersJSON), &inner) != nil {
+		inner = nil
 	}
-	var headers map[string]string
-	if json.Unmarshal([]byte(requestHeadersJSON), &headers) != nil {
-		return ""
+	for _, keys := range [][]string{conversationIDHeaders, sessionIDHeaders} {
+		if id := cmp.Or(firstSessionID(outer, keys), firstSessionID(inner, keys)); id != "" {
+			return id
+		}
 	}
-	return firstSessionID(headers, conversationIDHeaders)
+	return ""
 }
 
 func firstHeaderValues(h http.Header) map[string]string {

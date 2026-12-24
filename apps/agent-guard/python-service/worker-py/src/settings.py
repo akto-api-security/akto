@@ -95,7 +95,7 @@ _FIELDS = (
     # shape. Empty → those calls use the core model exactly as before (see get_enrichment_config).
     "ENRICHMENT_MODEL_CONFIG_JSON",
     "SCANNER_RESPONSE_FORMAT",
-    # PromptInjection input-side rules: "v1" (default) or "v2" (prompts/prompt_injection.py).
+    # PromptInjection input-side rules: "v2" (default) or "v1" (prompts/prompt_injection.py).
     "PROMPT_INJECTION_PROMPT_VERSION",
     # Portable anonymizer service URL (e.g. http://anonymizer:8093).
     "ANONYMIZER_URL",
