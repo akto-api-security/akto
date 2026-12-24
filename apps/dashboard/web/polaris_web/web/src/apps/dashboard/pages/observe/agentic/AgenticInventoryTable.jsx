@@ -176,7 +176,7 @@ const COL_DEFS = [
     headerName: "Risk band",
     hide: true,
     filter: "agSetColumnFilter",
-    filterParams: { values: ["High risk", "Below high risk"] },
+    filterParams: { values: ["High risk"], defaultToNothingSelected: true, suppressSelectAll: true },
     sortable: false,
   },
   {

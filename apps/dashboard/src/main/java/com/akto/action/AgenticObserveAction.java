@@ -2385,10 +2385,9 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                         return allowedSeverities.stream().noneMatch(s -> v.getInt(s, 0) > 0);
                     });
                 }
-                List<String> riskBands = filters.get("riskBand");
-                if (riskBands != null && riskBands.size() == 1) {
-                    boolean highRisk = riskBands.contains(RISK_BAND_HIGH);
-                    all.removeIf(g -> (AgenticObserveUtil.roundRiskScore(g.maxRiskScore) >= AtlasPeopleService.HIGH_RISK_SCORE) != highRisk);
+                // "riskBand" — "High risk" keeps the rows at the Atlas Overview's high-risk score or above.
+                if (filters.containsKey("riskBand") && filters.get("riskBand").contains(RISK_BAND_HIGH)) {
+                    all.removeIf(g -> AgenticObserveUtil.roundRiskScore(g.maxRiskScore) < AtlasPeopleService.HIGH_RISK_SCORE);
                 }
                 // "approvalStatus" — Approved / Unapproved / Under review / Blocked; rows that can't be approved never match.
                 if (filters.containsKey("approvalStatus")) {
