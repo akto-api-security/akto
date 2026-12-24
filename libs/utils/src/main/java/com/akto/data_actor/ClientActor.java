@@ -134,6 +134,19 @@ public class ClientActor extends DataActor {
         return dbAbsHost + "/api";
     }
 
+    public void upsertNhiIdentities(JsonArray identities, JsonObject discovery) throws Exception {
+        JsonObject body = new JsonObject();
+        body.add("nhiIdentities", identities);
+        body.add("awsDiscovery", discovery);
+        OriginalHttpRequest request = new OriginalHttpRequest(url + "/upsertNhiIdentities", "", "POST",
+                gson.toJson(body), buildHeaders(), "");
+        OriginalHttpResponse response = ApiExecutor.sendRequestBackOff(request, true, null, false, null);
+        if (response == null || response.getStatusCode() != 200 || response.getBody() == null
+                || BasicDBObject.parse(response.getBody()).getInt("nhiUpsertedCount", -1) != identities.size()) {
+            throw new IllegalStateException("Cyborg did not acknowledge all AWS identity records");
+        }
+    }
+
     public Config.DatadogForwarderConfig fetchDatadogForwarderConfig() {
         Map<String, List<String>> headers = buildHeaders();
         OriginalHttpRequest request = new OriginalHttpRequest(url + "/fetchDatadogForwarderConfig", "", "GET", null, headers, "");

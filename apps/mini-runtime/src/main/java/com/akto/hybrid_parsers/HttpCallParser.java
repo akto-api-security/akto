@@ -9,6 +9,7 @@ import com.akto.dao.traffic_metrics.TrafficMetricsDao;
 import com.akto.dto.claude_identity.ClaudeDesktopInfo;
 import com.akto.dto.traffic.CollectionTags.TagSource;
 import com.akto.hybrid_dependency.DependencyAnalyser;
+import com.akto.data_actor.ClientActor;
 import com.akto.data_actor.DataActor;
 import com.akto.data_actor.DataActorFactory;
 import com.akto.dto.billing.FeatureAccess;
@@ -2342,6 +2343,23 @@ public class HttpCallParser {
             }
             int apiCollectionId = createApiCollectionId(httpResponseParam, tagsMap);
             httpResponseParam.requestParams.setApiCollectionId(apiCollectionId);
+
+            if (tagsMap != null && "1".equals(tagsMap.get("nhi-schema"))
+                    && Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE))
+                    && Constants.AI_AGENT_DISCOVERY_METADATA_ONLY.equals(tagsMap.get(Constants.AI_AGENT_TAG_DISCOVERY_TYPE))) {
+                try {
+                    if (dataActor instanceof ClientActor && apiCollectionId != -1) {
+                        AwsNhiDiscovery.ingest((ClientActor) dataActor, apiCollectionId, tagsMap,
+                                httpResponseParam.getRequestParams().getPayload(), httpResponseParam.getTime());
+                    } else {
+                        loggerMaker.error("AWS NHI discovery needs a resolved collection and Cyborg client");
+                    }
+                } catch (Exception failure) {
+                    loggerMaker.errorAndAddToDb("AWS NHI ingestion failed for collection " + apiCollectionId
+                            + " (" + failure.getClass().getSimpleName() + ")");
+                }
+                continue;
+            }
 
             if (importedTraceTraffic) {
                 storeImportedTrace(httpResponseParam, apiCollectionId, tagsMap.get(Constants.AI_AGENT_TAG_SOURCE));
