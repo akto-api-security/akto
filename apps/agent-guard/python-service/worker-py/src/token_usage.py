@@ -23,7 +23,6 @@ class TokenUsage:
         return headers
 
 
-
 _current: ContextVar[TokenUsage | None] = ContextVar("token_usage", default=None)
 
 
