@@ -10,7 +10,12 @@ function SmoothAreaChart({
     width = "150",
     labels = [],
     enableHover = false,
+    hideWhenEmpty = false,
 }) {
+    if (hideWhenEmpty && !tickPositions?.some(value => value > 0)) {
+        return null;
+    }
+
     const safe = tickPositions && tickPositions.length ? tickPositions : [0];
     const showSinglePoint = enableHover && tickPositions?.length === 1;
     const min = Math.min(...safe);

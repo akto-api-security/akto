@@ -308,7 +308,7 @@ export default function AgenticAssetsPage() {
       renderValue: (r) => (
         <HorizontalStack align="end" blockAlign="center" gap="3" wrap={false}>
           <Text variant="bodyMd">{func.prettifyShort(r.violations)}</Text>
-          <SmoothAreaChart tickPositions={r.sparkline} color="#EF4444" height={28} width={100} labels={stats.monthLabels} enableHover />
+          <SmoothAreaChart tickPositions={r.sparkline} color="#EF4444" height={28} width={100} labels={stats.monthLabels} enableHover hideWhenEmpty />
         </HorizontalStack>
       ),
     })), [stats.topAssetsWithViolations, stats.monthLabels, openAssetByName]);

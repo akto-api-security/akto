@@ -91,6 +91,7 @@ export default function AgenticStatsCard({
                             width={sparklineWidth}
                             labels={sparklineLabels}
                             enableHover
+                            hideWhenEmpty
                         />
                     )}
                 </HorizontalStack>
