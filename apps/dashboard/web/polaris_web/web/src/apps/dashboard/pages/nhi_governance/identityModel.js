@@ -18,6 +18,21 @@ export function awsIdentityDetails(identity) {
     const meta = identity.metadata || {};
     const discovery = meta.discovery || {};
     const bindings = meta.bindings?.length ? meta.bindings : [meta];
+    const roleEvents = bindings.filter(b => b.evidence === "CloudTrail" && b.arn && b.eventName && b.time);
+    const history = bindings.find(b => b.evidence === "STS history");
+    const issuance = bindings.find(b => b.evidence === "STS issuance");
+    const sessions = new Map();
+    if (identity.identityType === "IAM role") {
+        for (const event of [issuance, ...roleEvents].filter(Boolean)) {
+            if (!/^sts-[0-9]+$/.test(event.id) || !/^[A-Z0-9]{4}$/.test(event.keyIdSuffix) || sessions.has(event.id)) continue;
+            sessions.set(event.id, {
+                id: event.id, label: "ASIA••••" + event.keyIdSuffix,
+                created: sessionTime(event.createdAt), expiry: sessionTime(event.credentialExpiry),
+                expired: Date.parse(event.credentialExpiry) <= Date.now()
+            });
+        }
+    }
+    const configured = bindings.filter(b => !["CloudTrail", "STS history", "STS issuance"].includes(b.evidence));
     const gateways = (discovery.gateways || []).filter(g => bindings.some(b => b.gatewayArn === g.gatewayArn));
     const targets = (discovery.gatewayTargets || []).filter(t => bindings.some(b =>
         b.gatewayArn === t.gatewayArn && (b.targetId ? b.targetId === t.targetId :
@@ -25,6 +40,17 @@ export function awsIdentityDetails(identity) {
     const values = items => [...new Set(items.filter(Boolean))].join(", ");
     return {
         ...meta,
+        roleEvents,
+        sessions: [...sessions.values()],
+        latestSession: issuance || roleEvents[0],
+        history,
+        sessionWindow: history && [history.status, sessionTime(history.createdAt), "to", sessionTime(history.time)].join(" "),
+        knowledgeBases: configured.map(b => b.knowledgeBase).filter(Boolean),
+        secretReferences: values(configured.flatMap(b => b.secretReferences || [])),
+        broadTokenAccess: meta.identityStatements?.some(s => s.effect === "Allow" && !s.excludesResources &&
+            !s.conditionKeys?.length && s.resources?.includes("*") && s.actions?.some(a =>
+                ["*", "bedrock-agentcore:*", "bedrock-agentcore:getworkloadaccesstokenforuserid"].includes(a.toLowerCase()))),
+        functionRole: configured.some(b => b.evidence === "Lambda execution role"),
         gateways,
         targets,
         runtime: discovery.runtimeIdentity === identity.source || bindings.some(b => b.runtimeArn) || meta.evidence === "Runtime role"
@@ -40,7 +66,7 @@ export function awsIdentityDetails(identity) {
         selectors: values(targets.map(t => t.selectors)),
         functionArn: values(targets.map(t => t.functionArn)) || meta.functionArn,
         scope: values(bindings.map(b => b.scope)) || meta.scope,
-        evidence: values(bindings.map(b => b.evidence)) || meta.evidence,
+        evidence: values(configured.map(b => b.evidence)) || meta.evidence,
     };
 }
 
@@ -139,6 +165,11 @@ export function awsIdentityLabel(identity) {
 export const bedrockLogo = "/public/aws_bedrock.svg";
 
 export function awsIdentitySummary(identity) {
+    if (identity.metadata?.principal && identity.metadata?.keyIdSuffix) {
+        return identity.identityType + " · " + awsResourceName(identity.metadata.principal);
+    }
+    if (identity.identityType === "IAM role") return "IAM role · Temporary STS credentials";
+    if (identity.identityType === "IAM access key") return "IAM user · Long-term access key";
     const storage = storageOf(identity).label;
     return [awsIdentityLabel(identity), storage !== "Unknown" && storage].filter(Boolean).join(" · ");
 }
@@ -156,9 +187,16 @@ export function awsIdentityLogo(identity) {
 
 const expiryDateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
+function sessionTime(value) {
+    return Number.isFinite(Date.parse(value)) ? new Date(value).toISOString().slice(0, 19).replace("T", " ") + " UTC" : "";
+}
+
 export function awsSecretStatus(identity) {
     const { identityType, metadata: meta = {} } = identity;
-    if (identityType === "IAM role") return ["N/A", "IAM roles use temporary session credentials. The role itself has no static token."];
+    if (identityType === "IAM role") return ["Temporary", "AWS STS · Temporary credentials"];
+    if (identityType === "IAM user") return ["User", "IAM caller · Credential ID unavailable"];
+    if (identityType === "IAM access key") return ["Long-term", "Long-term access key · No fixed expiry"];
+    if (identityType === "Bedrock API key") return ["Service key", "Bedrock service-specific credential"];
     if (identityType === "Workload identity") return ["N/A", "AgentCore issues short-lived tokens for this identity. Each session has its own expiry."];
     if (meta.inspection === "Provider access denied" || meta.inspection === "Provider lookup failed") {
         return ["Unknown", meta.inspection];
@@ -170,13 +208,32 @@ export function awsSecretStatus(identity) {
     if (meta.expirySource === "Access denied") return ["Unknown", "AWS denied the secret read. Check Secrets Manager and KMS permissions."];
     if (meta.expirySource === "Inspection disabled") return ["Unknown", "Secret inspection was disabled or outside the configured scope."];
     if (accessTokenExpiry(identity)) return ["Read", meta.expirySource || "Token expiry"];
-    return ["Unknown", meta.expirySource || (meta.secretArn ? "Secret referenced. No inspection result was reported." : "No secret reference was reported.")];
+    return ["Unknown", meta.secretArn ? "Secret reference only · No value collected" : "No secret reference reported"];
+}
+
+function relativeExpiry(seconds, detail) {
+    const diff = seconds - nowEpoch();
+    const absolute = Math.abs(diff);
+    const unit = absolute >= DAY ? "day" : absolute >= 3600 ? "hour" : "minute";
+    const count = Math.max(1, Math.floor(absolute / (unit === "day" ? DAY : unit === "hour" ? 3600 : 60)));
+    const interval = absolute < 60 ? "<1 minute" : count + " " + unit + (count === 1 ? "" : "s");
+    return [diff > 0 ? "Expires in " + interval : "Expired " + interval + " ago", detail || expiryDateFormat.format(seconds * 1000)];
 }
 
 export function awsExpiry(identity) {
     const meta = identity.metadata || {};
     const [status] = awsSecretStatus(identity);
-    if (status === "N/A") return [status];
+    if (status === "Temporary") {
+        const { latestSession, history } = awsIdentityDetails(identity);
+        const expiry = Date.parse(latestSession?.credentialExpiry) / 1000;
+        if (expiry > 0) return relativeExpiry(expiry, "Latest session");
+        if (latestSession) return ["—", "Expiry unavailable"];
+        if (!history) return ["—", "No session data"];
+        return ["—", history.status === "Checked" ? "None found in 7 days" :
+            history.status === "Partial" ? "Partial history" : "History unavailable"];
+    }
+    if (status === "Long-term") return ["No fixed expiry", meta.credentialStatus];
+    if (status === "N/A" || status === "User") return ["—"];
     const embedded = accessTokenExpiry(identity);
     const candidates = [
         [Number(identity.expiryDate), ""],
@@ -185,19 +242,21 @@ export function awsExpiry(identity) {
         [Date.parse(meta.declaredExpiry) / 1000, "Declared expiry"],
     ];
     const match = candidates.find(([seconds]) => seconds > 0 && seconds <= 253402300799);
-    if (match) return [expiryDateFormat.format(match[0] * 1000), match[1] || expiryText(match[0])];
-    if (identity.identityType === "OAuth provider") return ["Unknown", meta.inspection || "Session-specific"];
-    const reason = meta.expirySource === "No embedded expiry" ? "No embedded date" : meta.expirySource || meta.inspection;
-    return ["Unknown", reason || "No expiry reported"];
+    if (match) return relativeExpiry(match[0], match[1]);
+    if (identity.identityType === "OAuth provider") return ["—", "Session-specific"];
+    return ["—"];
 }
 
 export function awsUsage(identity) {
     const meta = awsIdentityDetails(identity);
+    if (meta.principal) return [[awsResourceName(meta.principal), [meta.evidence, meta.credentialStatus].filter(Boolean).join(" · ")]];
     if (meta.discovery?.resourceType === "IAM_USER") {
         if (identity.identityType === "IAM user") return [["Amazon Bedrock", meta.evidence]];
         if (identity.identityType === "Bedrock API key") return [["Amazon Bedrock", meta.credentialStatus]];
         return [["AWS access key", [meta.credentialStatus, meta.lastUsedService && meta.lastUsedService !== "N/A" ? `Last used with ${meta.lastUsedService}` : "Usage unconfirmed"].filter(Boolean).join(" · ")]];
     }
+    if (meta.knowledgeBases.length) return meta.knowledgeBases.map(kb => [kb.name || kb.arn, "Knowledge base · " + kb.state]);
+    if (meta.functionRole) return [[awsResourceName(meta.functionArn), "Lambda execution role"]];
     if (meta.targets.length) return meta.targets.map(t => {
         const target = [t.target, t.tools !== "Unknown" && t.tools].filter(Boolean).join(" · ");
         return t.functionArn && t.authentication === "GATEWAY_IAM_ROLE"

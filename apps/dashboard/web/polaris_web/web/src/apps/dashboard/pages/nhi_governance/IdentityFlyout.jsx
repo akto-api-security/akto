@@ -9,6 +9,7 @@ import AgenticFlyoutShell from "../observe/agentic/AgenticFlyoutShell";
 import FootprintGraph from "../observe/agentic/FootprintGraph";
 import DetailGrid from "../observe/agentic/DetailGrid";
 import observeRequests from "../observe/api";
+import { inventoryAgentPath } from "../observe/agent_discovery/inventory/inventoryUtils";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import { formatRelativeTime } from "./nhiUtils";
 import { accessTokenExpiry, agentDisplayName, awsIdentityDetails, awsExpiry, awsIdentityLogo, awsIdentitySummary, awsSecretStatus, awsUsage, knownOwner, expiryText, fingerprintOf, isAwsIdentity, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
@@ -48,24 +49,46 @@ function detailsOf(identity, technical = false) {
     if (isAwsIdentity(identity)) {
         const discovery = meta.discovery || {};
         if (!technical) return [
-            { label: "Used by", value: meta.workloads?.map(link => link.name).join(", ") || identity.agentName },
+            ...(meta.workloads?.length ? meta.workloads.map((link, index) => ({
+                label: meta.principal ? "Linked workload" : index ? "Also used by" : "Used by", value: link.name, href: inventoryAgentPath(link.id), external: false
+            })) : [{ label: "Used by", value: identity.agentName }]),
+            { label: "STS issuance window", value: meta.sessionWindow },
+            { label: "Session coverage", value: meta.history && "Latest regional issuance found among up to 50 role events in seven days, including expired sessions. Activity covers the preceding 24 hours." },
+            ...meta.knowledgeBases.flatMap(kb => [
+                { label: "Knowledge base", value: [kb.name, kb.state, kb.agentVersion].filter(Boolean).join(" · ") },
+                { label: "Knowledge base ARN", value: kb.arn },
+                { label: "Vector store", value: [kb.vectorStore, kb.collectionArn].filter(Boolean).join(" · ") },
+                ...(kb.dataSources || []).map(source => ({ label: "Data source", value: [source.resourceType, source.bucketArn, source.kmsKeyArn].filter(Boolean).join(" · ") }))
+            ]),
+            { label: "Review grant", value: meta.broadTokenAccess && "An unconditional IAM Allow on * includes GetWorkloadAccessTokenForUserId. Check policy boundaries and explicit denies." },
+            ...meta.sessions.map(session => ({
+                label: "STS access key ID",
+                value: [session.label, session.created && "Issued " + session.created,
+                    session.expiry ? (session.expired ? "Expired " : "Expires ") + session.expiry : "Expiry unavailable"].filter(Boolean).join(" · ")
+            })),
+            ...(meta.roleEvents.length ? [
+                { label: "CloudTrail · 24h", value: "Activity belongs to this role. Other workloads may also use it." },
+                ...meta.roleEvents.map(event => ({ label: event.status + " · " + event.eventName, value: [meta.sessions.find(s => s.id === event.id)?.label, event.arn, event.time].filter(Boolean).join(" · ") }))
+            ] : []),
+            { label: "IAM user", value: meta.principal },
+            { label: "Caller evidence", value: meta.principal && (meta.eventName ? [meta.eventName, meta.time].join(" · ") : "Declared by workload tag. Key ownership does not establish use.") },
             { label: "AWS key status", value: meta.credentialStatus },
             { label: "Key expires", value: meta.credentialExpiry },
             { label: "Key last used", value: meta.lastUsedAt },
             { label: "Last service", value: meta.lastUsedService },
-            { label: "Key association", value: identity.identityType === "IAM access key" && "This key belongs to the IAM user. It may be used by other AWS services." },
+            { label: "Key association", value: !meta.principal && identity.identityType === "IAM access key" && "This key belongs to the IAM user. It may be used by other AWS services." },
             { label: "Via gateway", value: meta.gateway !== identity.agentName && meta.gateway },
             ...awsUsage(identity).map(([name, detail], index) => ({
                 label: index ? `Use ${index + 1}` : "Configured use", value: [name, detail].filter(Boolean).join(" · ")
             })),
-            { label: "Downstream access", value: meta.targets.some(t => t.functionArn && t.authentication === "GATEWAY_IAM_ROLE") && "The role authorizes the Lambda invocation. Credentials used inside the function are outside this discovery record." },
+            { label: "Downstream access", value: !meta.functionRole && meta.targets.some(t => t.functionArn && t.authentication === "GATEWAY_IAM_ROLE") && "The role authorizes the Lambda invocation. Credentials used inside the function are outside this discovery record." },
             { label: "Identity owner", value: ownerOf(identity) },
             { label: "Workload owner", value: knownOwner(discovery.ownership?.owner) },
             { label: "Workload creator tag", value: discovery.ownership?.declaredCreator },
             { label: "Created by (CloudTrail)", value: discovery.creator?.principal },
             { label: "Credential storage", value: meta.secretArn && meta.storage },
             { label: "Secret purpose", value: meta.secretPurpose },
-            { label: "Token / secret", value: awsSecretStatus(identity)[1] },
+            { label: identity.identityType === "IAM role" ? "Credentials" : "Token / secret", value: awsSecretStatus(identity)[1] },
             { label: "Declared type", value: meta.declaredCredentialType },
             { label: "Requested scopes", value: meta.scope },
             { label: "Token expiry", value: accessTokenExpiry(identity) ? func.prettifyEpoch(accessTokenExpiry(identity)) : null },
@@ -91,6 +114,9 @@ function detailsOf(identity, technical = false) {
             { label: "Secret versions", value: meta.versionCount },
             { label: "Current version created", value: meta.currentVersionCreated },
             { label: "Secret last accessed", value: meta.secretLastAccessed },
+            { label: "Trusted principals", value: meta.principals?.join(", ") },
+            { label: "Managed policies", value: meta.managedPolicyArns?.join(", ") },
+            { label: "Function secret references", value: meta.secretReferences },
             { label: "Policy references", value: meta.policySecretReferences?.map(s => s.secretArn).join(", ") },
             { label: "IAM statements", value: meta.identityStatements?.map(s => [s.effect, s.actions?.join(", "), s.resources?.join(", ")].filter(Boolean).join(" · ")).join(" | ") },
             { label: "Action groups", value: discovery.actionGroups?.map(g => [g.name, g.executor, g.functionArn].filter(Boolean).join(" · ")).join(", ") },
@@ -106,7 +132,7 @@ function detailsOf(identity, technical = false) {
             { label: "Tools", value: meta.tools },
             { label: "Tool selectors", value: meta.selectors },
             { label: "Lambda function", value: meta.functionArn },
-            { label: "Lambda role", value: meta.functionRole },
+
             { label: "Discovery evidence", value: meta.evidence },
             { label: "First seen", value: identity.firstSeenAt && func.prettifyEpoch(identity.firstSeenAt) },
             { label: "Last seen", value: identity.lastSeenAt && func.prettifyEpoch(identity.lastSeenAt) },
@@ -172,6 +198,8 @@ export default function IdentityFlyout({ identity, show, onClose }) {
 
     if (!identity) return null;
     const status = statusOf(identity);
+    const workloadCount = identity.metadata?.workloads?.length || 0;
+    const workloadLabel = workloadCount > 1 ? workloadCount + " workloads" : identity.agentName;
 
     const header = (
         <>
@@ -184,7 +212,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                         {usedForLabel(identity) && <Badge>{`For ${usedForLabel(identity)}`}</Badge>}
                     </HorizontalStack>
                 )}
-                subtitle={[cloud ? awsIdentitySummary(identity) : identity.identityType || "Identity", cloud ? identity.metadata?.workloads?.map(link => link.name).join(", ") || identity.agentName : agentDisplayName(identity.agentName)]}
+                subtitle={[cloud ? awsIdentitySummary(identity) : identity.identityType || "Identity", cloud ? workloadLabel : agentDisplayName(identity.agentName)]}
                 onClose={onClose}
             />
             <Box paddingInlineStart="1" paddingInlineEnd="1">
@@ -197,7 +225,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
     const stats = isAwsIdentity(identity) ? [
         { title: "AWS account", data: identity.metadata?.accountId || "-" },
         { title: "Region", data: identity.metadata?.region || "-" },
-        { title: "Expires", data: awsExpiry(identity)[0] },
+        { title: identity.identityType === "IAM role" ? "Session expiry" : "Expires", data: identity.identityType === "IAM role" ? "Per session" : awsExpiry(identity)[0] },
         { title: "Last seen", data: identity.lastSeenAt ? formatRelativeTime(identity.lastSeenAt) : "-" },
     ] : [
         { title: "Agent account", data: truncated(ownerOf(identity) || "-"), isComp: true },
@@ -213,7 +241,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                     <Box padding="5">
                         <VerticalStack gap="5">
                             <SummaryCardInfo summaryItems={stats} />
-                            <FootprintGraph key={identity.hexId} title={isAwsIdentity(identity) ? "Configured access" : "Identity footprint"} buildModel={buildFootprint} legend={IDENTITY_FOOTPRINT_LEGEND} />
+                            <FootprintGraph key={identity.hexId} title={isAwsIdentity(identity) ? (awsIdentityDetails(identity).roleEvents.length || awsIdentityDetails(identity).sessions.length ? "Configured access and role activity" : "Configured access") : "Identity footprint"} buildModel={buildFootprint} legend={IDENTITY_FOOTPRINT_LEGEND} />
                             <Section title="Details">
                                 <DetailGrid items={detailsOf(identity)} labelWidth="160px" valueMaxWidth="460px" valueWeight="regular" />
                             </Section>

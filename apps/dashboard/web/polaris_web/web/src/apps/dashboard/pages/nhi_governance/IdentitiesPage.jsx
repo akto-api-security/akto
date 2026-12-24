@@ -6,6 +6,7 @@ import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCard
 import Dropdown from "../../components/layouts/Dropdown";
 import DateRangeFilter from "../../components/layouts/DateRangeFilter";
 import SpinnerCentered from "../../components/progress/SpinnerCentered";
+import TooltipText from "@/apps/dashboard/components/shared/TooltipText";
 import AgGridTable from "@/apps/dashboard/components/tables/AgGridTable";
 import FilterToggleButtons from "@/apps/dashboard/components/shared/FilterToggleButtons";
 import func from "@/util/func";
@@ -62,13 +63,17 @@ const SELECTION_COLUMN_DEF = { pinned: "left" };
 
 // Name with a second line, like the AI Inventory's name cell.
 const twoLine = (icon, title, sub, bold) => (
-    <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-        {icon}
-        <VerticalStack gap="0">
-            <Text variant="bodyMd" fontWeight={bold ? "medium" : undefined} truncate>{title}</Text>
-            {sub && <Text variant="bodySm" color="subdued" truncate>{sub}</Text>}
-        </VerticalStack>
-    </HorizontalStack>
+    <Box width="100%" minWidth="0">
+        <HorizontalStack gap="2" blockAlign="center" wrap={false}>
+            {icon}
+            <Box minWidth="0" width="100%">
+                <VerticalStack gap="0">
+                    <TooltipText text={title} tooltip={title} textProps={{ variant: "bodyMd", fontWeight: bold ? "medium" : undefined }} />
+                    {sub && <TooltipText text={sub} tooltip={sub} textProps={{ variant: "bodySm", color: "subdued" }} />}
+                </VerticalStack>
+            </Box>
+        </HorizontalStack>
+    </Box>
 );
 const OWNER_CATEGORY_LABELS = Object.fromEntries(OWNER_CATEGORIES.map((c) => [c.key, c.label]));
 
@@ -137,36 +142,40 @@ const COL_DEFS = [
         headerTooltip: "Reported: when the device last sent this credential (it sends only when the credential changes)." },
 ];
 
-const usedByCell = ({ data }) => {
+const usedByCell = ({ data, openDetails }) => {
     if (!data) return null;
     const links = data.metadata?.workloads || [];
-    if (!links.length) return data.agentName || "—";
+    if (!links.length) return twoLine(null, data.agentName || "—");
+    const { id, name } = links[0];
     const gateway = links.length === 1 && isAwsIdentity(data) && awsIdentityDetails(data).gateway;
     return (
-        <VerticalStack gap="0">
-            {links.map(({ id, name }) => (
-                <HorizontalStack key={id} gap="1" blockAlign="center" wrap={false}>
-                    <AgentLogo id={id} name={name} />
-                    <Text as="span" variant="bodyMd" truncate><Link url={inventoryAgentPath(id)}>{name}</Link></Text>
-                </HorizontalStack>
-            ))}
-            {gateway && <Text as="span" variant="bodySm" color="subdued" truncate>via {gateway}</Text>}
-        </VerticalStack>
+        <Box width="100%" minWidth="0">
+            <HorizontalStack gap="1" blockAlign="center" wrap={false}>
+                <AgentLogo id={id} name={name} />
+                <Box minWidth="0" width="100%">
+                    <VerticalStack gap="0">
+                        <Link url={inventoryAgentPath(id)}><TooltipText text={name} tooltip={name} textProps={{ variant: "bodyMd" }} /></Link>
+                        {links.length > 1 && <Link onClick={() => openDetails(data)}>+{links.length - 1} more</Link>}
+                        {gateway && <TooltipText text={`via ${gateway}`} tooltip={gateway} textProps={{ variant: "bodySm", color: "subdued" }} />}
+                    </VerticalStack>
+                </Box>
+            </HorizontalStack>
+        </Box>
     );
 };
 
 const ARGUS_COLUMNS = [
     { ...COL_DEFS.find(c => c.field === "identityName"), minWidth: 300, flex: 1, headerTooltip: "Identity name, credential type and where AWS manages it." },
     { field: "agentName", headerName: "Used by", minWidth: 180, flex: 1,
-        headerTooltip: "Open a discovered workload that references this identity. Configuration alone does not prove runtime use.",
-        autoHeight: true, cellRenderer: usedByCell },
+        headerTooltip: "Open the linked asset. A declared IAM user link identifies the key owner. Only a matching audit event confirms key use.",
+        cellRenderer: usedByCell },
     { field: "access", headerName: "Configured use", minWidth: 260, flex: 1.4, cellRenderer: accessCell,
         headerTooltip: "Tools and roles from configuration. This does not confirm runtime activity or granted permissions." },
     { field: "ownerEmail", headerName: "Owner / Creator", minWidth: 180, flex: 1,
         headerTooltip: "An owner is responsible for the identity or workload. A creator set it up. A dash means neither was reported.",
         cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsAttribution(data)) : ownerCell({ data })) },
-    { field: "expiryDate", headerName: "Expires", width: 158,
-        headerTooltip: "Dates are in UTC. N/A means the identity has no fixed token. Unknown means a credential expiry could not be determined.",
+    { field: "expiryDate", headerName: "Expires", width: 178,
+        headerTooltip: "Shows credential expiry or the latest observed STS session expiry. A session ending does not expire the role.",
         cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsExpiry(data)) : expiresCell({ data })) },
     COL_DEFS.find(c => c.field === "violations"),
 ];
@@ -195,6 +204,13 @@ export default function IdentitiesPage() {
     const [ownerCategory, setOwnerCategory] = useState(null);
     const [refreshKey, setRefreshKey] = useState(0);
     const [flyout, setFlyout] = useState(null);
+    const argusColumns = useMemo(() => ARGUS_COLUMNS.map(column => column.cellRenderer === usedByCell
+        ? { ...column, cellRendererParams: { openDetails: setFlyout } } : column), []);
+    useEffect(() => {
+        if (!isArgus) return;
+        const timer = setInterval(() => gridRef.current?.api?.refreshCells({ columns: ["expiryDate"], force: true }), 60000);
+        return () => clearInterval(timer);
+    }, [isArgus]);
     const [selectedRows, setSelectedRows] = useState([]);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [deleting, setDeleting] = useState(false);
@@ -416,7 +432,7 @@ export default function IdentitiesPage() {
             <AgGridTable
                 key={`nhi-identities-${startTimestamp}-${endTimestamp}-${selectedSource.value}-${usedForTab}-${lifecycle}-${typeFilter}-${ownerCategory}-${refreshKey}`}
                 gridRef={gridRef}
-                columnDefs={isArgus ? ARGUS_COLUMNS : COL_DEFS}
+                columnDefs={isArgus ? argusColumns : COL_DEFS}
                 defaultColDef={DEFAULT_COL_DEF}
                 noOuterBorder
                 height={560}
