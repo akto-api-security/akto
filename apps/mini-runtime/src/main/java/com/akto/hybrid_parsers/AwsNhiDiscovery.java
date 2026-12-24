@@ -19,6 +19,7 @@ import java.util.Set;
 final class AwsNhiDiscovery {
     private static final Set<String> FIELDS = new HashSet<>(Arrays.asList((
             "provider evidence bindings gatewayArn targetId runtimeArn scope mcpHost owner ownerTag declaredCreator " +
+            "knowledgeBase dataSources bucketArn kmsKeyArn vectorStore collectionArn secretReferences managedPolicyArns " +
             "identityStatements policyOwners policySecretReferences policy effect actions resources conditionKeys " +
             "excludesResources excludedActions principals excludedPrincipals arn storage secretArn inspection secretOwner " +
             "secretOwnerTag declaredCredentialType credentialTypeTag declaredExpiry accessTokenExpiresAt expirySource rotationEnabled lastRotated nextRotation " +
@@ -78,7 +79,16 @@ final class AwsNhiDiscovery {
             String name = source.substring(Math.max(source.lastIndexOf('/'), source.lastIndexOf(':')) + 1);
             if (!arn.equals(text(row, "deviceId")) || name.isEmpty() || !row.has("metadata") || !row.get("metadata").isJsonObject()
                     || !row.has("identityType")) continue;
-            if (iamUser) {
+            String principal = text(row.getAsJsonObject("metadata"), "principal");
+            String type = text(row, "identityType");
+            boolean linkedUser = !iamUser && principal.startsWith("arn:aws:iam::" + account + ":user/")
+                    && principal.matches("arn:aws:iam::[0-9]{12}:user/[A-Za-z0-9_+=,.@/-]+");
+            if (linkedUser) {
+                if ("IAM user".equals(type)) {
+                    if (!source.equals(principal)) continue;
+                } else if (!("IAM access key".equals(type) || "Bedrock API key".equals(type))
+                        || !source.startsWith(principal + "#") || !source.substring(principal.length() + 1).matches("[0-9a-f]{64}")) continue;
+            } else if (iamUser) {
                 if (!source.equals(arn) && !(source.startsWith(arn + "#") && source.substring(arn.length() + 1).matches("[0-9a-f]{64}"))) continue;
             } else if (!source.startsWith("arn:aws:iam::" + account + ":role/")
                     && !source.startsWith("arn:aws:bedrock-agentcore:" + location)) continue;
@@ -91,7 +101,7 @@ final class AwsNhiDiscovery {
             JsonObject identity = new JsonObject();
             identity.addProperty("deviceId", arn);
             identity.addProperty("source", source);
-            if (iamUser && !source.equals(arn)) {
+            if ((iamUser && !source.equals(arn)) || (linkedUser && !source.equals(principal))) {
                 String suffix = text(meta, "keyIdSuffix");
                 if (!suffix.matches("[A-Za-z0-9]{4}")) continue;
                 name = "Key ID …" + suffix;
