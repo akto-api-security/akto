@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -307,7 +308,7 @@ public class MicrosoftDefenderExecutor extends AccountJobExecutor {
         for (Map<String, Object> device : devices) {
             String deviceId = getStringOrDefault(device, "id", "");
             String deviceName = getStringOrDefault(device, "computerDnsName", "unknown");
-            String osPlatform = getStringOrDefault(device, "osPlatform", "").toLowerCase();
+            String osPlatform = getStringOrDefault(device, "osPlatform", "").toLowerCase(Locale.ROOT);
             if (deviceId.isEmpty()) continue;
 
             deviceNames.put(deviceId, deviceName);

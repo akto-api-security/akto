@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -194,7 +195,7 @@ public class CrowdStrikeExecutor extends AccountJobExecutor {
         for (Map<String, Object> device : devices) {
             String deviceId   = getStringOrDefault(device, "device_id", "");
             String deviceName = toShortHostname(getStringOrDefault(device, "hostname", "unknown"));
-            String platform   = getStringOrDefault(device, "platform_name", "").toLowerCase();
+            String platform   = getStringOrDefault(device, "platform_name", "").toLowerCase(Locale.ROOT);
             if (deviceId.isEmpty()) continue;
             deviceNames.put(deviceId, deviceName);
             if (platform.contains("windows")) {
