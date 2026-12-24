@@ -135,11 +135,25 @@ export function awsIdentityLabel(identity) {
     return meta.gatewayArn ? "Gateway workload identity" : meta.runtimeArn ? "Runtime workload identity" : identity.identityType;
 }
 
+const expiryDateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+export function awsExpiry(identity) {
+    const meta = identity.metadata || {};
+    const reported = Number(identity.expiryDate) || Date.parse(meta.credentialExpiry) / 1000;
+    const embedded = accessTokenExpiry(identity);
+    const seconds = reported || embedded || Date.parse(meta.declaredExpiry) / 1000;
+    if (!(seconds > 0) || seconds > 253402300799) {
+        return [["IAM user", "IAM role", "Workload identity"].includes(identity.identityType) ? "Not applicable" : "Not reported"];
+    }
+    const source = reported ? expiryText(seconds) : embedded ? meta.expirySource || "Token expiry" : "Declared expiry";
+    return [expiryDateFormat.format(seconds * 1000), source];
+}
+
 export function awsUsage(identity) {
     const meta = awsIdentityDetails(identity);
     if (meta.discovery?.resourceType === "IAM_USER") {
         if (identity.identityType === "IAM user") return [["Amazon Bedrock", meta.evidence]];
-        if (identity.identityType === "Bedrock API key") return [["Amazon Bedrock", [meta.credentialStatus, meta.credentialExpiry?.slice(0, 10)].filter(Boolean).join(" · ")]];
+        if (identity.identityType === "Bedrock API key") return [["Amazon Bedrock", meta.credentialStatus]];
         return [["AWS access key", [meta.credentialStatus, meta.lastUsedService && meta.lastUsedService !== "N/A" ? `Last used with ${meta.lastUsedService}` : "Usage unconfirmed"].filter(Boolean).join(" · ")]];
     }
     if (meta.targets.length) return meta.targets.map(t => {

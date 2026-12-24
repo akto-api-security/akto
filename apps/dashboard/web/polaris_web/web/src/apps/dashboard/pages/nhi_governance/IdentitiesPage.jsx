@@ -19,7 +19,7 @@ import { ViolationBubbles } from "./nhiViolationsData";
 import AgGridRow from "@/apps/dashboard/components/tables/rows/AgGridRow";
 import { OsIcon } from "../observe/agentic/DeviceEndpoints";
 import { OS_ICON_KEYS } from "../observe/atlas/devices_employees/peopleConstants";
-import { ageText, agentDisplayName, agentServiceOf, awsAttribution, awsIdentityDetails, awsIdentityLabel, awsUsage, expiryText, fingerprintOf, isAwsIdentity, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
+import { ageText, agentDisplayName, agentServiceOf, awsAttribution, awsExpiry, awsIdentityDetails, awsIdentityLabel, awsUsage, expiryText, fingerprintOf, isAwsIdentity, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
 
@@ -134,13 +134,18 @@ const COL_DEFS = [
 
 const ARGUS_COLUMNS = [
     { ...COL_DEFS.find(c => c.field === "identityName"), flex: 1 },
-    { field: "agentName", headerName: "Used by", minWidth: 180, flex: 1, cellRenderer: ({ data }) =>
+    { field: "agentName", headerName: "Used by", minWidth: 180, flex: 1,
+        headerTooltip: "The workload or IAM user linked to this identity in discovery. A gateway appears below the workload when applicable.",
+        cellRenderer: ({ data }) =>
         data && twoLine(<AssetIcon assetTagValue={data.agentName} />, data.agentName || "—", data.metadata?.gatewayArn && data.metadata?.discovery?.resourceType !== "GATEWAY" ? awsIdentityDetails(data).gateway : "") },
     { field: "access", headerName: "Configured use", minWidth: 260, flex: 1.4, cellRenderer: accessCell,
         headerTooltip: "Tools and roles from configuration. This does not confirm runtime activity or granted permissions." },
-    { field: "ownerEmail", headerName: "Owner or creator", minWidth: 180, flex: 1,
+    { field: "ownerEmail", headerName: "Owner / Creator", minWidth: 180, flex: 1,
         headerTooltip: "An owner is responsible for the identity or workload. A creator set it up. A dash means neither was reported.",
         cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsAttribution(data)) : ownerCell({ data })) },
+    { field: "expiryDate", headerName: "Expires", width: 158,
+        headerTooltip: "Dates are in UTC. Not reported means no expiry was found. IAM users, roles and workload identities have no token expiry of their own.",
+        cellRenderer: ({ data }) => data && (isAwsIdentity(data) ? twoLine(null, ...awsExpiry(data)) : expiresCell({ data })) },
     COL_DEFS.find(c => c.field === "violations"),
 ];
 
