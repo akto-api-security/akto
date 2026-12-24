@@ -40,9 +40,13 @@ public class WebSocketConnection {
     /** Response headers of the accepted handshake (101); empty until connected. */
     private volatile Map<String, List<String>> handshakeHeaders = new HashMap<>();
     private volatile String failureMessage;
+    // Engine.IO requires EIO= in the URL; such a server takes no event until the client has connected
+    private final boolean socketIo;
+    private volatile boolean socketIoConnected = false;
 
     public WebSocketConnection(String url, Map<String, List<String>> headers, String subcategoryId) {
         this.url = url;
+        this.socketIo = url != null && url.contains("EIO=");
         this.headers = headers != null ? new HashMap<>(headers) : new HashMap<>();
         this.subcategoryId = subcategoryId;
     }
@@ -172,7 +176,36 @@ public class WebSocketConnection {
         return replies;
     }
 
+    /** Answers the packets that keep a Socket.IO session up; true when the frame is one, so not a reply. */
+    private boolean handleSocketIoPacket(String text) {
+        if (!socketIo || text.isEmpty()) {
+            return false;
+        }
+        if (text.startsWith("0")) {          // open: ask to join the default namespace
+            webSocket.send("40");
+        } else if (text.startsWith("40")) {  // joined
+            synchronized (lock) {
+                socketIoConnected = true;
+                lock.notifyAll();
+            }
+        } else if (text.startsWith("2")) {   // ping, unanswered it drops the connection
+            webSocket.send("3");
+        } else if (text.startsWith("44")) {  // the server refused the connect
+            synchronized (lock) {
+                failureMessage = "Socket.IO connect refused: " + text.substring(2);
+                isClosed = true;
+                lock.notifyAll();
+            }
+        } else {
+            return text.startsWith("3") || text.startsWith("6");
+        }
+        return true;
+    }
+
     public void onMessage(String text) {
+        if (handleSocketIoPacket(text)) {
+            return;
+        }
         receivedMessages.add(new TimestampedMessage(text));
     }
 
@@ -208,7 +241,9 @@ public class WebSocketConnection {
             this.closeReason = reason;
             lock.notifyAll();
         }
-        webSocket.close(code, null);
+        // reserved codes (1005: the server sent none) may be received but never sent back
+        boolean reserved = (code >= 1004 && code <= 1006) || (code >= 1015 && code <= 2999);
+        webSocket.close(reserved ? 1000 : code, null);
         loggerMaker.infoAndAddToDb("WebSocket closing with code " + code + ": " + reason, LogDb.TESTING);
     }
 
@@ -309,17 +344,21 @@ public class WebSocketConnection {
         return failureMessage;
     }
 
+    private boolean isReady() {
+        return isConnected && (!socketIo || socketIoConnected);
+    }
+
     public void waitForConnection(long timeoutMs) throws TimeoutException, InterruptedException, ClosedException {
         long deadline = System.currentTimeMillis() + timeoutMs;
         synchronized (lock) {
             // a failed handshake closes the connection: stop waiting instead of running out the timeout
-            while (!isConnected && !isClosed && System.currentTimeMillis() < deadline) {
+            while (!isReady() && !isClosed && System.currentTimeMillis() < deadline) {
                 long waitTime = deadline - System.currentTimeMillis();
                 if (waitTime > 0) {
                     lock.wait(waitTime);
                 }
             }
-            if (!isConnected) {
+            if (!isReady()) {
                 if (isClosed) {
                     throw new ClosedException("WebSocket connection refused"
                             + (handshakeStatus > 0 ? " (HTTP " + handshakeStatus + ")" : "")
