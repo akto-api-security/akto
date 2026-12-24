@@ -716,3 +716,17 @@ message FetchGuardrailTriageTimeResponse {
   uint32 median_seconds = 1;  // from detection to the first status or owner change of the case
   uint32 triaged = 2;         // events that were triaged, which the median is taken over
 }
+
+message FetchGuardrailSkippedChecksResponse {
+  message SkippedCheckCount {
+    string policy = 1;
+    string rule = 2;
+    string reason = 3;
+    uint64 count = 4;
+    uint32 last_hour = 5;  // start of the latest hour it was skipped in, in seconds
+  }
+  repeated SkippedCheckCount rows = 1;  // the requested page, most skipped first
+  uint32 total_rows = 2;                // rows before paging
+  uint64 total_checks = 3;              // checks skipped over the whole range
+  uint32 last_reported_at = 4;          // when a sender last reported, in seconds; 0 if none ever has
+}

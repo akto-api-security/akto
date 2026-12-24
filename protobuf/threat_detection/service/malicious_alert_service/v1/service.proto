@@ -40,3 +40,17 @@ message GetApprovalStatusResponse {
   string status = 2;          // MaliciousEventDto.Status, e.g. "HUMAN_APPROVAL"
   string human_response = 3;  // PENDING | APPROVED | BLOCKED
 }
+
+// Guardrail checks that could not run, so their content was allowed without them. Holds no content.
+message RecordSkippedChecksRequest {
+  message SkippedCheck {
+    uint32 hour_start = 1;  // start of the UTC hour, in seconds
+    string context_source = 2;
+    string policy = 3;
+    string rule = 4;
+    string reason = 5;      // scanner_error, scanner_overloaded, capacity_limit, deadline, model_error, invalid_model_response
+    uint32 count = 6;       // the sender's running total for this hour, so a resend changes nothing
+  }
+  string instance_id = 1;   // unique per sender process, so a restart does not overwrite its earlier totals
+  repeated SkippedCheck checks = 2;  // at most 1000; sent empty when nothing was skipped, to show the sender is alive
+}

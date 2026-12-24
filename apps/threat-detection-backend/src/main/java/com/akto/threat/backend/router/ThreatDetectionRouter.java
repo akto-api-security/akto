@@ -4,13 +4,16 @@ import com.akto.ProtoMessageUtils;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ApiDistributionDataRequestPayload;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchApiDistributionDataRequest;
 import com.akto.proto.generated.threat_detection.service.malicious_alert_service.v1.RecordMaliciousEventRequest;
+import com.akto.proto.generated.threat_detection.service.malicious_alert_service.v1.RecordSkippedChecksRequest;
 import com.akto.proto.generated.threat_detection.service.malicious_alert_service.v1.UpdateRemediationRequest;
 import com.akto.proto.generated.threat_detection.service.malicious_alert_service.v1.UpdateRemediationResponse;
 import com.akto.proto.generated.threat_detection.service.malicious_alert_service.v1.GetApprovalStatusRequest;
 import com.akto.proto.generated.threat_detection.service.malicious_alert_service.v1.GetApprovalStatusResponse;
 import com.akto.proto.generated.threat_detection.service.agentic_session_service.v1.BulkUpdateAgenticSessionContextRequest;
 import com.akto.dto.threat_detection_backend.MaliciousEventDto;
+import com.akto.threat.backend.dao.GuardrailSkippedCheckDao;
 import com.akto.threat.backend.service.ApiDistributionDataService;
+import com.akto.threat.backend.service.GuardrailSkippedCheckService;
 import com.akto.threat.backend.service.MaliciousEventService;
 import io.vertx.core.Vertx;
 import io.vertx.ext.web.RequestBody;
@@ -20,6 +23,8 @@ public class ThreatDetectionRouter implements ARouter {
 
   private final MaliciousEventService maliciousEventService;
   private final ApiDistributionDataService apiDistributionDataService;
+  private final GuardrailSkippedCheckService skippedCheckService =
+      new GuardrailSkippedCheckService(GuardrailSkippedCheckDao.instance);
 
   public ThreatDetectionRouter(MaliciousEventService maliciousEventService, ApiDistributionDataService apiDistributionDataService) {
     this.maliciousEventService = maliciousEventService;
@@ -48,6 +53,24 @@ public class ThreatDetectionRouter implements ARouter {
               maliciousEventService.recordMaliciousEvent(ctx.get("accountId"), req);
               ctx.response().setStatusCode(202).end();
             });
+
+    router
+        .post("/record_skipped_checks")
+        .blockingHandler(
+            ctx -> {
+              RecordSkippedChecksRequest req =
+                  ProtoMessageUtils.<RecordSkippedChecksRequest>toProtoMessage(
+                          RecordSkippedChecksRequest.class, ctx.body().asString())
+                      .orElse(null);
+
+              if (req == null || !GuardrailSkippedCheckService.isValid(req)) {
+                ctx.response().setStatusCode(400).end("Invalid request");
+                return;
+              }
+
+              skippedCheckService.record(ctx.get("accountId"), req);
+              ctx.response().setStatusCode(202).end();
+            }, false);
 
     router
         .post("/update_remediation")

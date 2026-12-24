@@ -31,7 +31,9 @@ import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.Fe
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchDashboardTopDataRequest;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ToggleArchivalEnabledRequest;
 import com.akto.threat.backend.dao.MaliciousEventDao;
+import com.akto.threat.backend.dao.GuardrailSkippedCheckDao;
 import com.akto.threat.backend.service.GuardrailOverviewService;
+import com.akto.threat.backend.service.GuardrailSkippedCheckService;
 import com.akto.threat.backend.service.MaliciousEventService;
 import com.akto.threat.backend.service.ThreatActorService;
 import com.akto.threat.backend.service.ThreatApiService;
@@ -63,6 +65,8 @@ public class DashboardRouter implements ARouter {
     private final ThreatActorService threatActorService;
     private final ThreatApiService threatApiService;
     private final GuardrailOverviewService guardrailOverviewService;
+    private final GuardrailSkippedCheckService skippedCheckService =
+        new GuardrailSkippedCheckService(GuardrailSkippedCheckDao.instance);
 
     public DashboardRouter(
         MaliciousEventService dsService,
@@ -987,6 +991,7 @@ public class DashboardRouter implements ARouter {
         overviewRoute(router, "/get_guardrail_policy_counts", guardrailOverviewService::fetchPolicyCounts);
         overviewRoute(router, "/get_guardrail_host_policy_counts", guardrailOverviewService::fetchHostPolicyCounts);
         overviewRoute(router, "/get_guardrail_triage_time", guardrailOverviewService::fetchTriageTime);
+        overviewRoute(router, "/get_guardrail_skipped_checks", skippedCheckService::fetch);
         overviewRoute(router, "/get_guardrail_needs_attention",
             (accountId, req, contextSource, hostScope) -> guardrailOverviewService.fetchNeedsAttention(accountId, req, contextSource));
 
