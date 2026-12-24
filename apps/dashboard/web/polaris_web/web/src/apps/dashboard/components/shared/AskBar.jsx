@@ -34,6 +34,7 @@ function AskBar({
     suggestions = [],
     chatScope,
     chatData,
+    loadChatData,
     conversationType = "AGENTIC_OBSERVE",
     request,
     maxResultsHeight,
@@ -57,7 +58,8 @@ function AskBar({
         setLoading(true);
 
         try {
-            const response = await sendQuery(question, conversationId, conversationType, buildAgenticObserveChatMetadata(chatScope, chatData));
+            const context = loadChatData ? await loadChatData(question) : chatData;
+            const response = await sendQuery(question, conversationId, conversationType, buildAgenticObserveChatMetadata(chatScope, context));
             if (latestRequest.current !== requestId) return;
             if (response?.conversationId) {
                 setConversationId((prev) => prev || response.conversationId);
@@ -72,7 +74,7 @@ function AskBar({
         } finally {
             if (latestRequest.current === requestId) setLoading(false);
         }
-    }, [query, loading, conversationId, conversationType, chatScope, chatData]);
+    }, [query, loading, conversationId, conversationType, chatScope, chatData, loadChatData]);
 
     // Asks the question another part of the page sent; only a new request id triggers it.
     useEffect(() => {
