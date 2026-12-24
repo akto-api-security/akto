@@ -265,6 +265,7 @@ export const goToGuardrailViolations = (navigate, filters = {}) => {
     // The page sends people back to the activity page unless the new layout is on.
     LocalStore.getState().setGuardrailViolationsNewLayout(true);
     const params = new URLSearchParams();
+    if (filters.refId) params.set("refId", filters.refId);
     if (filters.latestAttack) params.set("policy", filters.latestAttack.split(",").map(subCategoryToFilterId).join(","));
     if (filters.host) params.set("host", filters.host);
     if (filters.severity) params.set("severity", filters.severity);

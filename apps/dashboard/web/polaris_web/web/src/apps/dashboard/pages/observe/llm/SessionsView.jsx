@@ -40,7 +40,7 @@ export default function SessionsView({ currDateRange, onOpenSession, initialFilt
                     hasActiveGuardrail: ["true", "false"],
                 };
                 setColumnDefs(SESSION_COLUMN_DEFS.map(col =>
-                    col.filterAllowed ? { ...col, filterParams: { ...col.filterParams, values: merged[col.field] || [] } } : col
+                    col.filterAllowed ? { ...col, filterParams: { ...col.filterParams, values: merged[col.colId || col.field] || [] } } : col
                 ));
 
                 // Apply the URL filters to the grid so the filter icon lights up on those columns.
@@ -62,7 +62,7 @@ export default function SessionsView({ currDateRange, onOpenSession, initialFilt
             .catch(() => setColumnDefs(SESSION_COLUMN_DEFS));
     }, [getEpochs]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const onServerFetch = useCallback(({ filters, skip, limit, searchString }) => {
+    const onServerFetch = useCallback(({ filters, skip, limit, searchString, sortKey, sortOrder }) => {
         const pageSize = limit || 20;
         const { since, until } = getEpochs();
 
@@ -79,7 +79,7 @@ export default function SessionsView({ currDateRange, onOpenSession, initialFilt
         return api.fetchSessionsPaged({
             startTime: since, endTime: until,
             limit: pageSize, afterKey: String(skip || 0), filters: mergedFilters,
-            searchString: searchString
+            searchString, sortKey, sortOrder
         }).then(result => {
             setRows(result.sessions);
             return { value: result.sessions, total: result.total };

@@ -39,6 +39,28 @@ import AgenticStatsCard from "./AgenticStatsCard";
 import AgenticTopListCard from "./AgenticTopListCard";
 import SmoothAreaChart from "@/apps/dashboard/pages/dashboard/new_components/SmoothChart";
 
+async function loadInventoryChatData(question) {
+  if (!/\b(this week|last 7 days|past week)\b/i.test(question)) return {};
+  const now = new Date();
+  const monday = new Date(now);
+  monday.setUTCHours(0, 0, 0, 0);
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  const firstSeenEnd = Math.floor(now.getTime() / 1000) + 1;
+  const firstSeenStart = /\bthis week\b/i.test(question)
+    ? Math.floor(monday.getTime() / 1000)
+    : firstSeenEnd - 7 * 24 * 60 * 60;
+
+  const { rows, total } = await api.fetchAgenticAssetsSummary({
+    aiInventory: true, skip: 0, limit: 50, firstSeenStart, firstSeenEnd,
+  });
+  return {
+    recentInventory: {
+      firstSeenStart, firstSeenEnd, total,
+      tools: rows.map(({ name, discoveredAt }) => ({ name, firstSeen: discoveredAt })),
+    },
+  };
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function AgenticAssetsPage() {
@@ -112,18 +134,20 @@ export default function AgenticAssetsPage() {
     [navigate, setAgenticNewLayout],
   );
 
+  const statsRequest = useRef(0);
   const loadStats = useCallback(async () => {
+    const requestId = ++statsRequest.current;
     try {
       // trafficMap/riskScoreMap no longer sent — backend computes both itself when omitted.
       const { attributeViolations, skillViolationsByName } = enrichRef.current;
       const result = await api.fetchAgenticAssetsStats({
         startTimestamp, endTimestamp, attributeViolations, skillViolationsByName,
       });
-      setStats(result);
+      if (requestId === statsRequest.current) setStats(result);
     } catch (e) {
       // eslint-disable-next-line no-console
       console.error("fetchAgenticAssetsStats failed:", e);
-      setStats({ totalAssets: 0, countsByType: {}, countsByCategory: {} });
+      if (requestId === statsRequest.current) setStats({ totalAssets: 0, countsByType: {}, countsByCategory: {} });
     }
   }, [startTimestamp, endTimestamp]);
 
@@ -184,6 +208,7 @@ export default function AgenticAssetsPage() {
     })();
     return () => {
       isMountedRef.current = false;
+      statsRequest.current++;
     };
   }, [startTimestamp, endTimestamp, newLayout, loadStats]);
 
@@ -219,6 +244,7 @@ export default function AgenticAssetsPage() {
     }).then((res) => ({
       value: (res.rows || []).map((row) => shapeRow(row)),
       total: res.total || 0,
+      categoryCounts: res.categoryCounts,
     }));
   }, [startTimestamp, endTimestamp, firstSeen]);
 
@@ -369,6 +395,7 @@ export default function AgenticAssetsPage() {
             placeholder={ASK_ATLAS_PLACEHOLDER}
             suggestions={ASK_ATLAS_SUGGESTIONS}
             chatScope={ATLAS_INVENTORY_CHAT_SCOPE}
+            loadChatData={loadInventoryChatData}
           />,
           summaryCards,
           firstSeen.firstSeenStart ? (

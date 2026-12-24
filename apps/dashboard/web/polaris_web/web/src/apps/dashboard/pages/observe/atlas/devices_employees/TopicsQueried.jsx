@@ -18,17 +18,13 @@ function TopicCell({ row, username }) {
         <VerticalStack gap="05">
             <HorizontalStack gap="2" blockAlign="center" wrap={false}>
                 <Box className="agentic-dot" style={{ "--dot-color": row.color }} />
-                {username
-                    ? <Link monochrome removeUnderline url={makeTopicUrl(username, row.name)} target="_blank">{label}</Link>
-                    : <Text as="span" variant="bodyMd">{label}</Text>}
+                <Link url={makeTopicUrl(username, row.name)}>{label}</Link>
             </HorizontalStack>
             {shown.length > 0 && (
                 <Text variant="bodySm" color="subdued" as="span">
                     {shown.map((sub, i) => (
                         <Fragment key={sub.name}>
-                            {username
-                                ? <Link removeUnderline monochrome url={makeTopicUrl(username, row.name, sub.name)} target="_blank">{func.toSentenceCase(sub.name)}</Link>
-                                : func.toSentenceCase(sub.name)}
+                            <Link url={makeTopicUrl(username, row.name, sub.name)}>{func.toSentenceCase(sub.name)}</Link>
                             {i < shown.length - 1 ? ", " : ""}
                         </Fragment>
                     ))}

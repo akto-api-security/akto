@@ -641,18 +641,29 @@ public class TestPostureService extends MongoBasedTest {
         InsightDataBundle b = bundle(new ArrayList<>(), fourBehaviourPolicies(), new HashSet<>(), new HashMap<>(),
                 new HashMap<>(), new ArrayList<>(), fourMatchingSubCategoryCounts(), true, TREND_START, TREND_END);
 
+        List<DashboardMaliciousEvent> events = fiveTrendWindowEvents();
+        events.get(2).setFilterId("custom-alert");
+        events.get(3).setFilterId("approval-policy");
         PostureService postureService = new PostureService();
-        PostureDrillResult root = postureService.fetchDrill(b, new ArrayList<>(), fiveTrendWindowEvents(),
+        PostureDrillResult root = postureService.fetchDrill(b, new ArrayList<>(), events,
                 TREND_START, TREND_END, PostureService.DRILL_DATA_LEAVING, "", 0, 20);
         assertEquals(3, root.getTotal());
         assertEquals(40L, rowById(root, "Customer PII").get("incidents"));
         assertEquals(17L, rowById(root, "Others").get("incidents"));
 
-        PostureDrillResult member = postureService.fetchDrill(b, new ArrayList<>(), fiveTrendWindowEvents(),
+        PostureDrillResult member = postureService.fetchDrill(b, new ArrayList<>(), events,
                 TREND_START, TREND_END, PostureService.DRILL_DATA_LEAVING, "Customer PII", 0, 20);
         assertEquals(1, member.getRows().size());
         assertEquals("deviceA.ai-agent.chatgpt.com", member.getRows().get(0).get("host"));
         assertEquals("CRITICAL", member.getRows().get(0).get("severity"));
+        assertEquals("ref-1000500", member.getRows().get(0).get("refId"));
+
+        PostureDrillResult others = postureService.fetchDrill(b, new ArrayList<>(), events,
+                TREND_START, TREND_END, PostureService.DRILL_DATA_LEAVING, "Others", 0, 20);
+        Map<String, Object> params = others.getCtas().get(0).getParams();
+        assertEquals(TREND_START, params.get("since"));
+        assertEquals(TREND_END, params.get("until"));
+        assertEquals("custom-alert,approval-policy", params.get("policy"));
     }
 
     // ── fetchDrill — Enforcement funnel ──────────────────────────────────────────

@@ -1,3 +1,4 @@
+import { openNewLayoutPage } from "../../atlas/discovery/shared/openInventory";
 import React, { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Box, Text } from "@shopify/polaris";
@@ -38,7 +39,7 @@ export default function InsightEvidenceTable({ evidence }) {
             return `/dashboard/observe/inventory/${collectionIdByHost[host]}`;
         }
         if (row.user) {
-            return `/dashboard/observe/users-and-devices?filters=${encodeURIComponent(`groupName__${row.user}`)}`;
+            return `/dashboard/observe/endpoints?employee=${encodeURIComponent(row.user)}`;
         }
         // A "Policy" cell can hold a comma-joined list when a host has more than one non-blocking
         // policy covering it (see GuardrailCoverageGapProvider) — that string is display-only,
@@ -51,7 +52,8 @@ export default function InsightEvidenceTable({ evidence }) {
 
     const handleRowClicked = useCallback(({ data }) => {
         const target = resolveRowTarget(data);
-        if (target) navigate(target);
+        if (target?.startsWith("/dashboard/observe/endpoints?employee=")) openNewLayoutPage(navigate, target);
+        else if (target) navigate(target);
     }, [navigate, resolveRowTarget]);
 
     const getRowStyle = useCallback(

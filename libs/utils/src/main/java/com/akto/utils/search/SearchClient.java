@@ -107,10 +107,24 @@ public abstract class SearchClient {
      *  - sessionsLimit == 0: top-500-by-latest-activity summary, used by summary cards.
      *  - sessionsLimit  > 0: cursor-paginated (sessionsAfterKey), used by the sessions table.
      */
+    public SessionsResult fetchSessions(
+        int accountId, long startMs, long endMs, String searchString,
+        Map<String, List<String>> filters, Boolean atlasTrafficFilter,
+        int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent) {
+        return fetchSessions(accountId, startMs, endMs, searchString, filters, atlasTrafficFilter,
+                sessionsLimit, sessionsAfterKey, includeTracesContent, 0);
+    }
+
     public abstract SessionsResult fetchSessions(
         int accountId, long startMs, long endMs, String searchString,
         Map<String, List<String>> filters, Boolean atlasTrafficFilter,
-        int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent);
+        int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent, int userSortOrder);
+
+    protected static java.util.Comparator<String> sessionUserOrder(Map<String, String> owners, int direction) {
+        return java.util.Comparator.comparing((String id) -> owners.getOrDefault(id, "").toLowerCase(java.util.Locale.ROOT),
+                direction < 0 ? java.util.Comparator.naturalOrder() : java.util.Comparator.reverseOrder())
+                .thenComparing(java.util.Comparator.naturalOrder());
+    }
 
     public abstract List<Map<String, Object>> fetchMessages(
         int accountId, long startMs, long endMs,
@@ -170,7 +184,7 @@ public abstract class SearchClient {
         int accountId, String traceId, Boolean atlasTrafficFilter);
 
     public abstract Map<String, List<String>> fetchPromptFilters(
-        int accountId, long startMs, long endMs, Boolean atlasTrafficFilter);
+        int accountId, long startMs, long endMs, Map<String, List<String>> filters, Boolean atlasTrafficFilter);
 
     public abstract SearchResult searchPrompts(
         int accountId, long startMs, long endMs, int skip, int limit,

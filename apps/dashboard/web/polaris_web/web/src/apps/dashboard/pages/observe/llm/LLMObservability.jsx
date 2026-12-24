@@ -324,6 +324,7 @@ export default function LLMObservability() {
                     <Box className="agentic-stats-card-item">
                         <AgenticStatsCard
                             title="Total sessions"
+                            titleTooltip="The total counts each session once. The chart counts a session in every time period in which it was active."
                             total={totalDisplaySessions}
                             sparklineCounts={sessionSpark}
                             sparklineColor="#9642FC"

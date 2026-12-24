@@ -55,7 +55,7 @@ export default {
 
     // Cursor-paginated sessions (composite agg) — used by the sessions table.
     // Returns { sessions, nextAfterKey, total }.
-    fetchSessionsPaged({ startTime, endTime, limit, afterKey, filters, searchString }) {
+    fetchSessionsPaged({ startTime, endTime, limit, afterKey, filters, searchString, sortKey, sortOrder }) {
         return request({
             url: "/api/fetchLLMSessions",
             method: "post",
@@ -64,6 +64,8 @@ export default {
                 endTime,
                 sessionsLimit:    limit    || 20,
                 sessionsAfterKey: afterKey || "",
+                sortKey,
+                sortOrder,
                 userNames:        filters?.userName  || [],
                 serviceIds:       filters?.serviceId || [],
                 topicFilters:     filters?.topic     || [],

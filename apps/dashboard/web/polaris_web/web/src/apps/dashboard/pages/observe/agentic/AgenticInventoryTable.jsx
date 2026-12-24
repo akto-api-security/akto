@@ -176,7 +176,7 @@ const COL_DEFS = [
     headerName: "Risk band",
     hide: true,
     filter: "agSetColumnFilter",
-    filterParams: { values: ["High risk"] },
+    filterParams: { values: ["High risk", "Below high risk"] },
     sortable: false,
   },
   {
@@ -275,9 +275,35 @@ export default function AgenticInventoryTable({
   totalCount = 0,
 }) {
   const navigate = useNavigate();
+  const [columnVisibility, setColumnVisibility] = useState(() => {
+    try {
+      const hiddenColIds = JSON.parse(localStorage.getItem("atlas-inventory-hidden-columns"));
+      return Array.isArray(hiddenColIds) ? { hiddenColIds } : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  const saveColumnVisibility = useCallback(({ api, source }) => {
+    if (source !== "toolPanelUi" && source !== "columnMenu") return;
+    const hiddenColIds = api.getColumnState().filter(column => column.hide).map(column => column.colId);
+    setColumnVisibility({ hiddenColIds });
+    try {
+      localStorage.setItem("atlas-inventory-hidden-columns", JSON.stringify(hiddenColIds));
+    } catch {
+      // Keep this visit's column choice if storage is unavailable.
+    }
+  }, []);
   const didAutoOpenRef = useRef(false);
   const didApplyStatusRef = useRef(false);
   const [selectedRows, setSelectedRows] = useState([]);
+  const [gridCounts, setGridCounts] = useState(null);
+  const gridRequest = useRef(0);
+  const tableFetch = useCallback(async (query) => {
+    const requestId = ++gridRequest.current;
+    const result = await onServerFetch(query);
+    if (requestId === gridRequest.current && result.categoryCounts) setGridCounts(result.categoryCounts);
+    return result;
+  }, [onServerFetch]);
   const category = useGridColumnFilter(gridRef, "category");
   const status = useGridColumnFilter(gridRef, "approvalStatus");
 
@@ -302,7 +328,7 @@ export default function AgenticInventoryTable({
       const found = rows.find((r) =>
         (r.name || "").toLowerCase() === decoded || r.id === assetName || normalize(r.name) === normDecoded);
       if (found) setFlyout(found);
-    });
+    }).catch(() => func.setToast(true, true, "Failed to load this inventory item"));
   }, [setFlyout, onServerFetch]);
 
   // Runs for every grid instance (the grid remounts on date-range change): keeps the tabs and
@@ -378,17 +404,19 @@ export default function AgenticInventoryTable({
   }, [selectedRows, handleApproval, createGuardrailPolicy]);
 
   const tabs = useMemo(() => [
-    { id: "all", content: "All", badge: String(totalCount) },
+    { id: "all", content: "All", badge: String(gridCounts?.all ?? totalCount) },
     ...CATEGORY_TABS
       .filter((t) => !t.hideWhenEmpty || categoryCounts[t.id] > 0)
-      .map((t) => ({ id: t.id, content: t.label, badge: String(categoryCounts[t.id] || 0) })),
-  ], [categoryCounts, totalCount]);
+      .map((t) => ({ id: t.id, content: t.label, badge: String((gridCounts || categoryCounts)[t.id] ?? 0) })),
+  ], [categoryCounts, gridCounts, totalCount]);
   // A multi-value category filter (set from the Filters panel) has no single tab, so "All" stays selected.
   const selectedTab = Math.max(0, category.values.length === 1 ? tabs.findIndex((t) => t.id === category.values[0]) : 0);
   const handleTabSelect = useCallback((index) => {
+    if (index === selectedTab) return;
+    clearSelection();
     const id = tabs[index]?.id;
     category.apply(!id || id === "all" ? [] : [id]);
-  }, [tabs, category]);
+  }, [tabs, category, selectedTab, clearSelection]);
 
   // Bordered search with the status filters beside it (replaces AgGridTable's full-width search bar).
   const renderSearch = useCallback(({ value, onChange, placeholder }) => (
@@ -423,6 +451,8 @@ export default function AgenticInventoryTable({
           key={`agentic-assets-grid-${startTimestamp}-${endTimestamp}-${refreshKey}`}
           gridRef={gridRef}
           columnDefs={COL_DEFS}
+          initialState={columnVisibility ? { partialColumnState: true, columnVisibility } : undefined}
+          onColumnVisible={saveColumnVisibility}
           defaultColDef={DEFAULT_COL_DEF}
           noOuterBorder
           height={560}
@@ -437,6 +467,7 @@ export default function AgenticInventoryTable({
           rowSelection={ROW_SELECTION}
           selectionColumnDef={SELECTION_COLUMN_DEF}
           onSelectionChanged={handleSelectionChanged}
+          onModelUpdated={handleSelectionChanged}
           bulkActionCount={selectedRows.length}
           bulkBarVariant="inline"
           bulkActions={bulkActions}
@@ -446,7 +477,7 @@ export default function AgenticInventoryTable({
           suppressCellFocus
           paginationPageSize={50}
           paginationPageSizeSelector={[20, 50, 100]}
-          onServerFetch={onServerFetch}
+          onServerFetch={tableFetch}
           onFetchError={() => func.setToast(true, true, "Failed to load agentic assets")}
           serverSideRowModel
           getRowId={(params) => params.data.id}
