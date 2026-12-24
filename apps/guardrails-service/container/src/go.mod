@@ -3,7 +3,7 @@ module github.com/akto-api-security/guardrails-service
 go 1.26.0
 
 require (
-	github.com/akto-api-security/akto-endpoint-shield v0.0.0-20261223072504-6f6049c30076
+	github.com/akto-api-security/akto-endpoint-shield v0.0.0-20261224151002-daaa6951916c
 	github.com/gin-gonic/gin v1.12.0
 	github.com/golang-jwt/jwt/v5 v5.3.0
 	github.com/google/uuid v1.6.0
@@ -128,4 +128,4 @@ require (
 	modernc.org/sqlite v1.40.1 // indirect
 )
 
-replace github.com/akto-api-security/akto-endpoint-shield => github.com/akto-api-security/akto-gateway/mcp-endpoint-shield v0.0.0-20261223072504-6f6049c30076
+replace github.com/akto-api-security/akto-endpoint-shield => github.com/akto-api-security/akto-gateway/mcp-endpoint-shield v0.0.0-20261224151002-daaa6951916c

@@ -294,6 +294,7 @@ export default function useGuardrailPolicyForm({
     const [negatedTargetUserNames, setNegatedTargetUserNames] = useState(false);
     const [enterpriseLicenseComplianceCategories, setEnterpriseLicenseComplianceCategories] = useState([]);
     const [skipEnterpriseAccounts, setSkipEnterpriseAccounts] = useState(false);
+    const [storeRawPrompt, setStoreRawPrompt] = useState(false);
 
 
     // Collections data
@@ -716,6 +717,7 @@ export default function useGuardrailPolicyForm({
         setTargetTags({});
         setEnterpriseLicenseComplianceCategories([]);
         setSkipEnterpriseAccounts(false);
+        setStoreRawPrompt(false);
     };
 
     const populateFormForEdit = (policy) => {
@@ -905,6 +907,7 @@ export default function useGuardrailPolicyForm({
         setNegatedTargetUserNames(policy.negatedTargetUserNames || false);
         setEnterpriseLicenseComplianceCategories(policy.enterpriseLicenseComplianceCategories || []);
         setSkipEnterpriseAccounts(policy.skipEnterpriseAccounts || false);
+        setStoreRawPrompt(policy.storeRawPrompt || false);
     };
 
     const handleClose = () => {
@@ -1073,6 +1076,7 @@ export default function useGuardrailPolicyForm({
             ),
             enterpriseLicenseComplianceCategories,
             skipEnterpriseAccounts,
+            storeRawPrompt: enablePromptAttacks && storeRawPrompt,
             active,
             ...(isEditMode && editingPolicy ? { hexId: editingPolicy.hexId } : {}),
             ...(!isEditMode && draftIdRef.current ? { draftHexId: draftIdRef.current } : {}),
@@ -1093,7 +1097,7 @@ export default function useGuardrailPolicyForm({
         blockPublicShare, applyOnResponse, applyOnRequest, applyToAllUsers, targetTags,
         targetDeviceIds, targetUserNames, negatedTargetTags, negatedTargetDeviceIds,
         negatedTargetUserNames, deviceValueToIdentity, enterpriseLicenseComplianceCategories,
-        skipEnterpriseAccounts, isEditMode, editingPolicy,
+        skipEnterpriseAccounts, storeRawPrompt, isEditMode, editingPolicy,
     ]);
 
     const handleSave = async (options = {}) => {
@@ -1231,6 +1235,8 @@ export default function useGuardrailPolicyForm({
                         onTryPrompt={handleSamplePayloadClick}
                         enablePromptAttacks={enablePromptAttacks}
                         setEnablePromptAttacks={setEnablePromptAttacks}
+                        storeRawPrompt={storeRawPrompt}
+                        setStoreRawPrompt={setStoreRawPrompt}
                         enableContextPoisoning={enableContextPoisoning}
                         setEnableContextPoisoning={setEnableContextPoisoning}
                         enableDeniedTopics={enableDeniedTopics}
@@ -1905,6 +1911,7 @@ export default function useGuardrailPolicyForm({
         availableTagKeyValues, availableUsers, availableDevices, matchingDeviceRows, usersLoading,
         enterpriseLicenseComplianceCategories, setEnterpriseLicenseComplianceCategories,
         skipEnterpriseAccounts, setSkipEnterpriseAccounts,
+        storeRawPrompt, setStoreRawPrompt,
 
         // playground
         playgroundInput, setPlaygroundInput,

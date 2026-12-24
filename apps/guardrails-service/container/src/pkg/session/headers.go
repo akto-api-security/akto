@@ -13,21 +13,62 @@ import (
 	"time"
 )
 
+var conversationIDHeaders = []string{
+	"X-Akto-Installer-Akto_session_id", "x-akto-installer-akto_session_id", // Akto CLI hooks
+	"x-session-id", "X-Session-Id",
+	"x-conversation-id", "X-Conversation-Id",
+}
+
+var userIDHeaders = []string{"x-user-id", "X-User-Id"}
+
 // ExtractSessionID extracts session ID from headers with fallback chain
 func ExtractSessionID(headers map[string]string) string {
-	candidates := []string{
-		"X-Akto-Installer-Akto_session_id", "x-akto-installer-akto_session_id", // Akto CLI hooks
-		"x-session-id", "X-Session-Id",
-		"x-conversation-id", "X-Conversation-Id",
-		"x-user-id", "X-User-Id",
+	if id := firstSessionID(headers, conversationIDHeaders); id != "" {
+		return id
 	}
+	return firstSessionID(headers, userIDHeaders)
+}
 
-	for _, key := range candidates {
+func firstSessionID(headers map[string]string, keys []string) string {
+	for _, key := range keys {
 		if val, ok := headers[key]; ok && val != "" {
 			return sanitizeSessionID(val)
 		}
 	}
 	return ""
+}
+
+// ExtractConversationID skips the per-user fallback of ExtractSessionID.
+func ExtractConversationID(r *http.Request, requestHeadersJSON string) string {
+	if id := firstSessionID(firstHeaderValues(r.Header), conversationIDHeaders); id != "" {
+		return id
+	}
+	var headers map[string]string
+	if json.Unmarshal([]byte(requestHeadersJSON), &headers) != nil {
+		return ""
+	}
+	return firstSessionID(headers, conversationIDHeaders)
+}
+
+func firstHeaderValues(h http.Header) map[string]string {
+	headers := make(map[string]string, len(h))
+	for key, values := range h {
+		if len(values) > 0 {
+			headers[key] = values[0]
+		}
+	}
+	return headers
+}
+
+// FromHook reports whether an Akto agent hook sent the request (x-<agent>-hook header).
+func FromHook(headers map[string]string) bool {
+	for key := range headers {
+		key = strings.ToLower(key)
+		if strings.HasPrefix(key, "x-") && strings.HasSuffix(key, "-hook") {
+			return true
+		}
+	}
+	return false
 }
 
 var installerUserEmailHeaders = []string{
@@ -105,12 +146,7 @@ func ExtractSessionIDsFromRequest(r *http.Request, requestHeadersJSON, correlati
 		return "", ""
 	}
 
-	headers := make(map[string]string)
-	for key, values := range r.Header {
-		if len(values) > 0 {
-			headers[key] = values[0]
-		}
-	}
+	headers := firstHeaderValues(r.Header)
 
 	sessionID = ExtractSessionID(headers)
 	requestID = ExtractRequestID(headers)

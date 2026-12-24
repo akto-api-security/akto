@@ -6,6 +6,7 @@ import SegmentedControl from '../components/SegmentedControl';
 import SectionHeader from '../components/SectionHeader';
 import WizardStepFooter from '../components/WizardStepFooter';
 import { GENERAL_BLOCKS, GENERAL_BLOCK_GROUPS } from '../../generalBlocks';
+import UserIntentSetting from '../../components/UserIntentSetting';
 const SENSITIVITY_HELP = {
     low: 'Fewer alerts; misses obfuscated attempts',
     medium: 'Balanced for most assistants',
@@ -19,7 +20,7 @@ const HARM_LABELS = {
     misconduct: 'Misconduct',
     insults: 'Insults',
 };
-export default function ProtectionsStep({ onPrevious, onNext, onNextSection, nextSectionLabel = 'Language safety next', enablePromptAttacks, setEnablePromptAttacks, promptAttackLevel, setPromptAttackLevel, enableContextPoisoning, setEnableContextPoisoning, enableDeniedTopics, setEnableDeniedTopics, selectedDefaultBlockKeys, setSelectedDefaultBlockKeys, deniedTopics, setDeniedTopics, enableHarmfulCategories, setEnableHarmfulCategories, harmfulCategoriesSettings, setHarmfulCategoriesSettings, existingPolicyCount = 0, existingCoverAsi06 = false, }) {
+export default function ProtectionsStep({ onPrevious, onNext, onNextSection, nextSectionLabel = 'Language safety next', enablePromptAttacks, setEnablePromptAttacks, promptAttackLevel, setPromptAttackLevel, enableContextPoisoning, setEnableContextPoisoning, enableDeniedTopics, setEnableDeniedTopics, selectedDefaultBlockKeys, setSelectedDefaultBlockKeys, deniedTopics, setDeniedTopics, enableHarmfulCategories, setEnableHarmfulCategories, harmfulCategoriesSettings, setHarmfulCategoriesSettings, existingPolicyCount = 0, existingCoverAsi06 = false, storeRawPrompt, setStoreRawPrompt, }) {
     const [topicDraft, setTopicDraft] = useState('');
     const level = (promptAttackLevel || 'high').toLowerCase();
     const toggleGeneralBlock = (key, on) => {
@@ -79,6 +80,7 @@ export default function ProtectionsStep({ onPrevious, onNext, onNextSection, nex
             {SENSITIVITY_HELP[level] || SENSITIVITY_HELP.high}
           </Text>
         </HorizontalStack>
+        <UserIntentSetting storeRawPrompt={storeRawPrompt} setStoreRawPrompt={setStoreRawPrompt}/>
       </ToggleCard>
 
       <ToggleCard enabled={!!enableContextPoisoning} onToggle={setEnableContextPoisoning} title="Context poisoning detection" description="Screens retrieved documents, tool outputs and agent memory for planted instructions before they reach the model." badge="ASI06" recommended>
