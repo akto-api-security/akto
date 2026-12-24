@@ -5186,7 +5186,7 @@ public class DbLayer {
         // Always mirror the scanner's expiryDate: positive means the scanner extracted
         // a real exp claim (JWT); 0 means opaque token with no known expiry.
         // Using set (not setOnInsert) so stale fake values written by older code are cleared.
-        if (!aws || ("Bedrock API key".equals(identity.getIdentityType()) && identity.getDeviceId().startsWith("arn:aws:iam::"))) {
+        if (!aws || ("Bedrock API key".equals(identity.getIdentityType()) && identity.getSource().startsWith("arn:aws:iam::"))) {
             updates.add(Updates.set(NhiIdentity.EXPIRY_DATE, identity.getExpiryDate()));
         }
 
