@@ -4984,6 +4984,36 @@ public class DbLayer {
         }
     }
 
+    public static boolean linkAwsDiscovery(Map<String, Object> discovery, List<NhiIdentity> identities) {
+        int id = ((Number) discovery.get("collectionId")).intValue();
+        int observed = ((Number) discovery.get("observedAt")).intValue();
+        String arn = (String) discovery.get("resourceArn");
+        if (id == -1 || observed <= 0 || observed > Context.now() + 300L || arn == null
+                || !(arn.startsWith("arn:aws:bedrock:") || arn.startsWith("arn:aws:bedrock-agentcore:")
+                || ("IAM_USER".equals(discovery.get("resourceType")) && arn.matches("arn:aws:iam::[0-9]{12}:user/.+")))) return false;
+        for (NhiIdentity identity : identities) {
+            if (identity == null || !Integer.valueOf(id).equals(identity.getAgentCollectionId())
+                    || !arn.equals(identity.getDeviceId()) || !"AGENTIC".equals(identity.getContextSource())
+                    || identity.getMetadata() == null || !"AWS_RESOURCE_ARN".equals(identity.getMetadata().get("hashKind"))) return false;
+        }
+        Bson filter = Filters.and(Filters.eq(ApiCollection.ID, id),
+                Filters.elemMatch(ApiCollection.TAGS_STRING, Filters.and(
+                        Filters.eq(CollectionTags.KEY_NAME, "bedrock-identity-arn"), Filters.eq(CollectionTags.VALUE, arn))),
+                Filters.or(Filters.exists("awsDiscovery.observedAt", false), Filters.lte("awsDiscovery.observedAt", observed)),
+                Filters.or(Filters.exists("awsDiscoveryPartial.observedAt", false), Filters.lte("awsDiscoveryPartial.observedAt", observed)));
+        Object warnings = discovery.get("discoveryWarnings");
+        boolean partial = warnings instanceof List && !((List<?>) warnings).isEmpty();
+        Bson update = Updates.set("awsDiscovery", discovery);
+        if (partial) {
+            update = Updates.set("awsDiscoveryPartial", discovery);
+            filter = Filters.and(filter, Filters.or(Filters.exists("awsDiscovery.resourceArn", false),
+                    Filters.eq("awsDiscovery.resourceArn", arn)));
+        } else {
+            update = Updates.combine(update, Updates.unset("awsDiscoveryPartial"));
+        }
+        return ApiCollectionsDao.instance.getMCollection().updateOne(filter, update).getMatchedCount() == 1;
+    }
+
     /**
      * Upsert one NHI identity record. Natural key: (deviceId, source, identityName).
      *
@@ -5016,7 +5046,9 @@ public class DbLayer {
         }
         NhiIdentityDao.instance.createIndicesIfAbsent();
         int now = Context.now();
-        final String scannerActor = "endpoint-shield-scanner";
+        boolean aws = "AGENTIC".equals(identity.getContextSource()) && identity.getAgentCollectionId() != null
+                && ("AWS_BEDROCK".equals(identity.getSourceType()) || "AWS_AGENTCORE".equals(identity.getSourceType()));
+        final String scannerActor = aws ? "aws-nhi-discovery" : "endpoint-shield-scanner";
 
         Bson filter = Filters.and(
             Filters.eq(NhiIdentity.DEVICE_ID, identity.getDeviceId()),
@@ -5025,7 +5057,7 @@ public class DbLayer {
         );
 
         NhiIdentity existing = NhiIdentityDao.instance.findOne(filter);
-        boolean rotated = existing != null
+        boolean rotated = !aws && existing != null
             && existing.getHash() != null
             && !existing.getHash().equals(identity.getHash());
 
@@ -5091,13 +5123,40 @@ public class DbLayer {
             updates.add(Updates.set(NhiIdentity.AGENT_COLLECTION_ID, identity.getAgentCollectionId()));
         }
         if (identity.getMetadata() != null && !identity.getMetadata().isEmpty()) {
-            updates.add(Updates.set(NhiIdentity.METADATA, identity.getMetadata()));
+            Map<String, Object> metadata = identity.getMetadata();
+            if (aws) {
+                Object warnings = metadata.get("discoveryWarnings");
+                if (warnings instanceof List && !((List<?>) warnings).isEmpty() && existing != null && existing.getMetadata() != null) {
+                    Map<String, Object> merged = new HashMap<>(existing.getMetadata());
+                    metadata.forEach((key, value) -> {
+                        if (value != null && !"Unknown".equals(value) && (!(value instanceof List) || !((List<?>) value).isEmpty())) {
+                            merged.put(key, value);
+                        }
+                    });
+                    metadata = merged;
+                }
+                String owner = (String) metadata.get("owner");
+                if (StringUtils.isNotBlank(owner) && !"Unknown".equalsIgnoreCase(owner)) {
+                    NhiIdentity.Owner value = owner.contains("@") ? new NhiIdentity.Owner(owner, null) : new NhiIdentity.Owner(null, owner);
+                    if (existing == null) {
+                        updates.add(Updates.setOnInsert(NhiIdentity.OWNER, value));
+                    } else {
+                        Object priorTag = existing.getMetadata() == null ? null : existing.getMetadata().get("owner");
+                        NhiIdentity.Owner current = existing.getOwner();
+                        if (current == null || (priorTag instanceof String
+                                && (priorTag.equals(current.getName()) || priorTag.equals(current.getEmail())))) {
+                            updates.add(Updates.set(NhiIdentity.OWNER, value));
+                        }
+                    }
+                }
+            }
+            updates.add(Updates.set(NhiIdentity.METADATA, metadata));
         }
 
         if (rotated) {
             updates.add(Updates.set(NhiIdentity.PREVIOUS_HASH, existing.getHash()));
             updates.add(Updates.set(NhiIdentity.LAST_ROTATED_AT, now));
-        } else if (existing == null) {
+        } else if (!aws && existing == null) {
             updates.add(Updates.setOnInsert(NhiIdentity.LAST_ROTATED_AT, now));
         }
 
@@ -5106,13 +5165,13 @@ public class DbLayer {
         // inferred from deviceLabel: set on insert; backfill for older records that were
         // created before this field was populated (owner == null).
         NhiIdentity.Owner sentOwner = identity.getOwner();
-        if (sentOwner != null && StringUtils.isNotBlank(sentOwner.getEmail())) {
+        if (!aws && sentOwner != null && StringUtils.isNotBlank(sentOwner.getEmail())) {
             NhiIdentity.Owner o = new NhiIdentity.Owner();
             o.setEmail(sentOwner.getEmail());
             o.setName(StringUtils.isNotBlank(sentOwner.getName()) ? sentOwner.getName() : identity.getDeviceLabel());
             o.setEmailCategory(sentOwner.getEmailCategory());
             updates.add(Updates.set(NhiIdentity.OWNER, o));
-        } else if (StringUtils.isNotBlank(identity.getDeviceLabel())) {
+        } else if (!aws && StringUtils.isNotBlank(identity.getDeviceLabel())) {
             if (existing == null) {
                 NhiIdentity.Owner o = new NhiIdentity.Owner();
                 o.setName(identity.getDeviceLabel());
@@ -5127,7 +5186,9 @@ public class DbLayer {
         // Always mirror the scanner's expiryDate: positive means the scanner extracted
         // a real exp claim (JWT); 0 means opaque token with no known expiry.
         // Using set (not setOnInsert) so stale fake values written by older code are cleared.
-        updates.add(Updates.set(NhiIdentity.EXPIRY_DATE, identity.getExpiryDate()));
+        if (!aws || ("Bedrock API key".equals(identity.getIdentityType()) && identity.getDeviceId().startsWith("arn:aws:iam::"))) {
+            updates.add(Updates.set(NhiIdentity.EXPIRY_DATE, identity.getExpiryDate()));
+        }
 
         NhiIdentityDao.instance.updateOne(filter, Updates.combine(updates));
 

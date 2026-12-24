@@ -7744,10 +7744,24 @@ public class DbAction extends ActionSupport {
         return Action.SUCCESS.toUpperCase();
     }
 
+    @Setter
+    private Map<String, Object> awsDiscovery;
+
     public String upsertNhiIdentities() {
-        if (nhiIdentities == null || nhiIdentities.isEmpty()) {
+        if (nhiIdentities == null || (awsDiscovery == null && nhiIdentities.isEmpty())) {
             addActionError("nhiIdentities is required");
             return Action.ERROR.toUpperCase();
+        }
+        if (awsDiscovery != null) {
+            try {
+                if (!DbLayer.linkAwsDiscovery(awsDiscovery, nhiIdentities)) {
+                    addActionError("AWS discovery could not be linked to its collection");
+                    return Action.ERROR.toUpperCase();
+                }
+            } catch (Exception e) {
+                loggerMaker.errorAndAddToDb("AWS discovery link failed: " + e.getClass().getSimpleName());
+                return Action.ERROR.toUpperCase();
+            }
         }
         // Per-record try/catch: one malformed identity must not fail the whole
         // batch. The scanner sends ~5-30 records per device per scan; losing
