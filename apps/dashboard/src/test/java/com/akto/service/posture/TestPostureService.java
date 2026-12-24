@@ -964,6 +964,15 @@ public class TestPostureService extends MongoBasedTest {
         assertNotNull(l3.getNotice());
         assertEquals(1, l3.getSections().size()); // AI activity timeline
         assertEquals(2, l3.getSections().get(0).getTotal()); // both deviceA-prefixed hosts' events
+        Map<String, Object> filters = l3.getCtas().get(0).getParams();
+        assertEquals(TREND_START, filters.get("since"));
+        assertEquals(TREND_END, filters.get("until"));
+        assertEquals("deviceA.ai-agent.claude.ai,deviceA.ai-agent.chatgpt.com", filters.get("host"));
+        assertEquals("Approval Policy,Default-Customer PII", filters.get("policy"));
+        assertFalse(filters.containsKey("refId"));
+
+        PostureDrillResult single = RiskScoreProfileDrillService.dlpDeviceProfileDrill(b, fiveTrendWindowEvents(), "deviceC");
+        assertEquals("ref-1003500", single.getCtas().get(0).getParams().get("refId"));
     }
 
     @Test
