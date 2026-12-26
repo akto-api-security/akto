@@ -28,6 +28,10 @@ public class Gateway {
     // The request side's result alone, next to the merged guardrailsResult, for callers that judge
     // a response after the fact and only record it: their allow/deny must not depend on it.
     public static final String REQUEST_GUARDRAILS_RESULT = "requestGuardrailsResult";
+    // Marks traffic that was let through although a check could not run. The same variable turns on
+    // skip reporting in guardrails-service. Not final so tests can set it.
+    static boolean markSkippedChecks =
+        "true".equalsIgnoreCase(System.getenv("GUARDRAILS_SKIP_REPORTING_ENABLED"));
     private static Gateway instance;
     private final GuardrailsClient guardrailsClient;
     private DataPublisher dataPublisher;
@@ -193,6 +197,9 @@ public class Gateway {
             Map<String, Object> out = new HashMap<>();
 
             out.put("guardrailViolated", !isAllowed(guardrailsResult));
+            if (markSkippedChecks && isAllowed(guardrailsResult) && hasSkippedCheck(guardrailsResult)) {
+                out.put("guardrailSkipped", true);
+            }
             putIfNotBlank(out, "guardrailAction", firstNonBlank(verdict, "behaviour", "Behaviour"));
             putIfNotBlank(out, "guardrailReason", firstNonBlank(verdict, "reason", "Reason"));
             putIfNotBlank(out, "guardrailSeverity", firstNonBlank(verdict, "severity", "Severity"));
@@ -210,6 +217,24 @@ public class Gateway {
         } catch (Exception e) {
             loggerMaker.warnAndAddToDb("Could not record guardrail result on traffic: " + e.getMessage());
         }
+    }
+
+    /**
+     * True when a check did not run on either side: guardrails-service says so with "incomplete", and
+     * "failOpen" is set here when it could not be reached at all.
+     */
+    private boolean hasSkippedCheck(Map<String, Object> guardrailsResult) {
+        for (Object side : new Object[] { guardrailsResult,
+                guardrailsResult.get("requestResult"), guardrailsResult.get("responseResult") }) {
+            if (side instanceof Map && (isTrue((Map<?, ?>) side, "incomplete") || isTrue((Map<?, ?>) side, "failOpen"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isTrue(Map<?, ?> result, String key) {
+        return "true".equalsIgnoreCase(String.valueOf(result.get(key)));
     }
 
     /**

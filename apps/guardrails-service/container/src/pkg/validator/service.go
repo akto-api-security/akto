@@ -2848,6 +2848,7 @@ func (s *Service) ValidateResponse(ctx context.Context, params *models.ValidateR
 		Reason:          extractReasonFromBlockedResponse(processResult.BlockedResponse),
 		Metadata:        processResult.Metadata,
 		Behaviour:       processResult.Behaviour,
+		Incomplete:      processResult.Incomplete,
 	}
 
 	s.logger.Info("ValidateResponse - completed",

@@ -18,8 +18,11 @@ public class GatewayIngestWithVerdictTest {
     private final DataPublisher previous = gateway.getDataPublisher();
     private final List<IngestDataBatch> published = new ArrayList<>();
 
+    private final boolean previousMarkSkipped = Gateway.markSkippedChecks;
+
     @After public void restorePublisher() {
         gateway.setDataPublisher(previous);
+        Gateway.markSkippedChecks = previousMarkSkipped;
     }
 
     private Map<String, Object> ingest(Map<String, Object> verdict) throws Exception {
@@ -65,6 +68,49 @@ public class GatewayIngestWithVerdictTest {
         Map<String, Object> guardrail = ingest(verdict);
         assertEquals(Boolean.FALSE, guardrail.get("guardrailViolated"));
         assertNull(guardrail.get("guardrailPolicy"));
+    }
+
+    private static Map<String, Object> verdict(boolean allowed, String flag) {
+        Map<String, Object> verdict = new HashMap<>();
+        verdict.put("Allowed", allowed);
+        if (flag != null) verdict.put(flag, true);
+        return verdict;
+    }
+
+    private Object skippedMark(Map<String, Object> verdict) throws Exception {
+        published.clear();
+        return ingest(verdict).get("guardrailSkipped");
+    }
+
+    @Test public void marksAnAllowOnWhichACheckDidNotRun() throws Exception {
+        Gateway.markSkippedChecks = true;
+        assertEquals(Boolean.TRUE, skippedMark(verdict(true, "incomplete")));
+        assertEquals(Boolean.TRUE, skippedMark(verdict(true, "failOpen")));
+        assertNull(skippedMark(verdict(true, null)));
+    }
+
+    // With both sides checked, the flag sits on the side it happened on.
+    @Test public void marksASkipOnEitherSideOfAMergedResult() throws Exception {
+        Gateway.markSkippedChecks = true;
+        for (String side : new String[] { "requestResult", "responseResult" }) {
+            Map<String, Object> merged = verdict(true, null);
+            merged.put(side, verdict(true, "incomplete"));
+            assertEquals(Boolean.TRUE, skippedMark(merged));
+        }
+    }
+
+    @Test public void doesNotMarkBlockedTraffic() throws Exception {
+        Gateway.markSkippedChecks = true;
+        Map<String, Object> merged = verdict(false, null);
+        merged.put("requestResult", verdict(true, "incomplete"));
+        merged.put("responseResult", verdict(false, null));
+        assertNull(skippedMark(merged));
+    }
+
+    @Test public void marksNothingWhenTheFlagIsOff() throws Exception {
+        Gateway.markSkippedChecks = false;
+        assertNull(skippedMark(verdict(true, "incomplete")));
+        assertNull(skippedMark(verdict(true, "failOpen")));
     }
 
     // The http-proxy path's shape (PascalCase verdict, camelCase metadata) still reads.
