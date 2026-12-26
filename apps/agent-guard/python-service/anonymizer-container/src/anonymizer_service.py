@@ -7,6 +7,7 @@ never pip-download at runtime (which was failing under parallel uvicorn startup)
 
 import logging
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,7 +16,7 @@ from typing import List, Optional
 import anonymizer_diag
 import spacy
 from fastapi import FastAPI, Request
-from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer import AnalyzerEngine, RecognizerResult
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig
@@ -29,6 +30,39 @@ REDACTION_PLACEHOLDER = "[REDACTED]"
 EXCLUDED_ENTITY_TYPES = {"DATE_TIME", "NRP", "LOCATION"}
 
 SCORE_THRESHOLD = 0.4
+
+# File and text formats. The models tag them as organisations or people, but they are neither.
+FORMAT_TERMS = (
+    "PDF", "OCR", "CSV", "TSV", "JSON", "XML", "YAML", "TOML", "HTML", "CSS", "SQL",
+    "DOC", "DOCX", "XLS", "XLSX", "PPT", "PPTX", "TXT", "RTF", "ODT",
+    "PNG", "JPG", "JPEG", "GIF", "TIFF", "BMP", "SVG", "ZIP",
+    "ASCII", "UTF-8", "UTF-16", "Unicode", "Base64", "Markdown",
+)
+# Each term as listed, in capitals or in lower case, so a name such as "Tiff" is still masked.
+_FORMAT_TERM = re.compile(
+    r"(?<![A-Za-z0-9])(?:%s)s?(?![A-Za-z0-9])"
+    % "|".join(map(re.escape, {form for t in FORMAT_TERMS for form in (t, t.upper(), t.lower())}))
+)
+
+
+def _keep_format_terms(text: str, results: list) -> list:
+    """Cut format names out of name detections; the rest of each detection stays masked."""
+    kept = []
+    for result in results:
+        span = text[result.start:result.end]
+        terms = [m.span() for m in _FORMAT_TERM.finditer(span)]
+        if result.entity_type not in ("PERSON", "ORGANIZATION") or not terms:
+            kept.append(result)
+            continue
+        edges = [0, *(edge for term in terms for edge in term), len(span)]
+        for low, high in zip(edges[::2], edges[1::2]):
+            rest = re.search(r"\w(?:.*\w)?", span[low:high], re.DOTALL)
+            if rest:
+                kept.append(RecognizerResult(
+                    result.entity_type, result.start + low + rest.start(),
+                    result.start + low + rest.end(), result.score,
+                ))
+    return kept
 
 
 def _build_analyzer() -> AnalyzerEngine:
@@ -127,6 +161,7 @@ def anonymize(req: AnonymizeRequest, request: Request):
         except Exception:
             # The worker passes through raw text on an HTTP error. Keep Presidio protection.
             logging.error("Multilingual recognition failed, retaining Presidio results")
+    results = _keep_format_terms(req.text, results)
     analyze_ms = (time.perf_counter() - analyze_start) * 1000
 
     anonymize_start = time.perf_counter()

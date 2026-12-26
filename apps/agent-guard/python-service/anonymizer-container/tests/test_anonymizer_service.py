@@ -1,6 +1,8 @@
 """Regression tests for SCORE_THRESHOLD in anonymizer_service.py."""
 
-from anonymizer_service import AnonymizeRequest, anonymize
+import pytest
+
+from anonymizer_service import _FORMAT_TERM, AnonymizeRequest, anonymize
 
 
 class _FakeRequest:
@@ -43,3 +45,34 @@ def test_real_pii_still_redacted():
                    "C1234567", "457-55-5462", "GB33BUKB20201555555555", "192.168.1.10",
                    "Michael Thompson"):
         assert secret not in out, secret
+
+
+# The reported bug: format names were tagged as organisations and masked.
+@pytest.mark.parametrize("text", [
+    "Can you OCR this PDF for me?",
+    "PDF OCR",
+    "please merge these PDF files and the PDFs after",
+    "Export the report as CSV, JSON, XML and YAML.",
+    "Upload a PNG or JPEG, or a DOCX and XLSX file.",
+    "The HTML and CSS are ready.",
+    "Read the TXT file as UTF-8, not ASCII.",
+    '{"body":"Use the PDF skill. OCR the scan"}',
+])
+def test_format_names_are_not_masked(text):
+    assert _sanitize(text) == text
+
+
+def test_names_beside_format_names_are_still_masked():
+    out = _sanitize("Acme Corporation asked for the PDF. John Smith sent the OCR output.")
+    assert "Acme Corporation" not in out and "John Smith" not in out
+    assert "PDF" in out and "OCR" in out
+
+
+# The model tags the whole heading as one organisation: only the format name is cut out of it.
+def test_format_name_inside_a_longer_detection_survives():
+    assert _sanitize("# PDF Processing Guide").startswith("# PDF ")
+
+
+def test_a_name_that_only_differs_in_case_from_a_format_is_not_exempt():
+    assert not _FORMAT_TERM.search("Tiff")
+    assert _FORMAT_TERM.search("TIFF") and _FORMAT_TERM.search("tiff")
