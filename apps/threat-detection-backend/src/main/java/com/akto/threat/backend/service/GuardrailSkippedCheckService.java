@@ -96,8 +96,11 @@ public class GuardrailSkippedCheckService {
         Filters.eq(GuardrailSkippedCheckDao.ID, GuardrailSkippedCheckDao.LAST_REPORT_ID),
         Updates.max(GuardrailSkippedCheckDao.REPORTED_AT, now),
         new UpdateOptions().upsert(true));
-    logger.infoAndAddToDb("[SkippedChecks] recorded, account " + accountId + " rows " + rows.size()
-        + " dropped " + dropped + " durationMs " + (System.currentTimeMillis() - start));
+    // Every sender reports each minute, mostly with nothing, so only the others are logged.
+    if (request.getChecksCount() > 0) {
+      logger.infoAndAddToDb("[SkippedChecks] recorded, account " + accountId + " rows " + rows.size()
+          + " dropped " + dropped + " durationMs " + (System.currentTimeMillis() - start));
+    }
   }
 
   // Null for a check that says nothing: nothing skipped, no policy or rule, or an hour outside what is kept.

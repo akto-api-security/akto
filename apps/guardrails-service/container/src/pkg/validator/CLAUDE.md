@@ -11,7 +11,10 @@ How this package behaves when a check can't run, and where policy exceptions app
 
 ## Skipped checks (fail open)
 A check that can't run allows the request. Causes: scanner error, latency breaker, in-flight cap, deadline, LLM error.
-The validator only logs these. Nothing records them yet, so the store below is empty until a sender exists.
+With `GUARDRAILS_SKIP_REPORTING_ENABLED=true` (off by default), the gateway library records each one and
+`pkg/skipreport` sends hourly running totals to the threat backend every minute, with an empty send when there are
+none. It posts directly, not through the threat Kafka topic. Counts not yet sent are lost when the process stops, and
+those unsent for 3 hours are dropped. Unset, checks are only logged.
 
 Store (`apps/threat-detection-backend`, collection `guardrail_skipped_checks`, `GuardrailSkippedCheckService`):
 - `POST /api/threat_detection/record_skipped_checks` takes hourly running totals per sender and keeps the highest, so
@@ -19,10 +22,9 @@ Store (`apps/threat-detection-backend`, collection `guardrail_skipped_checks`, `
 - `POST /api/dashboard/get_guardrail_skipped_checks` returns counts per policy, rule and reason, plus the last-report
   time (0 means no sender has ever reported). Rows have no host, so host-scoped reads are refused.
 
-`ValidationResult.Incomplete` marks some of these allows, but it is not a reliable "everything ran" signal:
-- It is not set when a password, LLM-validated PII or custom LLM rule fails.
-- It is not set when the scanner answers 200 with `details.error` or `cascade_skipped`.
-- Detached alert policies never report it to the caller.
+`ValidationResult.Incomplete` marks allows on which a check did not run. With reporting off it is not set when a
+password, LLM-validated PII, custom LLM or custom URL rule fails, or when the scanner answers 200 with `details.error`
+or `cascade_skipped`. Detached alert policies never report it to the caller, but their skips are still recorded.
 
 ## Exceptions (ignore phrases)
 - Applied by `ValidateRequest`, `ValidateResponse` and `ValidateRequestWithPolicy`. **Not applied by `ValidateBatch`.**
@@ -36,4 +38,4 @@ Store (`apps/threat-detection-backend`, collection `guardrail_skipped_checks`, `
 
 ## Open work
 - Apply exceptions in `ValidateBatch`.
-- Record skipped checks with policy and reason, and show them in the dashboard.
+- Show skipped checks in the dashboard.

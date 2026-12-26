@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.akto.MongoBasedTest;
+import com.akto.ProtoMessageUtils;
 import com.akto.dao.MCollection;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailSkippedChecksResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailSkippedChecksResponse.SkippedCheckCount;
@@ -115,6 +116,21 @@ class GuardrailSkippedCheckServiceTest {
         List<Document> indexes = stored.listIndexes().into(new ArrayList<>());
         assertEquals(3, indexes.size());
         assertTrue(indexes.stream().anyMatch(i -> i.containsKey("expireAfterSeconds")));
+    }
+
+    // The body guardrails-service posts (its reporter_test.go pins the same field names).
+    @Test
+    void readsWhatTheSenderPosts() {
+        String body = "{\"instanceId\":\"pod-1\",\"checks\":[{\"hourStart\":" + HOUR
+            + ",\"contextSource\":\"AGENTIC\",\"policy\":\"p\",\"rule\":\"r\",\"reason\":\"deadline\",\"count\":2}]}";
+
+        RecordSkippedChecksRequest request = ProtoMessageUtils
+            .<RecordSkippedChecksRequest>toProtoMessage(RecordSkippedChecksRequest.class, body).orElseThrow(AssertionError::new);
+        service.record(ACCOUNT, request);
+
+        FetchGuardrailSkippedChecksResponse stored = fetch(range(0, 0));
+        assertEquals("deadline", stored.getRows(0).getReason());
+        assertEquals(2, stored.getTotalChecks());
     }
 
     @Test
