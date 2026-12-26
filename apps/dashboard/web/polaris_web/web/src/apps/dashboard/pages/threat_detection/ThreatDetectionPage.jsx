@@ -30,7 +30,7 @@ import WebhookIntegrationModal from "./components/WebhookIntegrationModal";
 import { updateThreatFiltersStore } from "./utils/threatFilters";
 import { applyThreatActivityTableFilter } from "./utils/threatDashboardUtils";
 import { redactSampleDataByKeywords } from "./utils/redactSampleData";
-import { downloadMaliciousEventsAsJson, downloadMaliciousEventsAsCsv } from "./utils/exportEvents";
+import useEventExport from "./utils/useEventExport";
 import { resolveComplianceClauseMap, extractBehaviour } from "./utils/formatUtils";
 import LocalStore from "@/apps/main/LocalStorageStore";
 import NewLayoutTooltip from "@/apps/dashboard/pages/observe/agentic/NewLayoutTooltip";
@@ -349,7 +349,8 @@ function ThreatDetectionPage() {
     }, [searchParams]);
     const [showDetails, setShowDetails] = useState(false);
     const applyPayloadSearchRef = useRef(() => {});
-    const applyExportRef = useRef(async () => ({ maliciousEvents: [] }));
+    const applyExportRef = useRef(null);
+    const { startExport, cancelExport, exporting, exportLabel } = useEventExport();
     const [sampleData, setSampleData] = useState([])
     const [showNewTab, setShowNewTab] = useState(false)
     const [categoryCount, setCategoryCount] = useState([]);
@@ -853,15 +854,16 @@ function ThreatDetectionPage() {
 
     // Both reuse the exact filters/tab/search currently applied on the table (registered by
     // SusDataTable via onRegisterExport), instead of dumping every event regardless of filters.
-    const exportJson = async () => {
-        const res = await applyExportRef.current();
-        downloadMaliciousEventsAsJson(res?.maliciousEvents, `malicious_events_${res?.tab || 'active'}.json`);
-    }
-
-    const exportCsv = async () => {
-        const res = await applyExportRef.current();
-        downloadMaliciousEventsAsCsv(res?.maliciousEvents, `malicious_events_${res?.tab || 'active'}`);
-    }
+    const exportActivity = (format) => {
+        setMoreActions(false);
+        try {
+            const request = applyExportRef.current?.();
+            if (!request) throw new Error("Wait for the activity table to load before exporting.");
+            startExport(format, request.fetchPage, `malicious_events_${request.tab || 'active'}`);
+        } catch (error) {
+            func.setToast(true, true, error.message);
+        }
+    };
 
     const exportToAdx = async () => {
         if (pollingIntervalRef.current) {
@@ -909,11 +911,12 @@ function ThreatDetectionPage() {
 
     const secondaryActionsComp = (
         <HorizontalStack gap={2}>
+            {exporting && <Button onClick={cancelExport}>Cancel export</Button>}
             <Popover
                 active={moreActions}
                 activator={(
-                    <Button onClick={() => setMoreActions(!moreActions)} disclosure removeUnderline>
-                        More Actions
+                    <Button onClick={() => setMoreActions(!moreActions)} disclosure removeUnderline loading={exporting}>
+                        {exportLabel}
                     </Button>
                 )}
                 autofocusTarget="first-node"
@@ -935,12 +938,14 @@ function ThreatDetectionPage() {
                                         },
                                         {
                                             content: 'Export as JSON',
-                                            onAction: () => exportJson(),
+                                            onAction: () => exportActivity('json'),
+                                            disabled: exporting,
                                             prefix: <Box><Icon source={FileMinor} /></Box>
                                         },
                                         {
                                             content: 'Export as CSV',
-                                            onAction: () => exportCsv(),
+                                            onAction: () => exportActivity('csv'),
+                                            disabled: exporting,
                                             prefix: <Box><Icon source={FileMinor} /></Box>
                                         },
                                         {
