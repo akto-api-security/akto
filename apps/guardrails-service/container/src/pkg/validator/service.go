@@ -3230,7 +3230,8 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 				continue
 			}
 
-			processResult, err := s.processor.ProcessRequest(ctx, reqPayload, valCtx, itemPolicies, auditPolicies, hasAuditRules)
+			evalPayload, _ := s.redactIgnorePhrasesForEvaluation(reqPayload, itemPolicies, "ValidateBatch", "")
+			processResult, err := s.processor.ProcessRequest(ctx, evalPayload, valCtx, itemPolicies, auditPolicies, hasAuditRules)
 			if err != nil {
 				s.logger.Error("Failed to validate request",
 					zap.Int("index", i),
@@ -3263,7 +3264,8 @@ func (s *Service) ValidateBatch(ctx context.Context, batchData []models.IngestDa
 		// Validate response payload if present, unless the http-proxy caller opted out
 		if data.ResponsePayload != "" && data.ResponseGuardrails != "false" {
 			respPayload := s.extractPayloadForValidation(data.ResponsePayload, data.Method, data.Path, false)
-			processResult, err := s.processor.ProcessResponse(ctx, respPayload, valCtx, itemPolicies)
+			evalPayload, _ := s.redactIgnorePhrasesForEvaluation(respPayload, itemPolicies, "ValidateBatch", "")
+			processResult, err := s.processor.ProcessResponse(ctx, evalPayload, valCtx, itemPolicies)
 			if err != nil {
 				s.logger.Error("Failed to validate response", zap.Error(err))
 				result.ResponseError = err.Error()
