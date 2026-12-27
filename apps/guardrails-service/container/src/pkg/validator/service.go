@@ -1117,7 +1117,7 @@ func (s *Service) runPolicyRefresher() {
 func (s *Service) refreshPolicies() ([]types.Policy, map[string]*types.AuditPolicy, map[string]*regexp.Regexp, bool, error) {
 	s.logger.Info("Refreshing policies cache - fetching ALL policies")
 
-	policies, auditPolicies, compiledRules, hasAuditRules, blockedHostRules, ignorePhraseMatchersByPolicy, anomalyMap, rogueAgents, decisions, blockedMessages,  err := s.fetchAndParsePolicies()
+	policies, auditPolicies, compiledRules, hasAuditRules, blockedHostRules, ignorePhraseMatchersByPolicy, anomalyMap, rogueAgents, decisions, err := s.fetchAndParsePolicies()
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
@@ -1966,7 +1966,7 @@ func (s *Service) checkErrorAnomaly(ctx context.Context, params *models.Validate
 }
 
 // fetchAndParsePolicies fetches policies from database abstractor and parses them
-func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.AuditPolicy, map[string]*regexp.Regexp, bool, []mcp.BlockedHostRule, map[string]*ignorePhraseMatcher, map[string]*anomalyCfg, []rogueAgentPolicy, auditDecisions, policyBlockedMessages, error) {
+func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.AuditPolicy, map[string]*regexp.Regexp, bool, []mcp.BlockedHostRule, map[string]*ignorePhraseMatcher, map[string]*anomalyCfg, []rogueAgentPolicy, auditDecisions, error) {
 	var rawGuardrailPolicies, rawAuditPolicies []byte
 
 	g := new(errgroup.Group)
@@ -1988,7 +1988,7 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 		return nil
 	})
 	if err := g.Wait(); err != nil {
-		return nil, nil, nil, false, nil, nil, nil, nil, auditDecisions{}, nil, err
+		return nil, nil, nil, false, nil, nil, nil, nil, auditDecisions{}, err
 	}
 
 	// Parse the wrapper object containing guardrailPolicies array
@@ -1997,14 +1997,13 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 			mcp.GuardrailsPolicy
 			RogueAgentDetectionEnabled bool   `json:"rogueAgentDetectionEnabled"`
 			RogueAgentDetectionPrompt  string `json:"rogueAgentDetectionPrompt"`
-			BlockedMessageByHeader json.RawMessage `json:"blockedMessageByHeader"`
 		} `json:"guardrailPolicies"`
 	}
 	if err := json.Unmarshal(rawGuardrailPolicies, &response); err != nil {
 		s.logger.Error("Failed to parse guardrail policies",
 			zap.Error(err),
 			zap.Int("size", len(rawGuardrailPolicies)))
-		return nil, nil, nil, false, nil, nil, nil, nil, auditDecisions{}, nil, fmt.Errorf("failed to parse guardrail policies: %w", err)
+		return nil, nil, nil, false, nil, nil, nil, nil, auditDecisions{}, fmt.Errorf("failed to parse guardrail policies: %w", err)
 	}
 
 	s.logger.Info("Parsed guardrail policies",
@@ -2013,15 +2012,13 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 	// Convert GuardrailsPolicy to Policy using library function
 	var policies []types.Policy
 	var rogueAgents []rogueAgentPolicy
-	blockedMessages := make(policyBlockedMessages)
 	for _, gp := range response.GuardrailPolicies {
 		if gp.Active { // Only include active policies
-			policy := mcp.ConvertGuardrailsToPolicy(&gp)
+			policy := mcp.ConvertGuardrailsToPolicy(&gp.GuardrailsPolicy)
 			policies = append(policies, policy)
 			if gp.RogueAgentDetectionEnabled {
 				rogueAgents = append(rogueAgents, rogueAgentPolicy{Policy: policy, prompt: strings.TrimSpace(gp.RogueAgentDetectionPrompt)})
 			}
-			blockedMessages.add(policy, gp.BlockedMessageByHeader)
 		}
 	}
 
@@ -2134,7 +2131,7 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 		zap.Int("compiledRules", len(compiledRules)),
 		zap.Int("ignorePhrasePolicies", len(ignorePhraseMatchersByPolicy)))
 
-	return policies, auditPolicies, compiledRules, hasAuditRules, blockedHostRules, ignorePhraseMatchersByPolicy, anomalyMap, rogueAgents, rejectedAuditDecisions(rawAuditPolicies), blockedMessages, nil
+	return policies, auditPolicies, compiledRules, hasAuditRules, blockedHostRules, ignorePhraseMatchersByPolicy, anomalyMap, rogueAgents, rejectedAuditDecisions(rawAuditPolicies), nil
 }
 
 // validationContextFromParams builds mcp.ValidationContext from traffic params and explicit payload strings for the context.
