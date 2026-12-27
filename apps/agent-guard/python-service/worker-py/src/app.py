@@ -230,8 +230,9 @@ async def rogue_agent(request: Request):
         if len(raw) + len(chunk) > MAX_ROGUE_AGENT_BODY_BYTES:
             return JSONResponse(status_code=413, content={"verdict": "unavailable", "outcome": "payload_too_large"})
         raw.extend(chunk)
-    status, result = await evaluate_rogue_agent(raw)
+    status, result = await evaluate_rogue_agent(bytes(raw))
     return JSONResponse(status_code=status, content=result)
+
 
 @app.post("/guardrails/llm/verify")
 async def guardrails_llm_verify(body: GuardrailsLLMRequest, account_token: AccountToken = ""):

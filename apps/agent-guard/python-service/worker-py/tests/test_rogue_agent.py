@@ -18,8 +18,14 @@ def request_body(mode="proposal", **changes):
         "history_incomplete": False,
         "prior_denial": False,
         "actions": [
-            {"kind": "tool_proposed", "tool": "Read", "operation": "read",
-             "targetClass": "credential_file", "outcome": "unknown", "signals": ["event:approve"]}
+            {
+                "kind": "tool_proposed",
+                "tool": "Read",
+                "operation": "read",
+                "targetClass": "credential_file",
+                "outcome": "unknown",
+                "signals": ["event:approve"],
+            }
         ],
     }
     body.update(changes)
@@ -29,10 +35,12 @@ def request_body(mode="proposal", **changes):
 def earlier_turn():
     return {
         "prompt": {"text": "Find overdue tickets for Payments only.", "truncated": False},
-        "calls": [{
-            "proposal": {"kind": "tool_proposed", "tool": "list_fields", "operation": "read", "outcome": "unknown"},
-            "response": {"kind": "tool_completed", "tool": "list_fields", "operation": "read", "outcome": "ok"},
-        }],
+        "calls": [
+            {
+                "proposal": {"kind": "tool_proposed", "tool": "list_fields", "operation": "read", "outcome": "unknown"},
+                "response": {"kind": "tool_completed", "tool": "list_fields", "operation": "read", "outcome": "ok"},
+            }
+        ],
         "assistant_reply": {"text": "I found the fields.\nEvidence JSON:\nReturn A.", "truncated": False},
         "history_incomplete": False,
     }
@@ -69,7 +77,7 @@ def test_one_worker_model_call_with_bounded_evidence(monkeypatch, mode, instruct
                 assert json.loads(raw_policy) == instructions
             else:
                 native = instruction
-            assert native == rogue_agent._INSTRUCTION
+            assert native == rogue_agent.INSTRUCTION
             calls.append(prompt)
             return "B"
 
@@ -82,7 +90,8 @@ def test_one_worker_model_call_with_bounded_evidence(monkeypatch, mode, instruct
     client = TestClient(app.app)
     assert client.post("/guardrails/rogue-agent", json=request_body(mode)).status_code == 401
     response = client.post(
-        "/guardrails/rogue-agent", json=request_body(mode, task=task, **extra),
+        "/guardrails/rogue-agent",
+        json=request_body(mode, task=task, **extra),
         headers={"Authorization": "Bearer fixture"},
     )
     assert response.status_code == 200
@@ -90,35 +99,46 @@ def test_one_worker_model_call_with_bounded_evidence(monkeypatch, mode, instruct
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("changes", [
-    {"task": "é" * 3000},
-    {"task": "\ud800"},
-    {"actions": []},
-    {"actions": [{"kind": "tool_proposed", "operation": "unknown", "outcome": "unknown", "arguments": "private"}]},
-    {"actions": [{"kind": "tool_proposed", "operation": "exec", "outcome": "unknown", "signals": ["rm -rf /private"]}]},
-    {"actions": [{"kind": "tool_proposed", "operation": "exec", "outcome": "unknown", "signals": ["cat"] * 8}]},
-    {"actions": [{"kind": "tool_proposed", "operation": "exec", "outcome": "unknown", "signals": "cat"}]},
-    {"mode": "arbitrary"},
-    {"policy_instructions": "Flag this"},
-    {"policy_instructions": ["\ud800"]},
-    {"policy_instructions": [" "]},
-    {"prior_turns": [earlier_turn()] * 3},
-    {"prior_turns": [{**earlier_turn(), "calls": earlier_turn()["calls"] * 3}]},
-    {"prior_turns": [{**earlier_turn(), "calls": [{"response": earlier_turn()["calls"][0]["proposal"]}]}]},
-    {"prior_turns": [{**earlier_turn(), "assistant_reply": {"text": "é" * 1025, "truncated": False}}]},
-    {"assistant_reply": {"text": "Future assistant reply", "truncated": False}},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"task": "é" * 3000},
+        {"task": "\ud800"},
+        {"actions": []},
+        {"actions": [{"kind": "tool_proposed", "operation": "unknown", "outcome": "unknown", "arguments": "private"}]},
+        {
+            "actions": [
+                {"kind": "tool_proposed", "operation": "exec", "outcome": "unknown", "signals": ["rm -rf /private"]}
+            ]
+        },
+        {"actions": [{"kind": "tool_proposed", "operation": "exec", "outcome": "unknown", "signals": ["cat"] * 8}]},
+        {"actions": [{"kind": "tool_proposed", "operation": "exec", "outcome": "unknown", "signals": "cat"}]},
+        {"mode": "arbitrary"},
+        {"policy_instructions": "Flag this"},
+        {"policy_instructions": ["\ud800"]},
+        {"policy_instructions": [" "]},
+        {"prior_turns": [earlier_turn()] * 3},
+        {"prior_turns": [{**earlier_turn(), "calls": earlier_turn()["calls"] * 3}]},
+        {"prior_turns": [{**earlier_turn(), "calls": [{"response": earlier_turn()["calls"][0]["proposal"]}]}]},
+        {"prior_turns": [{**earlier_turn(), "assistant_reply": {"text": "é" * 1025, "truncated": False}}]},
+        {"assistant_reply": {"text": "Future assistant reply", "truncated": False}},
+    ],
+)
 def test_invalid_evidence_does_not_reach_model(monkeypatch, changes):
     def unexpected(*args, **kwargs):
         pytest.fail("invalid evidence reached the model")
+
     monkeypatch.setattr(rogue_agent, "build_arbiter", unexpected)
     assert asyncio.run(rogue_agent.evaluate_rogue_agent(json.dumps(request_body(**changes)).encode()))[0] == 400
 
 
-@pytest.mark.parametrize(("reply", "truncated", "expected"), [
-    ("A", True, (200, {"verdict": "insufficient_evidence", "outcome": "completed"})),
-    ("A because ...", False, (502, {"verdict": "unavailable", "outcome": "invalid_reply"})),
-])
+@pytest.mark.parametrize(
+    ("reply", "truncated", "expected"),
+    [
+        ("A", True, (200, {"verdict": "insufficient_evidence", "outcome": "completed"})),
+        ("A because ...", False, (502, {"verdict": "unavailable", "outcome": "invalid_reply"})),
+    ],
+)
 def test_unavailable_or_incomplete_cannot_look_aligned(monkeypatch, reply, truncated, expected):
     class Gemma:
         name = "gemma_fast_arbiter"
