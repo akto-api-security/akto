@@ -25,7 +25,8 @@ func (s *Service) RogueAgentInstructions(requestHeaders, tag string, traceBounda
 	}
 	var candidates []rogueAgentPolicy
 	for _, policy := range policies {
-		if policy.ContextSource == "" || policy.ContextSource == string(types.ContextSourceAgentic) {
+		// Detection watches endpoint hooks, so only endpoint policies apply.
+		if policy.ContextSource == string(types.ContextSourceEndpoint) {
 			candidates = append(candidates, policy)
 		}
 	}
@@ -33,7 +34,7 @@ func (s *Service) RogueAgentInstructions(requestHeaders, tag string, traceBounda
 		return "policy_disabled", nil
 	}
 	valCtx := s.validationContextFromParams(&models.ValidateRequestParams{
-		ContextSource: string(types.ContextSourceAgentic), RequestHeaders: requestHeaders, Tag: tag,
+		ContextSource: string(types.ContextSourceEndpoint), RequestHeaders: requestHeaders, Tag: tag,
 	}, "", "", "", "RogueAgentInstructions", nil, nil)
 	identityRequired := false
 	matched := false

@@ -23,7 +23,8 @@ the source prompt and tool-use IDs correlate turns, proposals and results.
 every verdict log, so a verdict can be joined to its events.
 
 The backend applies the policy's `rogueAgentDetectionEnabled` toggle through
-the existing applicable-policy filters. The account must match the deployment
+the existing applicable-policy filters. Only `ENDPOINT` policies are read, and the dashboard
+shows the toggle only in Endpoint Security. The account must match the deployment
 account that owns the policy cache. User-, device-, and account-type-scoped
 policies require identity binding beyond the hook metadata. A missing toggle
 defaults to off. The Rogue Agents editor saves optional instructions with

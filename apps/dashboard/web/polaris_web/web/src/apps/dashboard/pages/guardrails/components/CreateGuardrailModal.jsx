@@ -46,6 +46,7 @@ import {
     resolveStoredPolicyBehaviour
 } from '../utils';
 import func from "@/util/func";
+import { isEndpointSecurityCategory } from '../../../../main/labelHelper';
 import { withPermissions } from "@/util/permissions";
 
 const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, isEditMode = false }) => {
@@ -254,12 +255,13 @@ const CreateGuardrailModal = ({ isOpen, onClose, onSave, editingPolicy = null, i
                 summary: CustomGuardrailsConfig.getSummary(storedStateData),
                 ...CustomGuardrailsConfig.validate(storedStateData)
             },
-            {
+            // Rogue-agent detection only reads endpoint policies.
+            ...(isEndpointSecurityCategory() ? [{
                 number: RogueAgentsConfig.number,
                 title: RogueAgentsConfig.title,
                 summary: RogueAgentsConfig.getSummary(storedStateData),
                 ...RogueAgentsConfig.validate(storedStateData)
-            },
+            }] : []),
             {
                 number: UsageGuardrailsConfig.number,
                 title: UsageGuardrailsConfig.title,

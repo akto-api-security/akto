@@ -11,7 +11,7 @@ import (
 )
 
 func TestRogueAgentToggleRequiresAnApplicablePolicy(t *testing.T) {
-	policy := types.Policy{Info: types.PolicyInfo{Name: "jira-policy"}, ContextSource: "AGENTIC",
+	policy := types.Policy{Info: types.PolicyInfo{Name: "jira-policy"}, ContextSource: "ENDPOINT",
 		SelectedMcpServers: map[string]struct{}{"jira.example.com": {}}}
 	s := Service{logger: zap.NewNop(), cache: &policyCache{
 		rogueAgentPolicies: []rogueAgentPolicy{{Policy: policy}},
@@ -49,9 +49,9 @@ func TestRogueAgentToggleRequiresAnApplicablePolicy(t *testing.T) {
 }
 
 func TestRogueAgentInstructionsFollowEachPolicyScope(t *testing.T) {
-	scoped := types.Policy{Info: types.PolicyInfo{Name: "same-name"}, ContextSource: "AGENTIC",
+	scoped := types.Policy{Info: types.PolicyInfo{Name: "same-name"}, ContextSource: "ENDPOINT",
 		SelectedMcpServers: map[string]struct{}{"jira.example.com": {}}}
-	global := types.Policy{Info: scoped.Info, ContextSource: "AGENTIC", ApplyToAllServers: true}
+	global := types.Policy{Info: scoped.Info, ContextSource: "ENDPOINT", ApplyToAllServers: true}
 	s := Service{logger: zap.NewNop(), cache: &policyCache{
 		lastFetched: time.Now(),
 		rogueAgentPolicies: []rogueAgentPolicy{
@@ -76,5 +76,17 @@ func TestRogueAgentInstructionsFollowEachPolicyScope(t *testing.T) {
 	s.cache.rogueAgentPolicies[0].prompt = strings.Repeat("é", maxRogueAgentInstructionBytes/2)
 	if status, instructions := s.RogueAgentInstructions(headers, "", false); status != "policy_instructions_too_large" || len(instructions) != 0 {
 		t.Fatalf("over-budget policy instructions: status=%s count=%d", status, len(instructions))
+	}
+}
+
+func TestRogueAgentDetectionReadsEndpointPoliciesOnly(t *testing.T) {
+	for source, want := range map[string]string{"ENDPOINT": "enabled", "AGENTIC": "policy_disabled", "": "policy_disabled"} {
+		s := Service{logger: zap.NewNop(), cache: &policyCache{
+			lastFetched:        time.Now(),
+			rogueAgentPolicies: []rogueAgentPolicy{{Policy: types.Policy{ContextSource: source, ApplyToAllServers: true}}},
+		}}
+		if got, _ := s.RogueAgentInstructions("", "", true); got != want {
+			t.Errorf("context source %q: got %s want %s", source, got, want)
+		}
 	}
 }
