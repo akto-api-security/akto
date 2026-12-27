@@ -167,6 +167,9 @@ public class GuardrailPolicies {
     // Anomaly detection configuration (tool-call rate limiting, error storm detection).
     private AnomalyDetection anomalyDetection;
 
+    private Boolean rogueAgentDetectionEnabled;
+    private String rogueAgentDetectionPrompt;
+
     // Modal config
     private ArrayList<ModelConfig> modelConfigs;
 
