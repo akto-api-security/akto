@@ -27,6 +27,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import java.util.stream.Stream;
 
 /** Best-effort shadow delivery of shared endpoint hooks from authenticated ingestion. */
 final class EndpointObservationForwarder {
@@ -46,12 +47,13 @@ final class EndpointObservationForwarder {
             "posttoolusefailure", "precompact", "postcompact", "stop", "agentstop", "afteragentresponse", "afteragent");
     private static final Set<String> HOOKS_WITHOUT_PAYLOAD = immutableSet(
             "precompact", "postcompact", "stop", "agentstop", "afteragentresponse", "afteragent");
-    private static final String[] METADATA_FIELDS = {"tag", "requestHeaders", "time"};
-    private static final String[] DATA_FIELDS = {"tag", "requestHeaders", "time", "requestPayload", "responsePayload"};
+    private static final String[] METADATA_FIELDS = {"tag", "requestHeaders", "time", "ip", "path", "method"};
+    private static final String[] DATA_FIELDS = Stream.concat(Arrays.stream(METADATA_FIELDS),
+            Stream.of("requestPayload", "responsePayload")).toArray(String[]::new);
     private static final Set<String> TAG_FIELDS = immutableSet("ai-agent", "mcp-client", "hook");
     private static final Set<String> CORRELATION_HEADERS = immutableSet(
             "x-akto-installer-akto_session_id", "x-akto-installer-prompt_id",
-            "x-akto-installer-akto_message_id", "x-akto-installer-tool_use_id", "x-mcp-server");
+            "x-akto-installer-akto_message_id", "x-akto-installer-tool_use_id", "x-mcp-server", "host");
 
     private final Integer accountId;
     private final String token;

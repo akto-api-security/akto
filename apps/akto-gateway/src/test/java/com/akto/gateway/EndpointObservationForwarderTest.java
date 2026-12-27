@@ -55,6 +55,8 @@ public class EndpointObservationForwarderTest {
                 + event + "\",\"authorization\":\"private\",\"x-akto-installer-user_email\":\"private\"}");
         request.put("requestPayload", "{\"body\":{\"error\":\"Permission denied\"}}");
         request.put("time", "1760000000000");
+        request.put("ip", "alice-laptop");
+        request.put("method", "POST");
         request.put("akto_account_id", "untrusted-body-account");
         request.put("akto_connector", "untrusted-body-connector");
         request.put("ingest_data", "true");
@@ -85,6 +87,9 @@ public class EndpointObservationForwarderTest {
         assertFalse(payload.has("akto_account_id"));
         assertFalse(payload.has("akto_connector"));
         assertEquals("1760000000000", payload.get("time").asText());
+        assertEquals("alice-laptop", payload.get("ip").asText());
+        assertEquals("POST", payload.get("method").asText());
+        assertEquals("/v1/hooks/PostToolUseFailure", payload.get("path").asText());
         assertTrue(payload.get("requestPayload").asText().contains("Permission denied"));
     }
 
