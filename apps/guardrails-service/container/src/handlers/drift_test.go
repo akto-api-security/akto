@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,122 +15,64 @@ import (
 	"github.com/akto-api-security/guardrails-service/pkg/validator"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
-	"go.uber.org/zap/zaptest/observer"
 )
 
-func TestObserveEndpointHookShadow(t *testing.T) {
-	core, logs := observer.New(zap.InfoLevel)
-	handler := &ValidationHandler{logger: zap.New(core)}
-	req := &models.ValidateRequestParams{
-		AktoAccountID: "1234",
-		RequestHeaders: `{"x-claude-hook":"PreToolUse","x-akto-installer-akto_session_id":"private-session",
-			"x-akto-installer-prompt_id":"private-prompt","x-akto-installer-tool_use_id":"private-tool-use"}`,
-		RequestPayload: `{"toolName":"Read","body":{"file_path":"/private-path"}}`,
-		Time:           "1760000000000",
-	}
-	for _, mode := range []string{"", "off", "ENFORCE"} {
-		t.Setenv("INTENT_DRIFT_MODE", mode)
-		handler.observeEndpointHook(context.Background(), "42", 42, req, "", false)
-	}
-	if logs.Len() != 0 {
-		t.Fatal("shadow observer ran with shadow mode disabled")
-	}
-
-	t.Setenv("INTENT_DRIFT_MODE", "shadow")
-	handler.observeEndpointHook(context.Background(), "42", 42, req, "", true)
-	handler.observeEndpointHook(context.Background(), "42", 42, req, "", false)
-	handler.observeEndpointHook(context.Background(), "", 0, req, "", false)
-	entries := logs.FilterMessage("drift_event").All()
-	if len(entries) != 2 {
-		t.Fatalf("got %d events; want one from each request-side call", len(entries))
-	}
-	observed := entries[0].ContextMap()
-	if observed["account"] != "42" || observed["status"] != "observed" || observed["operation"] != "read" ||
-		observed["state_status"] != "unconfigured" {
-		t.Fatalf("unexpected observation: %v", observed)
-	}
-	for key, value := range observed {
-		switch value {
-		case "private-session", "private-prompt", "private-tool-use", "/private-path":
-			t.Fatalf("observation leaked %s", key)
-		}
-	}
-	unbound := entries[1].ContextMap()
-	if unbound["status"] != "account_unavailable" || unbound["account"] != "" {
-		t.Fatalf("caller-supplied account became trusted: %v", unbound)
-	}
-}
-
-func TestEndpointObservationReceiver(t *testing.T) {
-	core, logs := observer.New(zap.InfoLevel)
-	count := 0
+func TestHooksAreIgnoredUntilAPolicyTurnsDetectionOn(t *testing.T) {
+	on, writes := false, 0
 	handler := &ValidationHandler{
-		logger: zap.New(core),
-		driftStore: recordTraceFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, _ time.Time) (drift.UpdateStatus, error) {
-			count++
-			if account != 42 || session != "s" || event.PromptID != "s:2" || event.Kind != drift.ToolFailed {
-				t.Fatalf("unexpected persistence scope: %d, %q, %+v", account, session, event)
-			}
+		logger:       zap.NewNop(),
+		rogueAgentOn: func() bool { return on },
+		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
+			writes++
 			return drift.UpdateApplied, nil
 		}),
 	}
-	router := gin.New()
-	router.POST("/observe", func(c *gin.Context) {
-		if c.GetHeader("Authorization") == "test-verified-token" {
-			c.Set(auth.AccountIDKey, 42)
-		}
-		handler.ObserveEndpointHook(c)
-	})
-	request := func(body string, authenticated bool) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/observe", strings.NewReader(body))
-		if authenticated {
-			req.Header.Set("Authorization", "test-verified-token")
-		}
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
-		return rec
+	req := &models.ValidateRequestParams{
+		RequestHeaders: `{"x-claude-hook":"PreToolUse","x-akto-installer-akto_session_id":"s",
+			"x-akto-installer-prompt_id":"p","x-akto-installer-tool_use_id":"t"}`,
+		RequestPayload: `{"toolName":"Read","body":{"file_path":"a"}}`,
+	}
+	handler.observeEndpointHook(context.Background(), 42, req, "", false)
+	if writes != 0 {
+		t.Fatal("a hook was stored with every toggle off")
+	}
+	on = true
+	handler.observeEndpointHook(context.Background(), 42, req, "", true) // the response side of a PreToolUse
+	handler.observeEndpointHook(context.Background(), 42, req, "", false)
+	if writes != 1 {
+		t.Fatalf("writes=%d, want the request side only", writes)
+	}
+}
+
+// No validator is set, so running any rule on the failure would panic.
+func TestFailedToolCallIsStoredAndRunsNoRules(t *testing.T) {
+	var stored drift.EventKind
+	handler := &ValidationHandler{
+		logger:       zap.NewNop(),
+		rogueAgentOn: func() bool { return true },
+		driftStore: recordTraceFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, _ time.Time) (drift.UpdateStatus, error) {
+			if account != 42 || session != "s" || event.PromptID != "p" {
+				t.Fatalf("unexpected persistence scope: %d, %q, %+v", account, session, event)
+			}
+			stored = event.Kind
+			return drift.UpdateApplied, nil
+		}),
 	}
 	body, err := json.Marshal(map[string]string{
-		"akto_account_id": "untrusted",
-		"tag":             `{"ai-agent":"cursor","hook":"PostToolUseFailure"}`,
-		"requestHeaders":  `{"x-akto-installer-akto_session_id":"s","x-akto-installer-akto_message_id":"s:2","x-akto-installer-tool_use_id":"t"}`,
-		"requestPayload":  `{"body":{"tool_name":"exec_command","error":"AccessDenied private-error"}}`,
+		"requestHeaders": `{"x-claude-hook":"PostToolUseFailure","x-akto-installer-akto_session_id":"s",
+			"x-akto-installer-prompt_id":"p","x-akto-installer-tool_use_id":"t"}`,
+		"requestPayload": `{"body":{"tool_name":"Bash","error":"AccessDenied"}}`,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("INTENT_DRIFT_MODE", "off")
-	if rec := request(string(body), true); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("mode off: %d %s", rec.Code, rec.Body)
-	}
-	t.Setenv("INTENT_DRIFT_MODE", "shadow")
-	if rec := request(string(body), false); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("unverified account: %d %s", rec.Code, rec.Body)
-	}
-	if rec := request(string(body)+strings.Repeat(" ", maxEndpointObservationBytes), true); rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("oversized body: %d %s", rec.Code, rec.Body)
-	}
-	if rec := request(string(body), true); rec.Code != http.StatusAccepted || strings.Contains(rec.Body.String(), "allowed") ||
-		!strings.Contains(rec.Body.String(), `"state_status":"applied"`) {
-		t.Fatalf("expected observation acknowledgement: %d %s", rec.Code, rec.Body)
-	}
-	if count != 1 {
-		t.Fatalf("persisted %d events, want one verified observation", count)
-	}
-	entries := logs.FilterMessage("drift_event").All()
-	if len(entries) != 1 {
-		t.Fatalf("expected one accepted observation, got %d", len(entries))
-	}
-	event := entries[0].ContextMap()
-	if event["account"] != "42" || event["delivery"] != "ingestion" || event["outcome"] != "denied" ||
-		event["connector"] != "cursor" {
-		t.Fatalf("unexpected log: %v", event)
-	}
-	for key, value := range event {
-		if text, ok := value.(string); ok && strings.Contains(text, "private-error") {
-			t.Fatalf("raw error text in %s", key)
-		}
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/validate/request", strings.NewReader(string(body)))
+	c.Set(auth.AccountIDKey, 42)
+	handler.ValidateRequest(c)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Allowed":true`) || stored != drift.ToolFailed {
+		t.Fatalf("%d %s stored=%q", rec.Code, rec.Body, stored)
 	}
 }
 
@@ -141,84 +82,45 @@ func (f recordTraceFunc) Record(ctx context.Context, account int, session string
 	return f(ctx, account, session, event, received)
 }
 
-func TestInlineShadowStateFailureAndUnverifiedTenant(t *testing.T) {
-	t.Setenv("INTENT_DRIFT_MODE", "shadow")
-	core, logs := observer.New(zap.InfoLevel)
-	writes := 0
-	handler := &ValidationHandler{
-		logger: zap.New(core),
-		driftStore: recordTraceFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, _ time.Time) (drift.UpdateStatus, error) {
-			writes++
-			return "", errors.New("Redis details should stay private")
-		}),
-	}
-	req := &models.ValidateRequestParams{
-		AktoAccountID: "untrusted",
-		RequestHeaders: `{"x-codex-hook":"PreToolUse","x-akto-installer-akto_session_id":"s",
-			"x-akto-installer-prompt_id":"p","x-akto-installer-tool_use_id":"t"}`,
-		RequestPayload: `{"toolName":"read","body":{}}`,
-	}
-	handler.observeEndpointHook(context.Background(), "42", 0, req, "", false)
-	handler.observeEndpointHook(context.Background(), "42", 42, req, "", false)
-	entries := logs.FilterMessage("drift_event").All()
-	if writes != 1 || len(entries) != 2 {
-		t.Fatalf("writes=%d entries=%d", writes, len(entries))
-	}
-	if entries[0].ContextMap()["state_status"] != "account_unverified" ||
-		entries[1].ContextMap()["state_status"] != "redis_error" {
-		t.Fatalf("unexpected persistence statuses: %+v", entries)
-	}
-}
-
-func TestShadowGateRunsOnlyForNewToolProposals(t *testing.T) {
-	core, logs := observer.New(zap.InfoLevel)
-	gated := make(chan drift.PolicyGroup, 4)
+func TestProposalsAreJudgedOnceStored(t *testing.T) {
+	judged := make(chan drift.PolicyGroup, 4)
 	status := drift.UpdateApplied
-	policy := "policy_disabled"
 	handler := &ValidationHandler{
-		logger: zap.New(core),
+		logger: zap.NewNop(),
 		rogueAgentPolicy: func(string, string, validator.RogueAgentScope) (string, []drift.PolicyGroup) {
-			return policy, []drift.PolicyGroup{{Name: "p", Behaviour: "block", Instructions: []string{"Flag credential reads."}}}
+			return "enabled", []drift.PolicyGroup{{Name: "p", Behaviour: "alert", Instructions: []string{"Flag credential reads."}}}
 		},
 		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
 			return status, nil
 		}),
 		intentGate: decideFunc(func(group drift.PolicyGroup) drift.Decision {
-			gated <- group
+			judged <- group
 			return drift.Decision{Verdict: "aligned", Outcome: "completed"}
 		}),
 	}
 	event := drift.TraceEvent{Kind: drift.ToolProposed, Source: "codex_cli", PromptID: "p", ToolUseID: "tool"}
-	start := time.Now()
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", hookRequest{}, start)
-	policy = "enabled"
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", hookRequest{}, start)
+	record := func() {
+		handler.recordEndpointHook(context.Background(), 42, "s", event, hookRequest{}, time.Now())
+	}
+	record()
 	status = drift.UpdateDuplicate
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", hookRequest{}, start)
-	status = drift.UpdateApplied
-	event.Kind = drift.ToolCompleted
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", hookRequest{}, start)
-	select {
-	case group := <-gated:
-		if len(group.Instructions) != 1 || group.Instructions[0] != "Flag credential reads." {
-			t.Fatalf("unexpected gate instructions: %v", group.Instructions)
+	record()
+	status, event.Kind = drift.UpdateApplied, drift.ToolCompleted
+	record()
+	for range 2 {
+		select {
+		case group := <-judged:
+			if len(group.Instructions) != 1 || group.Instructions[0] != "Flag credential reads." {
+				t.Fatalf("unexpected instructions: %v", group.Instructions)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("a new or retried proposal was not judged")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("proposal was not judged")
 	}
 	select {
-	case <-gated:
-		t.Fatal("a retry, completion or disabled policy was judged")
+	case <-judged:
+		t.Fatal("a completion was judged")
 	case <-time.After(50 * time.Millisecond):
-	}
-	entries := logs.FilterMessage("drift_event").All()
-	if len(entries) != 4 || entries[1].ContextMap()["verdict_awaited"] != false {
-		t.Fatalf("events=%v", entries)
-	}
-	for _, entry := range append(entries[:1], entries[2:]...) {
-		if _, ok := entry.ContextMap()["verdict_awaited"]; ok {
-			t.Fatal("retry or completion was judged")
-		}
 	}
 }
 
@@ -228,12 +130,11 @@ func (f traceAuditFunc) Submit(account int, session string, event drift.TraceEve
 	return f(account, session, event, instructions)
 }
 
-func TestShadowAuditRunsOnlyForStoredBoundaries(t *testing.T) {
-	core, logs := observer.New(zap.InfoLevel)
+func TestAuditRunsOnlyForStoredBoundaries(t *testing.T) {
 	status := drift.UpdateApplied
 	var boundaries []drift.EventKind
 	handler := &ValidationHandler{
-		logger: zap.New(core),
+		logger: zap.NewNop(),
 		rogueAgentPolicy: func(_, _ string, scope validator.RogueAgentScope) (string, []drift.PolicyGroup) {
 			instructions := []string{"Flag credential reads."}
 			if scope != validator.RogueAgentTurnEnd {
@@ -256,23 +157,18 @@ func TestShadowAuditRunsOnlyForStoredBoundaries(t *testing.T) {
 		}),
 	}
 	event := drift.TraceEvent{Kind: drift.PromptSubmitted, Source: "cursor", PromptID: "p"}
-	record := func(delivery string) {
-		handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, delivery, hookRequest{}, time.Now())
+	record := func() {
+		handler.recordEndpointHook(context.Background(), 42, "s", event, hookRequest{}, time.Now())
 	}
-	record("inline")
+	record()
 	event.Kind = drift.TraceStopped
-	record("ingestion")
+	record()
 	status = drift.UpdateDuplicate
-	record("inline")
+	record()
 	status, event.Kind = drift.UpdateApplied, drift.ToolCompleted
 	event.ToolUseID = "t"
-	record("inline")
+	record()
 	if len(boundaries) != 2 || boundaries[0] != drift.PromptSubmitted || boundaries[1] != drift.TraceStopped {
 		t.Fatalf("audited unexpected boundaries: %v", boundaries)
-	}
-	entries := logs.FilterMessage("drift_event").All()
-	if len(entries) != 4 || entries[0].ContextMap()["async_audit_submission"] != "submitted" ||
-		entries[1].ContextMap()["async_audit_submission"] != "submitted" {
-		t.Fatalf("missing shadow audit status: %v", entries)
 	}
 }

@@ -63,46 +63,35 @@ func (c *driftCheck) apply(result *mcp.ValidationResult, activityID string) (*mc
 	return verdict, ""
 }
 
-// checkProposal judges a tool call once for each policy group. Only a group that stops calls,
-// on a request still waiting for its answer, is returned; the rest run detached. Shadow mode
-// only logs the verdicts.
+// checkProposal judges a tool call once for each policy group. The verdict of the group that stops
+// calls is returned for the answer to wait on; an alert group runs detached and reports.
 func (h *ValidationHandler) checkProposal(account int, sessionID string, event drift.TraceEvent,
-	groups []drift.PolicyGroup, request hookRequest, inline bool, start time.Time) *driftCheck {
+	groups []drift.PolicyGroup, request hookRequest, start time.Time) *driftCheck {
 	var check *driftCheck
-	enforcing := drift.Enforcing()
 	for _, group := range groups {
-		waits := enforcing && inline && !group.Alerts() && check == nil
 		answer := make(chan driftAnswer, 1)
-		if waits {
+		if !group.Alerts() {
 			check = &driftCheck{answer: answer}
 		}
 		go func() {
-			answer <- h.judgeProposal(account, sessionID, event, group, request, enforcing, waits, start)
+			answer <- h.judgeProposal(account, sessionID, event, group, request, start)
 		}()
 	}
 	return check
 }
 
 func (h *ValidationHandler) judgeProposal(account int, sessionID string, event drift.TraceEvent,
-	group drift.PolicyGroup, request hookRequest, enforcing, waits bool, start time.Time) driftAnswer {
+	group drift.PolicyGroup, request hookRequest, start time.Time) driftAnswer {
 	ctx, cancel := context.WithDeadline(context.Background(), start.Add(drift.JudgeTimeout))
 	defer cancel()
 	decision := h.intentGate.Decide(ctx, account, sessionID, event, group)
 
-	// Nothing is stopped once the answer has gone, so a detached finding is only an alert.
-	behaviour := group.Behaviour
-	if enforcing && !waits {
-		behaviour = string(mcp.BehaviourAlert)
-	}
 	h.logger.Info("drift_realtime_judge_completed", append([]zap.Field{
 		zap.Int("account", account), zap.String("connector", event.Source), zap.String("policy", group.Name),
-		zap.String("behaviour", behaviour), zap.String("verdict", decision.Verdict), zap.String("outcome", decision.Outcome),
-		zap.Bool("cached", decision.Cached), zap.Bool("enforcing", enforcing), zap.Duration("duration", time.Since(start)),
+		zap.String("behaviour", group.Behaviour), zap.String("verdict", decision.Verdict), zap.String("outcome", decision.Outcome),
+		zap.Bool("cached", decision.Cached), zap.Duration("duration", time.Since(start)),
 	}, drift.LogRefs(account, sessionID, event)...)...)
 
-	if !enforcing {
-		return driftAnswer{}
-	}
 	if !decision.Checked() {
 		h.skipUnchecked(account, group.Name, decision.Outcome)
 		return driftAnswer{unchecked: true}
@@ -113,10 +102,10 @@ func (h *ValidationHandler) judgeProposal(account int, sessionID string, event d
 	reason := rogueReason(decision)
 	if !decision.Cached {
 		go h.report(account, event.Source, sessionID, event.PromptID,
-			rogueFinding{group: group, behaviour: behaviour, reason: reason, sessionID: sessionID, request: request})
+			rogueFinding{group: group, behaviour: group.Behaviour, reason: reason, sessionID: sessionID, request: request})
 	}
 	return driftAnswer{result: &mcp.ValidationResult{
-		Allowed: false, Behaviour: behaviour, Reason: reason,
+		Allowed: false, Behaviour: group.Behaviour, Reason: reason,
 		Metadata: types.ThreatMetadata{PolicyName: group.Name, RuleViolated: rogueAgentRule, Severity: group.Severity, Reason: reason},
 	}}
 }
@@ -138,7 +127,7 @@ func rogueReason(decision drift.Decision) string {
 
 // auditReporter reports what an end-of-turn audit finds, unless the turn already has a finding.
 func (h *ValidationHandler) auditReporter(account int, sessionID, source string, groups []drift.PolicyGroup, request hookRequest) func(string, string) {
-	if !drift.Enforcing() || len(groups) == 0 {
+	if len(groups) == 0 {
 		return nil
 	}
 	// The request that closed the turn is not the content that was judged.
@@ -187,6 +176,8 @@ func reportRogueThreat(ctx context.Context, finding rogueFinding) error {
 
 // skipUnchecked counts a call that was allowed because no verdict could be had.
 func (h *ValidationHandler) skipUnchecked(account int, policy, reason string) {
+	// Skip reporting is off by default, so the log is what always shows it.
+	h.logger.Info("drift_call_unchecked", zap.Int("account", account), zap.String("policy", policy), zap.String("reason", reason))
 	if h.recordSkip != nil {
 		h.recordSkip(mcp.SkippedCheck{AccountID: strconv.Itoa(account), ContextSource: string(types.ContextSourceEndpoint),
 			Policy: policy, Rule: rogueAgentRule, Reason: reason})

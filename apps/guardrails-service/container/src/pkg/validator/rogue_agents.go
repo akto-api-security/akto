@@ -26,21 +26,30 @@ const (
 	RogueAgentCapture
 )
 
-// RogueAgentPolicies uses the same scoped policy snapshot as validation. It returns at most one
-// group of policies that stop a call, followed by at most one group that only alerts.
-func (s *Service) RogueAgentPolicies(requestHeaders, tag string, scope RogueAgentScope) (string, []drift.PolicyGroup) {
+// RogueAgentConfigured reports whether any policy has rogue-agent detection on.
+func (s *Service) RogueAgentConfigured() bool {
+	candidates, _ := s.rogueAgentCandidates()
+	return len(candidates) > 0
+}
+
+// Detection watches endpoint hooks, so only endpoint policies with the toggle on count.
+func (s *Service) rogueAgentCandidates() (candidates []types.Policy, loaded bool) {
 	s.cache.mu.RLock()
-	policies, loaded := s.cache.policies, !s.cache.lastFetched.IsZero()
-	s.cache.mu.RUnlock()
-	if !loaded {
-		return "policy_unavailable", nil
-	}
-	var candidates []types.Policy
-	for _, policy := range policies {
-		// Detection watches endpoint hooks, so only endpoint policies apply.
+	defer s.cache.mu.RUnlock()
+	for _, policy := range s.cache.policies {
 		if policy.RogueAgentDetectionEnabled && policy.ContextSource == string(types.ContextSourceEndpoint) {
 			candidates = append(candidates, policy)
 		}
+	}
+	return candidates, !s.cache.lastFetched.IsZero()
+}
+
+// RogueAgentPolicies uses the same scoped policy snapshot as validation. It returns at most one
+// group of policies that stop a call, followed by at most one group that only alerts.
+func (s *Service) RogueAgentPolicies(requestHeaders, tag string, scope RogueAgentScope) (string, []drift.PolicyGroup) {
+	candidates, loaded := s.rogueAgentCandidates()
+	if !loaded {
+		return "policy_unavailable", nil
 	}
 	if len(candidates) == 0 {
 		return "policy_disabled", nil

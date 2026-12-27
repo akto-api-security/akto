@@ -31,9 +31,6 @@ export class Backend extends Container {
       THREAT_BACKEND_TOKEN: env.THREAT_BACKEND_TOKEN!,
       LOG_LEVEL: env.LOG_LEVEL || "info",
       GIN_MODE: env.GIN_MODE || "release",
-      INTENT_DRIFT_MODE: env.INTENT_DRIFT_MODE || "off",
-      INTENT_DRIFT_REALTIME_JUDGE: env.INTENT_DRIFT_REALTIME_JUDGE || "false",
-      INTENT_DRIFT_ASYNC_AUDIT: env.INTENT_DRIFT_ASYNC_AUDIT || "false",
       INTENT_DRIFT_WORKER_TOKEN: env.INTENT_DRIFT_WORKER_TOKEN || "",
       SCANNER_API_URL: env.SCANNER_API_URL || "",
       REDIS_URL: env.REDIS_URL || "",
@@ -54,9 +51,6 @@ export interface Env {
   THREAT_BACKEND_TOKEN?: string;
   LOG_LEVEL?: string;
   GIN_MODE?: string;
-  INTENT_DRIFT_MODE?: string;
-  INTENT_DRIFT_REALTIME_JUDGE?: string;
-  INTENT_DRIFT_ASYNC_AUDIT?: string;
   INTENT_DRIFT_WORKER_TOKEN?: string;
   SCANNER_API_URL?: string;
   REDIS_URL?: string;

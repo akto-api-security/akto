@@ -58,6 +58,7 @@ type ValidationHandler struct {
 	taskCapture       *drift.TaskCapture
 	intentGate        toolGate
 	traceAuditor      traceAuditor
+	rogueAgentOn      func() bool
 	rogueAgentPolicy  func(string, string, validator.RogueAgentScope) (string, []drift.PolicyGroup)
 	pathSkipped       func(requestHeaders, path string) bool
 	marks             findingMarks
@@ -96,6 +97,7 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 		h.traceAuditor = auditor
 	}
 	if validatorService != nil {
+		h.rogueAgentOn = validatorService.RogueAgentConfigured
 		h.rogueAgentPolicy = validatorService.RogueAgentPolicies
 		h.pathSkipped = validatorService.SkipsPath
 		h.policyGate = validatorService.HasApplicablePolicies
@@ -203,14 +205,21 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 		return
 	}
 
-	account := applyAuthenticatedAccount(c, &req)
+	applyAuthenticatedAccount(c, &req)
 
 	if req.ActivityID != "" {
 		h.checkHumanApprovalStatus(c, req.ActivityID)
 		return
 	}
 
-	check := h.observeEndpointHook(c.Request.Context(), account, driftAccount(c), &req, "", false)
+	check := h.observeEndpointHook(c.Request.Context(), driftAccount(c), &req, "", false)
+
+	// A failed tool call has already run. Its hook is sent only so detection sees the failure, so
+	// no other rule reads it.
+	if drift.IsToolFailure(req.Tag, req.RequestHeaders) {
+		c.JSON(http.StatusOK, &mcp.ValidationResult{Allowed: true})
+		return
+	}
 
 	if req.RequestPayload == "" {
 		h.logger.Error("ValidateRequest - missing requestPayload",
@@ -475,7 +484,7 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 		return
 	}
 
-	account := applyAuthenticatedAccount(c, &req)
+	applyAuthenticatedAccount(c, &req)
 
 	if req.ActivityID != "" {
 		h.checkHumanApprovalStatus(c, req.ActivityID)
@@ -487,7 +496,7 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 	if responseBody == "" {
 		responseBody = req.LegacyPayload
 	}
-	h.observeEndpointHook(c.Request.Context(), account, driftAccount(c), &req, responseBody, true)
+	h.observeEndpointHook(c.Request.Context(), driftAccount(c), &req, responseBody, true)
 	if responseBody == "" {
 		h.logger.Error("ValidateResponse - missing response body",
 			zap.Int64("latencyMs", time.Since(start).Milliseconds()))

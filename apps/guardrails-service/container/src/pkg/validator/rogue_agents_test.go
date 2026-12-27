@@ -147,3 +147,20 @@ func TestRogueAgentServerScopedPolicyStillCapturesThePrompt(t *testing.T) {
 		t.Fatalf("server-scoped policy audited a whole turn: %s", status)
 	}
 }
+
+func TestRogueAgentConfiguredNeedsAnEndpointToggle(t *testing.T) {
+	s := &Service{cache: &policyCache{}}
+	for _, tc := range []struct {
+		policy types.Policy
+		want   bool
+	}{
+		{types.Policy{ContextSource: string(types.ContextSourceEndpoint)}, false},
+		{types.Policy{ContextSource: string(types.ContextSourceAgentic), RogueAgentDetectionEnabled: true}, false},
+		{types.Policy{ContextSource: string(types.ContextSourceEndpoint), RogueAgentDetectionEnabled: true}, true},
+	} {
+		s.cache.policies = []types.Policy{tc.policy}
+		if got := s.RogueAgentConfigured(); got != tc.want {
+			t.Errorf("%+v: configured=%v", tc.policy, got)
+		}
+	}
+}

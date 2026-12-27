@@ -28,12 +28,12 @@ type enforceFixture struct {
 }
 
 func newEnforceFixture(t *testing.T) *enforceFixture {
-	t.Setenv("INTENT_DRIFT_MODE", "enforce")
 	f := &enforceFixture{reports: make(chan rogueFinding, 4), skips: make(chan mcp.SkippedCheck, 4),
 		decision: drift.Decision{Verdict: "drift", Outcome: "completed"}, status: drift.UpdateApplied,
 		groups: []drift.PolicyGroup{{Name: "p", Behaviour: "block", Severity: "HIGH"}}}
 	f.handler = &ValidationHandler{
-		logger: zap.NewNop(),
+		logger:       zap.NewNop(),
+		rogueAgentOn: func() bool { return true },
 		rogueAgentPolicy: func(string, string, validator.RogueAgentScope) (string, []drift.PolicyGroup) {
 			return "enabled", f.groups
 		},
@@ -48,7 +48,7 @@ func newEnforceFixture(t *testing.T) *enforceFixture {
 }
 
 func (f *enforceFixture) propose(responseSide bool) *driftCheck {
-	return f.handler.observeEndpointHook(context.Background(), "42", 42, &models.ValidateRequestParams{
+	return f.handler.observeEndpointHook(context.Background(), 42, &models.ValidateRequestParams{
 		RequestHeaders: `{"x-claude-hook":"PreToolUse","x-akto-installer-akto_session_id":"s",
 			"x-akto-installer-prompt_id":"p","x-akto-installer-tool_use_id":"t"}`,
 		RequestPayload: `{"toolName":"Read","body":{"file_path":"a"}}`,
@@ -152,56 +152,51 @@ func TestStrongerVerdictWins(t *testing.T) {
 	}
 }
 
-func TestNothingIsStoppedOutsideAnAwaitedEnforcingCheck(t *testing.T) {
+func TestSkippedPathIsNotChecked(t *testing.T) {
 	f := newEnforceFixture(t)
-	t.Setenv("INTENT_DRIFT_MODE", "shadow")
-	if f.propose(false) != nil {
-		t.Fatal("shadow mode held up the answer")
-	}
-	t.Setenv("INTENT_DRIFT_MODE", "enforce")
 	f.handler.pathSkipped = func(string, string) bool { return true }
 	if f.propose(false) != nil {
 		t.Fatal("a skipped path was checked")
 	}
-	if len(f.reports) != 0 {
-		t.Fatal("shadow or skipped call was reported")
+	if len(f.reports) != 0 || len(f.skips) != 0 {
+		t.Fatal("a skipped path was reported or counted")
 	}
 }
 
-func TestShadowVerdictsAreOnlyLogged(t *testing.T) {
-	for _, decision := range []drift.Decision{
-		{Verdict: "drift", Outcome: "completed"},
-		{Verdict: "unavailable", Outcome: "timeout"},
+func TestCallsThatCannotBeCheckedAreCounted(t *testing.T) {
+	event := drift.TraceEvent{Kind: drift.ToolProposed, Source: "cursor", PromptID: "p", ToolUseID: "t"}
+	noPrompt := event
+	noPrompt.PromptID = ""
+	for _, tc := range []struct {
+		event   drift.TraceEvent
+		policy  string
+		noJudge bool
+		want    string
+	}{
+		{event: noPrompt, policy: "enabled", want: "prompt_id_unavailable"},
+		{event: event, policy: "enabled", noJudge: true, want: "unconfigured"},
+		{event: event, policy: "policy_identity_unavailable", want: "policy_identity_unavailable"},
+		{event: event, policy: "policy_out_of_scope"},
 	} {
 		f := newEnforceFixture(t)
-		t.Setenv("INTENT_DRIFT_MODE", "shadow")
-		judged := make(chan struct{}, 1)
-		f.handler.intentGate = decideFunc(func(drift.PolicyGroup) drift.Decision {
-			judged <- struct{}{}
-			return decision
-		})
-		if f.propose(false) != nil {
-			t.Fatal("shadow mode held up the answer")
+		f.handler.rogueAgentPolicy = func(string, string, validator.RogueAgentScope) (string, []drift.PolicyGroup) {
+			return tc.policy, f.groups
 		}
-		<-judged
+		if tc.noJudge {
+			f.handler.intentGate = nil
+		}
+		check := f.handler.recordEndpointHook(context.Background(), 42, "s", tc.event, hookRequest{}, time.Now())
+		if check != nil {
+			t.Fatalf("%s: judged", tc.want)
+		}
+		got := ""
 		select {
-		case got := <-f.reports:
-			t.Fatalf("shadow mode reported: %+v", got)
-		case got := <-f.skips:
-			t.Fatalf("shadow mode counted a skip: %+v", got)
-		case <-time.After(50 * time.Millisecond):
+		case skip := <-f.skips:
+			got = skip.Reason
+		default:
 		}
-	}
-}
-
-func TestForwardedObservationOnlyAlerts(t *testing.T) {
-	f := newEnforceFixture(t)
-	event := drift.TraceEvent{Kind: drift.ToolProposed, Source: "cursor", PromptID: "p", ToolUseID: "t"}
-	_, _, check := f.handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "ingestion", hookRequest{}, time.Now())
-	if check != nil {
-		t.Fatal("an ingestion-only call waited for a verdict")
-	}
-	if got := f.reported(t); got.behaviour != "alert" {
-		t.Fatalf("an already-run call was reported as %s", got.behaviour)
+		if got != tc.want {
+			t.Errorf("skip reason %q, want %q", got, tc.want)
+		}
 	}
 }

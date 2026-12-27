@@ -408,7 +408,7 @@ public class GuardrailsClient {
         return token;
     }
 
-    static String loadServiceUrlFromEnv() {
+    private static String loadServiceUrlFromEnv() {
         String url = System.getenv("GUARDRAILS_SERVICE_URL");
         if (url == null || url.isEmpty()) {
             url = "http://localhost:8081";

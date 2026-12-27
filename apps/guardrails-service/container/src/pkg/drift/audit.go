@@ -76,6 +76,7 @@ func (a *TraceAuditor) Submit(account int, sessionID string, event TraceEvent, i
 	select {
 	case a.slots <- struct{}{}:
 	default:
+		a.logger.Warn("drift_audit_skipped", zap.Int("account", account), zap.String("outcome", "busy"))
 		return "busy"
 	}
 	boundary := auditBoundary{kind: event.Kind, source: event.Source, promptID: event.PromptID, atMS: event.EventTimeMS}

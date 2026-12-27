@@ -1,6 +1,8 @@
 package drift
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -55,13 +57,12 @@ type hookDelivery int
 const (
 	requestHook hookDelivery = iota
 	responseHook
-	observedHook
 )
 
-// ParseEndpointObservation accepts shared endpoint lifecycle events that
-// arrive outside the validation passes.
-func ParseEndpointObservation(tag, headersJSON, request, response, timestamp string) (sessionID string, event TraceEvent, err error) {
-	return parseEndpointEvent(tag, headersJSON, request, response, timestamp, observedHook)
+// IsToolFailure reports whether a hook says a tool call failed.
+func IsToolFailure(tag, headersJSON string) bool {
+	_, event, _ := parseEndpointEvent(tag, headersJSON, "", "", "", requestHook)
+	return event.Kind == ToolFailed
 }
 
 func parseEndpointEvent(tag, headersJSON, request, response, timestamp string, delivery hookDelivery) (sessionID string, event TraceEvent, err error) {
@@ -147,7 +148,7 @@ func parseEndpointEvent(tag, headersJSON, request, response, timestamp string, d
 	default:
 		return "", TraceEvent{}, nil
 	}
-	if delivery != observedHook && (delivery == responseHook) != (event.Kind == ToolCompleted || event.Kind == TraceStopped) {
+	if (delivery == responseHook) != (event.Kind == ToolCompleted || event.Kind == TraceStopped) {
 		return "", TraceEvent{}, nil
 	}
 
@@ -173,7 +174,28 @@ func parseEndpointEvent(tag, headersJSON, request, response, timestamp string, d
 	if event.Kind == TraceStopped {
 		event.Reply, event.ReplyTruncated = decodeAssistantReply(response)
 	}
+	if event.ToolUseID == "" && (event.Kind == ToolProposed || event.Kind == ToolCompleted || event.Kind == ToolFailed) {
+		event.ToolUseID = callID(event.ToolName, event.Arguments)
+	}
 	return identifier(headers.session), event, nil
+}
+
+// callID names a call for hooks that send no tool-use id. A call and its result carry the same tool
+// and arguments, so they get the same id. So does an identical repeat within the turn.
+func callID(tool string, args json.RawMessage) string {
+	// An MCP proposal names the bare tool; a failure hook names it mcp__server__tool.
+	if parts := strings.SplitN(tool, "__", 3); len(parts) == 3 && parts[0] == "mcp" {
+		tool = parts[2]
+	}
+	canonical := []byte(args)
+	var value any
+	if json.Unmarshal(args, &value) == nil {
+		if encoded, err := json.Marshal(value); err == nil {
+			canonical = encoded
+		}
+	}
+	sum := sha256.Sum256(append([]byte(tool+"\x00"), canonical...))
+	return "call-" + hex.EncodeToString(sum[:16])
 }
 
 func decodeAssistantReply(response string) (string, bool) {

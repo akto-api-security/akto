@@ -211,25 +211,14 @@ func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logg
 	var intentGate *drift.IntentGate
 	var traceAuditor *drift.TraceAuditor
 	var tasks *drift.RedisTasks
-	realtimeEnabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_REALTIME_JUDGE"))
-	auditEnabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_ASYNC_AUDIT"))
-	if realtimeEnabled || auditEnabled {
-		token := os.Getenv("INTENT_DRIFT_WORKER_TOKEN")
-		if token == "" {
-			logger.Warn("Rogue-agent evaluation disabled without INTENT_DRIFT_WORKER_TOKEN")
-		} else {
-			tasks = drift.NewRedisTasks(redisClient)
-			taskCapture = drift.NewTaskCapture(tasks, logger)
-			if drift.Enforcing() && !realtimeEnabled {
-				logger.Warn("Rogue-agent blocking needs INTENT_DRIFT_REALTIME_JUDGE=true")
-			}
-			if realtimeEnabled {
-				intentGate = drift.NewIntentGate(tasks, drift.NewRealtimeJudge(tasks, scannerAPIURL(), token))
-			}
-			if auditEnabled {
-				traceAuditor = drift.NewTraceAuditor(tasks, scannerAPIURL(), token, logger)
-			}
-		}
+	// The policy toggle is the switch; the token is what lets this service call the worker's detector.
+	if token := os.Getenv("INTENT_DRIFT_WORKER_TOKEN"); token == "" {
+		logger.Info("Rogue-agent detection needs INTENT_DRIFT_WORKER_TOKEN; until then its calls count as skipped checks")
+	} else {
+		tasks = drift.NewRedisTasks(redisClient)
+		taskCapture = drift.NewTaskCapture(tasks, logger)
+		intentGate = drift.NewIntentGate(tasks, drift.NewRealtimeJudge(tasks, scannerAPIURL(), token))
+		traceAuditor = drift.NewTraceAuditor(tasks, scannerAPIURL(), token, logger)
 	}
 	validationHandler := handlers.NewValidationHandler(validatorService, logger, cfg, fileRegistry, acc, fileCache, drift.NewRedisStateStore(redisClient), taskCapture, intentGate, traceAuditor)
 	validationHandler.SetRogueAgentRecords(tasks, recordSkip)
@@ -314,7 +303,6 @@ func setupRouter(validationHandler *handlers.ValidationHandler, authMiddleware g
 	{
 		api.POST("/health", validationHandler.HealthCheck)
 		api.POST("/ingestData", validationHandler.IngestData)
-		api.POST("/drift/observe", validationHandler.ObserveEndpointHook)
 		api.POST("/validate/request", validationHandler.ValidateRequest)
 		api.POST("/validate/requestWithPolicy", validationHandler.ValidateRequestWithPolicy)
 		api.POST("/validate/replayWithPolicy", validationHandler.ReplayWithPolicy)

@@ -149,7 +149,7 @@ func TestEndpointHookUsesPromptIDAcrossDifferentMessageIDs(t *testing.T) {
 		if i == 0 {
 			request = `{"body":"Read notes"}`
 		}
-		_, event, err := ParseEndpointObservation("", headers, request, "", fmt.Sprint(100+i))
+		_, event, err := ParseEndpointHook("", headers, request, "", fmt.Sprint(100+i), hook == "PostToolUse")
 		if err != nil || event.PromptID != "p" || event.MessageID != fmt.Sprintf("s:%d", i) {
 			t.Fatalf("%s produced wrong IDs: %+v, err=%v", hook, event, err)
 		}
@@ -177,13 +177,16 @@ func TestParseEndpointLifecycle(t *testing.T) {
 		t.Run(tt.connector+"/"+tt.name, func(t *testing.T) {
 			tag := fmt.Sprintf(`{"ai-agent":%q,"hook":%q}`, tt.connector, tt.name)
 			headers := `{"x-akto-installer-akto_session_id":"session","x-akto-installer-prompt_id":"prompt","x-akto-installer-tool_use_id":"tool"}`
-			session, event, err := ParseEndpointObservation(tag, headers, tt.body, "", "1760000000000")
+			session, event, err := ParseEndpointHook(tag, headers, tt.body, "", "1760000000000", tt.kind == TraceStopped)
 			if err != nil || session != "session" || event.PromptID != "prompt" ||
 				event.Kind != tt.kind || event.CompactionPhase != tt.phase {
 				t.Fatalf("session=%q event=%+v err=%v", session, event, err)
 			}
 			if event.Kind == Compacted && event.Prompt != "" {
 				t.Fatal("compaction created an anchor")
+			}
+			if got := IsToolFailure(tag, headers); got != (tt.kind == ToolFailed) {
+				t.Fatalf("IsToolFailure = %t", got)
 			}
 			if event.Kind == ToolFailed {
 				record, ok := Reduce(event)
@@ -199,12 +202,46 @@ func TestStopReplyUsesTextBodyWithoutBlockingIntake(t *testing.T) {
 	headers := `{"x-cursor-hook":"afterAgentResponse","x-akto-installer-akto_session_id":"s",
 		"x-akto-installer-prompt_id":"p"}`
 	reply := strings.Repeat("a", maxReplyBytes-1) + "é"
-	_, event, err := ParseEndpointObservation("", headers, "", fmt.Sprintf(`{"body":%q}`, reply), "100")
+	_, event, err := ParseEndpointHook("", headers, "", fmt.Sprintf(`{"body":%q}`, reply), "100", true)
 	if err != nil || event.Kind != TraceStopped || event.Reply != reply[:maxReplyBytes-1] || !event.ReplyTruncated {
 		t.Fatalf("wrong stop text: len=%d truncated=%t err=%v", len(event.Reply), event.ReplyTruncated, err)
 	}
-	_, event, err = ParseEndpointObservation("", headers, "", `{"body":{"result":"not a reply"}}`, "100")
+	_, event, err = ParseEndpointHook("", headers, "", `{"body":{"result":"not a reply"}}`, "100", true)
 	if err != nil || event.Kind != TraceStopped || event.Reply != "" {
 		t.Fatalf("metadata-only stop lost its boundary: %+v, %v", event, err)
+	}
+}
+
+func TestCallsWithoutAToolUseIDArePairedByContent(t *testing.T) {
+	headers := func(hook string) string {
+		return fmt.Sprintf(`{"x-claude-hook":%q,"x-akto-installer-akto_session_id":"s","x-akto-installer-akto_message_id":"s:1"}`, hook)
+	}
+	parse := func(hook, request string, responseSide bool) TraceEvent {
+		t.Helper()
+		_, event, err := ParseEndpointHook("", headers(hook), request, `{"body":{}}`, "100", responseSide)
+		if err != nil || event.ToolUseID == "" {
+			t.Fatalf("%s: %+v, %v", hook, event, err)
+		}
+		return event
+	}
+	for _, tt := range []struct{ proposal, result, failure string }{
+		{`{"body":{"command":"aws s3 ls","timeout":5},"toolName":"Bash"}`,
+			`{"body":{"toolName":"Bash","toolArgs":{"timeout":5,"command":"aws s3 ls"}}}`,
+			`{"body":{"tool_name":"Bash","tool_input":{"command":"aws s3 ls","timeout":5},"error":"AccessDenied"}}`},
+		{`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"create_issue","arguments":{"title":"a"}}}`,
+			`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"create_issue","arguments":{"title":"a"}}}`,
+			`{"body":{"tool_name":"mcp__jira__create_issue","tool_input":{"title":"a"},"error":"denied"}}`},
+	} {
+		id := parse("PreToolUse", tt.proposal, false).ToolUseID
+		if got := parse("PostToolUse", tt.result, true).ToolUseID; got != id {
+			t.Errorf("result not paired with %s", tt.proposal)
+		}
+		if got := parse("PostToolUseFailure", tt.failure, false).ToolUseID; got != id {
+			t.Errorf("failure not paired with %s", tt.proposal)
+		}
+	}
+	first := parse("PreToolUse", `{"body":{"command":"a"},"toolName":"Bash"}`, false)
+	if second := parse("PreToolUse", `{"body":{"command":"b"},"toolName":"Bash"}`, false); second.ToolUseID == first.ToolUseID {
+		t.Fatal("different calls share an id")
 	}
 }
