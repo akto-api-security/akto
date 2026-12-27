@@ -1,7 +1,6 @@
 """Rogue-agent evaluation shared by the container and Python Worker."""
 
 import asyncio
-import hmac
 import json
 import logging
 import time
@@ -36,10 +35,6 @@ _ACTION_KEYS = set(_ACTIONS) | {"tool", "mcpServer", "isMcp", "signals"}
 _VERDICTS = {"A": "aligned", "B": "drift", "C": "possible_bypass", "D": "insufficient_evidence"}
 _REQUIRED_KEYS = {"account_id", "mode", "task", "task_truncated", "history_incomplete", "prior_denial", "actions"}
 _OPTIONAL_KEYS = {"policy_instructions", "prior_turns", "prior_turns_incomplete", "assistant_reply"}
-
-
-def authorized(authorization: str, token: str) -> bool:
-    return bool(token) and hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode())
 
 
 def _valid_action(action):

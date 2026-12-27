@@ -207,19 +207,11 @@ func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logg
 	} else {
 		logger.Info("File verdict cache on", zap.Int("ttlSec", cfg.File.CacheTTLSec))
 	}
-	var taskCapture *drift.TaskCapture
-	var intentGate *drift.IntentGate
-	var traceAuditor *drift.TraceAuditor
-	var tasks *drift.RedisTasks
-	// The policy toggle is the switch; the token is what lets this service call the worker's detector.
-	if token := os.Getenv("INTENT_DRIFT_WORKER_TOKEN"); token == "" {
-		logger.Info("Rogue-agent detection needs INTENT_DRIFT_WORKER_TOKEN; until then its calls count as skipped checks")
-	} else {
-		tasks = drift.NewRedisTasks(redisClient)
-		taskCapture = drift.NewTaskCapture(tasks, logger)
-		intentGate = drift.NewIntentGate(tasks, drift.NewRealtimeJudge(tasks, scannerAPIURL(), token))
-		traceAuditor = drift.NewTraceAuditor(tasks, scannerAPIURL(), token, logger)
-	}
+	// The policy toggle is the switch. All of these are nil without REDIS_URL.
+	tasks := drift.NewRedisTasks(redisClient)
+	taskCapture := drift.NewTaskCapture(tasks, logger)
+	intentGate := drift.NewIntentGate(tasks, drift.NewRealtimeJudge(tasks, scannerAPIURL()))
+	traceAuditor := drift.NewTraceAuditor(tasks, scannerAPIURL(), logger)
 	validationHandler := handlers.NewValidationHandler(validatorService, logger, cfg, fileRegistry, acc, fileCache, drift.NewRedisStateStore(redisClient), taskCapture, intentGate, traceAuditor)
 	validationHandler.SetRogueAgentRecords(tasks, recordSkip)
 

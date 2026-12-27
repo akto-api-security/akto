@@ -11,7 +11,7 @@ import (
 	"github.com/akto-api-security/akto-endpoint-shield/mcp"
 )
 
-func newJudgeModel(scannerURL, token string) func(context.Context, judgeInput) judgeResult {
+func newJudgeModel(scannerURL string) func(context.Context, judgeInput) judgeResult {
 	client := *mcp.GetGlobalLLMClient()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	endpoint := strings.TrimRight(scannerURL, "/") + "/guardrails/rogue-agent"
@@ -27,7 +27,6 @@ func newJudgeModel(scannerURL, token string) func(context.Context, judgeInput) j
 			return unavailableJudge("invalid_request")
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := client.Do(req)
 		if err != nil {
 			return unavailableJudge(driftJobFailure(ctx, "model_error"))
@@ -51,7 +50,7 @@ func newJudgeModel(scannerURL, token string) func(context.Context, judgeInput) j
 		}
 		if result.Verdict == "unavailable" {
 			switch result.Outcome {
-			case "timeout", "model_busy", "model_unconfigured", "model_error", "invalid_reply", "invalid_context", "payload_too_large", "unauthorized":
+			case "timeout", "model_busy", "model_unconfigured", "model_error", "invalid_reply", "invalid_context", "payload_too_large":
 				return result
 			}
 		}

@@ -86,13 +86,10 @@ def test_one_worker_model_call_with_bounded_evidence(monkeypatch, mode, instruct
         return Gemma()
 
     monkeypatch.setattr(rogue_agent, "build_arbiter", provider)
-    monkeypatch.setenv("INTENT_DRIFT_WORKER_TOKEN", "fixture")
     client = TestClient(app.app)
-    assert client.post("/guardrails/rogue-agent", json=request_body(mode)).status_code == 401
     response = client.post(
         "/guardrails/rogue-agent",
         json=request_body(mode, task=task, **extra),
-        headers={"Authorization": "Bearer fixture"},
     )
     assert response.status_code == 200
     assert response.json() == {"verdict": "drift", "outcome": "completed"}

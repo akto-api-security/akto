@@ -60,13 +60,13 @@ type RealtimeJudge struct {
 	model func(context.Context, judgeInput) judgeResult
 }
 
-func NewRealtimeJudge(cards *RedisTasks, scannerURL, token string) *RealtimeJudge {
+func NewRealtimeJudge(cards *RedisTasks, scannerURL string) *RealtimeJudge {
 	if cards == nil {
 		return nil
 	}
 	return &RealtimeJudge{
 		slots: make(chan struct{}, judgeConcurrency),
-		admit: cards.admitJudge, model: newJudgeModel(scannerURL, token),
+		admit: cards.admitJudge, model: newJudgeModel(scannerURL),
 	}
 }
 

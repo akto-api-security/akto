@@ -55,13 +55,13 @@ type TraceAuditor struct {
 	model  func(context.Context, judgeInput) judgeResult
 }
 
-func NewTraceAuditor(cards *RedisTasks, scannerURL, token string, logger *zap.Logger) *TraceAuditor {
+func NewTraceAuditor(cards *RedisTasks, scannerURL string, logger *zap.Logger) *TraceAuditor {
 	if cards == nil {
 		return nil
 	}
 	return &TraceAuditor{
 		store: redisAuditStore{client: cards.client}, slots: make(chan struct{}, auditConcurrency),
-		logger: logger, model: newJudgeModel(scannerURL, token),
+		logger: logger, model: newJudgeModel(scannerURL),
 	}
 }
 

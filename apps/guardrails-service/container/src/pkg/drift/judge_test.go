@@ -21,7 +21,7 @@ func TestJudgeWorkerContract(t *testing.T) {
 		{307, `{}`, "unavailable", "invalid_reply"},
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || r.URL.Path != "/guardrails/rogue-agent" || r.Header.Get("Authorization") != "Bearer fixture" {
+			if r.Method != http.MethodPost || r.URL.Path != "/guardrails/rogue-agent" {
 				t.Errorf("incorrect evaluator request: %s %s", r.Method, r.URL.Path)
 			}
 			var input judgeInput
@@ -32,7 +32,7 @@ func TestJudgeWorkerContract(t *testing.T) {
 			w.WriteHeader(tc.code)
 			_, _ = w.Write([]byte(tc.body))
 		}))
-		got := newJudgeModel(server.URL, "fixture")(context.Background(), judgeInput{Account: 42, Task: "Fetch Jira tickets"})
+		got := newJudgeModel(server.URL)(context.Background(), judgeInput{Account: 42, Task: "Fetch Jira tickets"})
 		server.Close()
 		if got.Verdict != tc.verdict || got.Outcome != tc.outcome {
 			t.Errorf("status %d: got %+v, want %s/%s", tc.code, got, tc.verdict, tc.outcome)
