@@ -1,13 +1,13 @@
 import { Checkbox, Select, TextField, VerticalStack } from "@shopify/polaris";
 import { appendTemplatePrompt, PREDEFINED_CUSTOM_PROMPTS } from "../predefinedCustomPrompts";
 
-export const rogueAgentsDescription = "Evaluate whether an agent’s tool activity serves the user’s stated task. Detections are logged in shadow mode.";
+export const rogueAgentsDescription = "Evaluate whether an agent’s tool activity serves the user’s stated task. Detections follow the policy’s behaviour.";
 
 
 export const RogueAgentsConfig = {
     number: 14,
     title: "Rogue Agents",
-    getSummary: ({ enableRogueAgents }) => enableRogueAgents ? "Enabled in shadow mode" : null,
+    getSummary: ({ enableRogueAgents }) => enableRogueAgents ? "Enabled" : null,
 };
 
 const presetOptions = [
