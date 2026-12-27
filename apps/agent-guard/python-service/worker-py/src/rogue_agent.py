@@ -23,7 +23,7 @@ MAX_ACTIONS = 256
 MAX_SIGNALS = 7
 PROPOSAL_TIMEOUT = 0.85  # below the caller's 950 ms
 TRACE_TIMEOUT = 8.0
-_MAX_ACTIVE = {"proposal": 8, "trace": 2}
+_MAX_ACTIVE = {"proposal": 32, "trace": 2}
 _active: dict[str, set[asyncio.Task]] = {mode: set() for mode in _MAX_ACTIVE}
 
 _ACTIONS = {
