@@ -31,16 +31,27 @@ func (h *ValidationHandler) observeEndpointHook(ctx context.Context, account int
 	}
 
 	start := time.Now()
-	sessionID, event, err := drift.ParseEndpointHook(req.Tag, req.RequestHeaders, req.RequestPayload, response, req.Time, responseSide)
+	sessionID, events, transcript, err := drift.ParseTranscript(req.Tag, req.RequestHeaders, req.Metadata, req.RequestPayload, response, req.Time, responseSide)
+	if !transcript {
+		var event drift.TraceEvent
+		sessionID, event, err = drift.ParseEndpointHook(req.Tag, req.RequestHeaders, req.RequestPayload, response, req.Time, responseSide)
+		if event.Kind != "" {
+			events = []drift.TraceEvent{event}
+		}
+	}
 	if err != nil {
 		h.logger.Warn("drift_hook_unreadable", zap.Int("account", account), zap.String("status", err.Error()))
 		return nil
 	}
-	if event.Kind == "" {
-		return nil
+	request := hookRequest{headers: req.RequestHeaders, tag: req.Tag, payload: req.RequestPayload, ip: req.IP, path: req.Path, method: req.Method}
+	var check *driftCheck
+	for _, event := range events {
+		// At most one event of a request is a call to be judged.
+		if waiting := h.recordEndpointHook(ctx, account, sessionID, event, request, start); waiting != nil {
+			check = waiting
+		}
 	}
-	return h.recordEndpointHook(ctx, account, sessionID, event,
-		hookRequest{headers: req.RequestHeaders, tag: req.Tag, payload: req.RequestPayload, ip: req.IP, path: req.Path, method: req.Method}, start)
+	return check
 }
 
 // rogueAgentsOn is the only switch: with no policy asking for detection, hooks are not even read.
@@ -64,6 +75,10 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account int,
 	}
 	switch event.Kind {
 	case drift.ToolProposed:
+		// The Compliance API reports calls that already ran, so only the end-of-turn audit applies.
+		if event.Source == drift.SourceClaudeCompliance {
+			return nil
+		}
 		return h.guardCall(account, sessionID, event, unstored, request, start)
 	case drift.PromptSubmitted, drift.TraceStopped:
 		if stored == string(drift.UpdateApplied) {

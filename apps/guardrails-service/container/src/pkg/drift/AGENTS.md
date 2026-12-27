@@ -19,6 +19,19 @@ gets one derived from the tool and its arguments, so identical calls within a tu
 count as one. State is stored under the caller's verified account, falling
 back to the deployment's. A client-supplied id is never used.
 
+`transcript.go` reads the two sources that send parts of a conversation, where
+one request can carry several events:
+
+| Source | Recognised by tag | Turn | Calls and results | Judged |
+|---|---|---|---|---|
+| Agent hooks | `ai-agent`, hook headers | prompt or message id | one hook per event | live and at turn end |
+| Claude inference hooks | `inference-hooks` | message id plus a hash of the user message | `tool_call` events; results arrive with the next prompt event | live and at turn end |
+| Claude Compliance API | `ai-agent: Claude Compliance` | span's parent message | `tool_calls` and `tool_results` of each span | at turn end only, as alerts |
+
+For inference hooks, data-ingestion's `ProviderGuardrailAction` puts the turn
+key, tool input, tool results and previous reply in `metadata`, which no rule
+scans. `<system-reminder>` blocks are removed from a prompt.
+
 `reduce.go` projects actions and outcomes into bounded facts. `signals.go`
 adds fixed-vocabulary facts about what a shell command or MCP call was asked
 to do, such as `aws:lambda:invoke` or `event:approve`. `store.go`
@@ -47,7 +60,7 @@ the instructions field. Saved Custom Guardrails rules are independent.
 verdict, and reports findings as `RogueAgent` threat events. End-of-turn audits
 cover calls that already ran, so they are reported as alerts. A call
 that should be judged and cannot be is allowed and counted under Skipped checks:
-no tool-use id, no stored state, no worker token, an identity-scoped policy,
+no tool-use id, no stored state, no Redis, an identity-scoped policy,
 oversized instructions, or no verdict in time.
 `GUARDRAILS_SKIP_PATHS` turns detection off for a path.
 
@@ -61,6 +74,18 @@ and a retried call gets its first verdict. `judge.go` calls worker-py's
 `audit.go` and `audit_store.go` submit completed turns through the
 same evaluator after a Stop event or a later prompt. The audit uses
 all-server policies so an end-of-turn envelope cannot widen server scope.
+
+## Limits
+
+- The judge sees what a call does, never what it returned: a result is reduced to
+  ok, error or denied. An approval gate that appears only in tool output is not
+  visible to it.
+- Inference hooks see a reply only when the next prompt arrives, so a session's
+  last turn has no end-of-turn audit. Its calls are still judged live.
+- Compliance traffic is polled after the fact. Spans older than 24 hours are not
+  stored, and a burst of spans can exceed the audit limits below; skipped audits
+  log `drift_audit_skipped`.
+- A user with both agent hooks and another source is detected once per source.
 
 ## Decisions
 

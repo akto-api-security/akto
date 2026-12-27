@@ -172,3 +172,29 @@ func TestAuditRunsOnlyForStoredBoundaries(t *testing.T) {
 		t.Fatalf("audited unexpected boundaries: %v", boundaries)
 	}
 }
+
+// The Compliance API reports calls that have already run, so there is nothing to hold back.
+func TestComplianceCallsAreStoredAndNotJudgedLive(t *testing.T) {
+	var stored []drift.EventKind
+	handler := &ValidationHandler{
+		logger:       zap.NewNop(),
+		rogueAgentOn: func() bool { return true },
+		driftStore: recordTraceFunc(func(_ context.Context, _ int, _ string, event drift.TraceEvent, _ time.Time) (drift.UpdateStatus, error) {
+			stored = append(stored, event.Kind)
+			return drift.UpdateApplied, nil
+		}),
+		rogueAgentPolicy: func(string, string, validator.RogueAgentScope) (string, []drift.PolicyGroup) {
+			t.Error("a finished call was sent to be judged")
+			return "policy_disabled", nil
+		},
+	}
+	req := &models.ValidateRequestParams{
+		Tag:            `{"ai-agent":"Claude Compliance"}`,
+		RequestHeaders: `{"x-akto-installer-akto_session_id":"s","x-akto-installer-akto_message_id":"m"}`,
+		Time:           "5000",
+	}
+	response := `{"role":"assistant","tool_calls":[{"id":"t1","name":"Bash","input":{}},{"id":"t2","name":"Read","input":{}}]}`
+	if check := handler.observeEndpointHook(context.Background(), 42, req, response, true); check != nil || len(stored) != 2 {
+		t.Fatalf("check=%v stored=%v", check, stored)
+	}
+}
