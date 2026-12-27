@@ -1,6 +1,6 @@
 import { useMemo, useReducer, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Box, HorizontalStack, Popover, ActionList, Button, Icon } from '@shopify/polaris';
+import { Box, HorizontalStack, Popover, ActionList, Button, Icon, Tabs } from '@shopify/polaris';
 import {FileMinor} from '@shopify/polaris-icons';
 import DateRangeFilter from "../../components/layouts/DateRangeFilter";
 import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCards";
@@ -16,8 +16,11 @@ import SampleDetails from "../threat_detection/components/SampleDetails";
 import { LABELS } from "../threat_detection/constants";
 import SusDataTable from "../threat_detection/components/SusDataTable";
 import NormalSampleDetails from "../threat_detection/components/NormalSampleDetails";
+import SkippedChecksTable, { SKIPPED_CHECKS_TAB, skippedChecksEnabled } from "./components/SkippedChecksTable";
 import { extractBehaviour } from "../threat_detection/utils/formatUtils";
 import { downloadMaliciousEventsAsJson, downloadMaliciousEventsAsCsv } from "../threat_detection/utils/exportEvents";
+
+const PAGE_TABS = [{ id: "activity", content: "Activity" }, SKIPPED_CHECKS_TAB];
 
 // Apply ?category= before the first render — same as GuardrailPolicies.jsx. A link opened in a new
 // tab has no PersistStore session, so without this the page would load the wrong category.
@@ -48,6 +51,9 @@ function GuardrailDetection() {
     const [currDateRange, dispatchCurrDateRange] = useReducer(produce((draft, action) => func.dateRangeReducer(draft, action)), initialVal);
     const [moreActions, setMoreActions] = useState(false);
     const [showDetails, setShowDetails] = useState(false);
+    const [selectedTab, setSelectedTab] = useState(0);
+    const showPageTabs = skippedChecksEnabled();
+    const onSkippedChecks = showPageTabs && PAGE_TABS[selectedTab] === SKIPPED_CHECKS_TAB;
     const [showNewTab, setShowNewTab] = useState(false)
     const [rowDataList, setRowDataList] = useState([])
     const [moreInfoData, setMoreInfoData] = useState({})
@@ -106,15 +112,22 @@ function GuardrailDetection() {
       }
 
     const components =  [
-        <SusDataTable
-            currDateRange={currDateRange}
-            rowClicked={rowClicked}
-            triggerRefresh={() => setTriggerTableRefresh(prev => prev + 1)}
-            refreshNonce={triggerTableRefresh}
-            label={LABELS.GUARDRAIL}
-            onRegisterPayloadSearch={(fn) => { applyPayloadSearchRef.current = fn; }}
-            onRegisterExport={(fn) => { applyExportRef.current = fn; }}
-        />,
+        showPageTabs && <Tabs key="page-tabs" tabs={PAGE_TABS} selected={selectedTab} onSelect={setSelectedTab} />,
+        onSkippedChecks ? <SkippedChecksTable
+            key="skipped-checks"
+            startTimestamp={Math.floor(Date.parse(currDateRange.period.since) / 1000)}
+            endTimestamp={Math.floor(Date.parse(currDateRange.period.until) / 1000)}
+        /> :
+            <SusDataTable
+                key="activity-table"
+                currDateRange={currDateRange}
+                rowClicked={rowClicked}
+                triggerRefresh={() => setTriggerTableRefresh(prev => prev + 1)}
+                refreshNonce={triggerTableRefresh}
+                label={LABELS.GUARDRAIL}
+                onRegisterPayloadSearch={(fn) => { applyPayloadSearchRef.current = fn; }}
+                onRegisterExport={(fn) => { applyExportRef.current = fn; }}
+            />,
         !showNewTab ? <NormalSampleDetails
             title={"Attacker payload"}
             showDetails={showDetails}
@@ -135,7 +148,7 @@ function GuardrailDetection() {
                 onStatusUpdate={handleStatusUpdate}
                 onAddAsSearchFilter={(text, side, line) => applyPayloadSearchRef.current?.(text, side, line)}
             />
-    ]
+    ].filter(Boolean)
 
     // Both reuse the exact filters/tab/search currently applied on the table (registered by
     // SusDataTable via onRegisterExport), instead of dumping every event regardless of filters.
@@ -198,7 +211,7 @@ function GuardrailDetection() {
             isFirstPage={true}
             primaryAction={<DateRangeFilter initialDispatch={currDateRange} dispatch={(dateObj) => dispatchCurrDateRange({ type: "update", period: dateObj.period, title: dateObj.title, alias: dateObj.alias })} />}
             components={components}
-            secondaryActions={secondaryActionsComp}
+            secondaryActions={onSkippedChecks ? null : secondaryActionsComp}
         />
 }
 
