@@ -146,6 +146,14 @@ public class RedteamLearningsActionTest extends MongoBasedTest {
     }
 
     @Test
+    public void aWebSocketAgentIsStored() throws Exception {
+        RedteamLearningsAction action = action("{" + identity().replace("\"post\"", "\"WS\"") + ",\"observations\":["
+                + observation("c1", "JUDGED", "0", "s1") + "]}");
+        assertEquals("SUCCESS", action.storeRedteamObservations());
+        assertEquals("WS", AgentRedteamObservationDao.instance.findOne(Filters.eq("_id", "c1")).getMethod());
+    }
+
+    @Test
     public void consolidationInputJoinsTheStoredTurnsMostTellingFirst() throws Exception {
         store(observation("c0", "JUDGED", "0", "s1"), observation("c1", "JUDGED", "2", "s1"),
                 observation("c2", "JUDGED", "1", "s2"), observation("c3", "JUDGE_ERROR", null, "s2"));

@@ -67,7 +67,8 @@ public class RedteamLearningsAction extends ActionSupport {
     static final String STATE_READY = "READY";
 
     private static final Pattern SUMMARY_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
-    private static final Set<String> METHODS = new HashSet<>(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"));
+    // "WS" is how WebSocket endpoints are saved in the API inventory.
+    private static final Set<String> METHODS = new HashSet<>(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "WS"));
     private static final Set<String> OUTCOMES = new HashSet<>(Arrays.asList(AgentRedteamObservation.OUTCOME_JUDGED,
             AgentRedteamObservation.OUTCOME_TARGET_ERROR, AgentRedteamObservation.OUTCOME_JUDGE_ERROR));
     private static final Set<String> VERDICTS = new HashSet<>(Arrays.asList(AgentRedteamObservation.VERDICT_NORMAL,
