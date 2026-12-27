@@ -1193,11 +1193,11 @@ public class ElasticSearchClient extends SearchClient {
     // ── Filter choices (distinct values for column filters) ───────────────────
 
     @Override
-    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs) {
+    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs, Boolean atlasTrafficFilter) {
         Map<String, List<String>> filterChoices = new HashMap<>();
         if (!isConfigured()) return filterChoices;
         try {
-            JSONObject query = buildQuery(accountId, startMs, endMs, null, null, null);
+            JSONObject query = buildQuery(accountId, startMs, endMs, null, null, atlasTrafficFilter);
             JSONObject aggs = new JSONObject()
                 .put(AgentQueryRecord.F_USER_NAME,  new JSONObject().put("terms", new JSONObject().put("field", AgentQueryRecord.F_USER_NAME_KW).put("size", 500)))
                 .put(AgentQueryRecord.F_DEVICE_ID,  new JSONObject().put("terms", new JSONObject().put("field", AgentQueryRecord.F_DEVICE_ID_KW).put("size", 500)))

@@ -15,14 +15,15 @@ from rogue_agent import evaluate_rogue_agent
 from scan_diag import quiet_http_client_logs
 from scan_handler import scan_payload, scanners_metadata
 from settings import settings
+from token_usage import collect_usage
 
 logging.basicConfig(level=logging.INFO)
 quiet_http_client_logs()
 logger = logging.getLogger(__name__)
 
 
-def _json(obj, status: int = 200) -> Response:
-    return Response(json.dumps(obj), status=status, headers={"content-type": "application/json"})
+def _json(obj, status: int = 200, headers=None) -> Response:
+    return Response(json.dumps(obj), status=status, headers={"content-type": "application/json", **(headers or {})})
 
 
 def _schedule(coro) -> None:
@@ -65,13 +66,16 @@ async def on_fetch(request, env, ctx):
 
     if path == "/scan" and request.method == "POST":
         payload = json.loads(await request.text())
-        return _json(await scan_payload(payload, env=env, schedule_fn=_schedule, account_token=_account_token(request)))
+        with collect_usage() as usage:
+            result = await scan_payload(payload, env=env, schedule_fn=_schedule, account_token=_account_token(request))
+            return _json(result, headers=usage.headers())
 
     if path == "/scan/batch" and request.method == "POST":
         payloads = json.loads(await request.text())
         token = _account_token(request)
-        results = [await scan_payload(p, env=env, schedule_fn=_schedule, account_token=token) for p in payloads]
-        return _json(results)
+        with collect_usage() as usage:
+            results = [await scan_payload(p, env=env, schedule_fn=_schedule, account_token=token) for p in payloads]
+            return _json(results, headers=usage.headers())
 
     if path == "/ocr" and request.method == "POST":
         status, result = await handle_ocr(request.headers.get("content-length"), request.text)

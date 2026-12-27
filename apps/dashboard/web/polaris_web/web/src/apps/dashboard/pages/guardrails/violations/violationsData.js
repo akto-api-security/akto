@@ -506,8 +506,7 @@ export function buildFallbackDetail(row) {
         // the vulnerable apps of the event as structured data, so each CVE can be rated and linked instead of read from text
         vulnerableApps: row.type === "Vulnerability" && Array.isArray(req?.apps) && req.apps.length > 0 ? req.apps : undefined,
         // Stored LLM markdown wins; otherwise per-event metadata, then
-        // the frontend rule catalogue / generic template. Skill events keep the tab hidden
-        // when nothing stored is present - the generic copy adds no context there.
+        // the frontend rule catalogue / generic template. Skill events skip generic copy.
         remediation: storedRemediationMarkdown(row.remediation)
             || metaRemediation
             || ((isAgenticSecurityCategory() || isEndpointSecurityCategory()) && row.type !== "Skill"

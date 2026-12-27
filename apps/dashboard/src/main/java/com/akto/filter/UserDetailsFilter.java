@@ -27,6 +27,7 @@ import com.akto.utils.ReportRenderToken;
 import com.akto.utils.Token;
 import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportLog;
+import com.akto.utils.weekly_report.WeeklyReportPolicy;
 import com.mongodb.BasicDBObject;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
@@ -121,6 +122,13 @@ public class UserDetailsFilter implements Filter {
             response.sendError(403);
             return;
         }
+        boolean reportPage = category.getReportPath().equals(requestURI);
+        String requestedCategory = reportPage ? request.getParameter("category") : null;
+        if (requestedCategory != null && !contextSource.name().equalsIgnoreCase(requestedCategory)) {
+            WeeklyReportLog.authFailure(request, "CATEGORY_MISMATCH", 403);
+            response.sendError(403);
+            return;
+        }
         try {
             user = findUserInAccount((String) claims.get("username"), accountId);
         } catch (Exception e) {
@@ -137,10 +145,15 @@ public class UserDetailsFilter implements Filter {
         Context.contextSource.set(contextSource);
         Context.accountId.set(accountId);
         Context.userId.set(user.getId());
-        boolean reportPage = category.getReportPath().equals(requestURI);
         RbacCacheVersionDao.syncIfChanged(accountId);
         if (RBACDao.getCurrentRoleForUser(user.getId(), accountId) != RBAC.Role.ADMIN) {
             WeeklyReportLog.authFailure(request, "ADMIN_REQUIRED", 403);
+            response.sendError(403);
+            return;
+        }
+        if (!WeeklyReportPolicy.productAvailable(accountId, category)
+                || !WeeklyReportPolicy.permits(WeeklyReportPolicy.load(), user)) {
+            WeeklyReportLog.authFailure(request, "REPORT_ACCESS_DENIED", 403);
             response.sendError(403);
             return;
         }
@@ -549,7 +562,18 @@ public class UserDetailsFilter implements Filter {
                 httpServletResponse.sendError(403);
                 return;
             }
-            boolean needsPageDetails = accessTokenFromRequest == null || ReportRenderToken.isReportPage(requestURI);
+            WeeklyReportCategory report = ReportRenderToken.pageCategory(requestURI);
+            if (report != null) {
+                Context.contextSource.set(report.getContextSource());
+                String requested = httpServletRequest.getParameter("category");
+                if ((requested != null && !report.name().equalsIgnoreCase(requested))
+                        || !WeeklyReportPolicy.canView(user, Context.accountId.get(), report)) {
+                    WeeklyReportLog.authFailure(httpServletRequest, "REPORT_ACCESS_DENIED", 403);
+                    httpServletResponse.sendError(403);
+                    return;
+                }
+            }
+            boolean needsPageDetails = accessTokenFromRequest == null || report != null;
             if (needsPageDetails && !ProfileAction.executeMeta1(utility, user, httpServletRequest, httpServletResponse)) {
                 logReportRejection(httpServletRequest, "PROFILE_INIT_FAILED");
                 rejectNoAccount(httpServletRequest, httpServletResponse);

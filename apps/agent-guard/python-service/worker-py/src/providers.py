@@ -31,6 +31,7 @@ import reachback
 from constants import observes
 from prompts.toxicity import CATEGORY_DEFINITIONS
 from settings import is_on, settings
+from token_usage import record_attempt, record_usage
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +125,7 @@ async def _post_json_logged(
     ctx = f" ({extra})" if extra else ""
     body_kwargs: dict[str, Any] = {"content": content} if content is not None else {"json": json_body}
     try:
+        record_attempt()
         resp = await client.post(url, headers=headers, **body_kwargs)
     except httpx.RequestError as exc:
         logger.error(f"{log_tag} request to {url} failed{ctx}: {exc!r}")
@@ -138,7 +140,9 @@ async def _post_json_logged(
         )
         raise
     try:
-        return resp.json()
+        body = resp.json()
+        record_usage(body)
+        return body
     except ValueError as exc:
         body = getattr(resp, "text", "")
         logger.error(f"{log_tag} non-JSON response from {url}{ctx}: {body[:500]!r}")
@@ -249,10 +253,12 @@ class OpenAIProvider(LLMProvider):
             payload["include_metrics"] = True
         client = http_client.get_client()
         started = time.perf_counter()
+        record_attempt()
         resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
         client_ms = (time.perf_counter() - started) * 1000
         resp.raise_for_status()
         body = resp.json()
+        record_usage(body)
         if self.include_metrics:
             _log_vllm_metrics(self.name, self.model, self.base_url, body, client_ms)
         return body["choices"][0]["message"]["content"]
@@ -608,6 +614,7 @@ class ReachbackProvider(LLMProvider):
         logger.info(f"[Reachback] model={self.model} base_url={settings.REACHBACK_BASE_URL}")
 
     async def complete(self, prompt: str) -> str:
+        record_attempt()
         result = await reachback.chat(
             {
                 "model": self.model,
@@ -617,6 +624,7 @@ class ReachbackProvider(LLMProvider):
                 "reasoning_effort": "none",
             }
         )
+        record_usage(result["response"])
         content, _ = _choice_content_and_logprobs(result["response"])
         return content
 
@@ -1083,6 +1091,7 @@ class TripwireProvider(LLMProvider):
     def __init__(self, base_url: str):
         self.base_url = base_url.rstrip("/")
         self._http: httpx.AsyncClient | None = None
+        self._shadow_http: httpx.AsyncClient | None = None
         logger.info(f"[Tripwire] base_url={self.base_url}")
 
     def _client(self) -> httpx.AsyncClient:
@@ -1092,15 +1101,32 @@ class TripwireProvider(LLMProvider):
             )
         return self._http
 
-    async def detect(self, text: str, check: str = "attack") -> dict[str, Any]:
-        """One Tripwire check ("attack" or "toxicity"). The attack request is sent as before, without "checks"."""
-        resp = await self._client().post(
+    async def detect(
+        self, text: str, check: str = "attack", *, context: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Tripwire prefers text over state, so a contextual request must omit text."""
+        payload: dict[str, Any] = {"text": text}
+        if check != "attack":
+            payload["checks"] = [check]
+        elif context:
+            payload = {"state": {**context, "content": text}}
+        # Use a cancellable pool so shadow timeouts release their slots and never occupy baseline connections.
+        if "state" in payload:
+            if self._shadow_http is None or self._shadow_http.is_closed:
+                self._shadow_http = httpx.AsyncClient()
+            client = self._shadow_http
+        else:
+            client = self._client()
+        record_attempt()
+        resp = await client.post(
             f"{self.base_url}/v1/detect",
             headers=dict(_IDENTITY, **{"Content-Type": "application/json"}),
-            json={"text": text} if check == "attack" else {"text": text, "checks": [check]},
+            json=payload,
         )
         resp.raise_for_status()
-        return resp.json()
+        body = resp.json()
+        record_usage(body)
+        return body
 
     async def complete(self, prompt: str) -> str:
         """Satisfies LLMProvider; the startup self-check pings Tripwire's attack check through it (and its toxicity

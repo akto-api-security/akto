@@ -864,11 +864,11 @@ public class AzureDataExplorerClient extends SearchClient {
     // ── Filter choices (distinct values for column filters) ───────────────────────
 
     @Override
-    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs) {
+    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs, Boolean atlasTrafficFilter) {
         Map<String, List<String>> filterChoices = new HashMap<>();
         if (!isConfigured()) return filterChoices;
         try {
-            String where = buildWhereConditions(accountId, startMs, endMs, null, null);
+            String where = buildWhereConditions(accountId, startMs, endMs, null, atlasTrafficFilter);
             filterChoices.put(AgentQueryRecord.F_USER_NAME,  distinctValues(where, AgentQueryRecord.F_USER_NAME, 500));
             filterChoices.put(AgentQueryRecord.F_DEVICE_ID,  distinctValues(where, AgentQueryRecord.F_DEVICE_ID, 500));
             filterChoices.put(AgentQueryRecord.F_SERVICE_ID, distinctValues(where, AgentQueryRecord.F_SERVICE_ID, 500));

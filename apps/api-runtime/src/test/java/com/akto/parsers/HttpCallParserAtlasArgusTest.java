@@ -1,6 +1,7 @@
 package com.akto.parsers;
 
 import com.akto.DaoInit;
+import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.SetupDao;
 import com.akto.dao.billing.OrganizationsDao;
 import com.akto.dao.context.Context;
@@ -14,6 +15,7 @@ import com.akto.dto.traffic.CollectionTags;
 import com.akto.dto.traffic.CollectionTags.TagSource;
 import com.akto.util.Constants;
 import com.mongodb.ConnectionString;
+import com.mongodb.client.model.Filters;
 import de.flapdoodle.embed.mongo.MongodExecutable;
 import de.flapdoodle.embed.mongo.MongodProcess;
 import de.flapdoodle.embed.mongo.MongodStarter;
@@ -262,5 +264,39 @@ class HttpCallParserAtlasArgusTest {
 
         assertEquals(firstId, secondId, "already Atlas/Argus-tagged collection must not fork again");
         assertFalse(getHostNameToIdMap(parser).containsKey(host + "-agentic"));
+    }
+
+    @Test
+    public void importedToolCallTagsExistingGenAiCollectionOnlyAfterMatchingSuccess() throws Exception {
+        grantSecurityTypeAgentic();
+        HttpCallParser parser = newParser();
+        String host = "imported-tool.akto.internal";
+        int id = host.hashCode();
+        ApiCollection collection = ApiCollection.createManualCollection(id, host);
+        collection.setTagsList(Collections.singletonList(
+            new CollectionTags(0, Constants.AKTO_GEN_AI_TAG, "Gen AI Import", TagSource.USER)));
+        ApiCollectionsDao.instance.insertOne(collection);
+
+        HttpResponseParams response = mcpRequest(host, "/api/mcp", null);
+        response.setSource(HttpResponseParams.Source.HAR);
+        response.getRequestParams().setApiCollectionId(id);
+        response.getRequestParams().setPayload(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"ask_agent\"}}");
+
+        response.setPayload("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}");
+        assertEquals(id, parser.createApiCollectionId(response));
+        assertFalse(ApiCollectionsDao.instance.findOne(Filters.eq(ApiCollection.ID, id)).isMcpCollection());
+
+        response.setPayload("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"isError\":true}}");
+        assertEquals(id, parser.createApiCollectionId(response));
+        assertFalse(ApiCollectionsDao.instance.findOne(Filters.eq(ApiCollection.ID, id)).isMcpCollection());
+
+        response.setPayload("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[]}}");
+        assertEquals(id, parser.createApiCollectionId(response));
+        assertEquals(id, parser.createApiCollectionId(response));
+        ApiCollection saved = ApiCollectionsDao.instance.findOne(Filters.eq(ApiCollection.ID, id));
+        assertTrue(saved.isGenAICollection());
+        assertTrue(saved.isMcpCollection());
+        assertEquals(2, saved.getTagsList().size());
     }
 }

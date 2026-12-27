@@ -475,6 +475,18 @@ export default function LeftNav() {
                         selected: typeof leftNavSelected === "string" && leftNavSelected.startsWith("dashboard_testing_smart_agents"),
                         requires: pageRequires("/dashboard/testing/smart-agents"),
                     }] : []),
+                    // smart testing memory: what smart testing learned about each API host; same access as smart agents
+                    ...((window?.STIGG_FEATURE_WISE_ALLOWED?.AUTOMATED_AGENTIC_TEST_RUN?.isGranted === true || window?.USER_NAME?.indexOf("@akto.io") !== -1) ? [{
+                        label: "Smart testing memory",
+                        badge: <Badge status="info">Beta</Badge>,
+                        onClick: () => {
+                            navigate("/dashboard/testing/smart-testing-memory");
+                            handleSelect("dashboard_testing_smart_testing_memory");
+                            setActive("active");
+                        },
+                        selected: typeof leftNavSelected === "string" && leftNavSelected.startsWith("dashboard_testing_smart_testing_memory"),
+                        requires: pageRequires("/dashboard/testing/smart-testing-memory"),
+                    }] : []),
                 ],
                 key: "4",
             }] : []),

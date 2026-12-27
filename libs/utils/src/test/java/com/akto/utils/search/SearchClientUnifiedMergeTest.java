@@ -372,7 +372,7 @@ public class SearchClientUnifiedMergeTest {
                 int a, long s, long e, int t, int st) { return new HashMap<>(); }
         @Override public List<Map<String, Object>> fetchTraceDetail(int a, String t, Boolean f) {
             return new ArrayList<>(); }
-        @Override public Map<String, List<String>> fetchPromptFilters(int a, long s, long e) {
+        @Override public Map<String, List<String>> fetchPromptFilters(int a, long s, long e, Boolean atlasTrafficFilter) {
             return new HashMap<>(); }
         @Override public void scrollQueryData(int a, long s, long e, int p, int m,
                 Consumer<AgentQueryRecord> h) { }

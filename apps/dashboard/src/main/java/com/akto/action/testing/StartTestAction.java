@@ -189,6 +189,8 @@ public class StartTestAction extends UserAction {
     private boolean runAutomatedTests = false;
     private String automatedTestsCustomPrompt;
     private static final int MAX_AUTOMATED_TESTS_CUSTOM_PROMPT_CHARS = 2000;
+    // smart testing reads and adds to memory of earlier scans (null: smart testing's default)
+    private Boolean useSmartTestingMemory;
     // the smart agent chosen for smart testing (none: smart testing as before)
     private String smartAgentProfileId;
 
@@ -306,6 +308,9 @@ public class StartTestAction extends UserAction {
         if (!applySmartAgentProfile(testingRun)) {
             addActionError("Smart agent not found");
             throw new IllegalArgumentException("smart agent profile not found: " + this.smartAgentProfileId);
+        }
+        if (testingRun.getRunAutomatedTests()) {
+            testingRun.setUseSmartTestingMemory(this.useSmartTestingMemory);
         }
         return testingRun;
     }
@@ -2367,6 +2372,14 @@ public class StartTestAction extends UserAction {
 
     public String getAutomatedTestsCustomPrompt() {
         return automatedTestsCustomPrompt;
+    }
+
+    public void setUseSmartTestingMemory(Boolean useSmartTestingMemory) {
+        this.useSmartTestingMemory = useSmartTestingMemory;
+    }
+
+    public Boolean getUseSmartTestingMemory() {
+        return useSmartTestingMemory;
     }
 
     public void setRecurringWeekly(boolean recurringWeekly) {

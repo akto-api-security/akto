@@ -88,4 +88,14 @@ public class TestWeeklyReportSlack {
         String text = WeeklyReportSlack.jobFailed(new IllegalStateException("Mongo down"));
         assertTrue(text.contains("*Weekly report job failed*: IllegalStateException: Mongo down"));
     }
+
+    @Test
+    public void whitelistAlertsAreClearlyMarkedAndKeepLoginPrivate() {
+        Run run = run().testing(true);
+        run.sent("private-login");
+        String text = WeeklyReportSlack.message(run, Outcome.SENT, null, NEXT_MONDAY);
+        assertTrue(text.startsWith("*[TEST]*"));
+        assertTrue(text.contains("1 sent, 0 failed"));
+        assertFalse(text.contains("private-login"));
+    }
 }

@@ -97,6 +97,7 @@ const PAGE_REQUIRES = {
     '/dashboard/testing': 'api/retrieveAllCollectionTests',
     '/dashboard/testing/roles': 'api/fetchTestRoles',
     '/dashboard/testing/smart-agents': 'api/fetchSmartAgentProfiles',
+    '/dashboard/testing/smart-testing-memory': 'api/fetchSmartTestingMemoryHosts',
     '/dashboard/testing/user-config': 'api/fetchAuthMechanismData',
     '/dashboard/testing/test-suite': 'api/fetchAllTestSuites',
     '/dashboard/testing/scripts': 'api/fetchAllScripts',

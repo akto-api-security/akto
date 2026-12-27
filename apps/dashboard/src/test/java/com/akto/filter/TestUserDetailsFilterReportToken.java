@@ -203,6 +203,18 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     }
 
     @Test
+    public void argusScheduleCannotPrintApiSecurity() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        Result result = new Result();
+        String token = reportToken();
+        when(request.getRequestURI()).thenReturn(ARGUS_PAGE);
+        when(request.getHeader(ReportRenderToken.HEADER)).thenReturn(token);
+        when(request.getParameter("category")).thenReturn("API");
+        new UserDetailsFilter().doFilter(request, result.response, result.chain);
+        assertBlocked(result);
+    }
+
+    @Test
     public void verifiedWeeklyPageDoesNotRedirectToLoginOnSaas() throws Exception {
         HttpServletRequest request = mock(HttpServletRequest.class);
         Result result = new Result();
@@ -304,6 +316,9 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     public void anAtlasTokenReachesOnlyAtlasApis() throws Exception {
         String token = atlasReportToken();
         assertReached(request(ATLAS_REPORT_API, token));
+        assertReached(request("/api/fetchGuardrailComplianceInfos", token));
+        assertReached(request("/api/fetchGuardrailPolicies", token));
+        assertBlocked(request("/api/fetchWeeklyReportCompliance", token));
         assertBlocked(request(REPORT_API, token));
         assertBlocked(request(ARGUS_PAGE, token));
     }
@@ -311,7 +326,10 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     @Test
     public void anArgusTokenCannotReachAtlasPageOrApis() throws Exception {
         String token = reportToken();
+        assertReached(request("/api/fetchWeeklyReportCompliance", token));
         assertBlocked(request(ATLAS_REPORT_API, token));
+        assertBlocked(request("/api/fetchGuardrailComplianceInfos", token));
+        assertBlocked(request("/api/fetchGuardrailPolicies", token));
         assertBlocked(request(ATLAS_PAGE, token));
     }
 
@@ -432,5 +450,23 @@ public class TestUserDetailsFilterReportToken extends MongoBasedTest {
     @Test
     public void garbageIsBlocked() throws Exception {
         assertBlocked(request(REPORT_API, "not-a-jwt"));
+    }
+
+    @Test
+    public void apiSecurityTokenUsesTheSharedAccessCheckAndItsOwnReadApis() throws Exception {
+        // SaaS uses LOCAL_DEPLOY with IS_SAAS=true. Local development skips Stigg.
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(true);
+            mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
+            String token = ReportRenderToken.create(USER, ACCOUNT_ID, "API");
+            assertReached(request("/api/weeklyReportAccess", token));
+            assertReached(request("/api/fetchPostureSnapshot", token));
+            assertBlocked(request(ATLAS_PAGE, token));
+            assertBlocked(request(ARGUS_PAGE, token));
+            assertBlocked(request("/api/downloadWeeklyReportPdf", token));
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(ACCOUNT_ID, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertBlocked(request("/api/fetchPostureSnapshot", token));
+        }
     }
 }

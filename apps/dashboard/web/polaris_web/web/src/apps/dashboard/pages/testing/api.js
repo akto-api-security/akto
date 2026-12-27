@@ -859,4 +859,14 @@ export default {
     async deleteSmartAgentProfile(hexId) {
         return await request({ url: '/api/deleteSmartAgentProfile', method: 'post', data: { hexId } })
     },
+    async fetchSmartTestingMemoryHosts() {
+        return await request({ url: '/api/fetchSmartTestingMemoryHosts', method: 'post', data: {} })
+    },
+    async fetchSmartTestingMemory(host, kinds) {
+        return await request({ url: '/api/fetchSmartTestingMemory', method: 'post', data: { host, kinds } })
+    },
+    // { host } forgets everything about a host, { host, kind } one kind, { host, kind, key } one fact
+    async forgetSmartTestingMemory({ host, kind, key }) {
+        return await request({ url: '/api/forgetSmartTestingMemory', method: 'post', data: { host, kind, key } })
+    },
 }

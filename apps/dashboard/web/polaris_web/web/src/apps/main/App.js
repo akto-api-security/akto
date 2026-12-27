@@ -52,6 +52,8 @@ import TestRolesPage from "../dashboard/pages/testing/TestRolesPage/TestRolesPag
 import TestRoleSettings from "../dashboard/pages/testing/TestRoleSettings/TestRoleSettings";
 import SmartAgentsPage from "../dashboard/pages/testing/SmartAgents/SmartAgentsPage";
 import SmartAgentDetails from "../dashboard/pages/testing/SmartAgents/SmartAgentDetails";
+import SmartTestingMemoryPage from "../dashboard/pages/testing/SmartTestingMemory/SmartTestingMemoryPage";
+import SmartTestingMemoryHost from "../dashboard/pages/testing/SmartTestingMemory/SmartTestingMemoryHost";
 import UserConfig from "../dashboard/pages/testing/user_config/UserConfig";
 import AuthTypes from "../dashboard/pages/settings/auth_types/AuthTypes";
 import DefaultPayloads from "../dashboard/pages/settings/default_payloads/DefaultPayloads";
@@ -86,6 +88,7 @@ import {TableContextProvider} from "@/apps/dashboard/components/tables/TableCont
 import VulnerabilityReport from "../dashboard/pages/testing/vulnerability_report/VulnerabilityReport";
 import ThreatDetectionPage from "../dashboard/pages/threat_detection/ThreatDetectionPage";
 import ThreatReport from "../dashboard/pages/threat_detection/threat_report/ThreatReport";
+import { ApiWeeklyReportView, ApiWeeklyReportPrint } from "../dashboard/pages/api_weekly_report/ApiWeeklyReport";
 import ArgusWeeklyReport from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReport";
 import ArgusWeeklyReportView from "../dashboard/pages/argus_weekly_report/ArgusWeeklyReportView";
 import AtlasWeeklyReport from "../dashboard/pages/atlas_weekly_report/AtlasWeeklyReport";
@@ -191,6 +194,10 @@ const router = createBrowserRouter([
                         element: <HomeDashboard/>,
                     },
                     {
+                        path: "home/weekly-report",
+                        element: <ApiWeeklyReportView/>,
+                    },
+                    {
                         path: "agentic-dashboard",
                         element: <AgenticDashboard/>,
                     },
@@ -252,6 +259,14 @@ const router = createBrowserRouter([
                             {
                                 path: "smart-agents/details",
                                 element: <SmartAgentDetails/>
+                            },
+                            {
+                                path: "smart-testing-memory",
+                                element: <SmartTestingMemoryPage/>
+                            },
+                            {
+                                path: "smart-testing-memory/details",
+                                element: <SmartTestingMemoryHost/>
                             },
                             {
                                 path: "roles/access-matrix",
@@ -845,7 +860,10 @@ const router = createBrowserRouter([
                 element: <ThreatReport/>
             },
             {
-                // Argus weekly report (printed to PDF for the weekly email); not linked from the UI.
+                path: "api-security/report/weekly",
+                element: <ApiWeeklyReportPrint/>
+            },
+            {
                 path: "argus/report/weekly",
                 element: <ArgusWeeklyReport/>
             },

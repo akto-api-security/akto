@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/akto-api-security/guardrails-service/pkg/slack"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -49,10 +50,14 @@ func (c *dbCore) Write(ent zapcore.Entry, fields []zapcore.Field) error {
 		fieldMap = enc.Fields
 	}
 
+	metadata, payload := splitPayloadFields(ent.Message, fieldMap)
+	scanner, _ := fieldMap["scanner"].(string)
 	c.sink.Enqueue(Entry{
-		Message:   formatDBLogMessage(ent, ent.Message, fieldMap),
-		Key:       levelToKey(ent.Level),
-		Timestamp: int(ent.Time.Unix()),
+		Message:             formatDBLogMessage(ent, ent.Message, metadata),
+		Key:                 levelToKey(ent.Level),
+		Timestamp:           int(ent.Time.Unix()),
+		payload:             formatLogFields(payload),
+		anonymizeDiagnostic: scanner == "Anonymize" || strings.HasPrefix(ent.Message, "[Anonymize]"),
 	})
 	return nil
 }
@@ -70,6 +75,37 @@ func formatDBLogMessage(ent zapcore.Entry, message string, fields map[string]int
 		}
 	}
 	return timeStr + " " + line
+}
+
+var logFieldKeyNormalizer = strings.NewReplacer("_", "", "-", "")
+
+func splitPayloadFields(event string, fields map[string]interface{}) (map[string]interface{}, map[string]interface{}) {
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	metadata := make(map[string]interface{}, len(fields))
+	payload := make(map[string]interface{})
+	for key, value := range fields {
+		field := logFieldKeyNormalizer.Replace(strings.ToLower(key))
+		if (field == "message" && event == slack.MissingWebhookLogMessage) ||
+			(field == "response" && event == "[LLMClient] guardrails: agent-guard response received") {
+			payload[key] = value
+			continue
+		}
+		switch field {
+		case "payload", "payloadbare", "payloadtovalidate", "evalpayload", "modifiedpayload", "preredactionpayload",
+			"originalpayload", "cleanedpayload",
+			"requestpayload", "responsepayload", "body", "requestbody", "responsebody", "requestheaders", "responseheaders",
+			"headers", "responsepreview", "rawresponsepreview", "blockedresponse", "result", "prompt", "content",
+			"input", "output", "arguments", "reason", "blockreason", "requestreason", "responsereason",
+			"fullprocessresultjson", "processresultjson", "bodypreview", "rawrequest", "rawresponse", "rawpayload",
+			"error", "errorbody", "errorverbose", "panic":
+			payload[key] = value
+		default:
+			metadata[key] = value
+		}
+	}
+	return metadata, payload
 }
 
 func formatLogFields(fields map[string]interface{}) string {

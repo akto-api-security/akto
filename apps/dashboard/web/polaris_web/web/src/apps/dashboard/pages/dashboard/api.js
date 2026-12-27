@@ -303,6 +303,15 @@ const api = {
         })
     },
 
+    // Argus open issues by compliance framework and attack category, up to the end of a weekly-report week.
+    fetchWeeklyReportCompliance: async (startTimestamp, endTimestamp) => {
+        return await request({
+            url: '/api/fetchWeeklyReportCompliance',
+            method: 'post',
+            data: { startTimestamp, endTimestamp }
+        })
+    },
+
     fetchPostureSummary: async (startTimestamp, endTimestamp) => {
         return await request({
             url: '/api/fetchPostureSummary',

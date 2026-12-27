@@ -1,10 +1,10 @@
 package com.akto.service.posture;
 
+import com.akto.agentic.AgenticAssetGrouping;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.GuardrailPolicies;
 import com.akto.dto.test_editor.Info;
 import com.akto.dto.traffic.CollectionTags;
-import com.akto.jobs.executors.AIAgentConnectorConstants;
 import com.akto.service.insights.InsightUtil;
 import com.akto.util.AgenticObserveUtil;
 import com.akto.util.Constants;
@@ -44,7 +44,7 @@ public class ArgusPostureUtils {
     public static String agentDisplayName(ApiCollection c) {
         List<CollectionTags> tags = c.getTagsList();
         String source = AgenticObserveUtil.getTagValue(tags, Constants.AKTO_ENDPOINT_SOURCE_TAG);
-        if (AIAgentConnectorConstants.CONNECTOR_TYPE_NEW_RELIC.equals(source)) {
+        if (AgenticAssetGrouping.isImportedTraceSource(source)) {
             String agentName = AgenticObserveUtil.getTagValue(tags, Constants.AKTO_COPILOT_BOT_NAME_TAG);
             if (StringUtils.isNotBlank(agentName)) return agentName.trim();
         } else {

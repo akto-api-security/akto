@@ -6,8 +6,8 @@ import discoveryApi from '../observe/atlas/discovery/discoveryApi'
 import threatApi from '../threat_detection/api'
 import { getRiskLevel } from '../observe/agentic/agenticPageBuilders'
 import { getRecentActivityLabel, parseHostForDisplay } from '../threat_detection/utils/threatDashboardUtils'
+import { loadGuardrailComplianceMap, resolveComplianceClauseMap } from '../threat_detection/utils/formatUtils'
 import { DAY, WEEK, settle } from '../weekly_report/shared'
-
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
 const NEW_TOOLS_ROWS = 4
@@ -52,14 +52,67 @@ export function toolRiskLabel(score) {
     return TOOL_RISK_LABEL[getRiskLevel(score)] || TOOL_RISK_LABEL.LOW
 }
 
-async function fetchAllPages(fetchPage) {
+async function fetchAllPagesWithTotal(fetchPage) {
     const rows = []
+    let total = 0
     for (let skip = 0; skip < PAGE_LIMIT; skip += PAGE_SIZE) {
-        const { page, total } = await fetchPage(skip, PAGE_SIZE)
+        const res = await fetchPage(skip, PAGE_SIZE)
+        const page = res?.page || []
+        total = Math.max(total, res?.total || 0)
         rows.push(...page)
         if (page.length < PAGE_SIZE || rows.length >= total) break
     }
-    return rows
+    return { rows, total }
+}
+
+async function fetchAllPages(fetchPage) {
+    return (await fetchAllPagesWithTotal(fetchPage)).rows
+}
+
+function addDistinctFrameworks(target, clauseMap) {
+    Object.keys(clauseMap || {}).forEach((raw) => {
+        const label = String(raw || '').trim()
+        if (!label) return
+        const key = label.toLowerCase()
+        if (!target.has(key)) target.set(key, label)
+    })
+}
+
+function buildAtlasCompliance(events, complianceMap, weekStart, weekEnd, totalAvailable) {
+    const byFramework = new Map()
+    let total = 0
+    let thisWeek = 0
+
+    ;(events || []).forEach((event) => {
+        const matched = new Map()
+        addDistinctFrameworks(matched, resolveComplianceClauseMap(event, true, {}, complianceMap))
+        if (matched.size === 0) return
+
+        const ts = event?.timestamp || event?.groupFirstDetectedAt || 0
+        const inWeek = ts >= weekStart && ts <= weekEnd
+        total += 1
+        if (inWeek) thisWeek += 1
+
+        matched.forEach((label, key) => {
+            const entry = byFramework.get(key) || { label, total: 0, thisWeek: 0 }
+            entry.total += 1
+            if (inWeek) entry.thisWeek += 1
+            byFramework.set(key, entry)
+        })
+    })
+
+    const frameworks = Array.from(byFramework.values()).sort((a, b) =>
+        (b.thisWeek - a.thisWeek)
+        || (b.total - a.total)
+        || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }))
+
+    return {
+        total,
+        thisWeek,
+        frameworks,
+        truncated: totalAvailable > (events || []).length && (events || []).length >= PAGE_LIMIT,
+        sampleLimit: PAGE_LIMIT,
+    }
 }
 
 function kpiValue(summary, id) {
@@ -146,6 +199,19 @@ export async function fetchAtlasWeeklyReport(weekStart) {
 
     const { data, errors } = await settle({
         postureSummary: () => dashboardApi.fetchPostureSummary(weekStart, weekEnd),
+        compliance: async () => {
+            const [complianceMap, paged] = await Promise.all([
+                loadGuardrailComplianceMap(true, { throwOnError: true }),
+                fetchAllPagesWithTotal(async (skip, limit) => {
+                    const resp = await threatApi.fetchSuspectSampleData(
+                        skip, [], [], [], [], { detectedAt: -1 }, 0, weekEnd, [], limit, 'ACTIVE',
+                        undefined, undefined, undefined, undefined, [], false,
+                    )
+                    return { page: resp?.maliciousEvents || [], total: resp?.total || 0 }
+                }),
+            ])
+            return buildAtlasCompliance(paged.rows, complianceMap, weekStart, weekEnd, paged.total)
+        },
         devices: () => fetchAllPages(async (skip, limit) => {
             const resp = await settingsApi.fetchAtlasDevices({ deviceScope: 'all', skip, limit, sortKey: 'lastHeartbeat', sortOrder: -1 })
             return { page: resp?.atlasRows || [], total: resp?.atlasTotal || 0 }
@@ -238,8 +304,9 @@ export async function fetchAtlasWeeklyReport(weekStart) {
         findings: {
             open: errors.openSeverity ? null : severityFromCategoryCounts(data.openSeverity),
             newThisWeek: errors.newSeverity ? null : severityFromCategoryCounts(data.newSeverity),
-            top: topEvents === null ? [] : topEvents.map((e) => mapViolation(e, asOf)),
+            top: topEvents === null ? null : topEvents.map((e) => mapViolation(e, asOf)),
         },
+        compliance: errors.compliance ? null : (data.compliance || null),
         raw: data,
         errors,
     }

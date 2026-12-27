@@ -53,6 +53,8 @@ public class RbacEnums {
         ADMIN_ACTIONS(AccessGroups.ADMIN),
         USER_ACTIONS(AccessGroups.USER),
         AI_AGENTS(AccessGroups.AI),
+        // Read access to sensitive trace content, independent of the base role.
+        TRACES_PAGE(AccessGroups.AI),
         THREAT_PROTECTION(AccessGroups.THREAT_PROTECTION),
         // threat detection configuration, retention and account-wide threat actions; defaults to THREAT_PROTECTION access
         THREAT_SETTINGS(AccessGroups.THREAT_PROTECTION),

@@ -50,6 +50,8 @@ type Config struct {
 	SessionSyncIntervalMin int
 	SessionEnabled         bool
 
+	LocalizationEnabled bool
+
 	NhiEnabled         bool
 	NhiScanIntervalMin int
 
@@ -225,6 +227,7 @@ func LoadConfig() *Config {
 		SkipPaths:                        getEnv("GUARDRAILS_SKIP_PATHS", ""),
 		SessionSyncIntervalMin:           getEnvAsInt("SESSION_SYNC_INTERVAL_MIN", 5),
 		SessionEnabled:                   getEnvAsBool("SESSION_ENABLED", false),
+		LocalizationEnabled:              getEnvAsBool("GUARDRAILS_LOCALIZATION_ENABLED", false),
 		McpAllowedListRefreshIntervalMin: getEnvAsInt("MCP_ALLOWLIST_REFRESH_INTERVAL_MIN", 1),
 		CollectionRefreshIntervalMin:     getEnvAsInt("COLLECTION_REFRESH_INTERVAL_MIN", 5),
 		NhiEnabled:                       getEnvAsBool("NHI_ENABLED", true),

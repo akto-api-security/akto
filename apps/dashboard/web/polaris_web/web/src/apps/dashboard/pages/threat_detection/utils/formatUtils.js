@@ -120,7 +120,7 @@ export const dbComplianceKey = (policyName, capability) => `${policyName}::${cap
 // centralised here so there's one fetch implementation. Skips the network calls entirely when
 // the store is already populated (e.g. a prior visit to Threat/Guardrail Activity already
 // loaded it in this session).
-export const loadGuardrailComplianceMap = async (force = false) => {
+export const loadGuardrailComplianceMap = async (force = false, { throwOnError = false } = {}) => {
   const existing = SessionStore.getState().guardrailComplianceMap;
   if (!force && existing && Object.keys(existing).length > 0) {
     return existing;
@@ -140,6 +140,7 @@ export const loadGuardrailComplianceMap = async (force = false) => {
     return capabilityMap;
   } catch (e) {
     console.error(`Failed to load guardrail compliance map: ${e?.message}`);
+    if (throwOnError) throw e;
     return existing || {};
   }
 };

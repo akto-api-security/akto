@@ -27,6 +27,9 @@ import (
 	"github.com/akto-api-security/guardrails-service/pkg/metrics"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi/source/endpointshield"
+	"github.com/akto-api-security/guardrails-service/pkg/skipreport"
+	"github.com/akto-api-security/guardrails-service/pkg/threatapi"
+	"github.com/akto-api-security/guardrails-service/pkg/tokenusage"
 	"github.com/akto-api-security/guardrails-service/pkg/validator"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -35,8 +38,10 @@ import (
 
 func main() {
 	cfg := config.LoadConfig()
+	tokenusage.Instrument(scannerAPIURL(), mcp.GetGlobalAPIClient(), mcp.GetGlobalLLMClient())
 
-	logSink := logsink.NewAsyncSink(dbabstractor.NewLogClient())
+	logClient := dbabstractor.NewLogClient()
+	logSink := logsink.NewAsyncSink(logClient)
 	defer logSink.Close()
 
 	logger := initLogger(cfg.LogLevel, logSink)
@@ -45,6 +50,10 @@ func main() {
 	utils.SetLogger(logger)
 
 	auth.InitModuleType(logger, "GUARDRAIL", cfg.DatabaseAbstractorToken, cfg.DatabaseAbstractorURL)
+	mcp.SetThreatRedactionSetting(func() bool {
+		enabled, err := logClient.RedactGuardrailsPayloads()
+		return err != nil || enabled
+	})
 
 	logger.Info("Starting guardrails-service",
 		zap.Int("port", cfg.ServerPort),
@@ -88,6 +97,12 @@ func main() {
 	validatorService, err := validator.NewService(cfg, logger)
 	if err != nil {
 		logger.Fatal("Failed to initialize validator service", zap.Error(err))
+	}
+
+	if skipreport.Enabled() {
+		reporter := skipreport.New(threatapi.NewClient(), logger, auth.AccountIDFromServiceToken())
+		mcp.SetSkipRecorder(reporter.Record)
+		go reporter.Run(context.Background())
 	}
 
 	if cfg.KafkaEnabled {

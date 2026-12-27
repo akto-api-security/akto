@@ -10,10 +10,12 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 
 /**
  * Verifies the akto.guardrails.validations counter GuardrailsClient records on every callValidate.
@@ -37,6 +39,69 @@ public class GuardrailsDecisionMetricTest {
     public void tearDown() {
         Metrics.removeRegistry(registry);
         registry.close();
+    }
+
+    @Test
+    public void sumsOnlyReportedAgentGuardUsageAcrossValidations() {
+        OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain ->
+            new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("test")
+                .header("X-Akto-Model-Calls", "2")
+                .header("X-Akto-Model-Calls-With-Usage", "1")
+                .header("X-Akto-Input-Tokens", "15")
+                .header("X-Akto-Output-Tokens", "2")
+                .body(ResponseBody.create("{\"Allowed\":true}", MediaType.get("application/json"))).build()
+        ).build();
+        GuardrailsClient client = new GuardrailsClient("http://guardrails.test", http, (key, message) -> { });
+        AgentGuardUsage usage = new AgentGuardUsage();
+
+        AgentGuardUsage request = new AgentGuardUsage();
+        assertEquals(Collections.singletonMap("Allowed", true),
+                client.callValidate(new HashMap<>(), ENDPOINT, request));
+        usage.recordValidation(false, request);
+        AgentGuardUsage response = new AgentGuardUsage();
+        client.callValidate(new HashMap<>(), GuardrailsClient.VALIDATE_RESPONSE_ENDPOINT, response);
+        usage.recordValidation(true, response);
+        usage.countReceivedTokens("a", "abc", String::length);
+        Map<String, Object> result = new HashMap<>();
+        usage.addToResponse(result, 42L);
+        assertEquals(42L, result.get("latencyMs"));
+        Map<?, ?> metrics = (Map<?, ?>) result.get("metrics");
+        assertFalse(metrics.containsKey("latencyMs"));
+        assertEquals(30L, metrics.get("agentGuardInputTokens"));
+        assertEquals(4L, metrics.get("agentGuardOutputTokens"));
+        assertEquals(34L, metrics.get("agentGuardTotalTokens"));
+        assertFalse(metrics.containsKey("modelCalls"));
+        assertFalse(((Map<?, ?>) metrics.get("requestValidation")).containsKey("modelCalls"));
+        assertFalse(((Map<?, ?>) metrics.get("responseValidation")).containsKey("modelCalls"));
+        assertEquals(2L, metrics.get("modelCallsWithUsage"));
+        assertEquals(4L, metrics.get("dataIngestionTotalTokens"));
+        assertEquals(1L, ((Map<?, ?>) metrics.get("requestValidation")).get("dataIngestionTokens"));
+        assertEquals(3L, ((Map<?, ?>) metrics.get("responseValidation")).get("dataIngestionTokens"));
+    }
+
+    @Test
+    public void onlyCountsTheValidatedSideEvenWhenCached() {
+        AgentGuardUsage usage = new AgentGuardUsage();
+        AgentGuardUsage response = new AgentGuardUsage();
+        response.add(Headers.of("X-Akto-Model-Calls", "0", "X-Akto-Model-Calls-With-Usage", "0"));
+        usage.recordValidation(true, response);
+        usage.countReceivedTokens("ignored", "abc", String::length);
+        assertFalse(usage.metrics().containsKey("requestValidation"));
+        assertEquals(3L, usage.metrics().get("dataIngestionTotalTokens"));
+        assertEquals(0L, ((Map<?, ?>) usage.metrics().get("responseValidation")).get("agentGuardTotalTokens"));
+    }
+
+    @Test
+    public void distinguishesCachedVerdictsFromUnreportedUsage() {
+        AgentGuardUsage usage = new AgentGuardUsage();
+        usage.add(Headers.of("X-Akto-Model-Calls", "0", "X-Akto-Model-Calls-With-Usage", "0"));
+        assertEquals(Long.valueOf(0), usage.metrics().get("agentGuardTotalTokens"));
+        usage.add(Headers.of("X-Akto-Model-Calls", "1", "X-Akto-Model-Calls-With-Usage", "0",
+                "X-Akto-Input-Tokens", "10", "X-Akto-Output-Tokens", "bad"));
+        assertEquals(", modelCallsWithUsage: 0", usage.logSuffix());
+        usage.markUnavailable();
+        assertEquals("", usage.logSuffix());
     }
 
     /** {@code failure} non-null makes the call throw before any response arrives. */

@@ -148,8 +148,16 @@ public class GuardrailsClient {
         return false;
     }
 
+    static final String VALIDATE_REQUEST_ENDPOINT = "/api/validate/request";
+
+    static final String VALIDATE_RESPONSE_ENDPOINT = "/api/validate/response";
+
     public Map<String, Object> callValidate(Map<String, Object> request, String endpoint) {
-        return execute(endpoint, request, httpClient,
+        return callValidate(request, endpoint, null);
+    }
+
+    Map<String, Object> callValidate(Map<String, Object> request, String endpoint, AgentGuardUsage usage) {
+        return execute(endpoint, request, httpClient, usage,
                 () -> RequestBody.create(objectMapper.writeValueAsString(request), JSON));
     }
 
@@ -160,7 +168,12 @@ public class GuardrailsClient {
      * guardrail pass per chunk) and the same fail-open handling as the JSON validators.
      */
     public Map<String, Object> callValidateFile(Map<String, String> fields, List<FilePart> files, List<String> urls) {
-        return execute(VALIDATE_FILE_ENDPOINT, fields, fileHttpClient,
+        return callValidateFile(fields, files, urls, null);
+    }
+
+    public Map<String, Object> callValidateFile(Map<String, String> fields, List<FilePart> files,
+                                                List<String> urls, AgentGuardUsage usage) {
+        return execute(VALIDATE_FILE_ENDPOINT, fields, fileHttpClient, usage,
                 () -> buildFileBody(fields, files, urls));
     }
 
@@ -201,7 +214,8 @@ public class GuardrailsClient {
 
     /** {@code context} is the caller's request data, read only for path/method/account in logs. */
     @SuppressWarnings("unchecked")
-    private Map<String, Object> execute(String endpoint, Map<String, ?> context, OkHttpClient client, BodySupplier bodySupplier) {
+    private Map<String, Object> execute(String endpoint, Map<String, ?> context, OkHttpClient client,
+                                        AgentGuardUsage usage, BodySupplier bodySupplier) {
         // Single result reference assigned on every return path, so the decision counter is
         // recorded exactly once (in finally) regardless of which branch we exit through.
         Map<String, Object> result = null;
@@ -224,6 +238,7 @@ public class GuardrailsClient {
             Request httpRequest = requestBuilder.build();
 
             try (Response response = client.newCall(httpRequest).execute()) {
+                if (usage != null) usage.add(response.headers());
                 String responseBody = response.body() != null ? response.body().string() : "";
 
                 loggerMaker.infoAndAddToDb("Guardrails response (status {}): {}", response.code(), responseBody);
@@ -248,6 +263,7 @@ public class GuardrailsClient {
             }
 
         } catch (Exception e) {
+            if (usage != null) usage.markUnavailable();
             if (isFailOpenTransportError(e)) {
                 // Preserve fail-open behavior; notifications are asynchronous and rate limited.
                 loggerMaker.warnAndAddToDb(
@@ -352,11 +368,11 @@ public class GuardrailsClient {
     }
 
     public Map<String, Object> callValidateRequest(Map<String, Object> request) {
-        return callValidate(request, "/api/validate/request");
+        return callValidate(request, VALIDATE_REQUEST_ENDPOINT);
     }
 
     public Map<String, Object> callValidateResponse(Map<String, Object> request) {
-        return callValidate(request, "/api/validate/response");
+        return callValidate(request, VALIDATE_RESPONSE_ENDPOINT);
     }
 
     /**

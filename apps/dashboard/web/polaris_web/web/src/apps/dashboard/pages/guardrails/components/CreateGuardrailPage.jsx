@@ -39,7 +39,6 @@ const CreateGuardrailPage = ({
         isPreset,
         initialStep,
         autosave: false,
-        enableBlockedMessageByHeader: true,
     });
 
     useBodyClass('guardrail-page-open');

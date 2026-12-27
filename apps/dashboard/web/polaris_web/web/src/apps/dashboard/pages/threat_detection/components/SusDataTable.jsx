@@ -13,7 +13,7 @@ import { formatActorId, extractRuleViolated, extractBehaviour, isBackfillRefId, 
 import threatDetectionRequests from "../api";
 import { LABELS } from "../constants";
 import { isAgenticSecurityCategory, isApiSecurityCategory, isEndpointSecurityCategory, mapLabel } from "../../../../main/labelHelper";
-import { fetchEndpointShieldUsernameMap, getUsernameForCollection, getBrowserExtensionActorEmail } from "../../observe/api_collections/endpointShieldHelper";
+import { resolveSkillCollectionId, fetchEndpointShieldUsernameMap, getUsernameForCollection, getBrowserExtensionActorEmail } from "../../observe/api_collections/endpointShieldHelper";
 import IpReputationScore from "./IpReputationScore";
 import guardrailApi from "../../guardrails/api";
 import { buildApprovedByPolicy, isServerApproved } from "../../guardrails/utils";
@@ -365,18 +365,9 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
     setApproveRow(x);
   };
 
-  // Threat events for skills carry the threat/traffic collection id in `apiCollectionId`, which is
-  // NOT the inventory collection that renders the skill content. That inventory collection is keyed
-  // by host, so resolve it by reverse-looking up the host in hostNameMap / collectionsMap.
-  const resolveSkillCollectionId = (host) => {
-    if (!host || host === '-') return null;
-    const match = (map) => Object.keys(map || {}).find((id) => map[id] === host);
-    return match(hostNameMap) || match(collectionsMap) || null;
-  };
-
   // Open the skill-content page (inventory ApiDetails flyout, Values tab) for a skill threat row.
   const openSkillContent = (x) => {
-    const collectionId = resolveSkillCollectionId(x?.host);
+    const collectionId = resolveSkillCollectionId(x?.host, hostNameMap, collectionsMap);
     if (!collectionId) {
       func.setToast(true, true, "Could not find the skill collection for this host");
       return;

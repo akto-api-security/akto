@@ -460,6 +460,7 @@ class AktoClient:
         username = get_username()
 
         tags = {
+            "event_type": "user_prompt",
             "gen-ai": "Gen AI",
             "ai-agent": "hermes",
             "source": self.config.context_source

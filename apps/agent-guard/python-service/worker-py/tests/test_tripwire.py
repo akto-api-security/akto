@@ -14,6 +14,8 @@ import llm_scanner
 import model_map
 import providers
 import scan_handler
+import tripwire_shadow
+from app import ScanRequest
 from llm_scanner import LLMScanner
 from providers import (
     TripwireProvider,
@@ -577,11 +579,21 @@ async def test_a_disagreement_stores_the_prompt(llm_risk, trip_score):
     assert record["text"] == PROMPT
 
 
-@pytest.mark.parametrize("llm_risk,trip_score", [(0.95, 0.99), (0.02, 0.01)])
-async def test_an_agreement_never_stores_the_prompt(llm_risk, trip_score):
-    await _scan_text(PROMPT, llm=_llm(llm_risk), trip=_trip(trip_score))
+async def test_a_safe_agreement_omits_the_prompt():
+    await _scan_text(PROMPT, llm=_llm(0.02), trip=_trip(0.01))
     [record] = BLOBS
     assert "text" not in record and "ignore all previous" not in json.dumps(record)
+
+
+@pytest.mark.parametrize("provider,retain", [("gemma", True), ("gemma_fast_arbiter", True), ("bedrock", False)])
+async def test_joint_attack_prompt_retention(provider, retain):
+    FakeScanner.script = {provider: _llm(0.95), "tripwire": _trip(0.99)}
+    config = {"modelConfigs": [{"provider": provider, "modelRole": "FINAL_ARBITER"}]}
+    await model_map.ModelMapScanner("PromptInjection", "prompt", PROMPT, config).run()
+    await asyncio.sleep(0.01)
+    [record] = BLOBS
+    assert record["tripwire"]["is_attack"] and record["scan"]["blocked"]
+    assert record.get("text") == (PROMPT if retain else None)
 
 
 async def test_the_scan_requests_agent_host_is_stored():
@@ -662,6 +674,15 @@ async def test_tripwire_observes_toxicity_input_only_when_its_flag_is_on(monkeyp
     assert "tripwire" not in FakeScanner.calls
 
 
+async def test_joint_toxicity_flags_omit_the_prompt(monkeypatch):
+    monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "true")
+    await _scan(_llm(0.95), _tox(0.9, True), scanner="Toxicity")
+    await asyncio.sleep(0.01)
+    [record] = BLOBS
+    assert record["tripwire"]["is_toxic"] and record["scan"]["blocked"]
+    assert "text" not in record
+
+
 @pytest.mark.parametrize("trip,stored", [(_tox(0.9, True), True), (_tox(0.1, False), False)])
 async def test_a_toxicity_answer_is_stored_with_the_settings_it_was_judged_at(monkeypatch, trip, stored):
     monkeypatch.setattr(settings, "TRIPWIRE_TOXICITY_ENABLED", "true")
@@ -692,3 +713,60 @@ async def test_a_toxicity_answer_is_stored_with_the_settings_it_was_judged_at(mo
     }
     assert record["harmful_categories"] == {"insults": "MEDIUM"}
     assert ("text" in record) is stored  # the prompt only when Tripwire flagged what the scan allowed
+
+
+@pytest.mark.parametrize("mode", ["ok", "error", "timeout", "busy", "off"])
+async def test_context_shadow_is_independent_of_verdict_and_preserves_baseline(monkeypatch, mode):
+    monkeypatch.setattr(settings, "TRIPWIRE_CONTEXT_SHADOW", "false" if mode == "off" else "true")
+    monkeypatch.setattr(settings, "TRIPWIRE_TIMEOUT_MS", "100")
+    if mode == "busy":
+        monkeypatch.setattr(tripwire_shadow, "_slots", asyncio.Semaphore(0))
+    sent = []
+
+    async def handle(request):
+        sent.append(json.loads(request.content))
+        if mode == "timeout":
+            await asyncio.sleep(1)
+        return httpx.Response(503 if mode == "error" else 200, json={"attack_score": 0.96, "is_attack": True})
+
+    provider = TripwireProvider("http://test")
+    provider._shadow_http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(model_map, "tripwire_provider", lambda: provider)
+    FakeScanner.script = {"bedrock": _llm(0.02), "tripwire": _trip(0.03)}
+    metadata = {"source": "agent_message", "event_type": "tool_call", "tool_name": "Grep"}
+    payload = ScanRequest(
+        scanner_name="PromptInjection",
+        text="original",
+        context={**metadata, "integration": "cursor", "session_id": "secret", "content": "wrong"},
+        config={"modelConfigs": [{"provider": "bedrock", "modelRole": "FINAL_ARBITER"}]},
+    )
+    pending = []
+    result = await scan_handler.scan_payload(payload.model_dump(), schedule_fn=pending.append)
+    assert result["is_valid"] and not sent and "context_shadow" not in result["details"]
+    while pending:
+        await pending.pop(0)
+    [record] = BLOBS
+    assert record["tripwire"]["is_attack"] is False and "text" not in record
+    assert "secret" not in json.dumps(record)
+    assert sent == ([] if mode in ("busy", "off") else [{"state": {**metadata, "content": "original"}}])
+    if mode == "off":
+        assert "context_shadow" not in record
+    else:
+        assert record["context_shadow"]["integration"] == "cursor"
+        assert record["context_shadow"]["status"] == mode
+        if mode == "ok":
+            assert record["context_shadow"]["is_attack"] is True
+        else:
+            assert "is_attack" not in record["context_shadow"]
+
+
+def test_shadow_metadata_fails_back_on_unknown_events_and_drops_untrusted_fields():
+    for value in (None, [], "bad", {}, {"integration": "claude_code_cli", "event_type": "tool_result"}):
+        assert tripwire_shadow.prompt_metadata(value) is None
+    user = {"source": "user", "event_type": "user_prompt"}
+    for name in ("claude_code_cli", "codex_cli", "future-agent", "mcp"):
+        expected = {"integration": name, **user}
+        assert tripwire_shadow.prompt_metadata({**expected, "tool_name": "Read"}) == expected
+    for invalid in (None, "", "secret@example.org", "a" * 129, {}):
+        assert tripwire_shadow.prompt_metadata({**user, "integration": invalid}) is None
+    assert tripwire_shadow.prompt_metadata({**user, "integration": "cursor", "source": "tool_output"}) is None

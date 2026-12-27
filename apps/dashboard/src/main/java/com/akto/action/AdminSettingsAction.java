@@ -134,6 +134,9 @@ public class AdminSettingsAction extends UserAction {
     private boolean blockLogs;
     @Setter
     @Getter
+    private Boolean redactGuardrailsPayloads;
+    @Setter
+    @Getter
     private List<String> filterLogPolicy;
     @Setter
     @Getter
@@ -623,6 +626,24 @@ public class AdminSettingsAction extends UserAction {
             return SUCCESS.toUpperCase();
         } catch (Exception e) {
             logger.error("Error updating block logs setting", e);
+            return ERROR.toUpperCase();
+        }
+    }
+
+    public String updateGuardrailsRedaction() {
+        if (redactGuardrailsPayloads == null) {
+            addActionError("Guardrails payload redaction setting is required");
+            return ERROR.toUpperCase();
+        }
+        try {
+            AccountSettingsDao.instance.getMCollection().updateOne(
+                AccountSettingsDao.generateFilter(),
+                Updates.set(AccountSettings.REDACT_GUARDRAILS_PAYLOADS, redactGuardrailsPayloads),
+                new UpdateOptions().upsert(true)
+            );
+            return SUCCESS.toUpperCase();
+        } catch (Exception e) {
+            logger.error("Error updating Guardrails payload redaction", e);
             return ERROR.toUpperCase();
         }
     }

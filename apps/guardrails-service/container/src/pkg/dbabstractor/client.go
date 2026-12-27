@@ -2,6 +2,7 @@ package dbabstractor
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/akto-api-security/akto-endpoint-shield/mcp/localization"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
 	"go.uber.org/zap"
 )
@@ -239,6 +241,10 @@ func (c *Client) FetchApiCollections() ([]byte, error) {
 
 // SendRequest sends a generic request to database-abstractor service
 func (c *Client) SendRequest(method, endpoint string, body interface{}) ([]byte, error) {
+	return c.sendRequest(context.Background(), method, endpoint, body)
+}
+
+func (c *Client) sendRequest(ctx context.Context, method, endpoint string, body any) ([]byte, error) {
 	url := c.baseURL + endpoint
 
 	var reqBody io.Reader
@@ -250,7 +256,7 @@ func (c *Client) SendRequest(method, endpoint string, body interface{}) ([]byte,
 		reqBody = bytes.NewBuffer(jsonData)
 	}
 
-	req, err := http.NewRequest(method, url, reqBody)
+	req, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -351,4 +357,26 @@ func (c *Client) FetchMcpAllowedHostList() ([]byte, error) {
 		zap.String("responsePreview", string(body[:min(len(body), 500)])))
 
 	return body, nil
+}
+
+func (c *Client) FetchTranslation(ctx context.Context, key localization.Key) (string, error) {
+	data, err := c.sendRequest(ctx, http.MethodPost, "/fetchGuardrailTranslation", key)
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		TranslatedMessage string `json:"translatedMessage"`
+	}
+	if err = json.Unmarshal(data, &result); err != nil {
+		return "", err
+	}
+	return result.TranslatedMessage, nil
+}
+
+func (c *Client) SaveTranslation(ctx context.Context, key localization.Key, message string) error {
+	_, err := c.sendRequest(ctx, http.MethodPost, "/saveGuardrailTranslation", struct {
+		localization.Key
+		TranslatedMessage string `json:"translatedMessage"`
+	}{key, message})
+	return err
 }

@@ -1,11 +1,16 @@
 package com.akto.action.threat_detection;
 
+import com.akto.billing.UsageMetricUtils;
 import com.akto.dao.ApiCollectionsDao;
+import com.akto.dao.context.Context;
 import com.akto.dto.ApiCollection;
+import com.akto.log.LoggerMaker;
+import com.akto.log.LoggerMaker.LogDb;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailActionCountsResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailActionCountsResponse.ActionCounts;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailHostPolicyCountsResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailPolicyCountsResponse;
+import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailSkippedChecksResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailTriageTimeResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListMaliciousRequestsResponse;
 import com.akto.service.guardrails.GuardrailOverviewHeatmap;
@@ -30,6 +35,8 @@ import java.util.Map;
 public class GuardrailOverviewAction extends AbstractThreatDetectionAction {
 
   private static final String UNKNOWN_AGENT = "Unknown agent";
+  static final String SKIPPED_CHECKS_FEATURE = "GUARDRAIL_SKIPPED_CHECKS";
+  private static final LoggerMaker loggerMaker = new LoggerMaker(GuardrailOverviewAction.class, LogDb.DASHBOARD);
 
   @Getter @Setter private int startTimestamp;
   @Getter @Setter private int endTimestamp;
@@ -49,6 +56,11 @@ public class GuardrailOverviewAction extends AbstractThreatDetectionAction {
 
   // median time to triage
   @Getter private Map<String, Object> triage = triageTime(0, 0);
+
+  // skipped checks (also uses rows and totalRows)
+  @Getter private long totalChecks;
+  @Getter private int lastReportedAt;
+  @Getter private boolean restricted;
 
   // A user limited to specific collections only sees their own agents. When the backend cannot scope to
   // them there is nothing safe to show, so the panels come back empty rather than account-wide.
@@ -254,5 +266,47 @@ public class GuardrailOverviewAction extends AbstractThreatDetectionAction {
     this.rows = cases;
     this.totalRows = resp.getTotal();
     return SUCCESS.toUpperCase();
+  }
+
+  // Checks that could not run, per policy, rule and reason: a page of them and the totals.
+  public String fetchGuardrailSkippedChecks() {
+    if (!isSkippedChecksGranted()) {
+      addActionError("Skipped checks are not enabled for this account");
+      return "FORBIDDEN";
+    }
+    // Skip counts are not kept per agent, so they cannot be narrowed to a limited user's own.
+    if (isLimitedToOwnAgents()) {
+      this.restricted = true;
+      return SUCCESS.toUpperCase();
+    }
+
+    long start = System.currentTimeMillis();
+    FetchGuardrailSkippedChecksResponse resp =
+        postDashboardApi("get_guardrail_skipped_checks", overviewBody(null), FetchGuardrailSkippedChecksResponse.class);
+    if (resp == null) {
+      loggerMaker.errorAndAddToDb("[SkippedChecks] dashboard read failed, account " + Context.accountId.get()
+          + " durationMs " + (System.currentTimeMillis() - start), LogDb.DASHBOARD);
+      return couldNotLoad("skipped checks");
+    }
+
+    List<Map<String, Object>> skipped = new ArrayList<>();
+    for (FetchGuardrailSkippedChecksResponse.SkippedCheckCount check : resp.getRowsList()) {
+      Map<String, Object> row = new HashMap<>();
+      row.put("policy", check.getPolicy());
+      row.put("rule", check.getRule());
+      row.put("reason", check.getReason());
+      row.put("count", check.getCount());
+      row.put("lastHour", check.getLastHour());
+      skipped.add(row);
+    }
+    this.rows = skipped;
+    this.totalRows = resp.getTotalRows();
+    this.totalChecks = resp.getTotalChecks();
+    this.lastReportedAt = resp.getLastReportedAt();
+    return SUCCESS.toUpperCase();
+  }
+
+  protected boolean isSkippedChecksGranted() {
+    return UsageMetricUtils.getFeatureAccessSaas(Context.accountId.get(), SKIPPED_CHECKS_FEATURE).getIsGranted();
   }
 }

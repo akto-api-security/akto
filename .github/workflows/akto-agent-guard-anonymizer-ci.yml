@@ -35,3 +35,21 @@ jobs:
 
       - name: pytest
         run: pytest -q
+
+  test-multilingual:
+    name: Test with baked multilingual model
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: apps/agent-guard/python-service/anonymizer-container
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build anonymizer test image
+        run: docker build --target test --tag akto-anonymizer-test .
+
+      - name: Run pytest with multilingual mode enabled
+        run: |
+          docker run --rm --network none \
+            -e ANONYMIZER_MULTILINGUAL_ENABLED=true \
+            akto-anonymizer-test

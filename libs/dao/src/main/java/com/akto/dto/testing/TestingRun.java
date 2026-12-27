@@ -76,6 +76,10 @@ public class TestingRun {
     // Free text for smart testing (values to use, or to look up), sent with each smart test as userPrompt.
     public static final String AUTOMATED_TESTS_CUSTOM_PROMPT = "automatedTestsCustomPrompt";
     private String automatedTestsCustomPrompt;
+    // Whether this run's smart testing reads and adds to memory of earlier scans of each host (sent as useMemory).
+    // Null: smart testing's own default.
+    public static final String USE_SMART_TESTING_MEMORY = "useSmartTestingMemory";
+    private Boolean useSmartTestingMemory;
     // The smart agent chosen for this run's smart testing (a copy); mini-testing sends it with every smart test.
     // Null: smart testing exactly as before.
     private SmartAgentConfig smartAgentConfig;
@@ -350,6 +354,14 @@ public class TestingRun {
 
     public void setAutomatedTestsCustomPrompt(String automatedTestsCustomPrompt) {
         this.automatedTestsCustomPrompt = automatedTestsCustomPrompt;
+    }
+
+    public Boolean getUseSmartTestingMemory() {
+        return useSmartTestingMemory;
+    }
+
+    public void setUseSmartTestingMemory(Boolean useSmartTestingMemory) {
+        this.useSmartTestingMemory = useSmartTestingMemory;
     }
 
     @Override

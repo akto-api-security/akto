@@ -54,6 +54,12 @@ public final class SmartTestingInputs {
         templates.clear();
     }
 
+    /** The run's choice about memory of earlier scans, sent as useMemory; null sends nothing (smart testing's default). */
+    public static Map<String, Object> withMemoryChoice(Map<String, Object> inputs, Boolean useMemory) {
+        if (inputs != null && useMemory != null) inputs.put("useMemory", useMemory);
+        return inputs;
+    }
+
     /** The request fields for one smart test: the template, the account's models and the account id. */
     public static Map<String, Object> forTest(String testSubType, List<Map<String, Object>> agentModels) {
         Integer accountId = Context.accountId.get();

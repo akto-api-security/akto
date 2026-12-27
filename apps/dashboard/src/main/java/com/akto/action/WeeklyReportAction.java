@@ -5,6 +5,7 @@ import com.akto.utils.crons.WeeklyReportCron;
 import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.akto.utils.weekly_report.WeeklyReportTimes;
+import com.akto.utils.weekly_report.WeeklyReportPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Getter;
 import lombok.Setter;
@@ -32,14 +33,22 @@ public class WeeklyReportAction extends UserAction {
     @Getter private String pdf;           // base64, once COMPLETED
     @Getter private String error;
 
+    @Getter private boolean allowed;
+
+    public String weeklyReportAccess() {
+        WeeklyReportCategory category = WeeklyReportCategory.fromContextSource(Context.contextSource.get());
+        allowed = WeeklyReportPolicy.canView(getSUser(), Context.accountId.get(), category);
+        return SUCCESS.toUpperCase();
+    }
+
     public String downloadWeeklyReportPdf() {
         WeeklyReportCategory category = WeeklyReportCategory.fromContextSource(Context.contextSource.get());
         if (category == null) {
             addActionError("This dashboard has no weekly report");
             return ERROR.toUpperCase();
         }
-        if (!category.isEnabledFor(Context.accountId.get())) {
-            addActionError("The weekly report is not enabled for this account");
+        if (!WeeklyReportPolicy.canView(getSUser(), Context.accountId.get(), category)) {
+            addActionError("Weekly report access is not available");
             return "FORBIDDEN";
         }
         return StringUtils.isBlank(jobId) ? start(category) : poll();
@@ -50,7 +59,8 @@ public class WeeklyReportAction extends UserAction {
         jobId = newJobId();
         long started = System.nanoTime();
         try {
-            PDFDownloadService.startWeeklyDownload(jobId, WeeklyReportCron.reportUrl(category, weekStart), getSUser());
+            String reportUrl = WeeklyReportCron.reportUrl(category, weekStart);
+            PDFDownloadService.startWeeklyDownload(jobId, reportUrl, getSUser());
         } catch (Exception e) {
             WeeklyReportLog.job(jobId, "MANUAL", "SUBMIT", "FAILED", started, WeeklyReportLog.failureReason(e));
             addActionError("Could not start the PDF. Try again in a moment.");

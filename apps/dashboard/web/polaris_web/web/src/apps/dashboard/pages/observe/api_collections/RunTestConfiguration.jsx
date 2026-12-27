@@ -479,6 +479,14 @@ const RunTestConfiguration = ({ testRun, setTestRun, runTypeOptions, hourlyTimes
                             onChange={(automatedTestsCustomPrompt) => setTestRun(prev => ({ ...prev, automatedTestsCustomPrompt: automatedTestsCustomPrompt }))}
                         />
                     }
+                    {testRun.runAutomatedTests &&
+                        <Checkbox
+                            label="Use what earlier scans learned about these hosts"
+                            helpText="Smart testing reads and adds to its memory of each host: requests that worked, rules for calling the API, earlier results. Turn off to test without it; nothing from this run is kept either."
+                            checked={testRun.useSmartTestingMemory !== false}
+                            onChange={(val) => setTestRun(prev => ({ ...prev, useSmartTestingMemory: val }))}
+                        />
+                    }
                 </VerticalStack>
             )}
             { (window?.STIGG_FEATURE_WISE_ALLOWED?.CLEAN_UP_TESTING_RESOURCES?.isGranted === true) && (

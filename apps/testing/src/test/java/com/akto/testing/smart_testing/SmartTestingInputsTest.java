@@ -83,6 +83,15 @@ public class SmartTestingInputsTest {
     }
 
     @Test
+    public void theRunsMemoryChoiceIsSentOnlyWhenTheTesterMadeOne() {
+        Map<String, Object> off = SmartTestingInputs.withMemoryChoice(new HashMap<>(), false);
+        assertEquals(false, off.get("useMemory"));
+        Map<String, Object> on = SmartTestingInputs.withMemoryChoice(new HashMap<>(), true);
+        assertEquals(true, on.get("useMemory"));
+        assertFalse(SmartTestingInputs.withMemoryChoice(new HashMap<>(), null).containsKey("useMemory"));
+    }
+
+    @Test
     public void templatesAreReadOncePerAccountAndTemplate() {
         Context.accountId.set(111);
         SmartTestingInputs.forTest("SMART_X", null);

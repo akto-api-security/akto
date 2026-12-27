@@ -1,11 +1,11 @@
 // Data for the Argus weekly report, built only from existing dashboard APIs.
 // Every call runs as Argus: the page sets the dashboard category from ?category=AGENTIC first.
+import { testsRun, openBySeverity } from '../weekly_report/shared'
 import dashboardApi from '../dashboard/api'
 import threatApi from '../threat_detection/api'
 import testingApi from '../testing/api'
 import issuesApi from '../issues/api'
 import { DAY, WEEK, SEVERITIES, settle } from '../weekly_report/shared'
-
 const TREND_WEEKS = 8
 const TOP_FINDINGS = 5
 const RUNS_TO_SCAN = 10
@@ -16,19 +16,9 @@ const sum = (arr) => arr.reduce((a, b) => a + (b || 0), 0)
 const guardrailTotal = (t) => (t ? (t.blocked || 0) + (t.alerted || 0) + (t.flagged || 0) : 0)
 // pass + fail. Not skip: the backend counts a result as skipped whenever it has an errors list, even an
 // empty one, so skip overlaps pass.
-const testsRun = (rows) => sum((rows || []).map((r) => (r.pass || 0) + (r.fail || 0)))
+
 // fetchCategoryWiseScores returns the rows as the JSON root.
 const scoreRows = (resp) => (Array.isArray(resp) ? resp : resp?.categoryWiseScores || [])
-
-function openBySeverity(severityInfo) {
-    const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }
-    Object.values(severityInfo || {}).forEach((bySeverity) => {
-        Object.entries(bySeverity || {}).forEach(([sev, n]) => {
-            if (counts[sev] !== undefined) counts[sev] += n || 0
-        })
-    })
-    return counts
-}
 
 // Adds the guardrail's per-day blocked counts into 8 weekly buckets ending with the report week.
 function weeklyBlocked(days, weekStart) {
@@ -90,6 +80,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
 
     const { data, errors } = await settle({
         postureSummary: () => dashboardApi.fetchArgusPostureSummary(weekStart, weekEnd, null, weekEnd),
+        compliance: () => dashboardApi.fetchWeeklyReportCompliance(weekStart, weekEnd),
         guardrailThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, {}),
         guardrailLastWeek: () => threatApi.fetchGuardrailActionCounts(prevStart, prevEnd, {}),
         promptInjectionThisWeek: () => threatApi.fetchGuardrailActionCounts(weekStart, weekEnd, PROMPT_INJECTION_FILTER),
@@ -155,11 +146,12 @@ export async function fetchArgusWeeklyReport(weekStart) {
             coveragePercent: kpiValue(summary, 'protectionCoverage'),
             highRisk: kpiValue(summary, 'highRiskAgents'),
         },
+        // null when the call failed, so a failure is not reported as "no tests ran".
         redTeam: {
-            testsRun: testsRun(redThis),
-            testsRunLastWeek: testsRun(redLast),
-            failed: sum(redThis.map((r) => r.fail)),
-            categories: categoryRows(redThis, redLast, subCategoryMap),
+            testsRun: errors.redTeamThisWeek ? null : testsRun(redThis),
+            testsRunLastWeek: errors.redTeamLastWeek ? null : testsRun(redLast),
+            failed: errors.redTeamThisWeek ? null : sum(redThis.map((r) => r.fail)),
+            categories: errors.redTeamThisWeek ? null : categoryRows(redThis, redLast, subCategoryMap),
         },
         promptInjection: {
             blocked: data.promptInjectionThisWeek?.total?.blocked ?? null,
@@ -169,13 +161,13 @@ export async function fetchArgusWeeklyReport(weekStart) {
             violations: data.guardrailThisWeek ? guardrailTotal(data.guardrailThisWeek.total) : null,
             violationsLastWeek: data.guardrailLastWeek ? guardrailTotal(data.guardrailLastWeek.total) : null,
             thisWeek: data.guardrailThisWeek?.total || null,
-            trend: data.guardrailTrend ? weeklyBlocked(data.guardrailTrend.days, weekStart) : [],
+            trend: data.guardrailTrend ? weeklyBlocked(data.guardrailTrend.days, weekStart) : null,
             topPolicies: data.topPolicies?.rows || [],
         },
         findings: {
             open: data.openSeverity ? openBySeverity(data.openSeverity.severityInfo) : null,
             newThisWeek: newBySeverity,
-            top: (data.topFindings?.issues || []).map((issue) => {
+            top: errors.topFindings ? null : (data.topFindings?.issues || []).map((issue) => {
                 const sc = subCategoryMap[issue.id?.testSubCategory]
                 return {
                     name: sc?.testName || issue.id?.testSubCategory,
@@ -193,6 +185,7 @@ export async function fetchArgusWeeklyReport(weekStart) {
             endTimestamp: runEnd(latestRun),
             state: latestRun.state,
         } : null,
+        compliance: errors.compliance ? null : (data.compliance?.response || data.compliance || null),
         raw: data,
         errors,
     }

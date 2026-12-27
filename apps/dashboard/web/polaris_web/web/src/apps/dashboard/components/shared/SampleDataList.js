@@ -13,6 +13,7 @@ import func from '../../../../util/func';
 import { getDashboardCategory, mapLabel, isAgenticSecurityCategory, isEndpointSecurityCategory, isApiSecurityCategory } from '../../../main/labelHelper';
 import transform from './customDiffEditor';
 import { filterLocatableSegments } from './vulnerabilityEvidence';
+import { detectionLines } from './detectionLines';
 
 // Evidence panel is internal-only until the feature is generally available.
 const SHOW_VULNERABILITY_EVIDENCE = func.isAktoUser();
@@ -37,8 +38,9 @@ function SchemaValidationError({ sampleData}) {
     }
 
     const isGuardrails = isAgenticSecurityCategory() || isEndpointSecurityCategory();
-    const visibleErrors = (isGuardrails && !expanded) ? schemaValidationErrors.slice(0, 1) : schemaValidationErrors;
-    const hiddenCount = schemaValidationErrors.length - 1;
+    const lines = isGuardrails ? detectionLines(schemaValidationErrors) : schemaValidationErrors.map(error => error?.message);
+    const visibleLines = (isGuardrails && !expanded) ? lines.slice(0, 1) : lines;
+    const hiddenCount = lines.length - 1;
 
     return (
         <VerticalStack gap={"4"}>
@@ -47,8 +49,8 @@ function SchemaValidationError({ sampleData}) {
                 status="critical"
             >
                 <List type="bullet">
-                    {visibleErrors.map((error, index) => {
-                        return <List.Item key={index}>{error?.message}</List.Item>
+                    {visibleLines.map((line, index) => {
+                        return <List.Item key={index}>{line}</List.Item>
                     })}
                     {isGuardrails && hiddenCount > 0 && (
                         <List.Item>

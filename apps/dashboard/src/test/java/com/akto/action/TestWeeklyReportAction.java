@@ -21,34 +21,90 @@ import javax.servlet.http.HttpSession;
 
 import org.apache.struts2.ActionContext;
 import org.json.JSONObject;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.MockedStatic;
 
 import com.akto.ApiRequest;
 import com.akto.billing.UsageMetricUtils;
+import com.akto.dao.RBACDao;
+import com.akto.dao.RbacCacheVersionDao;
 import com.akto.dao.context.Context;
+import com.akto.dto.Config.WeeklyReportConfig;
+import com.akto.dto.RBAC;
 import com.akto.dto.User;
+import com.akto.dto.UserAccountEntry;
 import com.akto.dto.billing.FeatureAccess;
 import com.akto.util.DashboardMode;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 import com.akto.utils.Token;
+import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportLog;
+import com.akto.utils.weekly_report.WeeklyReportPolicy;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 
 public class TestWeeklyReportAction {
 
+    private MockedStatic<RBACDao> roles;
+    private MockedStatic<RbacCacheVersionDao> cache;
+    private MockedStatic<WeeklyReportPolicy> policy;
+    private final WeeklyReportConfig config = new WeeklyReportConfig();
+
+    private User admin() {
+        User user = new User();
+        user.setId(7);
+        user.setLogin("report-admin");
+        user.setAccounts(Collections.singletonMap("1000000", new UserAccountEntry(1_000_000)));
+        return user;
+    }
+
+    private WeeklyReportAction actionForAdmin() {
+        WeeklyReportAction action = new WeeklyReportAction();
+        action.setSession(Collections.singletonMap("user", admin()));
+        return action;
+    }
+
+    @After
+    public void closeMocks() {
+        roles.close();
+        cache.close();
+        policy.close();
+        Context.resetContextThreadLocals();
+    }
+
     @Before
     public void setup() {
+        roles = mockStatic(RBACDao.class);
+        roles.when(() -> RBACDao.getCurrentRoleForUser(7, 1_000_000)).thenReturn(RBAC.Role.ADMIN);
+        cache = mockStatic(RbacCacheVersionDao.class);
+        policy = mockStatic(WeeklyReportPolicy.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        policy.when(WeeklyReportPolicy::load).thenReturn(config);
         Context.accountId.set(1_000_000);
         Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
     }
 
     @Test
     public void manualDownloadUsesTheCurrentLoginAndAccount() throws Exception {
-        User user = new User();
+        assertSessionDownload(CONTEXT_SOURCE.AGENTIC);
+    }
+
+    @Test
+    public void apiSecurityUsesTheSamePrinterAndSession() throws Exception {
+        assertSessionDownload(CONTEXT_SOURCE.API);
+    }
+
+    @Test
+    public void apiSecurityUsesItsOwnScheduledCategory() {
+        assertEquals(WeeklyReportCategory.API, WeeklyReportCategory.fromContextSource(CONTEXT_SOURCE.API));
+        assertEquals(WeeklyReportCategory.API, WeeklyReportCategory.fromName("API"));
+    }
+
+    private void assertSessionDownload(CONTEXT_SOURCE source) throws Exception {
+        Context.contextSource.set(source);
+        User user = admin();
         user.setLogin("report-admin");
-        WeeklyReportAction action = new WeeklyReportAction();
+        WeeklyReportAction action = actionForAdmin();
         action.setSession(Collections.singletonMap("user", user));
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpSession session = mock(HttpSession.class);
@@ -65,6 +121,7 @@ public class TestWeeklyReportAction {
             mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
             grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
                     .thenReturn(FeatureAccess.fullAccess);
+            roles.when(() -> RBACDao.getCurrentRoleForUser(user.getId(), 1_000_000)).thenReturn(RBAC.Role.ADMIN);
             tokens.when(() -> Token.generateAccessToken(user.getLogin(), "true")).thenReturn("login-token");
             client.when(() -> ApiRequest.postRequest(anyMap(), anyString(), anyString())).thenAnswer(call -> {
                 payload.set(new JSONObject((String) call.getArgument(2)));
@@ -77,11 +134,11 @@ public class TestWeeklyReportAction {
         }
         JSONObject job = payload.get();
         assertEquals(action.getJobId(), job.getString("reportId"));
-        assertTrue(job.getString("reportUrl").contains("/dashboard/argus/report/weekly?category=AGENTIC&week="));
+        assertTrue(job.getString("reportUrl").contains(WeeklyReportCategory.fromContextSource(source).getReportPath() + "?category=" + source.name() + "&week="));
         assertEquals("login-token", job.getString("accessToken"));
         assertEquals("current-session", job.getString("jsessionId"));
         assertEquals(1_000_000, job.getInt("accountId"));
-        assertEquals("AGENTIC", job.getString("contextSource"));
+        assertEquals(source.name(), job.getString("contextSource"));
         assertFalse(job.has("reportToken"));
     }
 
@@ -102,14 +159,17 @@ public class TestWeeklyReportAction {
 
     @Test
     public void manualPollLogsTerminalFailureWithoutChangingTheResponse() {
-        WeeklyReportAction action = new WeeklyReportAction();
+        WeeklyReportAction action = actionForAdmin();
         String id = "0123456789abcdef0123abcdef123456";
         action.setJobId(id);
         String message = "Report navigation failed: 403 /dashboard/argus/report/weekly";
         var pending = JsonNodeFactory.instance.objectNode().put("status", "IN_PROGRESS");
         var failed = JsonNodeFactory.instance.objectNode().put("status", "FAILED").put("message", message);
-        try (MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class);
+        try (MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class);
              MockedStatic<WeeklyReportLog> logs = mockStatic(WeeklyReportLog.class)) {
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.fullAccess);
             client.when(() -> ApiRequest.postRequest(anyMap(), anyString(), anyString())).thenReturn(pending, failed);
             logs.when(() -> WeeklyReportLog.printerFailure(failed)).thenCallRealMethod();
             assertEquals("SUCCESS", action.downloadWeeklyReportPdf());
@@ -124,10 +184,14 @@ public class TestWeeklyReportAction {
 
     @Test
     public void onlyRandomJobIdsCanBePolled() {
-        WeeklyReportAction action = new WeeklyReportAction();
+        WeeklyReportAction action = actionForAdmin();
         action.setJobId("6b114715e0db086fdf163754");   // an ObjectId: guessable, not one we hand out
-        assertEquals("ERROR", action.downloadWeeklyReportPdf());
-        assertNull(action.getPdf());
+        try (MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class)) {
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.fullAccess);
+            assertEquals("ERROR", action.downloadWeeklyReportPdf());
+            assertNull(action.getPdf());
+        }
     }
 
     @Test
@@ -142,16 +206,72 @@ public class TestWeeklyReportAction {
     }
 
     @Test
-    public void dashboardsWithoutAWeeklyReportAreRefused() {
+    public void apiSecurityRequiresItsOwnAdminRoleForSubmitAndPoll() {
         Context.contextSource.set(CONTEXT_SOURCE.API);
-        WeeklyReportAction action = new WeeklyReportAction();
+        WeeklyReportAction action = actionForAdmin();
+        User user = admin();
+        action.setSession(Collections.singletonMap("user", user));
+        try (MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            roles.when(() -> RBACDao.getCurrentRoleForUser(user.getId(), 1_000_000)).thenReturn(RBAC.Role.MEMBER);
+            assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+            action.setJobId("0123456789abcdef0123abcdef123456");
+            assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+            client.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    public void apiAdminNeedsWeeklyEntitlementOnSaasForSubmitAndPoll() {
+        Context.contextSource.set(CONTEXT_SOURCE.API);
+        WeeklyReportAction action = actionForAdmin();
+        User user = admin();
+        action.setSession(Collections.singletonMap("user", user));
+        try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
+             MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            mode.when(DashboardMode::isLocalDeployment).thenReturn(true);
+            mode.when(DashboardMode::isSaasDeployment).thenReturn(true);
+            roles.when(() -> RBACDao.getCurrentRoleForUser(user.getId(), 1_000_000)).thenReturn(RBAC.Role.ADMIN);
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(1_000_000, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
+                    .thenReturn(FeatureAccess.noAccess);
+            assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+            action.setJobId("0123456789abcdef0123abcdef123456");
+            assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+            client.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    public void apiAdminCanPollTheSameCompletedJob() {
+        Context.contextSource.set(CONTEXT_SOURCE.API);
+        WeeklyReportAction action = actionForAdmin();
+        User user = admin();
+        action.setSession(Collections.singletonMap("user", user));
+        action.setJobId("0123456789abcdef0123abcdef123456");
+        try (MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(1_000_000, WeeklyReportCategory.WEEKLY_REPORT_FEATURE))
+                    .thenReturn(FeatureAccess.fullAccess);
+            roles.when(() -> RBACDao.getCurrentRoleForUser(user.getId(), 1_000_000)).thenReturn(RBAC.Role.ADMIN);
+            client.when(() -> ApiRequest.postRequest(anyMap(), anyString(), anyString())).thenReturn(
+                    JsonNodeFactory.instance.objectNode().put("status", "COMPLETED").put("base64PDF", "JVBERg=="));
+            assertEquals("SUCCESS", action.downloadWeeklyReportPdf());
+            assertEquals("COMPLETED", action.getStatus());
+            assertEquals("JVBERg==", action.getPdf());
+        }
+    }
+
+    @Test
+    public void dashboardsWithoutAWeeklyReportAreRefused() {
+        Context.contextSource.set(CONTEXT_SOURCE.DAST);
+        WeeklyReportAction action = actionForAdmin();
         assertEquals("ERROR", action.downloadWeeklyReportPdf());
     }
 
     @Test
     public void entitlementDenialBlocksManualDownload() {
         Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
-        WeeklyReportAction action = new WeeklyReportAction();
+        WeeklyReportAction action = actionForAdmin();
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
              MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class)) {
             mode.when(DashboardMode::isLocalDeployment).thenReturn(false);
@@ -164,7 +284,7 @@ public class TestWeeklyReportAction {
     @Test
     public void entitlementDenialBlocksPollingAnExistingJob() {
         Context.contextSource.set(CONTEXT_SOURCE.AGENTIC);
-        WeeklyReportAction action = new WeeklyReportAction();
+        WeeklyReportAction action = actionForAdmin();
         action.setJobId("0123456789abcdef0123abcdef123456");
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
              MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
@@ -181,7 +301,7 @@ public class TestWeeklyReportAction {
     @Test
     public void saasDoesNotBypassWhenWeeklyReportFlagIsOffOnStart() {
         Context.contextSource.set(CONTEXT_SOURCE.ENDPOINT);
-        WeeklyReportAction action = new WeeklyReportAction();
+        WeeklyReportAction action = actionForAdmin();
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
              MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class)) {
             mode.when(DashboardMode::isLocalDeployment).thenReturn(true);
@@ -195,7 +315,7 @@ public class TestWeeklyReportAction {
     @Test
     public void saasDoesNotBypassWhenWeeklyReportFlagIsOffOnPoll() {
         Context.contextSource.set(CONTEXT_SOURCE.ENDPOINT);
-        WeeklyReportAction action = new WeeklyReportAction();
+        WeeklyReportAction action = actionForAdmin();
         action.setJobId("0123456789abcdef0123abcdef123456");
         try (MockedStatic<DashboardMode> mode = mockStatic(DashboardMode.class);
              MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
@@ -213,9 +333,9 @@ public class TestWeeklyReportAction {
     @Test
     public void atlasManualDownloadUsesAtlasReportUrl() throws Exception {
         Context.contextSource.set(CONTEXT_SOURCE.ENDPOINT);
-        User user = new User();
+        User user = admin();
         user.setLogin("report-admin");
-        WeeklyReportAction action = new WeeklyReportAction();
+        WeeklyReportAction action = actionForAdmin();
         action.setSession(Collections.singletonMap("user", user));
         HttpServletRequest request = mock(HttpServletRequest.class);
         HttpSession session = mock(HttpSession.class);
@@ -244,5 +364,31 @@ public class TestWeeklyReportAction {
         }
         assertTrue(payload.get().getString("reportUrl").contains("/dashboard/atlas/report/weekly?category=ENDPOINT&week="));
         assertEquals("ENDPOINT", payload.get().getString("contextSource"));
+    }
+
+    @Test
+    public void whitelistGatesViewsSubmissionsAndPollingForEveryProductEvenWithEmailDisabled() {
+        config.setEnabled(false);
+        config.setWhitelistEnabled(true);
+        try (MockedStatic<UsageMetricUtils> grants = mockStatic(UsageMetricUtils.class);
+             MockedStatic<ApiRequest> client = mockStatic(ApiRequest.class)) {
+            grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(eq(1_000_000), anyString()))
+                    .thenReturn(FeatureAccess.fullAccess);
+            for (WeeklyReportCategory category : WeeklyReportCategory.values()) {
+                Context.contextSource.set(category.getContextSource());
+                WeeklyReportAction action = actionForAdmin();
+                config.setWhitelistedEmail("report-admin");
+                config.setWhitelistedEmails(java.util.List.of("tester-one", "tester-two"));
+                assertEquals("SUCCESS", action.weeklyReportAccess());
+                assertFalse(action.isAllowed());
+                assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+                action.setJobId("0123456789abcdef0123abcdef123456");
+                assertEquals("FORBIDDEN", action.downloadWeeklyReportPdf());
+                config.setWhitelistedEmails(java.util.List.of("tester-one", " REPORT-ADMIN "));
+                action.weeklyReportAccess();
+                assertTrue(action.isAllowed());
+            }
+            client.verifyNoInteractions();
+        }
     }
 }

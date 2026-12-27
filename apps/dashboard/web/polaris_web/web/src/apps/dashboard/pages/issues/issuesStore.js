@@ -1,8 +1,8 @@
 import {create} from "zustand"
-import {createJSONStorage, devtools, persist} from "zustand/middleware"
+import {devtools} from "zustand/middleware"
 import { devtoolsOptions } from "@/apps/main/devtoolsConfig"
 
-let issuesStore = (set)=>({
+const issuesStore = (set)=>({
     // jira issue fields state 
     createJiraIssueFieldMetaData: {},
     setCreateJiraIssueFieldMetaData: (createJiraIssueFieldMetaData) => set({ createJiraIssueFieldMetaData: createJiraIssueFieldMetaData }),
@@ -39,8 +39,7 @@ let issuesStore = (set)=>({
     },  
 })
 
-issuesStore = devtools(issuesStore, devtoolsOptions("IssuesStore"))
-issuesStore = persist(issuesStore, {name: 'Akto-jira-custom-fields', storage: createJSONStorage(() => sessionStorage)})
-const IssuesStore = create(issuesStore)
+// Keep fields in memory. Metadata across projects can exceed the sessionStorage quota.
+const IssuesStore = create(devtools(issuesStore, devtoolsOptions("IssuesStore")))
 export default IssuesStore
 

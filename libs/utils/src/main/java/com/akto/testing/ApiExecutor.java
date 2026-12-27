@@ -15,6 +15,7 @@ import com.akto.dto.type.URLMethods;
 import com.akto.dto.type.URLMethods.Method;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.mcp.JsonRpcSseResponse;
 import com.akto.mcp.McpSchema;
 import com.akto.util.Constants;
 import com.akto.util.HttpRequestResponseUtils;
@@ -99,6 +100,11 @@ public class ApiExecutor {
             response = call.execute();
             Headers headers = response.headers();
             responseHeaders = generateHeadersMapFromHeadersObject(headers);
+
+            OriginalHttpResponse streamed = JsonRpcSseResponse.readIfStreamed(request, response, responseHeaders, MAX_RESPONSE_SIZE);
+            if (streamed != null) {
+                return streamed;
+            }
 
             String contentTypeHeader = getHeaderValue(responseHeaders, HttpRequestResponseUtils.CONTENT_TYPE);
 
@@ -396,6 +402,17 @@ public class ApiExecutor {
     private static OriginalHttpResponse sendRequest(OriginalHttpRequest request, boolean followRedirects,
         TestingRunConfig testingRunConfig, boolean debug, boolean jsonRpcCheck, List<TestingRunResult.TestLog> testLogs,
         boolean skipSSRFCheck) throws Exception {
+        return sendRequest(request, followRedirects, testingRunConfig, debug, jsonRpcCheck, testLogs, skipSSRFCheck, null);
+    }
+
+    public static OriginalHttpResponse sendAgentImportRequest(OriginalHttpRequest request, boolean skipSSRFCheck) throws Exception {
+        JsonRpcSseResponse reader = JsonRpcSseResponse.forPost(request.getMethod(), request.getBody());
+        return sendRequest(request, false, null, false, reader != null, new ArrayList<>(), skipSSRFCheck, reader);
+    }
+
+    private static OriginalHttpResponse sendRequest(OriginalHttpRequest request, boolean followRedirects,
+        TestingRunConfig testingRunConfig, boolean debug, boolean jsonRpcCheck, List<TestingRunResult.TestLog> testLogs,
+        boolean skipSSRFCheck, JsonRpcSseResponse reader) throws Exception {
         // don't lowercase url because query params will change and will result in incorrect request
 
         // a tRPC GET carries its input in the `input` query param; tests work on it as the body, put it back before sending
@@ -420,6 +437,9 @@ public class ApiExecutor {
 
         Request.Builder builder = new Request.Builder();
         addHeaders(request, builder);
+        if (reader != null) {
+            reader.configure(builder, HttpRequestResponseUtils.getHeaderValue(request.getHeaders(), HttpRequestResponseUtils.HEADER_ACCEPT));
+        }
 
         // assuming we are storing the headers we want for xml format as well
         String type = request.findContentType();

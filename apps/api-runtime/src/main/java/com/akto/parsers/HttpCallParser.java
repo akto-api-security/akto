@@ -29,7 +29,10 @@ import com.akto.imperva.ImpervaUtils;
 import com.akto.jsonrpc.JsonRpcUtils;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.mcp.JsonRpcSseResponse;
+import com.akto.mcp.McpJsonRpcModel;
 import com.akto.mcp.McpRequestResponseUtils;
+import com.akto.mcp.McpSchema;
 import com.akto.rest.RestMethodUtils;
 import com.akto.runtime.APICatalogSync;
 import com.akto.runtime.Main;
@@ -547,8 +550,8 @@ public class HttpCallParser {
             } catch (Exception ignored) {}
         }
 
-        boolean isMcpRequest = McpRequestResponseUtils.isMcpRequest(httpResponseParam).getFirst()
-                && isAgenticTaggingAllowed(parsedTags);
+        Pair<Boolean, McpJsonRpcModel> mcpRequest = McpRequestResponseUtils.isMcpRequest(httpResponseParam);
+        boolean isMcpRequest = mcpRequest.getFirst() && isAgenticTaggingAllowed(parsedTags);
 
         if (isMcpRequest) tagsToApply.add(getMcpServerTag());
 
@@ -604,10 +607,34 @@ public class HttpCallParser {
                 createCollectionSimple(vxlanId, tagsToApply);
                 hostNameToIdMap.put(key, vxlanId);
             }
+            if (isMcpRequest && httpResponseParam.getSource() == HttpResponseParams.Source.HAR
+                    && isSuccessfulImportedToolCall(httpResponseParam, mcpRequest.getSecond())) {
+                tagImportedMcpCollection(vxlanId);
+            }
 
             apiCollectionId = vxlanId;
         }
         return apiCollectionId;
+    }
+
+    private static boolean isSuccessfulImportedToolCall(HttpResponseParams response, McpJsonRpcModel request) {
+        return response.getStatusCode() >= 200 && response.getStatusCode() < 300
+            && McpSchema.METHOD_TOOLS_CALL.equals(request.getMethod())
+            && request.getParams() != null && StringUtils.isNotBlank(request.getParams().getName())
+            && JsonRpcSseResponse.hasSuccessfulReply(response.getRequestParams().getPayload(), response.getPayload(),
+                getHeaderValue(response.getHeaders(), "content-type"));
+    }
+
+    private void tagImportedMcpCollection(int collectionId) {
+        String tagKeyPath = ApiCollection.TAGS_STRING + "." + CollectionTags.KEY_NAME;
+        ApiCollection updated = ApiCollectionsDao.instance.getMCollection().findOneAndUpdate(
+            Filters.and(Filters.eq(ApiCollection.ID, collectionId), Filters.eq(tagKeyPath, Constants.AKTO_GEN_AI_TAG),
+                Filters.ne(tagKeyPath, Constants.AKTO_MCP_SERVER_TAG)),
+            Updates.push(ApiCollection.TAGS_STRING, getMcpServerTag()),
+            new FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER));
+        if (updated != null) {
+            apiCollectionMap.put(collectionId, updated);
+        }
     }
 
     private void updateCollectionTag(int apiCollectionId, CollectionTags tag) {

@@ -29,6 +29,8 @@ type ConversationEntry struct {
 
 // SessionData holds in-memory session state
 type SessionData struct {
+	lastUserPrompt  string
+	promptAccount   string
 	SessionID       string
 	Conversations   []ConversationEntry
 	LastSummary     string
@@ -719,4 +721,34 @@ func (sm *SessionManager) GenerateAndUpdateSummary(ctx context.Context, sessionI
 	}
 
 	return nil
+}
+
+// SetLastUserPrompt keeps only the latest user turn in the existing local session.
+// It is excluded from the session document and expires with the session.
+func (sm *SessionManager) SetLastUserPrompt(id, account, prompt string) {
+	sm.mu.RLock()
+	session := sm.sessions[id]
+	sm.mu.RUnlock()
+	if session == nil {
+		return
+	}
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	session.promptAccount, session.lastUserPrompt = account, prompt
+	session.LastUpdated = time.Now().Unix()
+}
+
+func (sm *SessionManager) GetLastUserPrompt(id, account string) string {
+	sm.mu.RLock()
+	session := sm.sessions[id]
+	sm.mu.RUnlock()
+	if session == nil {
+		return ""
+	}
+	session.mu.RLock()
+	defer session.mu.RUnlock()
+	if session.promptAccount != account || time.Since(time.Unix(session.LastUpdated, 0)) >= sm.inactiveAfter {
+		return ""
+	}
+	return session.lastUserPrompt
 }

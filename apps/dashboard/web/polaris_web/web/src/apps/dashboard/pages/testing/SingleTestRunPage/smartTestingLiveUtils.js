@@ -88,7 +88,7 @@ export function blocksOf(events) {
                 requests = { type: 'requests', key, steps: [] };
                 blocks.push(requests);
             }
-            requests.steps.push({ key, text });
+            requests.steps.push({ key, ...splitRequestStep(text) });
             continue;
         }
         requests = null;
@@ -122,6 +122,16 @@ export function blocksOf(events) {
         }
     }
     return blocks;
+}
+
+/**
+ * A request step: its summary line ("POST /api/orders → HTTP 403 (probe)") and, after a blank line, the request as
+ * sent and the answer in full (credentials masked). Older steps have the line only.
+ */
+export function splitRequestStep(text) {
+    const value = text || '';
+    const at = value.indexOf('\n\n');
+    return at === -1 ? { text: value, detail: '' } : { text: value.slice(0, at), detail: value.slice(at + 2) };
 }
 
 /** Whether an attempt was stopped by a safety rule before it was sent. */
@@ -332,7 +342,7 @@ export function matchesFilter(group, filter) {
 export function activityRows(blocks) {
     const rows = [];
     for (const block of blocks) {
-        if (block.type === 'requests') block.steps.forEach((step) => rows.push({ type: 'request', key: step.key, text: step.text }));
+        if (block.type === 'requests') block.steps.forEach((step) => rows.push({ type: 'request', key: step.key, text: step.text, detail: step.detail }));
         else if (block.type === 'repair') block.steps.forEach((step) => rows.push({ type: 'note', key: step.key, text: step.text }));
         else if (block.type === 'attempt') {
             if (block.verdict !== 'vulnerable') rows.push({ type: 'attempt', key: block.key, attempt: block });

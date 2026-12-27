@@ -62,6 +62,8 @@ public class UserPermissionsAction extends UserAction {
                 given = role == Role.ADMIN ? ReadWriteAccess.READ_WRITE : ReadWriteAccess.NO_ACCESS;
             } else if (role == Role.NO_ACCESS) {
                 given = ReadWriteAccess.NO_ACCESS;
+            } else if (feature == Feature.TRACES_PAGE) {
+                given = RoleAccessInterceptor.traceAccess(user, accountId, role, rbacFeature);
             } else if (!rbacFeature) {
                 given = ReadWriteAccess.READ_WRITE;
             } else {

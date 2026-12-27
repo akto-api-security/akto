@@ -1,4 +1,4 @@
-// Shared helpers for product weekly reports (Argus, Atlas).
+// Shared helpers for product weekly reports (Argus, Atlas, API Security).
 import func from '@/util/func'
 
 export const DAY = 24 * 60 * 60
@@ -24,10 +24,19 @@ const isLocalDev = () => window.DASHBOARD_MODE === 'LOCAL_DEPLOY' && window.IS_S
  * Local dashboards skip Stigg. productFeature is PRODUCT_FEATURE.ARGUS or .ATLAS.
  */
 export function weeklyReportAccess(productFeature) {
-    const isAdmin = window.USER_ROLE === 'ADMIN'
+    const scope = productFeature === PRODUCT_FEATURE.ARGUS ? 'AGENTIC' : 'ENDPOINT'
+    const base = window.SCOPE_BASE_ROLE_MAPPING || {}
+    const roles = window.SCOPE_ROLE_MAPPING || {}
+    const scoped = Object.keys(base).length > 0 || Object.keys(roles).length > 0
+    const isAdmin = (scoped ? base[scope] || roles[scope] : window.USER_ROLE) === 'ADMIN'
     const featureGranted = isLocalDev()
         || (func.checkForFeatureSaas(productFeature) && func.checkForFeatureSaas(WEEKLY_REPORT_FEATURE))
     return { isAdmin, featureGranted, allowed: isAdmin && featureGranted }
+}
+
+// API Security has no separate product entitlement. The view checks its scoped admin role.
+export function apiWeeklyReportFeatureGranted() {
+    return isLocalDev() || func.checkForFeatureSaas(WEEKLY_REPORT_FEATURE)
 }
 
 // The Monday (00:00 UTC) of the week given as YYYY-MM-DD, or of last week when none is given.
@@ -73,4 +82,16 @@ export function changeText(diff, suffix = 'vs last week') {
     if (diff === null) return 'No data for last week'
     if (diff === 0) return `No change ${suffix}`
     return `${diff > 0 ? '+' : '−'}${fmt(Math.abs(diff))} ${suffix}`
+}
+
+export const testsRun = (rows) => (rows || []).reduce((n, row) => n + (row.pass || 0) + (row.fail || 0), 0)
+
+export function openBySeverity(severityInfo) {
+    const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 }
+    Object.values(severityInfo || {}).forEach((bySeverity) => {
+        Object.entries(bySeverity || {}).forEach(([sev, n]) => {
+            if (counts[sev] !== undefined) counts[sev] += n || 0
+        })
+    })
+    return counts
 }

@@ -97,7 +97,6 @@ import {
     INTERVAL_OPENAI,
     OPENAI_FIELDS
 } from "./constants/aiAgentConnectorConstants"
-import DataDogConnector from "./components/DataDogConnector"
 import MicrosoftDefenderConnector from "./components/MicrosoftDefenderConnector"
 import MicrosoftDefenderRunQueriesConnector from "./components/MicrosoftDefenderRunQueriesConnector"
 import SentinelOneConnector from "./components/SentinelOneConnector"
@@ -1783,13 +1782,17 @@ const ollamaHookObj = {
     />
 }
 
+const DataDogConnector = lazy(() => import("./components/DataDogConnector"))
+
 const dataDogConnectorObj = {
     icon: '/public/datadog-1.svg',
-    label: "DataDog Connector",
-    text: "Connect your Datadog account to Akto to visualize your traces in the dashboard.",
-    key: "DATA_DOG_CONNECTOR",
-    component: <DataDogConnector />
+    label: "Datadog",
+    text: "Import AI agent traces from Datadog LLM Observability.",
+    docsUrl: 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security/datadog',
+    key: "DATADOG_TRACE_IMPORT",
+    component: <Suspense fallback={null}><DataDogConnector /></Suspense>
 }
+
 
 const trueFoundryImportObj = {
     icon: '/public/trueFoundry.svg',
@@ -2493,7 +2496,7 @@ const quickStartFunc = {
 
         const aiAgentConnectors = [
             awsBedrockObj, awsAgentCoreObj, alibabaCloudObj, azureFoundryImportObj, gcpVertexAiImportObj, databricksImportObj, googleVertexAIObj, ibmWatsonxObj, customAgentObj,
-            n8nImportObj, langchainImportObj, snowflakeObj, newRelicImportObj,
+            n8nImportObj, langchainImportObj, snowflakeObj, newRelicImportObj, dataDogConnectorObj,
             vertexAICustomDeployedModelImportObj, salesforceImportObj
         ]
 
@@ -2547,7 +2550,7 @@ const quickStartFunc = {
         ]
 
         const thirdPartySoftware = [
-            wizObj, impervaImportObj, dataDogConnectorObj
+            wizObj, impervaImportObj
         ]
 
        if(func.checkLocal() || func.isLimitedAccount()){
@@ -2644,7 +2647,7 @@ const quickStartFunc = {
     },
 
     getConnectorsList: function () {
-        const argusConnectors = isAgenticSecurityCategory() ? [newRelicImportObj] : []
+        const argusConnectors = isAgenticSecurityCategory() ? [newRelicImportObj, dataDogConnectorObj] : []
 
         if(func.checkLocal() || func.isLimitedAccount()){
             return [burpObj, postmanObj, openApiObj, harFileUploadObj, impervaImportObj, n8nImportObj, langchainImportObj, copilotStudioImportObj, copilotStudioMultiEnvImportObj, litellmImportObj, difyImportObj, claudeCodeCliHookObj, geminiCliHookObj, githubCopilotHookObj, codexHookObj, intellijHookObj, antigravityObj, databricksImportObj, azureFoundryImportObj, gcpVertexAiImportObj, neovimHookObj, openCodeHookObj, hermesHookObj, ...argusConnectors]

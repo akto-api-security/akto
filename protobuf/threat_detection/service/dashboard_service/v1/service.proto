@@ -215,6 +215,9 @@ message FetchMaliciousEventsRequest {
   string actor = 3;
   string filter_id = 4;
   repeated string event_ids = 5;  // the events of a grouped activity row, shown as its attempts
+  // Set by the dashboard from the authenticated user's product and collection scope.
+  string context_source = 6;
+  optional HostScope host_scope = 7;
 }
 
 message FetchMaliciousEventsResponse {
@@ -712,4 +715,18 @@ message FetchGuardrailHostPolicyCountsResponse {
 message FetchGuardrailTriageTimeResponse {
   uint32 median_seconds = 1;  // from detection to the first status or owner change of the case
   uint32 triaged = 2;         // events that were triaged, which the median is taken over
+}
+
+message FetchGuardrailSkippedChecksResponse {
+  message SkippedCheckCount {
+    string policy = 1;
+    string rule = 2;
+    string reason = 3;
+    uint64 count = 4;
+    uint32 last_hour = 5;  // start of the latest hour it was skipped in, in seconds
+  }
+  repeated SkippedCheckCount rows = 1;  // the requested page, most skipped first
+  uint32 total_rows = 2;                // rows before paging
+  uint64 total_checks = 3;              // checks skipped over the whole range
+  uint32 last_reported_at = 4;          // when a sender last reported, in seconds; 0 if none ever has
 }

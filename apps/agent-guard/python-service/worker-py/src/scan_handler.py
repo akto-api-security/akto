@@ -172,6 +172,7 @@ async def scan_payload(
                 store_fn=store_fn,
                 schedule_fn=schedule_fn,
                 agent_host=payload.get("agent_host") or "",
+                context=payload.get("context"),
             )
             elapsed = result.get("execution_time_ms")
             if isinstance(elapsed, (int, float)) and elapsed > 0:

@@ -134,7 +134,7 @@ function RoleDetails() {
         )
     }
 
-    const baseAccess = (feature) => basePermissions?.[draft.baseRole]?.[feature] || 'READ'
+    const baseAccess = (feature) => basePermissions?.[draft.baseRole]?.[feature] || (feature === 'TRACES_PAGE' ? 'NO_ACCESS' : 'READ')
     const effectiveAccess = (feature) => {
         const own = draft.permissionOverrides[feature]
         if (own) return own
@@ -187,12 +187,13 @@ function RoleDetails() {
         </LegacyCard>
     )
 
-    const accessOptions = (feature) => [
-        { label: `Default (${ACCESS_LABELS[baseAccess(feature)] || baseAccess(feature)})`, value: ROLE_DEFAULT },
-        { label: ACCESS_LABELS.NO_ACCESS, value: 'NO_ACCESS' },
-        { label: ACCESS_LABELS.READ, value: 'READ' },
-        { label: ACCESS_LABELS.READ_WRITE, value: 'READ_WRITE' },
-    ]
+    const accessOptions = (feature) => {
+        const levels = feature === 'TRACES_PAGE' ? ['READ'] : ['NO_ACCESS', 'READ', 'READ_WRITE']
+        return [
+            { label: `Default (${ACCESS_LABELS[baseAccess(feature)] || baseAccess(feature)})`, value: ROLE_DEFAULT },
+            ...levels.map(value => ({ label: ACCESS_LABELS[value], value })),
+        ]
+    }
     const permissionsCard = (
         <LegacyCard
             key="permissions"

@@ -154,11 +154,23 @@ function ActivityRow({ row, animate, latest }) {
     if (row.type === "request") {
         const result = requestResult(row.text);
         const { request, why } = requestParts(row.text);
+        const toggle = row.detail ? { role: "button", tabIndex: 0, "aria-expanded": open, onClick: () => setOpen(!open),
+            onKeyDown: (e) => (e.key === "Enter" || e.key === " ") && setOpen(!open) } : {};
         return (
-            <div style={line} title={row.text}>
-                <span style={{ ...MONO, flexShrink: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{request}</span>
-                <span style={{ ...SMALL, flex: 1, minWidth: 0, color: TONE_COLOR.subdued, overflow: "hidden", textOverflow: "ellipsis" }}>{why}</span>
-                <Status tone={result.tone} label={result.label} />
+            <div>
+                <div style={{ ...line, cursor: row.detail ? "pointer" : "default" }} title={row.text} {...toggle}>
+                    <span style={{ ...MONO, flexShrink: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{request}</span>
+                    <span style={{ ...SMALL, flex: 1, minWidth: 0, color: TONE_COLOR.subdued, overflow: "hidden", textOverflow: "ellipsis" }}>{why}</span>
+                    <Status tone={result.tone} label={result.label} />
+                    {row.detail ? <Icon source={open ? ChevronDownMinor : ChevronRightMinor} color="subdued" /> : null}
+                </div>
+                {row.detail ? (
+                    <Collapsible open={open} id={`request-${row.key}`}>
+                        <div style={{ maxHeight: 420, overflowY: "auto", paddingBottom: 6 }}>
+                            <Mono>{row.detail}</Mono>
+                        </div>
+                    </Collapsible>
+                ) : null}
             </div>
         );
     }

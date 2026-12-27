@@ -53,7 +53,37 @@ curl -s -X POST localhost:8090/scan \
 
 **Cascade model providers** (used in `modelConfigs` / `DEFAULT_MODEL_CONFIG_JSON`): `qwen3guard`, `gemma_vertexai`, `vertexai` (GCP Vertex dedicated endpoints); `qwen3guard_foundry`, `gemma_foundry`, `azure_foundry` (Azure AI Foundry managed-compute endpoints, OpenAI-compatible); `anthropic`, `openai`, `openai_compatible`; `bedrock` (any AWS Bedrock model via the Converse API; Gemma 4 models are routed to Bedrock's `bedrock-mantle` endpoint). Foundry needs `*_FOUNDRY_BASE_URL` + `*_FOUNDRY_API_KEY` per provider; Bedrock needs `BEDROCK_REGION` plus `BEDROCK_API_KEY` or IAM keys (see [ENV.md](ENV.md)), e.g. `{"provider": "bedrock", "model": "us.anthropic.claude-haiku-4-5-20251001-v1:0", "modelRole": "FINAL_ARBITER", "timeoutMs": 30000}`.
 
-**Tripwire** (`TRIPWIRE_ENABLED=true` + `TRIPWIRE_BASE_URL`): a prompt-injection classifier ([akto-api-security/Tripwire](https://github.com/akto-api-security/Tripwire)) that only observes: it never changes a verdict. It runs on every PromptInjection input scan from any source, whatever its `modelConfigs`, starting alongside the cascade, and the scan never waits for it. Its verdict is in `details.tripwire` if it answered before the verdict, and, with `storeAllResults`, in the stored model results once it answers (within `TRIPWIRE_TIMEOUT_MS` of the scan's start, default 5000 ms). With `TRIPWIRE_RESULTS_BLOB_URL` (an Azure Blob Storage container URL with a SAS token), every answer is also stored there as one JSON file: Tripwire's verdict next to the scan's, plus the prompt text when the two disagree (and the scan didn't fail open). The container therefore holds customer prompts: keep it in the customer's region, with tight access and a lifecycle rule. It is not a `modelConfigs` provider. With `TRIPWIRE_TOXICITY_ENABLED=true` as well, Tripwire's toxicity check observes every Toxicity input scan in the same way (same URL; the Tripwire server needs its toxicity part and must send its `cutoffs`, Tripwire #11 or later). It is judged at the scan's `harmfulCategories`, each enabled category at its own sensitivity (every category at MEDIUM when none is set). At each sensitivity, the probability of the categories enabled at it or at a more sensitive one is compared with Tripwire's cutoff for that sensitivity; reaching any of them flags. Its blob records go under `toxicity/` and carry the toxic score, the enabled categories' share of it, the category, the sensitivity that flagged it, the server's flags, cutoffs and probabilities, and the scan's `harmfulCategories`, so any other rule can be checked later.
+**Tripwire** (`TRIPWIRE_ENABLED=true` + `TRIPWIRE_BASE_URL`): a prompt-injection classifier ([akto-api-security/Tripwire](https://github.com/akto-api-security/Tripwire)) that only observes: it never changes a verdict. It runs on every PromptInjection input scan from any source, whatever its `modelConfigs`, starting alongside the cascade, and the scan never waits for it. Its verdict is in `details.tripwire` if it answered before the verdict, and, with `storeAllResults`, in the stored model results once it answers (within `TRIPWIRE_TIMEOUT_MS` of the scan's start, default 5000 ms). With `TRIPWIRE_RESULTS_BLOB_URL` (an Azure Blob Storage container URL with a SAS token), every answer is also stored there as one JSON file: Tripwire's verdict next to the scan's, plus the prompt text when the two disagree or when Tripwire and Gemma both flag a prompt-injection attack. Failed-open scans never include prompt text. For toxicity, only disagreements include text. The container therefore holds customer prompts: keep it in the customer's region, with tight access and a lifecycle rule. It is not a `modelConfigs` provider. With `TRIPWIRE_TOXICITY_ENABLED=true` as well, Tripwire's toxicity check observes every Toxicity input scan in the same way (same URL; the Tripwire server needs its toxicity part and must send its `cutoffs`, Tripwire #11 or later). It is judged at the scan's `harmfulCategories`, each enabled category at its own sensitivity (every category at MEDIUM when none is set). At each sensitivity, the probability of the categories enabled at it or at a more sensitive one is compared with Tripwire's cutoff for that sensitivity; reaching any of them flags. Its blob records go under `toxicity/` and carry the toxic score, the enabled categories' share of it, the category, the sensitivity that flagged it, the server's flags, cutoffs and probabilities, and the scan's `harmfulCategories`, so any other rule can be checked later.
+
+**Agent context shadow** (inference off by default). Guardrails automatically forwards recognized
+agent context on prompt injection scans. No Guardrails environment variable is required.
+Set `TRIPWIRE_CONTEXT_SHADOW=true` only on Agent Guard alongside the existing Tripwire observer and blob
+settings. To stop extra inference, unset the flag on Agent Guard and restart it.
+The extra call uses the same Tripwire URL and can increase GPU load. Start with a small deployment and monitor
+baseline latency, overload responses and shadow coverage.
+
+- Argus and endpoint traffic share one context format. The gateway takes the integration label from
+  `saas-agent`, `mcp-client`, `ai-agent`, a connector-specific `source` or the hook header.
+  Connector names are used only for attribution in storage. Qwen receives the event, source and optional
+  tool and MCP server names. Session identifiers and prior prompts are excluded.
+- For example, a connector sending plain text can use `{"ai-agent":"example","event_type":"user_prompt"}`
+  in the request tags. The gateway also understands existing hook events, JSON-RPC tools/call, tagged tool
+  calls, user input fields and user-only messages. It captures metadata before field extraction.
+  A connector name alone does not establish a user role. Ambiguous model inputs keep the text-only path.
+- Only existing PromptInjection input scans with a successful baseline observer and configured blob storage
+  are eligible. User prompts and tool calls use the original scanner text as `state.content`. Missing
+  context keeps the original path. Tool results and assistant responses do not trigger Qwen.
+  Cache hits, skipped policies and prefilters can reduce coverage. Shadow verdicts never enter the cache.
+- A background task adds `context_shadow` to the baseline blob. Compare `tripwire.is_attack` and
+  `context_shadow.is_attack` only for `status=ok`. The other statuses are `busy` (two active comparisons
+  per process), `timeout` and `error`. Blob upload can be delayed by one extra Tripwire timeout.
+  No additional prompt text is retained on a shadow-only disagreement. Review labeled examples to measure
+  accuracy. Agreement with the production scanner alone does not establish correctness.
+
+
+**Multilingual anonymization** is opt-in. Set `ANONYMIZER_MULTILINGUAL_ENABLED=true` on the anonymizer and restart it. Use the updated worker and anonymizer together. For `Anonymize`, pass a language hint such as `"config":{"language":"ja"}` or omit it for local detection. English and uncertain inputs retain the existing spaCy path. Presidio pattern recognizers still run for every language.
+
+The image builds [Davlan XLM-R NER](https://huggingface.co/Davlan/xlm-roberta-base-ner-hrl/tree/253f557bd8249b8515114cfd7f71974fe5fa4d2f) as INT8 ONNX with external weights. Each enabled worker loads the model once. Size memory limits for both models. For local tests, run `python build_model.py /path/to/model` from the anonymizer directory with the Dockerfile builder dependencies and set `ANONYMIZER_MODEL_DIR` to that directory.
 
 **Anonymizer direct** (`:8093` if port exposed):
 

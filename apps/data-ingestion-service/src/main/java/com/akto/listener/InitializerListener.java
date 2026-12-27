@@ -15,6 +15,7 @@ import com.akto.utils.HttpTrafficPublisher;
 import com.akto.utils.KafkaUtils;
 import com.akto.utils.OperationalAlerts;
 import com.akto.utils.McpCollectionResolver;
+import com.akto.utils.PayloadTokens;
 import com.akto.utils.TopicPublisher;
 import com.akto.utils.TrafficPublisher;
 import com.mongodb.ConnectionString;
@@ -28,6 +29,13 @@ public class InitializerListener implements ServletContextListener {
     public void contextInitialized(javax.servlet.ServletContextEvent sce) {
         OperationalAlerts.logConfiguration();
         initMongoConnection();
+
+        // Load the tokenizer vocabulary before the first inline validation.
+        try {
+            PayloadTokens.count("");
+        } catch (RuntimeException e) {
+            logger.warnAndAddToDb("Unable to warm validation tokenizer: {}", e.getClass().getSimpleName());
+        }
 
         GuardrailsConfig guardrailsConfig = GuardrailsConfig.getInstance();
         logger.infoAndAddToDb("Guardrails configuration: " + guardrailsConfig);

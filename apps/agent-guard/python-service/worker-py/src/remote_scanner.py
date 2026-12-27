@@ -29,7 +29,10 @@ _FAIL_OPEN = {
 
 
 def _build_payload(text: str, config: dict[str, Any]) -> dict:
-    payload = {"text": text, "language": config.get("language", "en")}
+    # Omit missing hints so the anonymizer can auto-detect. Older images default to English.
+    payload = {"text": text}
+    if config.get("language"):
+        payload["language"] = config["language"]
     if config.get("entities"):
         payload["entities"] = config["entities"]
     return payload

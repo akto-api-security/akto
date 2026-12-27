@@ -1,11 +1,13 @@
+import { useWeeklyReportAccess } from '../weekly_report/useWeeklyReportAccess'
 import React, { useEffect, useReducer, useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { apiWeeklyReportAccess } from '../api_weekly_report/apiWeeklyReportData'
 import api from './api';
 import threatApi from "../threat_detection/api"
 import func from '@/util/func';
 import observeFunc from "../observe/transform"
 import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCards"
-import { Box, DataTable, HorizontalGrid, HorizontalStack, Icon, Link, Scrollable, Text, VerticalStack, LegacyTabs, Badge, Banner, ProgressBar, Spinner } from '@shopify/polaris';
+import { Box, Button, DataTable, HorizontalGrid, HorizontalStack, Icon, Link, Scrollable, Text, VerticalStack, LegacyTabs, Badge, Banner, ProgressBar, Spinner } from '@shopify/polaris';
 import observeApi from "../observe/api"
 import testingTransform from "../testing/transform"
 import StackedChart from '../../components/charts/StackedChart';
@@ -14,7 +16,7 @@ import testingApi from "../testing/api"
 import PersistStore from '../../../main/PersistStore';
 import { DashboardBanner } from './components/DashboardBanner';
 import SummaryCard from './new_components/SummaryCard';
-import { ArrowUpMinor, ArrowDownMinor, AlertMinor } from '@shopify/polaris-icons';
+import { ArrowUpMinor, ArrowDownMinor, AlertMinor, NoteMajor } from '@shopify/polaris-icons';
 import TestSummaryCardsList from './new_components/TestSummaryCardsList';
 import InfoCard from './new_components/InfoCard';
 import ProgressBarChart from './new_components/ProgressBarChart';
@@ -42,6 +44,7 @@ const PENDING_POLL_MS = 3000
 const MAX_PENDING_POLLS = 10
 
 function HomeDashboard() {
+    const weeklyReportAllowed = useWeeklyReportAccess('API', apiWeeklyReportAccess().allowed)
 
     const { canCall } = usePermissions();
     // data the role can't load isn't requested; its widget falls back to empty or is left out
@@ -1574,7 +1577,14 @@ function HomeDashboard() {
                     }
                     isFirstPage={true}
                     components={pageComponents}
-                    primaryAction={<DateRangeFilter initialDispatch={currDateRange} dispatch={(dateObj) => dispatchCurrDateRange({ type: "update", period: dateObj.period, title: dateObj.title, alias: dateObj.alias })} disabled={selectedTab === 1} />}
+                    primaryAction={
+                        <HorizontalStack gap="2" blockAlign="center">
+                            {weeklyReportAllowed && (
+                                <Button icon={NoteMajor} onClick={() => navigate('/dashboard/home/weekly-report')}>Weekly report</Button>
+                            )}
+                            <DateRangeFilter initialDispatch={currDateRange} dispatch={(dateObj) => dispatchCurrDateRange({ type: "update", period: dateObj.period, title: dateObj.title, alias: dateObj.alias })} disabled={selectedTab === 1} />
+                        </HorizontalStack>
+                    }
                 />
             }
 

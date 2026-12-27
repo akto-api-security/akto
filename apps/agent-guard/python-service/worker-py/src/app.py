@@ -25,6 +25,7 @@ from rogue_agent import authorized as rogue_agent_authorized
 from rogue_agent import evaluate_rogue_agent
 from scan_handler import scan_payload, scanners_metadata
 from settings import is_on, settings
+from token_usage import collect_usage
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class ScanRequest(BaseModel):
     text: str = ""
     config: dict[str, Any] = Field(default_factory=dict)
     agent_host: str = ""
+    context: Any = None  # optional shadow metadata, validated independently of the primary scan
     # Optional separate system prompt. When given, the intent prefilter uses it
     # only to build/retrieve a cached per-agent capability profile — it is
     # never part of the instruction/data split run over `text` (the user
@@ -91,6 +93,14 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Akto Agent Guard Executor", version="1.0.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def model_usage_middleware(request: Request, call_next):
+    with collect_usage() as usage:
+        response = await call_next(request)
+        response.headers.update(usage.headers())
+        return response
 
 
 @app.middleware("http")

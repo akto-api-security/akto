@@ -86,6 +86,32 @@ public class TestArgusCollectionScope extends ArgusScopeTestBase {
     }
 
     @Test
+    public void customRoleLimitsOneCollectionInArgusOnly() {
+        CustomRole role = new CustomRole();
+        role.setName("ACTIVITY_VIEWER");
+        role.setBaseRole("GUEST");
+        role.setApiCollectionsId(Collections.singletonList(1));
+        role.setPermissionOverrides(Map.of("TRACES_PAGE", "READ", "THREAT_PROTECTION", "READ"));
+        CustomRoleDao.instance.insertOne(role);
+        int viewer = 109;
+        UsersDao.instance.insertOne(user(viewer));
+        RBACDao.instance.insertOne(new RBAC(viewer, null, ACCOUNT_ID,
+                Map.of("AGENTIC", role.getName(), "ENDPOINT", role.getName())));
+
+        as(viewer, CONTEXT_SOURCE.AGENTIC);
+        assertEquals(Collections.singleton(OWN_HOST), ArgusCollectionScope.getRestrictedHosts(user(viewer)));
+        Map<String, Object> filters = new HashMap<>();
+        assertTrue(ArgusCollectionScope.scopeActivityFilters(user(viewer), filters));
+        assertEquals(Collections.singletonList(OWN_HOST), filters.get("hosts"));
+
+        as(viewer, CONTEXT_SOURCE.ENDPOINT);
+        assertNull(ArgusCollectionScope.getRestrictedHosts(user(viewer)));
+        filters.clear();
+        assertTrue(ArgusCollectionScope.scopeActivityFilters(user(viewer), filters));
+        assertTrue(filters.isEmpty());
+    }
+
+    @Test
     public void testNothingEnforcedOnLocalDeploy() throws Exception {
         // self-hosted (not SaaS / on-prem): roles are not enforced, so nothing new applies
         setDashboardMode(null);

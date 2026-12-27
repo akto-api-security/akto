@@ -39,6 +39,7 @@ public class TestingConfigurations {
     // smart testing, as in mini-testing: set per run from the TestingRun (off unless the run turns it on)
     private boolean runAutomatedTests;
     private String automatedTestsCustomPrompt;
+    private Boolean useSmartTestingMemory;
     private SmartAgentConfig smartAgentConfig;
     private List<Map<String, Object>> agentModels;
     private String smartTestingNote; // shown on each smart test's steps (e.g. agent files that could not be read)
@@ -163,6 +164,7 @@ public class TestingConfigurations {
     public synchronized void setSmartTesting(TestingRun testingRun) {
         this.runAutomatedTests = testingRun != null && testingRun.getRunAutomatedTests();
         this.automatedTestsCustomPrompt = testingRun != null ? testingRun.getAutomatedTestsCustomPrompt() : null;
+        this.useSmartTestingMemory = testingRun != null ? testingRun.getUseSmartTestingMemory() : null;
         this.smartAgentConfig = testingRun != null ? testingRun.getSmartAgentConfig() : null;
         this.agentModels = null;
         this.smartTestingNote = null;
@@ -212,6 +214,10 @@ public class TestingConfigurations {
 
     public void setRunAutomatedTests(boolean runAutomatedTests) {
         this.runAutomatedTests = runAutomatedTests;
+    }
+
+    public Boolean getUseSmartTestingMemory() {
+        return useSmartTestingMemory;
     }
 
     public String getAutomatedTestsCustomPrompt() {

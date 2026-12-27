@@ -24,12 +24,13 @@ import MarkdownViewer from "@/apps/dashboard/components/shared/MarkdownViewer";
 import { HighlightedText } from "@/apps/dashboard/components/shared/MarkdownComponents";
 import ConversationHistory from "@/apps/dashboard/pages/testing/TestRunResultPage/components/ConversationHistory";
 import func from "@/util/func";
-import { usePermissions } from "@/util/permissions";
+import { permissions, usePermissions } from "@/util/permissions";
 import { getDashboardCategory, categoryToShortName, isEndpointSecurityCategory } from "@/apps/main/labelHelper";
 import { getGuardrailRuleInfo } from "@/apps/dashboard/pages/threat_detection/constants/guardrailRuleDefinitions";
 import { getOwaspThreatsForRule } from "@/apps/dashboard/pages/guardrails/components/owaspConfig";
 import OwaspTag from "@/apps/dashboard/pages/guardrails/components/OwaspTag";
 import { selectContextTurns, useContextWindow } from "@/apps/dashboard/pages/threat_detection/components/NearbyMessages";
+import SkillBlockAction from "./SkillBlockAction";
 import { promptTextFromPayload } from "./violationsData";
 import ComplianceTags from "@/apps/dashboard/pages/guardrails/components/ComplianceTags";
 import VulnerableAppsCveSections from "./vulnerableApps/VulnerableAppsCveSections";
@@ -104,7 +105,7 @@ export function EvidenceBlock({ evidence }) {
     // Carry the current category, same as the policy link below: a new tab has no PersistStore
     // session, so without it the page opens under API Security and renders blank.
     const assetCategoryShort = categoryToShortName[getDashboardCategory()];
-    const assetUrl = evidence.apiCollectionId
+    const assetUrl = evidence.apiCollectionId && permissions.canOpen("/dashboard/observe/inventory")
         ? `/dashboard/observe/inventory/${evidence.apiCollectionId}?agentic_view=skills`
             + (assetCategoryShort ? `&category=${assetCategoryShort}` : "")
         : null;
@@ -150,7 +151,7 @@ export function EvidenceBlock({ evidence }) {
 // Render the trigger reason, linking the policy name when present.
 function TriggerReason({ reason, policyName }) {
     if (!reason) return null;
-    if (policyName && reason.includes(policyName)) {
+    if (policyName && reason.includes(policyName) && permissions.canOpen("/dashboard/guardrails/policies")) {
         const [before, after] = reason.split(policyName);
         // Include the current category (AGENTIC/ENDPOINT) so a fresh tab — which has no
         // PersistStore session and would otherwise default to API_SECURITY — lands in the
@@ -584,15 +585,20 @@ export function FileSection({ detail }) {
 
 // ─── Remediation tab ────────────────────────────────────────────────────────────
 
-export function RemediationSection({ markdown }) {
-    if (!markdown) {
+export function RemediationSection({ markdown, skillTarget }) {
+    if (!markdown && !skillTarget) {
         return (
             <Box padding="8">
                 <Text variant="bodySm" color="subdued">No remediation guidance available.</Text>
             </Box>
         );
     }
-    return <MarkdownViewer markdown={markdown} />;
+    return (
+        <>
+            {skillTarget && <SkillBlockAction target={skillTarget} />}
+            {markdown && <MarkdownViewer markdown={markdown} />}
+        </>
+    );
 }
 
 const TRACES_PATH = "/dashboard/observe/llm-observability";

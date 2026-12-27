@@ -1421,12 +1421,24 @@ public abstract class Config {
      * (1 = Monday) and hour (0-23), in each account's timezone. A category missing here uses the time in code.
      * Lets Akto move the send time without a release.
      */
+    @Getter
+    @Setter
     @BsonDiscriminator
     public static class WeeklyReportConfig extends Config {
         public static final String CONFIG_ID = ConfigType.WEEKLY_REPORT.name();
 
         private Map<String, Integer> dayOfWeek = new HashMap<>();
         private Map<String, Integer> hour = new HashMap<>();
+
+        // Absent fields retain the pre-rollout behaviour. The email switch never controls manual downloads.
+        private boolean enabled = true;
+        private boolean whitelistEnabled;
+        // Older documents use the single login. An explicit list takes precedence, even when empty.
+        private String whitelistedEmail;
+        private List<String> whitelistedEmails;
+        private int testDayOfWeek = 5;
+        private String testTimezone = "Asia/Kolkata";
+        private Map<String, Integer> testHour = new HashMap<>();
 
         public WeeklyReportConfig() {
             this.configType = ConfigType.WEEKLY_REPORT;

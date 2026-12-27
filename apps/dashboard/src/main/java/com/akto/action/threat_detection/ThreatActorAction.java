@@ -346,17 +346,12 @@ public class ThreatActorAction extends AbstractThreatDetectionAction {
     long t0 = System.currentTimeMillis();
     loggerMaker.infoAndAddToDb("fetchAggregateMaliciousRequests START ts=" + t0 + " refId=" + refId + " eventType=" + eventType, LogDb.DASHBOARD);
 
-    // Users limited to specific collections only see events of their own agents
-    List<DashboardMaliciousEvent> ownEvents = fetchOwnEventsIfLimited();
-    if (ownEvents != null) {
-      boolean ownEvent = ownEvents.stream().anyMatch(e ->
-          (refId != null && !refId.isEmpty())
-              ? refId.equals(e.getRefId())
-              : (actor != null && actor.equals(e.getActor()) && filterId != null && filterId.equals(e.getFilterId())));
-      if (!ownEvent) {
-        this.maliciousPayloadsResponses = new ArrayList<>();
-        return SUCCESS.toUpperCase();
-      }
+    // The activity list is grouped and capped. Let the backend scope each underlying event
+    // before sorting and limiting attempts, including when the client only sends a refId.
+    Map<String, Object> hostScope = new HashMap<>();
+    if (!ArgusCollectionScope.scopeActivityFilters(getSUser(), hostScope)) {
+      maliciousPayloadsResponses = Collections.emptyList();
+      return SUCCESS.toUpperCase();
     }
 
     HttpPost post =
@@ -364,18 +359,14 @@ public class ThreatActorAction extends AbstractThreatDetectionAction {
     post.addHeader("Authorization", "Bearer " + this.getApiToken());
     post.addHeader("Content-Type", "application/json");
 
-    Map<String, Object> body =
-        new HashMap<String, Object>() {
-          {
-            put("ref_id", refId);
-            put("event_type", eventType);
-            put("actor", actor);
-            put("filterId", filterId);
-            if (eventIds != null && !eventIds.isEmpty()) {
-              put("event_ids", eventIds);
-            }
-          }
-        };
+    Map<String, Object> body = new HashMap<>();
+    body.put("contextSource", Context.contextSource.get() == null ? CONTEXT_SOURCE.API.name() : Context.contextSource.get().name());
+    if (!hostScope.isEmpty()) body.put("hostScope", hostScope);
+    body.put("ref_id", refId);
+    body.put("event_type", eventType);
+    body.put("actor", actor);
+    body.put("filterId", filterId);
+    if (eventIds != null && !eventIds.isEmpty()) body.put("event_ids", eventIds);
     String msg = objectMapper.valueToTree(body).toString();
 
     StringEntity requestEntity = new StringEntity(msg, ContentType.APPLICATION_JSON);

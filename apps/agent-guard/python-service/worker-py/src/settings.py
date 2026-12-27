@@ -138,6 +138,7 @@ _FIELDS = (
     # every PromptInjection input scan (POST {TRIPWIRE_BASE_URL}/v1/detect). The server has no auth of its
     # own, so the URL must be internal only.
     "TRIPWIRE_ENABLED",
+    "TRIPWIRE_CONTEXT_SHADOW",
     "TRIPWIRE_BASE_URL",
     # With TRIPWIRE_ENABLED also on, Tripwire's toxicity check observes every Toxicity input scan too (same URL;
     # the server needs its toxicity part, so not TOXICITY=0). Off by default.
@@ -146,8 +147,8 @@ _FIELDS = (
     # a later answer only delays storing that scan's results.
     "TRIPWIRE_TIMEOUT_MS",
     # Azure Blob Storage container URL with a SAS token that can create blobs; each Tripwire answer is stored
-    # there as one JSON file (alerts.store_tripwire_result), with the prompt text when Tripwire and the scan
-    # disagree. Unset: not stored. A secret: never logged.
+    # there as one JSON file (alerts.store_tripwire_result). Include text for disagreements and joint
+    # Tripwire and Gemma prompt-injection flags. Failed-open scans omit text. Never log the URL.
     "TRIPWIRE_RESULTS_BLOB_URL",
     # Per-"_fast"-provider auth (sent as Authorization: Bearer) — one key per
     # container, matching the base URLs above.
@@ -225,6 +226,7 @@ class Settings:
     GEMMA_VLLM_BASE_URL: str
     GEMMA_VLLM_ARBITER_BASE_URL: str
     TRIPWIRE_ENABLED: str
+    TRIPWIRE_CONTEXT_SHADOW: str
     TRIPWIRE_BASE_URL: str
     TRIPWIRE_TOXICITY_ENABLED: str
     TRIPWIRE_TIMEOUT_MS: str

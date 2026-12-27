@@ -3,10 +3,10 @@ import func from "@/util/func";
 
 // Repeated Bedrock prompts from one caller are grouped into one activity for this account only (the
 // threat backend's AKTO_GROUPED_ACTIVITY_ACCOUNTS), so the grouping toggle is shown only here.
-const GROUPED_ACTIVITY_ACCOUNT_ID = 1703087742;
+const GROUPED_ACTIVITY_ACCOUNT_ID = [1703087742, 1726615470];
 
 export function showsActivityGrouping() {
-    return window?.ACTIVE_ACCOUNT === GROUPED_ACTIVITY_ACCOUNT_ID;
+    return GROUPED_ACTIVITY_ACCOUNT_ID?.includes(window?.ACTIVE_ACCOUNT);
 }
 
 // On/off switch (Polaris has none) between grouped activities and one row per event.

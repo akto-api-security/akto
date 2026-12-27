@@ -5,6 +5,8 @@ import homeFunctions from "./home/module";
 import { useEffect, useState } from "react";
 import { Frame, Toast, VerticalStack, Banner, Button, Text } from "@shopify/polaris";
 import "./dashboard.css"
+import "./winter-dashboard.css"
+import WinterBackdrop from "./WinterBackdrop"
 import func from "@/util/func"
 import transform from "./testing/transform";
 import PersistStore from "../../main/PersistStore";
@@ -18,16 +20,17 @@ import useTable from "../components/tables/TableContext";
 import threatDetectionRequests from "./threat_detection/api";
 import SessionStore from "../../main/SessionStore";
 import { updateThreatFiltersStore } from "./threat_detection/utils/threatFilters";
-import { loadPermissions } from "@/util/permissions";
-import { isAgenticSecurityCategory } from "../../main/labelHelper";
+import SpinnerCentered from "../components/progress/SpinnerCentered";
+import { loadPermissions, usePermissions } from "@/util/permissions";
+import { categoryToShortName, hasScopeAccess, isAgenticSecurityCategory, shortNameToCategory } from "../../main/labelHelper";
 
 // A toast with a button stays up longer so there is time to use it.
 const TOAST_WITH_ACTION_MS = 10000;
 
-
 function Dashboard() {
 
     const location = useLocation();
+    const { loaded } = usePermissions();
     history.location = location
     history.navigate = useNavigate();
     const setAllCollections = PersistStore(state => state.setAllCollections)
@@ -89,7 +92,14 @@ function Dashboard() {
     // Onboarding flow disabled - alert monitoring used to be skipped on /onboarding
     // because its APIs could 403 during setup. Nothing routes there any more.
     useEffect(() => {
-        // what this user can do here, so pages hide or disable what they can't use
+        // Permissions are product-specific. A fresh session can still default to API Security
+        // when the only assigned product is Argus or Atlas. Select it before the first request.
+        const mapping = window.SCOPE_ROLE_MAPPING
+        const { dashboardCategory, setDashboardCategory } = PersistStore.getState()
+        if (!loaded && mapping && !hasScopeAccess(mapping, categoryToShortName[dashboardCategory])) {
+            const first = Object.keys(mapping).find(scope => shortNameToCategory[scope] && hasScopeAccess(mapping, scope))
+            if (first) setDashboardCategory(shortNameToCategory[first])
+        }
         loadPermissions()
         selectItems([])
         // if (location.pathname.includes('/onboarding')) {
@@ -107,6 +117,7 @@ function Dashboard() {
     }, [location.pathname]);
 
     useEffect(() => {
+        if (!loaded) return;
         if(trafficAlerts == null && window.USER_NAME.length > 0 && window.USER_NAME.includes('akto.io')){
             homeRequests.getTrafficAlerts().then((resp) => {
                 setDisplayItems(dashboardFunc.sortAndFilterAlerts(resp))
@@ -117,9 +128,10 @@ function Dashboard() {
                 return dashboardFunc.sortAndFilterAlerts(trafficAlerts)
             })
         }
-    },[trafficAlerts?.length])
+    },[trafficAlerts?.length, loaded])
 
     useEffect(() => {
+        if (!loaded) return;
         // Agentic Assets (legacy) doesn't read allCollections/collectionsMap/hostNameMap/
         // tagCollectionsMap at all (it fetches its own slim, paginated data) — same reasoning as
         // the pre-existing Inventory exclusion below. Landing here first (direct URL/refresh) would
@@ -139,7 +151,7 @@ function Dashboard() {
             fetchMetadata();
         }
         // Weekly report print routes use a report token that only allows the report's own APIs
-        if(!location.pathname.includes('/argus/report/') && !location.pathname.includes('/atlas/report/') && Object.keys(threatFiltersMap).length === 0 && window?.STIGG_FEATURE_WISE_ALLOWED?.THREAT_DETECTION?.isGranted){
+        if(!location.pathname.includes('/argus/report/') && !location.pathname.includes('/atlas/report/') && !location.pathname.includes('/api-security/report/') && Object.keys(threatFiltersMap).length === 0 && window?.STIGG_FEATURE_WISE_ALLOWED?.THREAT_DETECTION?.isGranted){
             fetchFilterYamlTemplates()
         }
         if(window.Beamer){
@@ -171,7 +183,7 @@ function Dashboard() {
         return () => {
             cleanUpLocalStorePersistSync();
         };
-    }, [])
+    }, [loaded])
 
     const toastConfig = Store(state => state.toastConfig)
     const setToastConfig = Store(state => state.setToastConfig)
@@ -213,14 +225,19 @@ function Dashboard() {
     const shouldShowWelcomeBackModal = window.IS_SAAS === "true" && window?.USER_NAME?.length > 0 && (window?.USER_FULL_NAME?.length === 0 || (window?.USER_ROLE === 'ADMIN' && window?.ORGANIZATION_NAME?.length === 0))
 
     const isAskAiRoute = location.pathname.includes('/ask-ai')
+    const today = new Date()
+    const month = today.getMonth()
+    const day = today.getDate()
+    const isHolidaySeason = (month === 11 && day >= 15) || (month === 0 && day <= 2)
     // Onboarding flow disabled - kept false so the no-access banner logic below is unchanged.
     // const isOnboardingRoute = location.pathname.includes('/onboarding')
     const isOnboardingRoute = false
     // Standalone consent screen: no support widgets
     const isMcpOAuthRoute = location.pathname.includes('/mcp-oauth')
 
+    if (!loaded) return <SpinnerCentered />;
     return (
-        <div className={`dashboard ${isAskAiRoute ? 'ask-ai-route' : ''}`}>
+        <div className={`dashboard ${isAskAiRoute ? 'ask-ai-route' : ''} ${isHolidaySeason ? 'dashboard--winter' : ''}`}>
         {showNoAccessAlert && !isOnboardingRoute && (
             <div style={{
                 position: "fixed",
@@ -259,6 +276,7 @@ function Dashboard() {
             </div>
         )}
         <Frame>
+            {isHolidaySeason && <WinterBackdrop />}
             <Outlet />
             {shouldShowWelcomeBackModal && <WelcomeBackDetailsModal isAdmin={window.USER_ROLE === 'ADMIN'} />}
             {toastMarkup}
