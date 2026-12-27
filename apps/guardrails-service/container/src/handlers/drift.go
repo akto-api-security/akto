@@ -7,13 +7,13 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"time"
 
 	"github.com/akto-api-security/guardrails-service/models"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
 	"github.com/akto-api-security/guardrails-service/pkg/drift"
+	"github.com/akto-api-security/guardrails-service/pkg/validator"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -25,14 +25,17 @@ type traceStateRecorder interface {
 }
 
 type toolGate interface {
-	Evaluate(context.Context, int, string, drift.TraceEvent, []string, time.Time) drift.GateResult
+	Decide(context.Context, int, string, drift.TraceEvent, drift.PolicyGroup) drift.Decision
 }
 
 type traceAuditor interface {
-	Submit(int, string, drift.TraceEvent, []string) string
+	Submit(int, string, drift.TraceEvent, []string, func(string, string)) string
 }
 
 type endpointObservation struct {
+	IP              string `json:"ip"`
+	Method          string `json:"method"`
+	Path            string `json:"path"`
 	Tag             string `json:"tag"`
 	RequestHeaders  string `json:"requestHeaders"`
 	RequestPayload  string `json:"requestPayload"`
@@ -48,7 +51,7 @@ func (h *ValidationHandler) ObserveEndpointHook(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"status": "account_unavailable"})
 		return
 	}
-	if os.Getenv("INTENT_DRIFT_MODE") != "shadow" {
+	if !drift.Active() {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "shadow_disabled"})
 		return
 	}
@@ -70,7 +73,8 @@ func (h *ValidationHandler) ObserveEndpointHook(c *gin.Context) {
 		return
 	}
 	sessionID, event, err := drift.ParseEndpointObservation(req.Tag, req.RequestHeaders, req.RequestPayload, req.ResponsePayload, req.Time)
-	status, stateStatus := h.recordEndpointHook(c.Request.Context(), strconv.Itoa(account), account, sessionID, event, err, "ingestion", req.RequestHeaders, req.Tag, start)
+	status, stateStatus, _ := h.recordEndpointHook(c.Request.Context(), strconv.Itoa(account), account, sessionID, event, err, "ingestion",
+		hookRequest{headers: req.RequestHeaders, tag: req.Tag, payload: req.RequestPayload, ip: req.IP, path: req.Path, method: req.Method}, start)
 	if status == "unsupported_event" || err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"status": status})
 		return
@@ -78,24 +82,27 @@ func (h *ValidationHandler) ObserveEndpointHook(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"status": status, "state_status": stateStatus})
 }
 
-func (h *ValidationHandler) observeEndpointHook(ctx context.Context, account string, verifiedAccount int, req *models.ValidateRequestParams, response string, responseSide bool) {
-	if os.Getenv("INTENT_DRIFT_MODE") != "shadow" {
-		return
+// observeEndpointHook returns the check the answer must wait on, or nil.
+func (h *ValidationHandler) observeEndpointHook(ctx context.Context, account string, verifiedAccount int, req *models.ValidateRequestParams, response string, responseSide bool) *driftCheck {
+	if !drift.Active() {
+		return nil
 	}
 
 	start := time.Now()
 	sessionID, event, err := drift.ParseEndpointHook(req.Tag, req.RequestHeaders, req.RequestPayload, response, req.Time, responseSide)
-	h.recordEndpointHook(ctx, account, verifiedAccount, sessionID, event, err, "inline", req.RequestHeaders, req.Tag, start)
+	_, _, check := h.recordEndpointHook(ctx, account, verifiedAccount, sessionID, event, err, "inline",
+		hookRequest{headers: req.RequestHeaders, tag: req.Tag, payload: req.RequestPayload, ip: req.IP, path: req.Path, method: req.Method}, start)
+	return check
 }
 
-func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account string, verifiedAccount int, sessionID string, event drift.TraceEvent, err error, delivery, requestHeaders, tag string, start time.Time) (status, stateStatus string) {
+func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account string, verifiedAccount int, sessionID string, event drift.TraceEvent, err error, delivery string, request hookRequest, start time.Time) (status, stateStatus string, check *driftCheck) {
 	status = "observed"
 	switch {
 	case err != nil:
 		status = err.Error()
 	case event.Kind == "":
 		if delivery == "inline" {
-			return "unsupported_event", "not_attempted"
+			return "unsupported_event", "not_attempted", nil
 		}
 		status = "unsupported_event"
 	case account == "":
@@ -125,13 +132,22 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account stri
 		zap.Bool("message_id_present", event.MessageID != ""),
 	}
 	fields = append(fields, drift.LogRefs(verifiedAccount, sessionID, event)...)
-	if stateStatus == string(drift.UpdateApplied) && h.rogueAgentPolicy != nil {
+	proposed := event.Kind == drift.ToolProposed
+	stored := stateStatus == string(drift.UpdateApplied)
+	// A retried call is enforced again, and gets the verdict it got the first time.
+	retried := drift.Enforcing() && proposed && stateStatus == string(drift.UpdateDuplicate)
+	skips := h.pathSkipped != nil && h.pathSkipped(request.headers, request.path)
+	if (stored || retried) && h.rogueAgentPolicy != nil && !skips {
 		boundary := event.Kind == drift.PromptSubmitted || event.Kind == drift.TraceStopped
 		configured := (boundary && h.taskCapture != nil) ||
-			(event.Kind == drift.ToolProposed && h.intentGate != nil) ||
+			(proposed && h.intentGate != nil) ||
 			(boundary && h.traceAuditor != nil)
 		if configured {
-			policy, instructions := h.rogueAgentPolicy(verifiedAccount, requestHeaders, tag, event.Kind == drift.TraceStopped)
+			scope := validator.RogueAgentCall
+			if boundary {
+				scope = validator.RogueAgentCapture
+			}
+			policy, groups := h.rogueAgentPolicy(request.headers, request.tag, scope)
 			fields = append(fields, zap.String("rogue_agent_policy", policy))
 			if policy == "enabled" {
 				if event.Kind == drift.PromptSubmitted && h.taskCapture != nil {
@@ -141,25 +157,26 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account stri
 				if event.Kind == drift.TraceStopped && h.taskCapture != nil {
 					fields = append(fields, zap.String("reply_capture_submission", h.taskCapture.Submit(verifiedAccount, sessionID, event)))
 				}
-				if event.Kind == drift.ToolProposed && h.intentGate != nil {
-					gate := h.intentGate.Evaluate(ctx, verifiedAccount, sessionID, event, instructions, start)
-					fields = append(fields, zap.String("intent_gate_decision", gate.Decision),
-						zap.String("intent_gate_reason", gate.Reason), zap.String("task_status", gate.TaskStatus))
-					if gate.JudgeSubmission != "" {
-						fields = append(fields, zap.String("realtime_judge_submission", gate.JudgeSubmission))
-					}
+				if proposed && h.intentGate != nil {
+					check = h.checkProposal(verifiedAccount, sessionID, event, groups, request, delivery == "inline", start)
+					fields = append(fields, zap.Bool("verdict_awaited", check != nil))
 				}
 			}
 			if boundary && h.traceAuditor != nil {
-				if event.Kind == drift.PromptSubmitted {
-					policy, instructions = h.rogueAgentPolicy(verifiedAccount, requestHeaders, tag, true)
-				}
+				policy, groups = h.rogueAgentPolicy(request.headers, request.tag, validator.RogueAgentTurnEnd)
 				if policy == "enabled" {
-					fields = append(fields, zap.String("async_audit_submission", h.traceAuditor.Submit(verifiedAccount, sessionID, event, instructions)))
+					fields = append(fields, zap.String("async_audit_submission", h.traceAuditor.Submit(verifiedAccount, sessionID, event,
+						mergedInstructions(groups), h.auditReporter(verifiedAccount, sessionID, event.Source, groups, request))))
 				} else {
 					fields = append(fields, zap.String("async_audit_policy", policy))
 				}
 			}
+		}
+	} else if drift.Enforcing() && proposed && status == "observed" && !stored && !retried && !skips && h.rogueAgentPolicy != nil {
+		// Without stored state the call cannot be judged, so count it as unchecked.
+		_, groups := h.rogueAgentPolicy(request.headers, request.tag, validator.RogueAgentCall)
+		for _, group := range groups {
+			h.skipUnchecked(verifiedAccount, group.Name, "state_"+stateStatus)
 		}
 	}
 	if err == nil {
@@ -169,7 +186,7 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account stri
 		}
 	}
 	h.logger.Info("drift_event", append(fields, zap.Duration("duration", time.Since(start)))...)
-	return status, stateStatus
+	return status, stateStatus, check
 }
 
 func (h *ValidationHandler) recordTraceState(ctx context.Context, account int, sessionID string, event drift.TraceEvent, receivedAt time.Time) string {

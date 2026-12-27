@@ -3,14 +3,12 @@ package drift
 import (
 	"context"
 	"time"
-
-	"go.uber.org/zap"
 )
 
 const (
 	judgeTimeout       = 950 * time.Millisecond
-	judgeConcurrency   = 2
-	judgeRatePerMinute = 60
+	judgeConcurrency   = 16
+	judgeRatePerMinute = 600
 	maxJudgeHistory    = 8
 	// The existing request plus up to 16 KiB of conversation text at up to
 	// six encoded bytes per byte, with room for the earlier tool facts.
@@ -54,55 +52,22 @@ type judgeResult struct {
 	Outcome string `json:"outcome"`
 }
 
-// RealtimeJudge starts at proposal intake and publishes a shadow result.
-// There is no work queue and the existing validation does not await it.
+// RealtimeJudge asks the model about one proposal. There is no work queue: IntentGate.Decide skips a
+// check that finds no free slot.
 type RealtimeJudge struct {
-	slots  chan struct{}
-	logger *zap.Logger
-	admit  func(context.Context, int) (bool, error)
-	model  func(context.Context, judgeInput) judgeResult
+	slots chan struct{}
+	admit func(context.Context, int) (bool, error)
+	model func(context.Context, judgeInput) judgeResult
 }
 
-func NewRealtimeJudge(cards *RedisTasks, scannerURL, token string, logger *zap.Logger) *RealtimeJudge {
+func NewRealtimeJudge(cards *RedisTasks, scannerURL, token string) *RealtimeJudge {
 	if cards == nil {
 		return nil
 	}
 	return &RealtimeJudge{
-		slots: make(chan struct{}, judgeConcurrency), logger: logger,
+		slots: make(chan struct{}, judgeConcurrency),
 		admit: cards.admitJudge, model: newJudgeModel(scannerURL, token),
 	}
-}
-
-func (j *RealtimeJudge) submit(account int, source, reason string, refs []zap.Field, action ActionRecord, facts gateContext, instructions []string, receivedAt time.Time) string {
-	deadline := receivedAt.Add(judgeTimeout)
-	if !time.Now().Before(deadline) {
-		return "timeout"
-	}
-	select {
-	case j.slots <- struct{}{}:
-	default:
-		return "busy"
-	}
-	input := judgeInput{
-		Account: account, Mode: "proposal", Task: facts.task, PromptTruncated: facts.taskTruncated,
-		HistoryIncomplete: facts.historyGap || facts.windowGap, PriorDenial: facts.priorDenial,
-		Actions:            append(facts.history, projectJudgeAction(action)),
-		PolicyInstructions: instructions,
-		PriorTurns:         facts.previous.turns, PriorTurnsIncomplete: facts.previous.incomplete,
-	}
-	go func() {
-		defer func() { <-j.slots }()
-		ctx, cancel := context.WithDeadline(context.Background(), deadline)
-		defer cancel()
-		log := j.logger.With(zap.Int("account", account), zap.String("connector", source),
-			zap.String("gate_reason", reason)).With(refs...)
-		log.Info("drift_realtime_judge_started", zap.Int("prior_turns", len(input.PriorTurns)),
-			zap.Bool("prior_turns_incomplete", input.PriorTurnsIncomplete))
-		result := j.evaluate(ctx, input)
-		log.Info("drift_realtime_judge_completed", zap.String("verdict", result.Verdict), zap.String("outcome", result.Outcome),
-			zap.Duration("duration", time.Since(receivedAt)))
-	}()
-	return "submitted"
 }
 
 func (j *RealtimeJudge) evaluate(ctx context.Context, input judgeInput) judgeResult {

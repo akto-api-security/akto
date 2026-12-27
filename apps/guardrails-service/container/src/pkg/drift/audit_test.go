@@ -104,7 +104,7 @@ func TestAuditRequiresClaimAndUsesSharedJudge(t *testing.T) {
 		{"ready", "claimed", "completed"},
 	} {
 		a.store = fakeAuditStore{tc.status, tc.claim}
-		if got := a.evaluate(context.Background(), 42, "key", auditBoundary{}, []string{"Flag credential reads."}); got.Outcome != tc.outcome {
+		if got, _ := a.evaluate(context.Background(), 42, "key", auditBoundary{}, []string{"Flag credential reads."}); got.Outcome != tc.outcome {
 			t.Errorf("got %+v, want %s", got, tc.outcome)
 		}
 	}

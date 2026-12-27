@@ -99,16 +99,18 @@ func main() {
 		logger.Fatal("Failed to initialize validator service", zap.Error(err))
 	}
 
+	var recordSkip mcp.SkipRecorder
 	if skipreport.Enabled() {
 		reporter := skipreport.New(threatapi.NewClient(), logger, auth.AccountIDFromServiceToken())
-		mcp.SetSkipRecorder(reporter.Record)
+		recordSkip = reporter.Record
+		mcp.SetSkipRecorder(recordSkip)
 		go reporter.Run(context.Background())
 	}
 
 	if cfg.KafkaEnabled {
 		runKafkaConsumer(cfg, validatorService, logger)
 	} else {
-		runHTTPServer(cfg, validatorService, logger)
+		runHTTPServer(cfg, validatorService, logger, recordSkip)
 	}
 }
 
@@ -171,7 +173,7 @@ func flushMetrics(dbClient *dbabstractor.Client, logger *zap.Logger, account str
 	}
 }
 
-func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logger *zap.Logger) {
+func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logger *zap.Logger, recordSkip mcp.SkipRecorder) {
 	startPprofIfEnabled(logger)
 
 	fileRegistry := fileprocessor.DefaultRegistry(cfg.File.MaxTextFileBytes)
@@ -208,6 +210,7 @@ func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logg
 	var taskCapture *drift.TaskCapture
 	var intentGate *drift.IntentGate
 	var traceAuditor *drift.TraceAuditor
+	var tasks *drift.RedisTasks
 	realtimeEnabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_REALTIME_JUDGE"))
 	auditEnabled, _ := strconv.ParseBool(os.Getenv("INTENT_DRIFT_ASYNC_AUDIT"))
 	if realtimeEnabled || auditEnabled {
@@ -215,10 +218,13 @@ func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logg
 		if token == "" {
 			logger.Warn("Rogue-agent evaluation disabled without INTENT_DRIFT_WORKER_TOKEN")
 		} else {
-			tasks := drift.NewRedisTasks(redisClient)
+			tasks = drift.NewRedisTasks(redisClient)
 			taskCapture = drift.NewTaskCapture(tasks, logger)
+			if drift.Enforcing() && !realtimeEnabled {
+				logger.Warn("Rogue-agent blocking needs INTENT_DRIFT_REALTIME_JUDGE=true")
+			}
 			if realtimeEnabled {
-				intentGate = drift.NewIntentGate(tasks, drift.NewRealtimeJudge(tasks, scannerAPIURL(), token, logger))
+				intentGate = drift.NewIntentGate(tasks, drift.NewRealtimeJudge(tasks, scannerAPIURL(), token))
 			}
 			if auditEnabled {
 				traceAuditor = drift.NewTraceAuditor(tasks, scannerAPIURL(), token, logger)
@@ -226,6 +232,7 @@ func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logg
 		}
 	}
 	validationHandler := handlers.NewValidationHandler(validatorService, logger, cfg, fileRegistry, acc, fileCache, drift.NewRedisStateStore(redisClient), taskCapture, intentGate, traceAuditor)
+	validationHandler.SetRogueAgentRecords(tasks, recordSkip)
 
 	var authMiddleware gin.HandlerFunc
 	if cfg.AuthEnabled {

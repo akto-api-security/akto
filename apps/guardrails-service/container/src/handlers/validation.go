@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -57,7 +58,11 @@ type ValidationHandler struct {
 	taskCapture       *drift.TaskCapture
 	intentGate        toolGate
 	traceAuditor      traceAuditor
-	rogueAgentPolicy  func(int, string, string, bool) (string, []string)
+	rogueAgentPolicy  func(string, string, validator.RogueAgentScope) (string, []drift.PolicyGroup)
+	pathSkipped       func(requestHeaders, path string) bool
+	marks             findingMarks
+	reportFinding     func(context.Context, rogueFinding) error
+	recordSkip        mcp.SkipRecorder
 	policyFingerprint policyFingerprint
 	// validateFileChunk checks one chunk of a file's text (validator.Service.ValidateRequest).
 	validateFileChunk fileRequestValidator
@@ -79,6 +84,7 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 		metrics:          acc,
 		fileCache:        fileCache,
 		taskCapture:      taskCapture,
+		reportFinding:    reportRogueThreat,
 	}
 	if driftStore != nil {
 		h.driftStore = driftStore
@@ -90,12 +96,8 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 		h.traceAuditor = auditor
 	}
 	if validatorService != nil {
-		h.rogueAgentPolicy = func(account int, headers, tag string, boundary bool) (string, []string) {
-			if account <= 0 || strconv.Itoa(account) != auth.AccountIDFromServiceToken() {
-				return "policy_account_unavailable", nil
-			}
-			return validatorService.RogueAgentInstructions(headers, tag, boundary)
-		}
+		h.rogueAgentPolicy = validatorService.RogueAgentPolicies
+		h.pathSkipped = validatorService.SkipsPath
 		h.policyGate = validatorService.HasApplicablePolicies
 		h.policyFingerprint = validatorService.ApplicablePoliciesFingerprint
 		h.validateFileChunk = validatorService.ValidateRequest
@@ -174,6 +176,16 @@ func (h *ValidationHandler) IngestData(c *gin.Context) {
 	})
 }
 
+// driftAccount is the account detection runs under: the caller's verified account, else the
+// deployment's, as for policies and threat reports. A client-supplied id is never used.
+func driftAccount(c *gin.Context) int {
+	if account, ok := auth.AccountIDFromContext(c); ok {
+		return account
+	}
+	account, _ := strconv.Atoi(auth.AccountIDFromServiceToken())
+	return account
+}
+
 // ValidateRequest validates a single request payload
 func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 	start := time.Now()
@@ -198,8 +210,7 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 		return
 	}
 
-	verifiedAccount, _ := auth.AccountIDFromContext(c)
-	h.observeEndpointHook(c.Request.Context(), account, verifiedAccount, &req, "", false)
+	check := h.observeEndpointHook(c.Request.Context(), account, driftAccount(c), &req, "", false)
 
 	if req.RequestPayload == "" {
 		h.logger.Error("ValidateRequest - missing requestPayload",
@@ -270,6 +281,8 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 		})
 		return
 	}
+
+	result, activityID = check.apply(result, activityID)
 
 	h.logger.Info("ValidateRequest - completed",
 		zap.String("path", req.Path),
@@ -474,8 +487,7 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 	if responseBody == "" {
 		responseBody = req.LegacyPayload
 	}
-	verifiedAccount, _ := auth.AccountIDFromContext(c)
-	h.observeEndpointHook(c.Request.Context(), account, verifiedAccount, &req, responseBody, true)
+	h.observeEndpointHook(c.Request.Context(), account, driftAccount(c), &req, responseBody, true)
 	if responseBody == "" {
 		h.logger.Error("ValidateResponse - missing response body",
 			zap.Int64("latencyMs", time.Since(start).Milliseconds()))

@@ -2,6 +2,7 @@ package drift
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -46,7 +47,7 @@ type auditStore interface {
 	claim(context.Context, int, string, string) string
 }
 
-// TraceAuditor runs a bounded shadow audit for an ended turn.
+// TraceAuditor runs a bounded audit for an ended turn.
 type TraceAuditor struct {
 	store  auditStore
 	slots  chan struct{}
@@ -64,7 +65,9 @@ func NewTraceAuditor(cards *RedisTasks, scannerURL, token string, logger *zap.Lo
 	}
 }
 
-func (a *TraceAuditor) Submit(account int, sessionID string, event TraceEvent, instructions []string) string {
+// Submit audits an ended turn. onViolation, when set, receives the audited turn's prompt id and the
+// verdict if the audit found drift or a bypass.
+func (a *TraceAuditor) Submit(account int, sessionID string, event TraceEvent, instructions []string, onViolation func(promptID, verdict string)) string {
 	key := stateKey(account, event.Source, sessionID)
 	if key == "" || identifier(event.PromptID) == "" || event.EventTimeMS <= 0 ||
 		(event.Kind != TraceStopped && event.Kind != PromptSubmitted) {
@@ -86,34 +89,40 @@ func (a *TraceAuditor) Submit(account int, sessionID string, event TraceEvent, i
 		log.Info("drift_audit_started")
 		timer := time.NewTimer(auditSettleTime)
 		defer timer.Stop()
-		result := unavailableJudge("timeout")
+		result, anchor := unavailableJudge("timeout"), ""
 		select {
 		case <-timer.C:
-			result = a.evaluate(ctx, account, key, boundary, instructions)
+			result, anchor = a.evaluate(ctx, account, key, boundary, instructions)
 		case <-ctx.Done():
 		}
 		log.Info("drift_audit_completed", zap.String("verdict", result.Verdict), zap.String("outcome", result.Outcome),
 			zap.Duration("duration", time.Since(started)))
+		if onViolation != nil && (Decision{Verdict: result.Verdict, Outcome: result.Outcome}).Violation() {
+			// The anchor is "promptID:milliseconds"; prompt ids may hold colons themselves.
+			if i := strings.LastIndexByte(anchor, ':'); i > 0 {
+				onViolation(anchor[:i], result.Verdict)
+			}
+		}
 	}()
 	return "submitted"
 }
 
-func (a *TraceAuditor) evaluate(ctx context.Context, account int, key string, boundary auditBoundary, instructions []string) judgeResult {
+func (a *TraceAuditor) evaluate(ctx context.Context, account int, key string, boundary auditBoundary, instructions []string) (judgeResult, string) {
 	if ctx.Err() != nil {
-		return unavailableJudge(driftJobFailure(ctx, "unavailable"))
+		return unavailableJudge(driftJobFailure(ctx, "unavailable")), ""
 	}
 	input, anchor, status := a.store.load(ctx, key, boundary)
 	if ctx.Err() != nil || status != "ready" {
-		return unavailableJudge(driftJobFailure(ctx, status))
+		return unavailableJudge(driftJobFailure(ctx, status)), anchor
 	}
 	if status := a.store.claim(ctx, account, key, anchor); ctx.Err() != nil || status != "claimed" {
-		return unavailableJudge(driftJobFailure(ctx, status))
+		return unavailableJudge(driftJobFailure(ctx, status)), anchor
 	}
 	input.Account = account
 	input.PolicyInstructions = instructions
 	result := a.model(ctx, input)
 	if ctx.Err() != nil {
-		return unavailableJudge(driftJobFailure(ctx, "unavailable"))
+		return unavailableJudge(driftJobFailure(ctx, "unavailable")), anchor
 	}
-	return result
+	return result, anchor
 }

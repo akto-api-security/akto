@@ -1,32 +1,44 @@
 package validator
 
 import (
+	"slices"
 	"sort"
+	"strings"
 
+	"github.com/akto-api-security/akto-endpoint-shield/mcp"
 	"github.com/akto-api-security/akto-endpoint-shield/mcp/types"
 	"github.com/akto-api-security/guardrails-service/models"
+	"github.com/akto-api-security/guardrails-service/pkg/drift"
 )
 
 const maxRogueAgentInstructionBytes = 8 * 1024
 
-type rogueAgentPolicy struct {
-	types.Policy
-	prompt string
-}
+// RogueAgentScope says which event the policies are resolved for.
+type RogueAgentScope int
 
-// RogueAgentInstructions uses the same scoped policy snapshot as validation. The
-// policy refresher loads that snapshot under the deployment's account.
-func (s *Service) RogueAgentInstructions(requestHeaders, tag string, traceBoundary bool) (string, []string) {
+const (
+	// RogueAgentCall is a tool call: server targeting applies to the server it names.
+	RogueAgentCall RogueAgentScope = iota
+	// RogueAgentTurnEnd spans many calls, so only all-server policies apply.
+	RogueAgentTurnEnd
+	// RogueAgentCapture saves a prompt or reply before any server is known, so a
+	// server-scoped policy still has its task when the call arrives.
+	RogueAgentCapture
+)
+
+// RogueAgentPolicies uses the same scoped policy snapshot as validation. It returns at most one
+// group of policies that stop a call, followed by at most one group that only alerts.
+func (s *Service) RogueAgentPolicies(requestHeaders, tag string, scope RogueAgentScope) (string, []drift.PolicyGroup) {
 	s.cache.mu.RLock()
-	policies, loaded := s.cache.rogueAgentPolicies, !s.cache.lastFetched.IsZero()
+	policies, loaded := s.cache.policies, !s.cache.lastFetched.IsZero()
 	s.cache.mu.RUnlock()
 	if !loaded {
 		return "policy_unavailable", nil
 	}
-	var candidates []rogueAgentPolicy
+	var candidates []types.Policy
 	for _, policy := range policies {
 		// Detection watches endpoint hooks, so only endpoint policies apply.
-		if policy.ContextSource == string(types.ContextSourceEndpoint) {
+		if policy.RogueAgentDetectionEnabled && policy.ContextSource == string(types.ContextSourceEndpoint) {
 			candidates = append(candidates, policy)
 		}
 	}
@@ -35,14 +47,14 @@ func (s *Service) RogueAgentInstructions(requestHeaders, tag string, traceBounda
 	}
 	valCtx := s.validationContextFromParams(&models.ValidateRequestParams{
 		ContextSource: string(types.ContextSourceEndpoint), RequestHeaders: requestHeaders, Tag: tag,
-	}, "", "", "", "RogueAgentInstructions", nil, nil)
+	}, "", "", "", "RogueAgentPolicies", nil, nil)
 	identityRequired := false
-	matched := false
 	totalBytes := 0
-	var instructions []string
+	var enforcing, alerting []types.Policy
 	seen := make(map[string]struct{})
 	for _, policy := range candidates {
-		if !policy.ApplyToAllServers && (traceBoundary || valCtx.McpServerName == "") {
+		if scope != RogueAgentCapture && !policy.ApplyToAllServers &&
+			(scope == RogueAgentTurnEnd || valCtx.McpServerName == "") {
 			continue
 		}
 		// This caller has a verified deployment account. Hook user and device
@@ -51,26 +63,61 @@ func (s *Service) RogueAgentInstructions(requestHeaders, tag string, traceBounda
 			identityRequired = true
 			continue
 		}
-		if len(s.applicablePolicies([]types.Policy{policy.Policy}, valCtx)) == 0 {
+		if scope != RogueAgentCapture && len(s.applicablePolicies([]types.Policy{policy}, valCtx)) == 0 {
 			continue
 		}
-		matched = true
-		if _, duplicate := seen[policy.prompt]; policy.prompt == "" || duplicate {
-			continue
+		if mcp.ParseBehaviour(policy.Behaviour) == mcp.BehaviourAlert {
+			alerting = append(alerting, policy)
+		} else {
+			enforcing = append(enforcing, policy)
 		}
-		totalBytes += len(policy.prompt)
-		if totalBytes > maxRogueAgentInstructionBytes {
-			return "policy_instructions_too_large", nil
+		prompt := strings.TrimSpace(policy.RogueAgentDetectionPrompt)
+		if _, duplicate := seen[prompt]; prompt != "" && !duplicate {
+			seen[prompt] = struct{}{}
+			totalBytes += len(prompt)
 		}
-		seen[policy.prompt] = struct{}{}
-		instructions = append(instructions, policy.prompt)
 	}
-	if matched {
-		sort.Strings(instructions)
-		return "enabled", instructions
+	if totalBytes > maxRogueAgentInstructionBytes {
+		return "policy_instructions_too_large", nil
+	}
+	var groups []drift.PolicyGroup
+	for _, members := range [][]types.Policy{enforcing, alerting} {
+		if len(members) > 0 {
+			groups = append(groups, rogueAgentGroup(members))
+		}
+	}
+	if len(groups) > 0 {
+		return "enabled", groups
 	}
 	if identityRequired {
 		return "policy_identity_unavailable", nil
 	}
 	return "policy_out_of_scope", nil
+}
+
+// rogueAgentGroup merges policies into one question, answered under the strictest of them.
+func rogueAgentGroup(members []types.Policy) drift.PolicyGroup {
+	sort.Slice(members, func(i, j int) bool {
+		a, b := mcp.ParseBehaviour(members[i].Behaviour).Rank(), mcp.ParseBehaviour(members[j].Behaviour).Rank()
+		if a != b {
+			return a > b
+		}
+		return members[i].Info.Name < members[j].Info.Name
+	})
+	first := members[0]
+	group := drift.PolicyGroup{Name: first.Info.Name, Severity: first.Severity,
+		Behaviour: string(mcp.ParseBehaviour(behaviourForPolicy(members[:1], first.Info.Name)))}
+	for _, member := range members {
+		prompt := strings.TrimSpace(member.RogueAgentDetectionPrompt)
+		if prompt != "" && !slices.Contains(group.Instructions, prompt) {
+			group.Instructions = append(group.Instructions, prompt)
+		}
+	}
+	sort.Strings(group.Instructions)
+	return group
+}
+
+// SkipsPath reports whether GUARDRAILS_SKIP_PATHS turns every rule off for this request.
+func (s *Service) SkipsPath(requestHeaders, path string) bool {
+	return s.skipPaths.enabled() && s.skipPaths.shouldSkip(hostFromRequestHeaders(requestHeaders), path)
 }

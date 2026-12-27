@@ -31,7 +31,7 @@ func NewTaskCapture(store *RedisTasks, logger *zap.Logger) *TaskCapture {
 		return nil
 	}
 	return &TaskCapture{
-		store: store, slots: make(chan struct{}, 2), replySlots: make(chan struct{}, 2), logger: logger,
+		store: store, slots: make(chan struct{}, 8), replySlots: make(chan struct{}, 8), logger: logger,
 		redact: strictTaskRedactor(mcp.NewScannerClient().ScanSingle, mcp.RedactForDisplay),
 	}
 }

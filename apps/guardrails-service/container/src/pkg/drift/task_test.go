@@ -89,3 +89,14 @@ func TestCapturePersistsOnlyBoundedRedactedTask(t *testing.T) {
 		t.Fatalf("unconfirmed task was published: %s", status)
 	}
 }
+
+func TestTaskEnvelopeRequiresCompletenessMetadata(t *testing.T) {
+	for _, raw := range []string{`{"task":"Fetch Jira tickets"}`, `{"task":"","task_truncated":false}`, `{"goal":"old intent card"}`} {
+		if _, _, err := decodeStoredTask(raw); err == nil {
+			t.Errorf("accepted invalid task envelope %s", raw)
+		}
+	}
+	if text, clipped, err := decodeStoredTask(`{"task":"Fetch Jira tickets","task_truncated":true}`); err != nil || text != "Fetch Jira tickets" || !clipped {
+		t.Fatalf("got %q, %t, %v", text, clipped, err)
+	}
+}

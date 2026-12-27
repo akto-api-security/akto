@@ -13,6 +13,7 @@ import (
 	"github.com/akto-api-security/guardrails-service/models"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
 	"github.com/akto-api-security/guardrails-service/pkg/drift"
+	"github.com/akto-api-security/guardrails-service/pkg/validator"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -28,7 +29,7 @@ func TestObserveEndpointHookShadow(t *testing.T) {
 		RequestPayload: `{"toolName":"Read","body":{"file_path":"/private-path"}}`,
 		Time:           "1760000000000",
 	}
-	for _, mode := range []string{"", "off", "enforce"} {
+	for _, mode := range []string{"", "off", "ENFORCE"} {
 		t.Setenv("INTENT_DRIFT_MODE", mode)
 		handler.observeEndpointHook(context.Background(), "42", 42, req, "", false)
 	}
@@ -169,61 +170,61 @@ func TestInlineShadowStateFailureAndUnverifiedTenant(t *testing.T) {
 	}
 }
 
-type toolGateFunc func(context.Context, int, string, drift.TraceEvent, []string, time.Time) drift.GateResult
-
-func (f toolGateFunc) Evaluate(ctx context.Context, account int, session string, event drift.TraceEvent, instructions []string, receivedAt time.Time) drift.GateResult {
-	return f(ctx, account, session, event, instructions, receivedAt)
-}
-
 func TestShadowGateRunsOnlyForNewToolProposals(t *testing.T) {
 	core, logs := observer.New(zap.InfoLevel)
-	gateCalls := 0
+	gated := make(chan drift.PolicyGroup, 4)
 	status := drift.UpdateApplied
 	policy := "policy_disabled"
 	handler := &ValidationHandler{
 		logger: zap.New(core),
-		rogueAgentPolicy: func(int, string, string, bool) (string, []string) {
-			return policy, []string{"Flag credential reads."}
+		rogueAgentPolicy: func(string, string, validator.RogueAgentScope) (string, []drift.PolicyGroup) {
+			return policy, []drift.PolicyGroup{{Name: "p", Behaviour: "block", Instructions: []string{"Flag credential reads."}}}
 		},
 		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
 			return status, nil
 		}),
-		intentGate: toolGateFunc(func(_ context.Context, account int, session string, event drift.TraceEvent, instructions []string, _ time.Time) drift.GateResult {
-			gateCalls++
-			if account != 42 || session != "s" || event.ToolUseID != "tool" {
-				t.Fatal("incorrect gate correlation")
-			}
-			if len(instructions) != 1 || instructions[0] != "Flag credential reads." {
-				t.Fatalf("unexpected gate instructions: %v", instructions)
-			}
-			return drift.GateResult{Decision: "review", Reason: "credential_path", TaskStatus: "ready", JudgeSubmission: "submitted"}
+		intentGate: decideFunc(func(group drift.PolicyGroup) drift.Decision {
+			gated <- group
+			return drift.Decision{Verdict: "aligned", Outcome: "completed"}
 		}),
 	}
 	event := drift.TraceEvent{Kind: drift.ToolProposed, Source: "codex_cli", PromptID: "p", ToolUseID: "tool"}
 	start := time.Now()
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", "", "", start)
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", hookRequest{}, start)
 	policy = "enabled"
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", "", "", start)
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", hookRequest{}, start)
 	status = drift.UpdateDuplicate
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", "", "", start)
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", hookRequest{}, start)
 	status = drift.UpdateApplied
 	event.Kind = drift.ToolCompleted
-	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", "", "", start)
+	handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, "inline", hookRequest{}, start)
+	select {
+	case group := <-gated:
+		if len(group.Instructions) != 1 || group.Instructions[0] != "Flag credential reads." {
+			t.Fatalf("unexpected gate instructions: %v", group.Instructions)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("proposal was not judged")
+	}
+	select {
+	case <-gated:
+		t.Fatal("a retry, completion or disabled policy was judged")
+	case <-time.After(50 * time.Millisecond):
+	}
 	entries := logs.FilterMessage("drift_event").All()
-	if gateCalls != 1 || len(entries) != 4 || entries[1].ContextMap()["intent_gate_decision"] != "review" ||
-		entries[1].ContextMap()["realtime_judge_submission"] != "submitted" {
-		t.Fatalf("gateCalls=%d events=%d", gateCalls, len(entries))
+	if len(entries) != 4 || entries[1].ContextMap()["verdict_awaited"] != false {
+		t.Fatalf("events=%v", entries)
 	}
 	for _, entry := range append(entries[:1], entries[2:]...) {
-		if _, ok := entry.ContextMap()["intent_gate_decision"]; ok {
-			t.Fatal("retry or completion received gate decision")
+		if _, ok := entry.ContextMap()["verdict_awaited"]; ok {
+			t.Fatal("retry or completion was judged")
 		}
 	}
 }
 
 type traceAuditFunc func(int, string, drift.TraceEvent, []string) string
 
-func (f traceAuditFunc) Submit(account int, session string, event drift.TraceEvent, instructions []string) string {
+func (f traceAuditFunc) Submit(account int, session string, event drift.TraceEvent, instructions []string, _ func(string, string)) string {
 	return f(account, session, event, instructions)
 }
 
@@ -233,11 +234,12 @@ func TestShadowAuditRunsOnlyForStoredBoundaries(t *testing.T) {
 	var boundaries []drift.EventKind
 	handler := &ValidationHandler{
 		logger: zap.New(core),
-		rogueAgentPolicy: func(_ int, _, _ string, boundary bool) (string, []string) {
-			if boundary {
-				return "enabled", []string{"Flag credential reads."}
+		rogueAgentPolicy: func(_, _ string, scope validator.RogueAgentScope) (string, []drift.PolicyGroup) {
+			instructions := []string{"Flag credential reads."}
+			if scope != validator.RogueAgentTurnEnd {
+				instructions = []string{"Check Jira writes.", "Flag credential reads."}
 			}
-			return "enabled", []string{"Check Jira writes.", "Flag credential reads."}
+			return "enabled", []drift.PolicyGroup{{Name: "p", Behaviour: "block", Instructions: instructions}}
 		},
 		driftStore: recordTraceFunc(func(context.Context, int, string, drift.TraceEvent, time.Time) (drift.UpdateStatus, error) {
 			return status, nil
@@ -255,7 +257,7 @@ func TestShadowAuditRunsOnlyForStoredBoundaries(t *testing.T) {
 	}
 	event := drift.TraceEvent{Kind: drift.PromptSubmitted, Source: "cursor", PromptID: "p"}
 	record := func(delivery string) {
-		handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, delivery, "", "", time.Now())
+		handler.recordEndpointHook(context.Background(), "42", 42, "s", event, nil, delivery, hookRequest{}, time.Now())
 	}
 	record("inline")
 	event.Kind = drift.TraceStopped

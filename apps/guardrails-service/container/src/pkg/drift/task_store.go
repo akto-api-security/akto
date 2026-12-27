@@ -11,7 +11,7 @@ import (
 	redis "github.com/redis/go-redis/v9"
 )
 
-const taskRatePerMinute = 30
+const taskRatePerMinute = 300
 const maxStoredTasks = 16
 const maxTaskEnvelopeBytes = 6*maxAnchorBytes + 64
 
@@ -70,25 +70,25 @@ redis.call('PEXPIRE', KEYS[2], ttl)
 return 1
 `)
 
-func (s *RedisTasks) admitTask(ctx context.Context, account int) (bool, error) {
+// admit counts one job against the account's per-minute budget for that kind of work.
+func (s *RedisTasks) admit(ctx context.Context, account int, kind string, perMinute int) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, stateTimeout)
 	defer cancel()
-	result, err := admitDriftJob.Run(ctx, s.client, []string{"guardrails:drift:task-rate:v1:" + strconv.Itoa(account)}, taskRatePerMinute).Int()
+	key := "guardrails:drift:" + kind + "-rate:v1:" + strconv.Itoa(account)
+	result, err := admitDriftJob.Run(ctx, s.client, []string{key}, perMinute).Int()
 	return result == 1, err
+}
+
+func (s *RedisTasks) admitTask(ctx context.Context, account int) (bool, error) {
+	return s.admit(ctx, account, "task", taskRatePerMinute)
 }
 
 func (s *RedisTasks) admitReply(ctx context.Context, account int) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, stateTimeout)
-	defer cancel()
-	result, err := admitDriftJob.Run(ctx, s.client, []string{"guardrails:drift:reply-rate:v1:" + strconv.Itoa(account)}, taskRatePerMinute).Int()
-	return result == 1, err
+	return s.admit(ctx, account, "reply", taskRatePerMinute)
 }
 
 func (s *RedisTasks) admitJudge(ctx context.Context, account int) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, stateTimeout)
-	defer cancel()
-	result, err := admitDriftJob.Run(ctx, s.client, []string{"guardrails:drift:judge-rate:v1:" + strconv.Itoa(account)}, judgeRatePerMinute).Int()
-	return result == 1, err
+	return s.admit(ctx, account, "judge", judgeRatePerMinute)
 }
 
 func (s *RedisTasks) save(ctx context.Context, account int, sessionID string, event TraceEvent, task string, truncated bool) (string, error) {
