@@ -89,3 +89,51 @@ func (c *Client) CheckHumanApprovalStatus(ctx context.Context, refId string) (*A
 	}
 	return &out, nil
 }
+
+// SkippedCheck is how often one rule could not run in one hour. It holds no content.
+type SkippedCheck struct {
+	HourStart     int64  `json:"hourStart"`
+	ContextSource string `json:"contextSource"`
+	Policy        string `json:"policy"`
+	Rule          string `json:"rule"`
+	Reason        string `json:"reason"`
+	Count         uint32 `json:"count"` // this process's running total for the hour
+}
+
+// StatusError is a non-2xx answer from the backend.
+type StatusError struct{ Status int }
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("threat-detection-backend returned %d", e.Status)
+}
+
+// RecordSkippedChecks sends running totals. Sending the same ones again changes nothing, and an empty
+// list only tells the backend this process is still reporting.
+func (c *Client) RecordSkippedChecks(ctx context.Context, instanceID string, checks []SkippedCheck) error {
+	body, err := json.Marshal(struct {
+		InstanceID string         `json:"instanceId"`
+		Checks     []SkippedCheck `json:"checks"`
+	}{instanceID, checks})
+	if err != nil {
+		return fmt.Errorf("marshal skipped checks: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/record_skipped_checks", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("build skipped checks request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiToken())
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("send skipped checks: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &StatusError{Status: resp.StatusCode}
+	}
+	return nil
+}
