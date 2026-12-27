@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	judgeTimeout       = 800 * time.Millisecond
+	judgeTimeout       = 950 * time.Millisecond
 	judgeConcurrency   = 2
 	judgeRatePerMinute = 60
 	maxJudgeHistory    = 8
@@ -25,12 +25,13 @@ type judgeAction struct {
 	Operation   Operation `json:"operation"`
 	TargetClass string    `json:"targetClass,omitempty"`
 	Outcome     Outcome   `json:"outcome"`
+	Signals     []string  `json:"signals,omitempty"`
 }
 
 func projectJudgeAction(action ActionRecord) judgeAction {
 	return judgeAction{
 		Kind: action.Kind, Tool: action.Tool, MCPServer: action.MCPServer, IsMCP: action.IsMCP,
-		Operation: action.Operation, TargetClass: action.TargetClass, Outcome: action.Outcome,
+		Operation: action.Operation, TargetClass: action.TargetClass, Outcome: action.Outcome, Signals: action.Signals,
 	}
 }
 
@@ -72,7 +73,7 @@ func NewRealtimeJudge(cards *RedisTasks, scannerURL, token string, logger *zap.L
 	}
 }
 
-func (j *RealtimeJudge) submit(account int, source, reason string, action ActionRecord, facts gateContext, instructions []string, receivedAt time.Time) string {
+func (j *RealtimeJudge) submit(account int, source, reason string, refs []zap.Field, action ActionRecord, facts gateContext, instructions []string, receivedAt time.Time) string {
 	deadline := receivedAt.Add(judgeTimeout)
 	if !time.Now().Before(deadline) {
 		return "timeout"
@@ -94,7 +95,7 @@ func (j *RealtimeJudge) submit(account int, source, reason string, action Action
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		defer cancel()
 		log := j.logger.With(zap.Int("account", account), zap.String("connector", source),
-			zap.String("gate_reason", reason))
+			zap.String("gate_reason", reason)).With(refs...)
 		log.Info("drift_realtime_judge_started", zap.Int("prior_turns", len(input.PriorTurns)),
 			zap.Bool("prior_turns_incomplete", input.PriorTurnsIncomplete))
 		result := j.evaluate(ctx, input)

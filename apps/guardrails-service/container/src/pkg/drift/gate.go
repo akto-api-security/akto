@@ -79,5 +79,5 @@ func (g *IntentGate) Evaluate(ctx context.Context, account int, sessionID string
 		reason = "operation_unverified"
 	}
 	return GateResult{Decision: "review", Reason: reason, TaskStatus: facts.taskStatus,
-		JudgeSubmission: g.judge.submit(account, event.Source, reason, action, facts, instructions, receivedAt)}
+		JudgeSubmission: g.judge.submit(account, event.Source, reason, LogRefs(account, sessionID, event), action, facts, instructions, receivedAt)}
 }

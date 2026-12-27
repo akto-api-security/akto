@@ -82,7 +82,7 @@ func (a *TraceAuditor) Submit(account int, sessionID string, event TraceEvent, i
 		ctx, cancel := context.WithDeadline(context.Background(), started.Add(auditTimeout))
 		defer cancel()
 		log := a.logger.With(zap.Int("account", account), zap.String("connector", boundary.source),
-			zap.String("boundary", string(boundary.kind)))
+			zap.String("boundary", string(boundary.kind))).With(LogRefs(account, sessionID, event)...)
 		log.Info("drift_audit_started")
 		timer := time.NewTimer(auditSettleTime)
 		defer timer.Stop()

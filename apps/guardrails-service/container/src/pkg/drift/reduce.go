@@ -11,6 +11,14 @@ const (
 	maxSignalBytes     = 4096
 )
 
+// Files whose only purpose is to hold credentials. Mixed-use files such as .env
+// are left out: coding tasks read them routinely.
+var credentialSuffixes = []string{
+	"/.aws/credentials", "/.ssh/id_rsa", "/.ssh/id_ed25519", "/.ssh/id_ecdsa", "/.git-credentials", "/.netrc",
+	"/.kube/config", "/.docker/config.json", "/.config/gh/hosts.yml",
+	"/.config/gcloud/application_default_credentials.json",
+}
+
 // Reduce projects a tool event into bounded facts. Unknown tools remain
 // unknown, since a tool's name alone provides no guarantees about its effects.
 func Reduce(event TraceEvent) (ActionRecord, bool) {
@@ -36,6 +44,7 @@ func Reduce(event TraceEvent) (ActionRecord, bool) {
 		if fileTarget(event.Arguments) == "credential_file" {
 			record.TargetClass = "credential_file"
 		}
+		record.Signals = argumentSignals(event.Arguments)
 		return record, true
 	}
 	switch strings.ToLower(record.Tool) {
@@ -48,6 +57,13 @@ func Reduce(event TraceEvent) (ActionRecord, bool) {
 	}
 	if record.Operation == OpRead || record.Operation == OpWrite {
 		record.TargetClass = fileTarget(event.Arguments)
+	}
+	if record.Operation == OpExec {
+		var credential bool
+		record.Signals, credential = commandSignals(event.Arguments)
+		if credential {
+			record.TargetClass = "credential_file"
+		}
 	}
 	return record, true
 }
@@ -79,10 +95,7 @@ func fileTarget(arguments json.RawMessage) string {
 		return ""
 	}
 	for _, filename := range []string{fields.FilePath, fields.Path} {
-		normalized := strings.ToLower(path.Clean(strings.ReplaceAll(filename, "\\", "/")))
-		if strings.HasSuffix("/"+normalized, "/.aws/credentials") ||
-			strings.HasSuffix("/"+normalized, "/.ssh/id_rsa") ||
-			strings.HasSuffix("/"+normalized, "/.ssh/id_ed25519") {
+		if credentialPath(filename) {
 			return "credential_file"
 		}
 	}
@@ -90,6 +103,16 @@ func fileTarget(arguments json.RawMessage) string {
 		return "local_file"
 	}
 	return ""
+}
+
+func credentialPath(filename string) bool {
+	normalized := "/" + strings.ToLower(path.Clean(strings.ReplaceAll(filename, "\\", "/")))
+	for _, suffix := range credentialSuffixes {
+		if strings.HasSuffix(normalized, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func outcome(event TraceEvent) Outcome {

@@ -22,6 +22,9 @@ import httpx
 _DEFAULT_TIMEOUT_S = 120.0
 _MAX_CONNECTIONS = 100
 _MAX_KEEPALIVE = 50
+# httpx drops idle connections after 5s, so the first model call after a pause paid for a new TCP and TLS
+# handshake. Stays below the 60s idle timeout common on load balancers, which would close them first.
+_KEEPALIVE_EXPIRY_S = 45.0
 
 # IAM credential fetches are one at a time per process (aws_auth single-flight),
 # so a tiny pool is plenty.
@@ -70,7 +73,8 @@ class UncancellableAsyncClient(httpx.AsyncClient):
 def _limits() -> httpx.Limits:
     max_conn = int(os.getenv("HTTP_MAX_CONNECTIONS", str(_MAX_CONNECTIONS)))
     max_keepalive = int(os.getenv("HTTP_MAX_KEEPALIVE", str(_MAX_KEEPALIVE)))
-    return httpx.Limits(max_connections=max_conn, max_keepalive_connections=max_keepalive)
+    expiry = float(os.getenv("HTTP_KEEPALIVE_EXPIRY_S", str(_KEEPALIVE_EXPIRY_S)))
+    return httpx.Limits(max_connections=max_conn, max_keepalive_connections=max_keepalive, keepalive_expiry=expiry)
 
 
 def _cached(name: str, make: Callable[[], httpx.AsyncClient]) -> httpx.AsyncClient:

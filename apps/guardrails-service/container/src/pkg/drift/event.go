@@ -65,5 +65,6 @@ type ActionRecord struct {
 	MCPServer   string    `json:"mcpServer,omitempty"`
 	IsMCP       bool      `json:"isMcp,omitempty"`
 	TargetClass string    `json:"targetClass,omitempty"`
+	Signals     []string  `json:"signals,omitempty"` // Fixed-vocabulary facts from signals.go, never argument text.
 	Outcome     Outcome   `json:"outcome"`
 }

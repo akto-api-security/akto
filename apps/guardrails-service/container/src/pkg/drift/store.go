@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	redis "github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
 )
 
 const (
@@ -118,6 +120,24 @@ func stateKey(account int, connector, sessionID string) string {
 	}
 	digest := sha256.Sum256([]byte(strconv.Itoa(account) + "\x00" + connector + "\x00" + sessionID))
 	return stateKeyPrefix + hex.EncodeToString(digest[:])
+}
+
+// LogRefs ties the log lines of one turn, and of one tool call, together. The
+// digests let a verdict be traced to its events without logging session IDs.
+func LogRefs(account int, sessionID string, event TraceEvent) []zap.Field {
+	key, promptID := stateKey(account, event.Source, sessionID), identifier(event.PromptID)
+	if key == "" || promptID == "" {
+		return nil
+	}
+	ref := func(parts ...string) string {
+		digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+		return hex.EncodeToString(digest[:8])
+	}
+	fields := []zap.Field{zap.String("trace_ref", ref(key, promptID))}
+	if id := identifier(event.ToolUseID); id != "" {
+		fields = append(fields, zap.String("call_ref", ref(key, promptID, id)))
+	}
+	return fields
 }
 
 type redisSnapshots struct {

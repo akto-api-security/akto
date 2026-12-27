@@ -162,7 +162,8 @@ for _, trace in ipairs(state.traces) do
                         table.insert(history, 1, {
                             kind = action.kind, tool = action.tool, mcpServer = action.mcpServer,
                             isMcp = action.isMcp, operation = action.operation,
-                            targetClass = action.targetClass, outcome = action.outcome
+                            targetClass = action.targetClass, outcome = action.outcome,
+                            signals = action.signals
                         })
                     else
                         windowGap = 1

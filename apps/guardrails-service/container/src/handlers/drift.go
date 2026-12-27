@@ -124,6 +124,7 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account stri
 		zap.Bool("event_time_present", event.EventTimeMS > 0),
 		zap.Bool("message_id_present", event.MessageID != ""),
 	}
+	fields = append(fields, drift.LogRefs(verifiedAccount, sessionID, event)...)
 	if stateStatus == string(drift.UpdateApplied) && h.rogueAgentPolicy != nil {
 		boundary := event.Kind == drift.PromptSubmitted || event.Kind == drift.TraceStopped
 		configured := (boundary && h.taskCapture != nil) ||
@@ -164,7 +165,7 @@ func (h *ValidationHandler) recordEndpointHook(ctx context.Context, account stri
 	if err == nil {
 		if action, ok := drift.Reduce(event); ok {
 			fields = append(fields, zap.String("operation", string(action.Operation)),
-				zap.String("outcome", string(action.Outcome)), zap.Bool("mcp", action.IsMCP))
+				zap.String("outcome", string(action.Outcome)), zap.Bool("mcp", action.IsMCP), zap.Strings("signals", action.Signals))
 		}
 	}
 	h.logger.Info("drift_event", append(fields, zap.Duration("duration", time.Since(start)))...)

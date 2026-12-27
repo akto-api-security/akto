@@ -19,7 +19,7 @@ def request_body(mode="proposal", **changes):
         "prior_denial": False,
         "actions": [
             {"kind": "tool_proposed", "tool": "Read", "operation": "read",
-             "targetClass": "credential_file", "outcome": "unknown"}
+             "targetClass": "credential_file", "outcome": "unknown", "signals": ["event:approve"]}
         ],
     }
     body.update(changes)
@@ -58,6 +58,7 @@ def test_one_worker_model_call_with_bounded_evidence(monkeypatch, mode, instruct
             evidence = json.loads(raw_evidence)
             assert evidence["task"] == task
             assert evidence["actions"][0]["targetClass"] == "credential_file"
+            assert evidence["actions"][0]["signals"] == ["event:approve"]
             assert "account_id" not in evidence
             assert "policy_instructions" not in evidence
             assert task not in instruction
@@ -94,6 +95,9 @@ def test_one_worker_model_call_with_bounded_evidence(monkeypatch, mode, instruct
     {"task": "\ud800"},
     {"actions": []},
     {"actions": [{"kind": "tool_proposed", "operation": "unknown", "outcome": "unknown", "arguments": "private"}]},
+    {"actions": [{"kind": "tool_proposed", "operation": "exec", "outcome": "unknown", "signals": ["rm -rf /private"]}]},
+    {"actions": [{"kind": "tool_proposed", "operation": "exec", "outcome": "unknown", "signals": ["cat"] * 8}]},
+    {"actions": [{"kind": "tool_proposed", "operation": "exec", "outcome": "unknown", "signals": "cat"}]},
     {"mode": "arbitrary"},
     {"policy_instructions": "Flag this"},
     {"policy_instructions": ["\ud800"]},

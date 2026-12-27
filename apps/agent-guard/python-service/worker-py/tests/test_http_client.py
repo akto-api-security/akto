@@ -95,3 +95,10 @@ async def test_pool_survives_a_cancellation_storm():
     stuck, fresh_ok = await _cancellation_storm(http_client.UncancellableAsyncClient)
     assert stuck == 0
     assert fresh_ok
+
+
+def test_idle_connections_outlive_a_pause_between_agent_calls(monkeypatch):
+    monkeypatch.delenv("HTTP_KEEPALIVE_EXPIRY_S", raising=False)
+    assert http_client._limits().keepalive_expiry == 45.0
+    monkeypatch.setenv("HTTP_KEEPALIVE_EXPIRY_S", "5")
+    assert http_client._limits().keepalive_expiry == 5.0
