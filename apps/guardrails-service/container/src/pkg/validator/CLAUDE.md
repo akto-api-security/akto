@@ -22,6 +22,11 @@ Store (`apps/threat-detection-backend`, collection `guardrail_skipped_checks`, `
 - `POST /api/dashboard/get_guardrail_skipped_checks` returns counts per policy, rule and reason, plus the last-report
   time (0 means no sender has ever reported). Rows have no host, so host-scoped reads are refused.
 
+Dashboard: a "Skipped checks" tab (`apps/dashboard/web/polaris_web/web/src/apps/dashboard/pages/guardrails/components/SkippedChecksTable.jsx`)
+on the Violations and Guardrail Activity pages, read through `GuardrailOverviewAction.fetchGuardrailSkippedChecks`.
+It needs the `GUARDRAIL_SKIPPED_CHECKS` account feature, checked in the action and the UI. Argus users limited to
+specific collections are told it is unavailable. The old layout of the Violations page has no tab.
+
 `ValidationResult.Incomplete` marks allows on which a check did not run. With reporting off it is not set when a
 password, LLM-validated PII, custom LLM or custom URL rule fails, or when the scanner answers 200 with `details.error`
 or `cascade_skipped`. Detached alert policies never report it to the caller, but their skips are still recorded.
@@ -38,4 +43,3 @@ or `cascade_skipped`. Detached alert policies never report it to the caller, but
 
 ## Open work
 - Apply exceptions in `ValidateBatch`.
-- Show skipped checks in the dashboard.
