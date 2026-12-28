@@ -4,7 +4,7 @@ Complete step-by-step guide to integrate Akto guardrails into your OpenCode inst
 
 ## 📋 Prerequisites
 
-- OpenCode installed on your system
+- OpenCode 1 or 2 installed on your system
 - Python 3.6+ available
 - Akto instance running with guardrails API endpoint
 - Network access to your Akto server

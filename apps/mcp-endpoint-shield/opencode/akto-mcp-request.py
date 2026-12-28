@@ -349,7 +349,7 @@ def main():
                 "reason": block_reason,
             }
             logger.warning(f"BLOCKING MCP request - Tool: {tool_name}, Reason: {reason}")
-            print(json.dumps(output))
+            print(json.dumps(output), flush=True)
             ingest_blocked_request(
                 tool_name,
                 tool_input,

@@ -9,6 +9,8 @@ This plugin adds three security layers to OpenCode:
 2. **Tool Validation** - Verify tool calls against security policies
 3. **Response Logging** - Report the model's answers and the results of MCP tools (not blocked: the user has already seen them)
 
+It works with OpenCode 1 and OpenCode 2. Tested with 1.3.0, 1.19.4, 2.0.0 and 2.6.7.
+
 ### Key Features
 
 ✅ **Built-in & MCP Tool Support** - Works with both OpenCode built-ins (read, glob, etc.) and MCP servers  

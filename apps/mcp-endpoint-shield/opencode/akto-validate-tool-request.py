@@ -262,7 +262,7 @@ def main():
                 "reason": f"Blocked by Akto Guardrails: {block_reason}",
             }
             logger.warning(f"BLOCKING tool request - Tool: {tool_name}, Reason: {block_reason}")
-            print(json.dumps(output))
+            print(json.dumps(output), flush=True)
             ingest_blocked_request(tool_name, tool_input, tool_server_name, block_reason)
             sys.exit(0)
 
