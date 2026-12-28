@@ -499,8 +499,8 @@ public class ThreatApiAction extends AbstractThreatDetectionAction {
     // AbstractThreatDetectionAction.fetchHostSeverityCounts, the single place this
     // request/response shape is built.
     this.hostSeverityCounts = fetchHostSeverityCounts(startTs, endTs);
-    // Apply collection scope to both Atlas and ARGUS.
-    Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser(), true);
+    // Users limited to specific collections only see their own agents
+    Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser());
     if (allowedHosts != null && this.hostSeverityCounts != null) {
       this.hostSeverityCounts = this.hostSeverityCounts.stream()
           .filter(h -> allowedHosts.contains(h.getHost())).collect(Collectors.toList());

@@ -1490,18 +1490,6 @@ public class ElasticSearchClient extends SearchClient {
         if (filters != null) {
             for (Map.Entry<String, List<String>> e : filters.entrySet()) {
                 List<String> vals = e.getValue();
-                if (ATLAS_COLLECTION_HOSTS.equals(e.getKey())) {
-                    JSONArray pairs = new JSONArray();
-                    for (Map.Entry<String, List<String>> pair : atlasDevicesByService(vals).entrySet()) {
-                        JSONArray both = new JSONArray()
-                            .put(new JSONObject().put("term", new JSONObject().put(AgentQueryRecord.F_SERVICE_ID_KW, pair.getKey())))
-                            .put(new JSONObject().put("terms", new JSONObject().put(AgentQueryRecord.F_DEVICE_ID_KW, new JSONArray(pair.getValue()))));
-                        pairs.put(new JSONObject().put("bool", new JSONObject().put("filter", both)));
-                    }
-                    must.put(pairs.length() == 0 ? new JSONObject().put("match_none", new JSONObject())
-                        : new JSONObject().put("bool", new JSONObject().put("should", pairs).put("minimum_should_match", 1)));
-                    continue;
-                }
                 if (vals == null || vals.isEmpty()) continue;
                 JSONArray arr = new JSONArray();
                 // guardrailViolated is mapped as a boolean field — a "true"/"false" string in a

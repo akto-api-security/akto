@@ -1120,16 +1120,6 @@ public class AzureDataExplorerClient extends SearchClient {
             List<String> topics = null, subTopics = null;
             for (Map.Entry<String, List<String>> e : filters.entrySet()) {
                 List<String> vals = e.getValue();
-                if (ATLAS_COLLECTION_HOSTS.equals(e.getKey())) {
-                    sb.append(" and (false");
-                    for (Map.Entry<String, List<String>> pair : atlasDevicesByService(vals).entrySet()) {
-                        sb.append(" or (").append(AgentQueryRecord.F_SERVICE_ID).append(" in (")
-                            .append(quotedList(Collections.singletonList(pair.getKey()))).append(") and ")
-                            .append(AgentQueryRecord.F_DEVICE_ID).append(" in (").append(quotedList(pair.getValue())).append("))");
-                    }
-                    sb.append(")");
-                    continue;
-                }
                 if (vals == null || vals.isEmpty()) continue;
                 if (AgentQueryRecord.F_TOPIC_KW.equals(e.getKey())) { topics = vals; continue; }
                 if (AgentQueryRecord.F_SUB_TOPIC_KW.equals(e.getKey())) { subTopics = vals; continue; }

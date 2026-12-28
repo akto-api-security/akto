@@ -6,7 +6,6 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.akto.utils.search.SearchClient;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -59,15 +58,6 @@ import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 
 public class TestArgusCollectionScope extends ArgusScopeTestBase {
 
-
-    @Test
-    public void atlasScopeKeepsApplicationsPairedWithTheirDevices() {
-        Map<String, List<String>> devices = SearchClient.atlasDevicesByService(Arrays.asList(
-            "device1.geminicli.example.com", "device2.claudecli.example.com", "invalid"));
-        assertEquals(2, devices.size());
-        assertEquals(Collections.singletonList("device1"), devices.get("geminicli"));
-        assertEquals(Collections.singletonList("device2"), devices.get("claudecli"));
-    }
 
     @Test
     public void tracesStatsRejectRequestsForTheOtherProduct() {
@@ -129,7 +119,6 @@ public class TestArgusCollectionScope extends ArgusScopeTestBase {
 
         as(viewer, CONTEXT_SOURCE.ENDPOINT);
         assertNull(ArgusCollectionScope.getRestrictedHosts(user(viewer)));
-        assertTrue(ArgusCollectionScope.getRestrictedHosts(user(viewer), true).isEmpty());
         filters.clear();
         assertTrue(ArgusCollectionScope.scopeActivityFilters(user(viewer), filters));
         assertTrue(filters.isEmpty());

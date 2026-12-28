@@ -37,7 +37,7 @@ public class TestAtlasComplianceDevices {
     }
 
     private static AtlasPeopleService.Snapshot snapshotOf(Document... rows) {
-        return new AtlasPeopleService().build(Arrays.asList(rows), null, Collections.emptyMap(), 200, 0, 0, null);
+        return new AtlasPeopleService().build(Arrays.asList(rows), null, Collections.emptyMap(), 200, 0, 0);
     }
 
     // --- Agentic assets flyout: username of a device id taken from a collection host ---

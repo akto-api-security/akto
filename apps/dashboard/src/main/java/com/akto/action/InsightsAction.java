@@ -32,8 +32,8 @@ public class InsightsAction extends UserAction {
     @Getter private InsightResult insight;
 
     public String fetchInsightsList() {
-        // Account-wide insights cannot be shown to collection-limited users.
-        if (ArgusCollectionScope.getRestrictedCollectionIds(getSUser(), true) != null) {
+        // Users limited to specific collections (Argus): posture and insights are built from account-wide data, so none is shown
+        if (ArgusCollectionScope.isLimited(getSUser())) {
             insights = new java.util.ArrayList<>();
             return SUCCESS.toUpperCase();
         }
@@ -61,8 +61,8 @@ public class InsightsAction extends UserAction {
     }
 
     private String computeDetail(boolean forceRefresh) {
-        // Account-wide insights cannot be shown to collection-limited users.
-        if (ArgusCollectionScope.getRestrictedCollectionIds(getSUser(), true) != null) {
+        // Users limited to specific collections (Argus): posture and insights are built from account-wide data, so none is shown
+        if (ArgusCollectionScope.isLimited(getSUser())) {
             insight = null;
             return SUCCESS.toUpperCase();
         }
