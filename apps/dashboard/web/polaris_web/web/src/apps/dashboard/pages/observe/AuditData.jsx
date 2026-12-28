@@ -30,8 +30,6 @@ import { usePermissions, permissions, loadPermissions } from "@/util/permissions
 const TAB_IDS = { ALL: 'all', MCP_SERVERS: 'mcp_servers', SKILLS: 'skills', VENDORS: 'vendors', LLMS: 'llms', AI_AGENTS: 'ai_agents' };
 const TABS_DEFAULT = ['All', 'MCP Servers', 'Skills'];
 const TABS_ENDPOINT_SECURITY_BASE = ['MCP Servers', 'Skills', 'LLMs', 'AI Agents'];
-// Vendors is still only for the internal test account — see LeftNav's same gate on the AI
-// Security Posture nav item, which this tab was built to support.
 const TABS_ENDPOINT_SECURITY = [...TABS_ENDPOINT_SECURITY_BASE, 'Vendors'];
 const MCP_TYPES = ['mcp-tool', 'mcp-resource', 'mcp-prompt', 'mcp-server'];
 
@@ -504,7 +502,8 @@ const convertDataIntoTableFormat = (auditRecord, collectionName, collectionRegis
 
 function AuditData() {
     const [loading, setLoading] = useState(true);
-    const { canCall } = usePermissions();
+    const { loaded, canCall } = usePermissions();
+    const canReadVendors = loaded && canCall('api/fetchVendorAllowlistAudit');
     const canReadRegistries = canCall('api/fetchMcpRegistries');
     const [modalOpen, setModalOpen] = useState(false);
     const [selectedAuditItem, setSelectedAuditItem] = useState(null);
@@ -531,7 +530,8 @@ function AuditData() {
 
     const isEndpointSecurity = isEndpointSecurityCategory();
     const activeAccount = window?.ACTIVE_ACCOUNT
-    const definedTableTabs = isEndpointSecurity ? TABS_ENDPOINT_SECURITY : TABS_DEFAULT;
+    const definedTableTabs = !isEndpointSecurity ? TABS_DEFAULT
+        : canReadVendors ? TABS_ENDPOINT_SECURITY : TABS_ENDPOINT_SECURITY_BASE;
 
     const tableSelectedTab = PersistStore((state) => state.tableSelectedTab);
     const setTableSelectedTab = PersistStore((state) => state.setTableSelectedTab);
@@ -1440,7 +1440,7 @@ function AuditData() {
                 if (cancelled) return;
                 setTabCounts((prev) => ({ ...prev, [TAB_IDS.SKILLS]: skillsTotal }));
             }
-            if (isEndpointSecurity && selectedTab !== TAB_IDS.VENDORS) {
+            if (isEndpointSecurity && canReadVendors && selectedTab !== TAB_IDS.VENDORS) {
                 const vendorsTotal = await countVendors();
                 if (cancelled) return;
                 setTabCounts((prev) => ({ ...prev, [TAB_IDS.VENDORS]: vendorsTotal }));
@@ -1458,7 +1458,7 @@ function AuditData() {
         })();
 
         return () => { cancelled = true; };
-    }, [isEndpointSecurity, activeAccount, collectionsMap, startTimestamp, endTimestamp, selectedTab])
+    }, [isEndpointSecurity, canReadVendors, activeAccount, collectionsMap, startTimestamp, endTimestamp, selectedTab])
 
     const primaryActions = (
         <HorizontalStack gap={"2"}>
