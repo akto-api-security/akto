@@ -36,6 +36,10 @@ function OneLoginOidcSso() {
             component: <CopyCommand command={redirectUri} />
         },
         {
+            text: "In 'Login Url' on the same tab, add the below URL and save. The Akto tile in the OneLogin portal opens it.",
+            component: <CopyCommand command={window.location.origin + "/sso-login"} />
+        },
+        {
             text: "To map OneLogin groups to Akto roles, open the 'Parameters' tab and click 'Groups'. Set 'Default if no value' to 'User Roles', pick 'Semicolon Delimited input (Multi-value output)' and save.",
         },
         {

@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -118,19 +119,21 @@ public class OneLoginOidc {
      */
     public static List<String> groups(Map<String, Object> userInfo) {
         Object claim = userInfo.get("groups");
-        List<String> groups = new ArrayList<>();
         if (claim instanceof List) {
-            for (Object group : (List<?>) claim) {
-                groups.add(String.valueOf(group));
-            }
-        } else if (claim instanceof String) {
-            for (String group : ((String) claim).split(";")) {
+            return splitGroups((List<?>) claim);
+        }
+        return claim instanceof String ? splitGroups(Collections.singletonList(claim)) : null;
+    }
+
+    /** OneLogin joins a user's groups with ';' into one value unless the app's groups parameter is multi-value (SAML and OIDC). */
+    public static List<String> splitGroups(List<?> values) {
+        List<String> groups = new ArrayList<>();
+        for (Object value : values) {
+            for (String group : String.valueOf(value).split(";")) {
                 if (!group.trim().isEmpty()) {
                     groups.add(group.trim());
                 }
             }
-        } else {
-            return null;
         }
         return groups;
     }

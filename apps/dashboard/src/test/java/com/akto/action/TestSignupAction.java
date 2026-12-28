@@ -161,6 +161,16 @@ public class TestSignupAction extends MongoBasedTest{
 
     @Test
     public void testOneLoginCallbackSignsInWithMappedRole() throws Exception {
+        assertOneLoginSignsInAsAdmin("akto-admins", "engineering");
+    }
+
+    // what OneLogin sends for a user with two roles when the groups parameter is not multi-value
+    @Test
+    public void testOneLoginCallbackSplitsJoinedGroups() throws Exception {
+        assertOneLoginSignsInAsAdmin("engineering;akto-admins");
+    }
+
+    private void assertOneLoginSignsInAsAdmin(String... groups) throws Exception {
         String email = "jane@onelogin-customer.com";
         SSOConfigsDao.instance.getMCollection().drop();
         UsersDao.instance.getMCollection().deleteMany(Filters.eq(User.LOGIN, email));
@@ -182,7 +192,7 @@ public class TestSignupAction extends MongoBasedTest{
         samlConfig.setGroupRoleMapping(Collections.singletonMap("akto-admins", Role.ADMIN.name()));
         SSOConfigsDao.instance.insertOne(samlConfig);
 
-        String samlResponse = signedOneLoginResponse(key, cert, email, "akto-admins", "engineering");
+        String samlResponse = signedOneLoginResponse(key, cert, email, groups);
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getRequestURL()).thenReturn(new StringBuffer(ONELOGIN_ACS));
         when(request.getParameter("RelayState")).thenReturn(String.valueOf(ACCOUNT_ID));
