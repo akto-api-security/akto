@@ -9,6 +9,7 @@ import com.akto.dao.traffic_metrics.TrafficMetricsDao;
 import com.akto.dto.claude_identity.ClaudeDesktopInfo;
 import com.akto.dto.traffic.CollectionTags.TagSource;
 import com.akto.hybrid_dependency.DependencyAnalyser;
+import com.akto.data_actor.ClientActor;
 import com.akto.data_actor.DataActor;
 import com.akto.data_actor.DataActorFactory;
 import com.akto.dto.billing.FeatureAccess;
@@ -64,6 +65,9 @@ import com.akto.util.JSONUtils;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.*;
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import java.util.*;
 import java.util.Map.Entry;
 import java.util.concurrent.Executors;
@@ -2163,6 +2167,22 @@ public class HttpCallParser {
         }
     }
 
+    private void upsertAwsNhiIdentities(HttpResponseParams params, int apiCollectionId) {
+        if (apiCollectionId == -1 || !(dataActor instanceof ClientActor)) return;
+        try {
+            JsonArray identities = JsonParser.parseString(params.getRequestParams().getPayload())
+                    .getAsJsonObject().getAsJsonArray("nhiIdentities");
+            if (identities == null || identities.size() == 0) return;
+            for (JsonElement identity : identities) {
+                identity.getAsJsonObject().addProperty("agentCollectionId", apiCollectionId);
+            }
+            ((ClientActor) dataActor).upsertNhiIdentities(identities);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("AWS NHI ingestion failed for collection " + apiCollectionId
+                    + " (" + e.getClass().getSimpleName() + ")");
+        }
+    }
+
     public List<HttpResponseParams> filterHttpResponseParams(List<HttpResponseParams> httpResponseParamsList, AccountSettings accountSettings) {
         List<HttpResponseParams> filteredResponseParams = new ArrayList<>();
         int originalSize = httpResponseParamsList.size();
@@ -2342,6 +2362,12 @@ public class HttpCallParser {
             }
             int apiCollectionId = createApiCollectionId(httpResponseParam, tagsMap);
             httpResponseParam.requestParams.setApiCollectionId(apiCollectionId);
+
+            if (tagsMap != null && "1".equals(tagsMap.get("nhi-schema"))
+                    && Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE))
+                    && Constants.AI_AGENT_DISCOVERY_METADATA_ONLY.equals(tagsMap.get(Constants.AI_AGENT_TAG_DISCOVERY_TYPE))) {
+                upsertAwsNhiIdentities(httpResponseParam, apiCollectionId);
+            }
 
             if (importedTraceTraffic) {
                 storeImportedTrace(httpResponseParam, apiCollectionId, tagsMap.get(Constants.AI_AGENT_TAG_SOURCE));
