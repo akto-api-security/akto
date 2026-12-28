@@ -261,6 +261,7 @@ public class AtlasDiscoveryService {
 
     private Map<String, Object> tiles() {
         List<Map<String, Object>> categories = new ArrayList<>();
+        Set<String> allPersonalUsers = new HashSet<>();
         for (String category : AtlasCategory.ORDER) {
             int count = 0, unapproved = 0, malicious = 0;
             Set<String> personalUsers = new HashSet<>();
@@ -277,10 +278,12 @@ public class AtlasDiscoveryService {
             tile.put("unapproved", unapproved);
             tile.put("malicious", malicious);
             tile.put("personalAccounts", personalUsers.size());
+            allPersonalUsers.addAll(personalUsers);
             categories.add(tile);
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("categories", categories);
+        out.put("distinctPersonalUsers", allPersonalUsers.size());
         return out;
     }
 
@@ -371,18 +374,23 @@ public class AtlasDiscoveryService {
         return row;
     }
 
+    // The status chart and its weekly drill-down open these four inventory categories.
+    private static boolean inStatusChart(AtlasTool tool) {
+        return tool.governable() && !AtlasCategory.OTHER.equals(tool.getCategory());
+    }
+
     private Map<String, Object> statusCounts() {
         Map<String, Object> counts = new LinkedHashMap<>();
         for (AtlasAssetStatus status : AtlasAssetStatus.values()) counts.put(status.name(), 0);
         int total = 0;
         for (AtlasTool tool : tools) {
-            if (!tool.governable()) continue;
+            if (!inStatusChart(tool)) continue;
             counts.merge(tool.getStatus().name(), 1, (a, b) -> (Integer) a + (Integer) b);
             total++;
         }
         counts.put("total", total);
         // Same tools as the slices above, so the donut centre equals Unapproved plus Under review.
-        counts.put("needsDecision", tools.stream().filter(t -> t.governable() && t.needsDecision()).count());
+        counts.put("needsDecision", tools.stream().filter(t -> inStatusChart(t) && t.needsDecision()).count());
         return counts;
     }
 
@@ -398,7 +406,7 @@ public class AtlasDiscoveryService {
         }
         for (AtlasTool tool : tools) {
             int firstSeen = tool.getRow().getFirstSeen();
-            if (!tool.governable() || firstSeen < start) continue;
+            if (!inStatusChart(tool) || firstSeen < start || firstSeen >= now) continue;
             weeks.get(Math.min(trendWeeks - 1, (firstSeen - start) / WEEK_SECONDS)).merge(tool.getStatus().name(), 1, (a, b) -> (Integer) a + (Integer) b);
         }
         return weeks;

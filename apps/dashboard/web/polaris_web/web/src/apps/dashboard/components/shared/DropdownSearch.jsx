@@ -247,7 +247,6 @@ function DropdownSearch(props) {
     );
 
     const showSelectAll = (allowMultiple && optionsList.length >= showSelectAllMinOptions)
-    const checkboxLabel = checked ? <Link removeUnderline>Deselect all</Link> : <Link removeUnderline>Select all</Link>
 
     const emptyState = (
         <React.Fragment>
@@ -441,8 +440,8 @@ function DropdownSearch(props) {
                     loading={loading}
                     textField={textField}
                     preferredPosition='below'
-                    {...(showSelectAll ? {actionBefore:{
-                        content: checkboxLabel,
+                    {...(showSelectAll && !searchRef.current ? {actionBefore:{
+                        content: checked ? 'Deselect all' : 'Select all',
                         onAction: () => selectAllFunc(),
                     }} : {})}
                 >

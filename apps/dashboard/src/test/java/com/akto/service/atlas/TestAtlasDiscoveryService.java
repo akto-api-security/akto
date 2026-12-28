@@ -130,6 +130,24 @@ public class TestAtlasDiscoveryService {
 
     @Test
     @SuppressWarnings("unchecked")
+    public void overviewUsesInventoryCategoriesAndCountsPeopleOnce() {
+        AtlasToolRow agent = tool("agent", "agent-a", 1, NOW - DAY, "d1");
+        AtlasToolRow app = tool("llm", "app-a", 1, NOW - DAY, "d1", "d2");
+        agent.setPersonal(true);
+        app.setPersonal(true);
+        AtlasToolRow other = tool("agent", "other", 1, NOW - DAY, "d1");
+        other.setClientType("SaaS Agent");
+        Map<String, Object> overview = service(Arrays.asList(agent, app, other), Collections.emptyMap(), Collections.emptySet()).buildOverview();
+
+        assertEquals(2, section(overview, "tiles").get("distinctPersonalUsers"));
+        assertEquals(2, section(overview, "statusCounts").get("total"));
+        assertEquals(2L, section(overview, "statusCounts").get("needsDecision"));
+        List<Map<String, Object>> weeks = (List<Map<String, Object>>) overview.get("newToolsTrend");
+        assertEquals(2, weeks.get(weeks.size() - 1).get("UNAPPROVED"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     public void statusCountsOnlyGovernableTools() {
         List<AtlasToolRow> rows = Arrays.asList(
                 tool("agent", "agent-a", 1, NOW, "d1"),

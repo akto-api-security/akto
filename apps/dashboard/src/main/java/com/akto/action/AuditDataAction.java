@@ -158,6 +158,10 @@ public class AuditDataAction extends UserAction {
                     if (e.getKey() == null || e.getValue() == null || e.getValue().isEmpty()) continue;
                     // Ignore client-side type override; AGENT_SKILL is hard-pinned for this endpoint.
                     if ("type".equals(e.getKey())) continue;
+                    if (McpAuditInfo.LAST_DETECTED.equals(e.getKey())) {
+                        andFilters.addAll(prepareFilters(Collections.singletonMap(e.getKey(), e.getValue())));
+                        continue;
+                    }
                     andFilters.add(Filters.in(e.getKey(), e.getValue()));
                 }
             }
@@ -1017,17 +1021,14 @@ public class AuditDataAction extends UserAction {
                 ));
             }
 
-            // Remarks filter: Rejected = blocked, Under review as stored; Approved also covers
-            // not-yet-audited rows, which the UI shows as Approved.
             List<String> remarksChoices = popListFilter(filters, McpAuditInfo.REMARKS);
             if (remarksChoices != null && !remarksChoices.isEmpty()) {
                 List<Bson> byChoice = new ArrayList<>();
-                for (String choice : remarksChoices) {
-                    if (McpAuditInfo.REMARKS_REJECTED.equals(choice) || McpAuditInfo.REMARKS_UNDER_REVIEW.equals(choice)) {
-                        byChoice.add(Filters.eq(McpAuditInfo.REMARKS, choice));
-                    } else {
-                        byChoice.add(Filters.nin(McpAuditInfo.REMARKS, Arrays.asList(McpAuditInfo.REMARKS_REJECTED, McpAuditInfo.REMARKS_UNDER_REVIEW)));
-                    }
+                byChoice.add(Filters.in(McpAuditInfo.REMARKS, remarksChoices));
+                if (remarksChoices.contains(McpAuditInfo.REMARKS_UNDER_REVIEW)) {
+                    // Older review records have a reviewer but no explicit decision.
+                    byChoice.add(Filters.and(Filters.in(McpAuditInfo.REMARKS, null, ""),
+                            Filters.exists(McpAuditInfo.MARKED_BY), Filters.nin(McpAuditInfo.MARKED_BY, null, "")));
                 }
                 filter = Filters.and(filter, Filters.or(byChoice));
             }
@@ -1165,8 +1166,6 @@ public class AuditDataAction extends UserAction {
         double from = range != null && range.size() == 2 ? Double.parseDouble(range.get(0)) : Double.NEGATIVE_INFINITY;
         double to = range != null && range.size() == 2 ? Double.parseDouble(range.get(1)) : Double.POSITIVE_INFINITY;
         String search = StringUtils.trimToEmpty(searchString).toLowerCase(Locale.ROOT);
-        boolean onlyBlocked = remarksChoices != null && remarksChoices.size() == 1 && McpAuditInfo.REMARKS_REJECTED.equals(remarksChoices.get(0));
-        boolean onlyAllowed = remarksChoices != null && remarksChoices.size() == 1 && !onlyBlocked;
 
         List<McpAuditInfo> rows = new ArrayList<>();
         Set<String> markedByUsers = new TreeSet<>();
@@ -1174,8 +1173,11 @@ public class AuditDataAction extends UserAction {
             McpAuditInfo row = decisions.getOrDefault(agent.getResourceName(), agent);
             row.setLastDetected(agent.getLastDetected());
             if (StringUtils.isNotBlank(row.getMarkedBy())) markedByUsers.add(row.getMarkedBy());
-            boolean blocked = McpAuditInfo.REMARKS_REJECTED.equals(row.getRemarks());
-            if ((onlyBlocked && !blocked) || (onlyAllowed && blocked)) continue;
+            String decision = row.getRemarks();
+            if (StringUtils.isBlank(decision) && StringUtils.isNotBlank(row.getMarkedBy())) {
+                decision = McpAuditInfo.REMARKS_UNDER_REVIEW;
+            }
+            if (remarksChoices != null && !remarksChoices.isEmpty() && !remarksChoices.contains(decision)) continue;
             if (markedByChoices != null && !markedByChoices.contains(row.getMarkedBy())) continue;
             if (row.getLastDetected() < from || row.getLastDetected() > to) continue;
             if (!search.isEmpty() && !row.getResourceName().toLowerCase(Locale.ROOT).contains(search)

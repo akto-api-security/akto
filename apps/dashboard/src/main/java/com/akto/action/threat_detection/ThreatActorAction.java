@@ -57,7 +57,7 @@ public class ThreatActorAction extends AbstractThreatDetectionAction {
   List<BasicDBObject> guardrailComplianceInfos;
   int skip;
   String cursor;  // ObjectId hex string for cursor-based pagination
-  static final int LIMIT = 50;
+  private int limit = 50;
   long total;
   Map<String, Integer> sort;
   int startTimestamp, endTimestamp;
@@ -225,7 +225,7 @@ public class ThreatActorAction extends AbstractThreatDetectionAction {
         new HashMap<String, Object>() {
           {
             put("skip", skip);
-            put("limit", LIMIT);
+            put("limit", limit);
             put("sort", sort);
             put("filter", filter);
             put("start_ts", startTs);
@@ -711,8 +711,12 @@ public class ThreatActorAction extends AbstractThreatDetectionAction {
     this.latestAttack = latestAttack;
   }
 
-  public static int getLimit() {
-    return LIMIT;
+  public int getLimit() {
+    return limit;
+  }
+
+  public void setLimit(int limit) {
+    this.limit = limit > 0 ? Math.min(limit, 100) : 50;
   }
 
   public long getTotal() {

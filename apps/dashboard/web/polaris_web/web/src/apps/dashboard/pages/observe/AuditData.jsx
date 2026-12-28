@@ -88,6 +88,7 @@ const UNDECIDED = { review: { text: "Under review", color: "warning" }, unreview
 const isUndecided = (row) => !row?.remarks;
 const undecidedStatus = (row) => (row?.markedBy ? UNDECIDED.review : UNDECIDED.unreviewed);
 const statusTextOf = (row) => {
+    if (row?.remarks === 'Under review') return UNDECIDED.review;
     if (row?.remarks === 'Rejected') return { text: 'Blocked', color: 'critical' };
     return isUndecided(row) ? undecidedStatus(row) : { text: 'Allowed', color: 'success' };
 };
@@ -248,10 +249,10 @@ const headingsLlms = [
 ]
 
 const sortOptions = [
-    { label: 'Last Detected', value: 'lastDetected asc', directionLabel: 'Oldest', sortKey: 'lastDetected', columnIndex: 3 },
-    { label: 'Last Detected', value: 'lastDetected desc', directionLabel: 'Newest', sortKey: 'lastDetected', columnIndex: 3 },
-    { label: 'Updated', value: 'updatedTimestamp asc', directionLabel: 'Oldest', sortKey: 'updatedTimestamp', columnIndex: 4 },
-    { label: 'Updated', value: 'updatedTimestamp desc', directionLabel: 'Newest', sortKey: 'updatedTimestamp', columnIndex: 4 },
+    { label: 'Last Detected', value: 'lastDetected asc', directionLabel: 'Newest', sortKey: 'lastDetected', columnIndex: 3 },
+    { label: 'Last Detected', value: 'lastDetected desc', directionLabel: 'Oldest', sortKey: 'lastDetected', columnIndex: 3 },
+    { label: 'Updated', value: 'updatedTimestamp asc', directionLabel: 'Newest', sortKey: 'updatedTimestamp', columnIndex: 4 },
+    { label: 'Updated', value: 'updatedTimestamp desc', directionLabel: 'Oldest', sortKey: 'updatedTimestamp', columnIndex: 4 },
 
 ];
 
@@ -398,7 +399,7 @@ const convertDataIntoTableFormat = (auditRecord, collectionName, collectionRegis
                     />
                 </Box>
                 <Text>{serverName}</Text>
-                {temp?.verified && <AllowlistBadge />}
+                {temp?.verified ? <AllowlistBadge /> : null}
             </HorizontalStack>
         );
         // Endpoint-security path: derive isEndpointSource by checking any of the merged
@@ -428,7 +429,7 @@ const convertDataIntoTableFormat = (auditRecord, collectionName, collectionRegis
 
     temp['riskAnalysisComp'] = <ComponentRiskAnalysisBadges componentRiskAnalysis={temp?.componentRiskAnalysis} />;
 
-    temp['apiAccessTypesComp'] = temp?.apiAccessTypes && temp?.apiAccessTypes.length > 0 && temp?.apiAccessTypes.join(', ') ;
+    temp['apiAccessTypesComp'] = temp?.apiAccessTypes?.join(', ') || '';
     temp['lastDetectedComp'] = temp?.lastDetected ? func.prettifyEpoch(temp.lastDetected) : "-"
     temp['updatedTimestampComp'] = temp?.updatedTimestamp ? func.prettifyEpoch(temp.updatedTimestamp) : "-"
     temp['approvedAtComp'] = temp?.approvedAt ? func.prettifyEpoch(temp.approvedAt) : "-"
@@ -454,7 +455,7 @@ const convertDataIntoTableFormat = (auditRecord, collectionName, collectionRegis
             </HorizontalStack> :
             <VerticalStack gap="1">
                 <Text variant="bodyMd">{temp?.remarks}</Text>
-                {temp?.remarks === 'Rejected' && <BlockScopeSummary row={temp} />}
+                {temp?.remarks === 'Rejected' ? <BlockScopeSummary row={temp} /> : null}
                 {temp?.approvalConditions && (
                     <Box paddingBlockStart="1">
                         <VerticalStack gap="0">
@@ -1150,7 +1151,7 @@ function AuditData() {
                     dataObj.statusComp = (
                         <VerticalStack gap="0">
                             <Text variant="bodyMd" color={status.color}>{status.text}</Text>
-                            {isBlocked && <BlockScopeSummary row={r} />}
+                            {isBlocked ? <BlockScopeSummary row={r} /> : null}
                         </VerticalStack>
                     );
                     dataObj.llmComp = (
@@ -1177,7 +1178,7 @@ function AuditData() {
         if (isSkillsTab) {
             try {
                 const effectiveSortKey = sortKey || 'lastDetected';
-                const res = await api.fetchSkillsData(skip, limit, effectiveSortKey, sortOrder, {}, queryValue || '');
+                const res = await api.fetchSkillsData(skip, limit, effectiveSortKey, sortOrder, { lastDetected: [startTimestamp, endTimestamp] }, queryValue || '');
                 const auditRows = (res && Array.isArray(res.auditData)) ? res.auditData : [];
 
                 // For block/allow we need apiCollectionIds. If the audit row already
@@ -1390,7 +1391,7 @@ function AuditData() {
 
         const countSkills = async () => {
             try {
-                const res = await api.fetchSkillsData(0, 1, 'lastDetected', -1, {}, '');
+                const res = await api.fetchSkillsData(0, 1, 'lastDetected', -1, { lastDetected: [startTimestamp, endTimestamp] }, '');
                 return res?.total || 0;
             } catch {
                 return 0;
@@ -1489,7 +1490,7 @@ function AuditData() {
                         headers={headings}
                         resourceName={resourceName}
                         appliedFilters={[]}
-                        sortOptions={isLlmsTab ? sortOptionsLlms : sortOptions}
+                        sortOptions={isVendorsTab ? [] : isLlmsTab ? sortOptionsLlms : sortOptions}
                         disambiguateLabel={disambiguateLabel}
                         loading={loading}
                         loadingText="Loading audit data..."
