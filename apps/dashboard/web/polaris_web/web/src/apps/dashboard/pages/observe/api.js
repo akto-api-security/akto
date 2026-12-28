@@ -1523,13 +1523,13 @@ export default {
     // Server-side paginated (ATLAS NHI Governance Identities page): pass skip/limit/sortKey/sortOrder/
     // queryValue/status ("Expired"/"Disabled"/omit-for-"All") to get one page. Returns {identities, total}.
     // Also used (with a small limit) to feed IdentityOverviewGraph's topology graph.
-    async fetchAllNhiIdentities(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory, sourceTypes } = {}) {
+    async fetchAllNhiIdentities(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory, sourceType } = {}) {
         const resp = await request({
             url: '/api/fetchAllNhiIdentities',
             method: 'post',
-            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory, sourceTypes }
+            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory, sourceType }
         })
-        return { identities: resp?.identities || [], total: resp?.total || 0, violationCounts: resp?.violationCounts || {} }
+        return { identities: resp?.identities || [], total: resp?.total || 0, violationCounts: resp?.violationCounts || {}, sharedAgents: resp?.sharedAgents || {} }
     },
 
     // Counts-only (ATLAS NHI Governance Identities page): feeds the summary cards and tab badges
@@ -1549,7 +1549,6 @@ export default {
             disabled: resp?.statDisabled || 0,
             withViolations: resp?.statWithViolations || 0,
             byType: resp?.statByType || [],
-            bySource: resp?.statBySource || [],
             byUsedFor: resp?.statByUsedFor || [],
             lifecycle: resp?.statLifecycle || {},
             ownerCategories: resp?.statOwnerCategories || {},
