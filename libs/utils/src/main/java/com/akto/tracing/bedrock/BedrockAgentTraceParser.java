@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class BedrockAgentTraceParser implements TraceParser {
@@ -19,6 +20,9 @@ public class BedrockAgentTraceParser implements TraceParser {
     private static final String SOURCE_TYPE = "bedrock-agent";
     private static final String AGENT_TYPE_AGENTCORE = "AGENTCORE";
     private static final String AGENT_TYPE_BEDROCK = "BEDROCK";
+    // Same limits as the unified Bedrock connector's tool inventory records.
+    private static final Pattern TOOL_NAME = Pattern.compile("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}");
+    private static final Pattern TOOL_USE_ID = Pattern.compile("[A-Za-z0-9_-]{1,256}");
 
     // AWS surfaces the execution role under different keys depending on how the
     // agent was deployed: Harness-based AgentCore, native AgentCore Runtime, or a
@@ -288,6 +292,45 @@ public class BedrockAgentTraceParser implements TraceParser {
         return extractServiceGraph(input, botName, null);
     }
 
+    private static boolean isToolName(String name) {
+        return name != null && !"unknown".equals(name) && !"User".equals(name)
+            && TOOL_NAME.matcher(name).matches();
+    }
+
+    public static boolean isToolRequest(Map<String, String> tags) {
+        return tags != null && Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(tags.get(Constants.AI_AGENT_TAG_SOURCE))
+            && "BEDROCK_AGENT".equals(tags.get("agentType")) && "TOOL_REQUEST".equals(tags.get("operation"));
+    }
+
+    /** A v4.7 inventory record describes a model request, with no trace or execution result. */
+    public Map<String, ServiceGraphEdgeInfo> extractToolRequestGraph(String path,
+            Map<String, String> tags, Map<String, Object> payload) {
+        if (!isToolRequest(tags) || payload == null || !"requested".equals(payload.get("status"))) {
+            return Collections.emptyMap();
+        }
+        String agent = tagValue(tags, Constants.AI_AGENT_TAG_BOT_NAME);
+        Object name = payload.get("toolName");
+        Object id = payload.get("toolUseId");
+        if (!(name instanceof String) || !isToolName((String) name)
+                || agent.isEmpty() || "User".equals(agent) || agent.equals(name)
+                || name.equals(tags.get(Constants.AI_AGENT_TAG_MODEL))
+                || !("/bedrock/tool/" + name).equals(path)
+                || !(id instanceof String) || !TOOL_USE_ID.matcher((String) id).matches()) {
+            return Collections.emptyMap();
+        }
+
+        // Leave both edges depthless so a full trace can enrich them in either arrival order.
+        String tool = (String) name;
+        Map<String, ServiceGraphEdgeInfo> edges = new HashMap<>();
+        edges.put(agent, new ServiceGraphEdgeInfo("User", agent,
+            nodeMetadata(TracingConstants.SpanKind.AGENT, "AI Agent", "", Collections.emptyList(), "")));
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("type", TracingConstants.SpanKind.TOOL);
+        metadata.put("edgeParam", "tool requested");
+        edges.put(tool, new ServiceGraphEdgeInfo(agent, tool, metadata));
+        return edges;
+    }
+
     /**
      * Builds the call chain as an ordered list of hops — User -> [Gateway] -> [AI Agent] ->
      * [MCP Server] — emitting one edge per consecutive pair, with tools hanging off the last
@@ -431,8 +474,12 @@ public class BedrockAgentTraceParser implements TraceParser {
                 edges.put(model, new ServiceGraphEdgeInfo(modelCaller, model, llmMetadata));
             }
 
-            // Add tools edge for AgentCore
-            if (agentType.equals(AGENT_TYPE_AGENTCORE)) {
+            // Classic Bedrock reports observed calls in the same summary as AgentCore.
+            // AWS Quick shares this parser but does not emit Bedrock tool inventory.
+            boolean agentCore = AGENT_TYPE_AGENTCORE.equals(agentType);
+            boolean classicBedrock = !agentCore && !isMcpServer && Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(
+                tagValue(tagsMap, Constants.AI_AGENT_TAG_SOURCE));
+            if (agentCore || classicBedrock) {
                 JsonNode toolsSummary = awsMetadata.path("traceData").path("toolsSummary");
                 JsonNode toolsActuallyUsed = toolsSummary.path("tools");
 
@@ -442,14 +489,20 @@ public class BedrockAgentTraceParser implements TraceParser {
                     int totalToolCalls = toolsSummary.path("totalToolCalls").asInt(0);
                     for (JsonNode toolNameNode : toolsActuallyUsed) {
                         String toolName = toolNameNode.asText("unknown");
+                        if (!agentCore && (!toolNameNode.isTextual() || !isToolName(toolName)
+                                || edges.containsKey(toolName))) {
+                            continue;
+                        }
                         Map<String, Object> toolsMetadata = new HashMap<>();
                         toolsMetadata.put("type", isMcpServer ? TracingConstants.SpanKind.MCP_TOOL : TracingConstants.SpanKind.TOOL);
                         toolsMetadata.put("edgeParam", isMcpServer ? "MCP tool call" : "tool call");
-                        toolsMetadata.put("totalToolCalls", totalToolCalls);
+                        if (agentCore || totalToolCalls > 0) {
+                            toolsMetadata.put("totalToolCalls", totalToolCalls);
+                        }
                         toolsMetadata.put(CHAIN_DEPTH, leafDepth + 1);
                         edges.put(toolName, new ServiceGraphEdgeInfo(leaf, toolName, toolsMetadata));
                     }
-                } else {
+                } else if (agentCore) {
                     // No tool was actually called in this request — fall back to the
                     // harness's static configuration so the graph still shows what it can do.
                     String tools = awsMetadata.path("harness-configured-tools").asText("unknown");
@@ -461,7 +514,9 @@ public class BedrockAgentTraceParser implements TraceParser {
                         edges.put(tools, new ServiceGraphEdgeInfo(leaf, tools, toolsMetadata));
                     }
                 }
+            }
 
+            if (agentCore) {
                 // Add skills edge (always static config — we don't yet extract per-call skill usage)
                 String skills = awsMetadata.path("harness-configured-skills").asText("unknown");
                 if (!skills.isEmpty() && !skills.equals("unknown")) {

@@ -309,6 +309,75 @@ public class BedrockAgentTraceParserTest {
             edges.get("asl-gateway-demo").getMetadata().get("role"), "Falls back to the older tag");
     }
 
+    @Test
+    public void testClassicBedrockToolsBelongToCallingAgent() throws Exception {
+        String trace = "{\"bedrock-execution-role\":\"role\",\"model\":\"claude\","
+            + "\"traceData\":{\"toolsSummary\":{\"totalToolCalls\":3,"
+            + "\"tools\":[\"Bash\",\"read.file\",\"Bash\",\"\",\"unknown\",null,42,\"bad/path\","
+            + "\"User\",\"orchestrator\",\"agent\",\"claude\"]}}}";
+        BedrockAgentTraceParser parser = BedrockAgentTraceParser.getInstance();
+        Map<String, String> tags = acornsTags("orchestrator");
+        Map<String, ServiceGraphEdgeInfo> edges = parser.extractServiceGraph(trace, "agent", tags);
+
+        assertEquals(5, edges.size());
+        assertEdge(edges, "orchestrator", "User", "agent", 1);
+        assertEdge(edges, "agent", "orchestrator", "agent", 2);
+        assertEdge(edges, "claude", "agent", "llmCall", 3);
+        assertEdge(edges, "Bash", "agent", "tool", 3);
+        assertEdge(edges, "read.file", "agent", "tool", 3);
+        assertEquals(3, edges.get("Bash").getMetadata().get("totalToolCalls"));
+
+        tags.put("source", "AWS_QUICK");
+        assertFalse(parser.extractServiceGraph(trace, "agent", tags).containsKey("Bash"));
+        assertFalse(parser.extractServiceGraph(trace, "agent").containsKey("Bash"));
+    }
+
+    @Test
+    public void testClassicDoesNotShowConfiguredToolsOrSkills() throws Exception {
+        String trace = "{\"bedrock-execution-role\":\"role\",\"model\":\"claude\",\"traceData\":{},"
+            + "\"harness-configured-tools\":\"browser\",\"harness-configured-skills\":\"search\"}";
+        Map<String, ServiceGraphEdgeInfo> edges = BedrockAgentTraceParser.getInstance()
+            .extractServiceGraph(trace, "agent", acornsTags(null));
+        assertEquals(2, edges.size());
+        assertEdge(edges, "agent", "User", "agent", 1);
+        assertEdge(edges, "claude", "agent", "llmCall", 2);
+    }
+
+    @Test
+    public void testToolInventoryRejectsUnrelatedOrMalformedRecords() {
+        BedrockAgentTraceParser parser = BedrockAgentTraceParser.getInstance();
+        Map<String, String> tags = acornsTags(null);
+        tags.put("bot-name", "agent");
+        tags.put("agentType", "BEDROCK_AGENT");
+        tags.put("operation", "TOOL_REQUEST");
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("toolName", "Bash");
+        payload.put("toolUseId", "toolu_1");
+        payload.put("status", "requested");
+        String path = "/bedrock/tool/Bash";
+        assertEquals(2, parser.extractToolRequestGraph(path, tags, payload).size());
+        assertTrue(parser.extractToolRequestGraph("/bedrock/tool/Other", tags, payload).isEmpty());
+        for (String invalid : new String[]{"agent", "User", "bad/path", "", "not a tool"}) {
+            payload.put("toolName", invalid);
+            assertTrue(parser.extractToolRequestGraph("/bedrock/tool/" + invalid, tags, payload).isEmpty());
+        }
+        payload.put("toolName", "Bash");
+        payload.put("toolUseId", 123);
+        assertTrue(parser.extractToolRequestGraph(path, tags, payload).isEmpty());
+        payload.put("toolUseId", "toolu_1");
+        payload.put("status", "success");
+        assertTrue(parser.extractToolRequestGraph(path, tags, payload).isEmpty());
+        payload.put("status", "requested");
+        tags.put("operation", "DISCOVERY");
+        assertTrue(parser.extractToolRequestGraph(path, tags, payload).isEmpty());
+        tags.put("operation", "TOOL_REQUEST");
+        tags.put("source", "AWS_QUICK");
+        assertTrue(parser.extractToolRequestGraph(path, tags, payload).isEmpty());
+        tags.put("source", "AWS_BEDROCK");
+        tags.put("agentType", "AGENTCORE_AGENT");
+        assertTrue(parser.extractToolRequestGraph(path, tags, payload).isEmpty());
+    }
+
     // ==================== Orchestrator hop ====================
 
     /** awsMetadata for a direct model call: a role, a model, no agent harness behind it. */
