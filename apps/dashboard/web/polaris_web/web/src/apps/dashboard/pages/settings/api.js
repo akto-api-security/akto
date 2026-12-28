@@ -814,6 +814,27 @@ const settingRequests = {
             data: { url, authToken }
         })
     },
+    fetchElasticIntegration() {
+        return request({
+            url: '/api/fetchElasticIntegration',
+            method: 'post',
+            data: {}
+        })
+    },
+    saveElasticIntegration(url, apiKey, dataStream, enabled) {
+        return request({
+            url: '/api/saveElasticIntegration',
+            method: 'post',
+            data: { url, apiKey, dataStream, enabled }
+        })
+    },
+    testElasticIntegration(url, apiKey, dataStream) {
+        return request({
+            url: '/api/testElasticIntegration',
+            method: 'post',
+            data: { url, apiKey, dataStream }
+        })
+    },
     fetchSentinelIntegration() {
         return request({
             url: '/api/fetchSentinelIntegration',
