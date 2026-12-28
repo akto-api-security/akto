@@ -175,7 +175,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                     <Box padding="5">
                         <VerticalStack gap="5">
                             <SummaryCardInfo summaryItems={stats} />
-                            <FootprintGraph key={identity.hexId} title="Identity footprint" buildModel={buildFootprint} legend={IDENTITY_FOOTPRINT_LEGEND} />
+                            <FootprintGraph key={`${identity.hexId}:${JSON.stringify(severityCounts)}`} title="Identity footprint" buildModel={buildFootprint} legend={IDENTITY_FOOTPRINT_LEGEND} />
                             <Section title="Details">
                                 <DetailGrid items={detailsOf(identity)} labelWidth="160px" valueMaxWidth="460px" valueWeight="regular" />
                             </Section>
