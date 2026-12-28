@@ -41,6 +41,7 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
     const issuedBy = [meta.issuer && `issued by ${meta.issuer}`, meta.clientId && `to client ${meta.clientId}`].filter(Boolean).join(" ");
     add("Identity", { id: "identity", category: "tool", label: identity.identityName, sub: credentialSub, tooltip: [identity.identityName, issuedBy].filter(Boolean).join(", "), status: status === "Active" ? undefined : "bad" });
 
+    const identityColumn = columns.length - 1;
     if (aws) {
         const host = awsServiceHostOf(identity);
         if (host) add("Reaches", { id: "mcp", category: "mcp", label: host, sub: "Service", iconSrc: assetIconSrc(null, host) || awsIconOf(identity) });
@@ -52,21 +53,23 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
         if (service) add("Reaches", { id: "service", category: "agent", label: service, sub: meta.subscriptionType ? `${agent} · ${meta.subscriptionType} plan` : agent, iconSrc: assetIconSrc(null, identity.agentName) || undefined });
     }
 
-    for (let i = 1; i < chain.length; i++) edges.push({ source: chain[i - 1], target: chain[i] });
-
     const [latest] = awsActivityOf(identity);
-    if (latest) {
-        heads.push("Last observed");
-        columns.push([{ id: "observed", category: "external", label: latest.label, sub: `by ${latest.role}`, tooltip: `${latest.resource} · ${latest.time}`, status: latest.status === "Failed" ? "bad" : undefined }]);
-        edges.push({ source: "identity", target: "observed" });
-    }
+    if (latest) add("Last observed", { id: "observed", category: "external", label: latest.label, sub: `by ${latest.role}`, tooltip: `${latest.resource} · ${latest.time}`, status: latest.status === "Failed" ? "bad" : undefined });
+
+    for (let i = 1; i < chain.length; i++) edges.push({ source: chain[i - 1], target: chain[i] });
 
     const violationNodes = Object.keys(SEVERITY_STATUS)
         .filter((severity) => severityCounts[severity] > 0)
         .map((severity) => ({ id: `sev-${severity}`, category: "violation", label: `${severityCounts[severity]} ${severity.toLowerCase()}`, sub: "Violations", status: SEVERITY_STATUS[severity] }));
     if (violationNodes.length) {
-        heads.push("Violations");
-        columns.push(violationNodes);
+        const next = columns[identityColumn + 1];
+        if (next) {
+            next.push(...violationNodes);
+            heads[identityColumn + 1] = `${heads[identityColumn + 1]} · Violations`;
+        } else {
+            heads.push("Violations");
+            columns.push(violationNodes);
+        }
         violationNodes.forEach((n) => edges.push({ source: "identity", target: n.id }));
     }
 

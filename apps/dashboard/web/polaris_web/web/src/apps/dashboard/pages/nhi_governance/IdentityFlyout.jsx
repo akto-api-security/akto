@@ -12,7 +12,7 @@ import observeRequests from "../observe/api";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import { formatRelativeTime } from "./nhiUtils";
 import { inventoryAgentPath } from "../observe/agent_discovery/inventory/inventoryUtils";
-import { accessTokenExpiry, agentDisplayName, awsActivityOf, awsExpiryText, awsIconOf, awsServiceHostOf, expiryText, isAwsIdentity, secretNameOf, fingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
+import { accessTokenExpiry, agentDisplayName, awsExpiryText, awsIconOf, awsServiceHostOf, expiryText, isAwsIdentity, secretNameOf, fingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
 import { buildIdentityFootprint, IDENTITY_FOOTPRINT_LEGEND } from "./identityFootprint";
 import "../../components/layouts/style.css";
 
@@ -44,34 +44,9 @@ function Section({ title, children }) {
     );
 }
 
-const awsDate = (value) => (value ? func.prettifyEpoch(Math.floor(Date.parse(value) / 1000)) : "");
-
-function AwsRuntimeEvidence({ identity }) {
-    const sessions = identity.metadata?.sessions || [];
-    const activity = awsActivityOf(identity);
-    if (!sessions.length && !activity.length) return null;
-    const rows = [
-        ...activity.map((item) => ({ title: `${item.label} · ${item.resource}`, detail: [`by ${item.role}`, item.session && `session …${item.session}`, awsDate(item.time)] })),
-        ...sessions.map((item) => ({ title: `STS session ASIA••••${item.keyIdSuffix || ""}`, detail: [`issued ${awsDate(item.issuedAt)}`, item.expiresAt && `expires ${awsDate(item.expiresAt)}`] })),
-    ];
-    return (
-        <Section title="Runtime evidence">
-            <Text variant="bodySm" color="subdued">From AWS CloudTrail. A shared role or secret may be used by other workloads too.</Text>
-            <VerticalStack gap="2">
-                {rows.map((row, index) => (
-                    <VerticalStack gap="0" key={index}>
-                        <Text variant="bodySm">{row.title}</Text>
-                        <Text variant="bodySm" color="subdued">{row.detail.filter(Boolean).join(" · ")}</Text>
-                    </VerticalStack>
-                ))}
-            </VerticalStack>
-        </Section>
-    );
-}
-
 function awsDetailsOf(identity) {
     const meta = identity.metadata || {};
-    const date = awsDate;
+    const date = (value) => (value ? func.prettifyEpoch(Math.floor(Date.parse(value) / 1000)) : "");
     return [
         { label: "Type", value: identity.identityType },
         { label: "Used by", value: identity.agentName, href: inventoryAgentPath(identity.agentCollectionId), external: false },
@@ -204,7 +179,6 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                             <Section title="Details">
                                 <DetailGrid items={detailsOf(identity)} labelWidth="160px" valueMaxWidth="460px" valueWeight="regular" />
                             </Section>
-                            {aws && <AwsRuntimeEvidence identity={identity} />}
                         </VerticalStack>
                     </Box>
                 )}
