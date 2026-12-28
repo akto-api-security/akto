@@ -28,6 +28,10 @@ public class Gateway {
     // The request side's result alone, next to the merged guardrailsResult, for callers that judge
     // a response after the fact and only record it: their allow/deny must not depend on it.
     public static final String REQUEST_GUARDRAILS_RESULT = "requestGuardrailsResult";
+    // Marks traffic that was let through although a check could not run. The same variable turns on
+    // skip reporting in guardrails-service. Not final so tests can set it.
+    static boolean markSkippedChecks =
+        "true".equalsIgnoreCase(System.getenv("GUARDRAILS_SKIP_REPORTING_ENABLED"));
     private static Gateway instance;
     private final GuardrailsClient guardrailsClient;
     private DataPublisher dataPublisher;
@@ -44,6 +48,10 @@ public class Gateway {
     }
 
     public Map<String, Object> processHttpProxy(Map<String, Object> requestData) {
+        return processHttpProxy(requestData, new AgentGuardUsage());
+    }
+
+    public Map<String, Object> processHttpProxy(Map<String, Object> requestData, AgentGuardUsage usage) {
         loggerMaker.infoAndAddToDb(
             "Processing HTTP proxy request - path: {}, method: {}, guardrails: {}, response_guardrails: {}, ingest_data: {}, activityId: {}",
             requestData.get("path"),
@@ -82,16 +90,16 @@ public class Gateway {
                 Map<String, Object> guardrailsResult = null;
 
                 if (runRequestGuardrails) {
-                    Map<String, Object> requestResult = callGuardrails(requestData, false);
+                    Map<String, Object> requestResult = callGuardrails(requestData, false, usage);
                     result.put(REQUEST_GUARDRAILS_RESULT, requestResult);
                     guardrailsResult = mergeGuardrailsResults(guardrailsResult, requestResult);
                 }
                 if (runResponseGuardrails) {
-                    guardrailsResult = mergeGuardrailsResults(guardrailsResult, callGuardrails(requestData, true));
+                    guardrailsResult = mergeGuardrailsResults(guardrailsResult, callGuardrails(requestData, true, usage));
                 }
 
-                loggerMaker.infoAndAddToDb("Guardrails call(s) completed - path: {}, latencyMs: {}",
-                    requestData.get("path"), System.currentTimeMillis() - guardrailsStart);
+                loggerMaker.infoAndAddToDb("Guardrails call(s) completed - path: {}, latencyMs: {}{}",
+                    requestData.get("path"), System.currentTimeMillis() - guardrailsStart, usage.logSuffix());
                 result.put("guardrailsResult", guardrailsResult);
                 // Must run before ingestData below. Otherwise the result only goes back to the
                 // caller, and the trace shows the prompt with no sign of whether it was an attack,
@@ -189,6 +197,9 @@ public class Gateway {
             Map<String, Object> out = new HashMap<>();
 
             out.put("guardrailViolated", !isAllowed(guardrailsResult));
+            if (markSkippedChecks && isAllowed(guardrailsResult) && hasSkippedCheck(guardrailsResult)) {
+                out.put("guardrailSkipped", true);
+            }
             putIfNotBlank(out, "guardrailAction", firstNonBlank(verdict, "behaviour", "Behaviour"));
             putIfNotBlank(out, "guardrailReason", firstNonBlank(verdict, "reason", "Reason"));
             putIfNotBlank(out, "guardrailSeverity", firstNonBlank(verdict, "severity", "Severity"));
@@ -206,6 +217,24 @@ public class Gateway {
         } catch (Exception e) {
             loggerMaker.warnAndAddToDb("Could not record guardrail result on traffic: " + e.getMessage());
         }
+    }
+
+    /**
+     * True when a check did not run on either side: guardrails-service says so with "incomplete", and
+     * "failOpen" is set here when it could not be reached at all.
+     */
+    private boolean hasSkippedCheck(Map<String, Object> guardrailsResult) {
+        for (Object side : new Object[] { guardrailsResult,
+                guardrailsResult.get("requestResult"), guardrailsResult.get("responseResult") }) {
+            if (side instanceof Map && (isTrue((Map<?, ?>) side, "incomplete") || isTrue((Map<?, ?>) side, "failOpen"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isTrue(Map<?, ?> result, String key) {
+        return "true".equalsIgnoreCase(String.valueOf(result.get(key)));
     }
 
     /**
@@ -239,7 +268,7 @@ public class Gateway {
         if (value != null && !value.isEmpty()) target.put(key, value);
     }
 
-    private Map<String, Object> callGuardrails(Map<String, Object> requestData, boolean isResponse) {
+    private Map<String, Object> callGuardrails(Map<String, Object> requestData, boolean isResponse, AgentGuardUsage usage) {
         Map<String, Object> validateRequest = new HashMap<>();
         Object verdictPayload = requestData.get(GUARDRAILS_REQUEST_PAYLOAD);
         validateRequest.put("requestPayload", verdictPayload != null ? verdictPayload : requestData.get("requestPayload"));
@@ -272,12 +301,12 @@ public class Gateway {
         putIfNotNull(validateRequest, requestData, GUARDRAILS_POLICY_NAME);
 
         String contextSource = getStringField(requestData, "contextSource");
-        String endpoint = isResponse ? "/validate/response" : "/validate/request";
+        String endpoint = isResponse ? GuardrailsClient.VALIDATE_RESPONSE_ENDPOINT : GuardrailsClient.VALIDATE_REQUEST_ENDPOINT;
         loggerMaker.infoAndAddToDb("Calling guardrails {}, contextSource: {}", endpoint, contextSource);
 
-        Map<String, Object> guardrailsResponse = isResponse
-            ? guardrailsClient.callValidateResponse(validateRequest)
-            : guardrailsClient.callValidateRequest(validateRequest);
+        AgentGuardUsage side = new AgentGuardUsage();
+        Map<String, Object> guardrailsResponse = guardrailsClient.callValidate(validateRequest, endpoint, side);
+        usage.recordValidation(isResponse, side);
 
         loggerMaker.infoAndAddToDb("Guardrails response - allowed: {}",
             guardrailsResponse != null ? guardrailsResponse.get("Allowed") : "null");

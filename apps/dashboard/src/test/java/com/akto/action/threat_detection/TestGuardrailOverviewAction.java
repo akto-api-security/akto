@@ -19,6 +19,7 @@ import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.Fe
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailActionCountsResponse.DayCounts;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailHostPolicyCountsResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailPolicyCountsResponse;
+import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailSkippedChecksResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.FetchGuardrailTriageTimeResponse;
 import com.akto.proto.generated.threat_detection.service.dashboard_service.v1.ListMaliciousRequestsResponse;
 import com.akto.service.guardrails.GuardrailOverviewHeatmap;
@@ -30,9 +31,15 @@ public class TestGuardrailOverviewAction {
     static class FakeAction extends GuardrailOverviewAction {
         Message reply;
         boolean limited;
+        boolean granted = true;
         Map<String, Object> hostScope;
         String calledPath;
         Map<String, Object> sentBody;
+
+        @Override
+        protected boolean isSkippedChecksGranted() {
+            return granted;
+        }
 
         @Override
         protected boolean isLimitedToOwnAgents() {
@@ -263,5 +270,59 @@ public class TestGuardrailOverviewAction {
             assertFalse(action.getActionErrors().isEmpty());
             assertTrue(action.getRows().isEmpty());
         }
+    }
+
+    @Test
+    public void testSkippedChecksAreMappedWithTheTotals() {
+        FakeAction action = new FakeAction();
+        action.reply = FetchGuardrailSkippedChecksResponse.newBuilder()
+            .addRows(FetchGuardrailSkippedChecksResponse.SkippedCheckCount.newBuilder()
+                .setPolicy("PII").setRule("password").setReason("model_error").setCount(7).setLastHour(3600))
+            .setTotalRows(3)
+            .setTotalChecks(12)
+            .setLastReportedAt(4000)
+            .build();
+
+        assertEquals("SUCCESS", action.fetchGuardrailSkippedChecks());
+
+        assertEquals("get_guardrail_skipped_checks", action.calledPath);
+        assertEquals("PII", action.getRows().get(0).get("policy"));
+        assertEquals("model_error", action.getRows().get(0).get("reason"));
+        assertEquals(7L, action.getRows().get(0).get("count"));
+        assertEquals(3, action.getTotalRows());
+        assertEquals(12, action.getTotalChecks());
+        assertEquals(4000, action.getLastReportedAt());
+    }
+
+    @Test
+    public void testSkippedChecksAreRefusedWithoutTheFeature() {
+        FakeAction action = new FakeAction();
+        action.granted = false;
+
+        assertEquals("FORBIDDEN", action.fetchGuardrailSkippedChecks());
+
+        assertNull(action.calledPath);
+    }
+
+    @Test
+    public void testSkippedChecksAreNotShownToALimitedUser() {
+        FakeAction action = new FakeAction();
+        action.limited = true;
+        action.hostScope = Collections.singletonMap("hosts", Collections.singletonList("agent-a"));
+
+        assertEquals("SUCCESS", action.fetchGuardrailSkippedChecks());
+
+        assertTrue(action.isRestricted());
+        assertNull(action.calledPath);
+    }
+
+    @Test
+    public void testAFailedSkippedChecksReadIsAnError() {
+        FakeAction action = new FakeAction();
+        action.reply = null;
+
+        assertEquals("ERROR", action.fetchGuardrailSkippedChecks());
+
+        assertFalse(action.getActionErrors().isEmpty());
     }
 }

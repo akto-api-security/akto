@@ -667,7 +667,12 @@ public class AgentImportAction extends UserAction{
     // a WebSocket event's endpoint is named after its type, as WebSocket discovery does
     static String messageType(String event) {
         try {
-            JsonNode node = mapper.readTree(event);
+            // a ["name",data] event is named by its first element, with or without a packet code before it
+            JsonNode node = mapper.readTree(event.replaceFirst("^\\s*\\d+(?=\\[)", ""));
+            if (node != null && node.isArray() && node.size() > 1 && node.get(1).isObject()
+                    && node.get(0).asText().matches("[\\w.:-]{1,64}")) {
+                return node.get(0).asText();
+            }
             for (String key : Arrays.asList("type", "messageType", "event")) {
                 if (node != null && node.hasNonNull(key)) {
                     return node.get(key).asText();

@@ -1,5 +1,6 @@
 package com.akto.action;
 
+import com.akto.gateway.AgentGuardUsage;
 import com.akto.gateway.Gateway;
 import com.akto.jobs.executors.AIAgentConnectorConstants;
 import com.akto.log.LoggerMaker;
@@ -12,12 +13,14 @@ import com.akto.utils.LitellmDeviceHeartbeat;
 import com.akto.utils.LitellmUserRegistry;
 import com.akto.utils.LitellmVerdictView;
 import com.akto.utils.McpCollectionResolver;
+import com.akto.utils.PayloadTokens;
 import com.akto.utils.VxlanPolicyDirective;
 import com.mongodb.BasicDBObject;
 import com.opensymphony.xwork2.Action;
 import com.opensymphony.xwork2.ActionSupport;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 
@@ -73,6 +76,18 @@ public class HttpProxyAction extends ActionSupport {
     private boolean success;
     private String message;
     private long latencyMs;
+    @lombok.Getter(lombok.AccessLevel.NONE)
+    private final AgentGuardUsage usage = new AgentGuardUsage();
+
+    /** Explicit response fields keep request payloads and headers out of the JSON root. */
+    public Map<String, Object> getApiResponse() {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", success);
+        response.put("message", message);
+        usage.addToResponse(response, latencyMs);
+        response.put("data", data);
+        return response;
+    }
 
     public String httpProxy() {
         long start = System.currentTimeMillis();
@@ -97,20 +112,26 @@ public class HttpProxyAction extends ActionSupport {
             LitellmVerdictView.apply(requestData);
             DatadogVerdictView.apply(requestData);
             applyMcpHostRewrite(requestData);
-            Map<String, Object> result = gateway.processHttpProxy(requestData);
+            Map<String, Object> result = gateway.processHttpProxy(requestData, usage);
 
             success = Boolean.TRUE.equals(result.get("success"));
             message = (String) result.get("message");
             data = result;
+            try {
+                usage.countReceivedTokens(requestPayload, responsePayload, PayloadTokens::count);
+            } catch (RuntimeException e) {
+                // A telemetry failure must never replace a completed guardrail verdict.
+                loggerMaker.warnAndAddToDb("Unable to count validation payload tokens: {}", e.getClass().getSimpleName());
+            }
 
             latencyMs = System.currentTimeMillis() - start;
             if (!success) {
                 String errorMsg = "[http-proxy] API failed - path: " + path + ", method: " + method
-                    + ", account: " + akto_account_id + ", latencyMs: " + latencyMs + ", error: " + message;
+                    + ", account: " + akto_account_id + ", latencyMs: " + latencyMs + usage.logSuffix() + ", error: " + message;
                 loggerMaker.errorAndAddToDb(errorMsg);
             } else {
-                loggerMaker.infoAndAddToDb("[http-proxy] API completed - path: {}, method: {}, account: {}, latencyMs: {}",
-                    path, method, akto_account_id, latencyMs);
+                loggerMaker.infoAndAddToDb("[http-proxy] API completed - path: {}, method: {}, account: {}, latencyMs: {}{}",
+                    path, method, akto_account_id, latencyMs, usage.logSuffix());
             }
 
             return success ? Action.SUCCESS.toUpperCase() : Action.ERROR.toUpperCase();
@@ -118,7 +139,7 @@ public class HttpProxyAction extends ActionSupport {
         } catch (Exception e) {
             latencyMs = System.currentTimeMillis() - start;
             String errorMsg = "[http-proxy] Unexpected error - path: " + path + ", method: " + method
-                + ", account: " + akto_account_id + ", latencyMs: " + latencyMs + ", error: " + e.getMessage();
+                + ", account: " + akto_account_id + ", latencyMs: " + latencyMs + usage.logSuffix() + ", error: " + e.getMessage();
             loggerMaker.errorAndAddToDb(errorMsg);
             success = false;
             message = "Unexpected error: " + e.getMessage();

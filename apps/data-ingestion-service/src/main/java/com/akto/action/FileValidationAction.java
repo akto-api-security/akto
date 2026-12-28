@@ -1,5 +1,6 @@
 package com.akto.action;
 
+import com.akto.gateway.AgentGuardUsage;
 import com.akto.gateway.Gateway;
 import com.akto.gateway.GuardrailsClient;
 import com.akto.log.LoggerMaker;
@@ -26,7 +27,7 @@ import java.util.Map;
  * files. The path and form fields match guardrails-service, so a caller switches by base URL only:
  * {@code file} parts (repeatable), {@code url} fields (repeatable), and the same metadata fields.
  *
- * The verdict is returned as guardrails-service sent it (lowercase {@code allowed}/{@code reason}).
+ * The response adds latency and model usage to the lowercase {@code allowed}/{@code reason} verdict.
  * When guardrails-service is unreachable or errors, GuardrailsClient fails open with
  * {@code allowed=true, failOpen=true}.
  *
@@ -79,13 +80,17 @@ public class FileValidationAction extends ActionSupport implements UploadedFiles
 
     public String validateFile() {
         long start = System.currentTimeMillis();
+        AgentGuardUsage usage = new AgentGuardUsage();
         List<String> urls = url != null ? url : new ArrayList<>();
-        data = guardrailsClient.callValidateFile(buildFields(), files, urls);
+        data = guardrailsClient.callValidateFile(buildFields(), files, urls, usage);
         if ("true".equalsIgnoreCase(ingest_data)) {
             ingest(data, urls);
         }
-        loggerMaker.infoAndAddToDb("[validate-file] completed - path: {}, files: {}, urls: {}, account: {}, latencyMs: {}",
-                path, files.size(), urls.size(), akto_account_id, System.currentTimeMillis() - start);
+        long latencyMs = System.currentTimeMillis() - start;
+        data = new LinkedHashMap<>(data);
+        usage.addToResponse(data, latencyMs);
+        loggerMaker.infoAndAddToDb("[validate-file] completed - path: {}, files: {}, urls: {}, account: {}, latencyMs: {}{}",
+                path, files.size(), urls.size(), akto_account_id, latencyMs, usage.logSuffix());
         return Action.SUCCESS.toUpperCase();
     }
 

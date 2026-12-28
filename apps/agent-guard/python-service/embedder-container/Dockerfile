@@ -22,6 +22,9 @@ ENV EMBED_MODEL_PATH=/app/model
 RUN python3 -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('${EMBED_MODEL}').save('${EMBED_MODEL_PATH}')" \
     && chmod -R a+rX ${EMBED_MODEL_PATH} \
     && rm -rf /root/.cache/huggingface
+# pip is not needed at runtime, and its vendored setuptools metadata (70.3.0)
+# trips CVE-2025-47273 in image scanners.
+RUN python3 -m pip uninstall -y pip && dnf remove -y python3-pip && dnf clean all
 # Regional clusters have no internet: never contact the HF Hub at runtime, or
 # every pod start blocks on hub requests that can only time out.
 ENV HF_HUB_OFFLINE=1

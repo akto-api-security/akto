@@ -399,5 +399,8 @@ public class TestAgentImportActionWebSocket extends MongoBasedTest {
         assertEquals("user_query", AgentImportAction.messageType("{\"event\":\"user_query\",\"data\":{}}"));
         assertEquals("join_room", AgentImportAction.messageType("{\"type\":\"join_room\",\"event\":\"x\"}"));
         assertEquals("data_frame", AgentImportAction.messageType("hello"));
+        assertEquals("processInput", AgentImportAction.messageType("[\n  \"processInput\",\n  {\"text\":\"hi\"}\n]"));
+        assertEquals("processInput", AgentImportAction.messageType("42[\"processInput\",{}]"));
+        assertEquals("data_frame", AgentImportAction.messageType("[\"a\",\"b\"]"));
     }
 }

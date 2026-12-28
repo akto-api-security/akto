@@ -308,6 +308,13 @@ const getDeploymentAttempt = (agent) => {
     };
 };
 
+// A skill activity's traffic collection can differ from its inventory collection.
+export const resolveSkillCollectionId = (host, hostNameMap, collectionsMap) => {
+    if (!host || host === '-') return null;
+    const match = (map) => Object.keys(map || {}).find((id) => map[id] === host);
+    return match(hostNameMap) || match(collectionsMap) || null;
+};
+
 export {
     INSTALL_STALE_SECONDS,
     getDeploymentAttempt,

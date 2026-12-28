@@ -163,6 +163,7 @@ GET /health
 | `DATABASE_ABSTRACTOR_SERVICE_TOKEN` | JWT token for authentication | **Required** |
 | `SCANNER_API_URL` | agent-guard base URL: text scans (`/scan`) and image OCR (`/ocr`) | Akto SaaS |
 | `AGENT_GUARD_USE_ACCOUNT_MODEL` | `true`: agent-guard rechecks every block on the account's own model from Agents › Guardrails Validation, which has the final say; the validation deadline grows by 15s for it | off |
+| `GUARDRAILS_SKIP_REPORTING_ENABLED` | `true`: count the checks that could not run, per policy, rule and reason, and send the counts to the threat backend each minute. Set it on data-ingestion-service too to add `guardrailSkipped` to the `_guardrail` verdict of requests let through without a check | off |
 | `THREAT_BACKEND_URL` | Threat backend service URL | `https://tbs.akto.io` |
 | `THREAT_BACKEND_TOKEN` | Token for threat reporting | **Required** |
 | `LOG_LEVEL` | Logging level (debug, info, warn, error) | `info` |

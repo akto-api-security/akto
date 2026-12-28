@@ -18,7 +18,7 @@
  * Producer emits "skill:<skillName>"; the filterId form is
  * "malicious_skill_detected~<agent>~skill:<skillName>". Handles both.
  */
-function extractSkillName(ruleViolated) {
+export function extractSkillName(ruleViolated) {
     if (!ruleViolated || typeof ruleViolated !== 'string') return null;
     const v = ruleViolated.trim();
     const marker = 'skill:';

@@ -22,6 +22,7 @@ from model_map import build_arbiter
 from ocr import handle_ocr
 from scan_handler import scan_payload, scanners_metadata
 from settings import is_on, settings
+from token_usage import collect_usage
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,14 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Akto Agent Guard Executor", version="1.0.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def model_usage_middleware(request: Request, call_next):
+    with collect_usage() as usage:
+        response = await call_next(request)
+        response.headers.update(usage.headers())
+        return response
 
 
 @app.middleware("http")

@@ -30,6 +30,7 @@ import { getGuardrailRuleInfo } from "@/apps/dashboard/pages/threat_detection/co
 import { getOwaspThreatsForRule } from "@/apps/dashboard/pages/guardrails/components/owaspConfig";
 import OwaspTag from "@/apps/dashboard/pages/guardrails/components/OwaspTag";
 import { selectContextTurns, useContextWindow } from "@/apps/dashboard/pages/threat_detection/components/NearbyMessages";
+import SkillBlockAction from "./SkillBlockAction";
 import { promptTextFromPayload } from "./violationsData";
 import ComplianceTags from "@/apps/dashboard/pages/guardrails/components/ComplianceTags";
 import VulnerableAppsCveSections from "./vulnerableApps/VulnerableAppsCveSections";
@@ -584,15 +585,20 @@ export function FileSection({ detail }) {
 
 // ─── Remediation tab ────────────────────────────────────────────────────────────
 
-export function RemediationSection({ markdown }) {
-    if (!markdown) {
+export function RemediationSection({ markdown, skillTarget }) {
+    if (!markdown && !skillTarget) {
         return (
             <Box padding="8">
                 <Text variant="bodySm" color="subdued">No remediation guidance available.</Text>
             </Box>
         );
     }
-    return <MarkdownViewer markdown={markdown} />;
+    return (
+        <>
+            {skillTarget && <SkillBlockAction target={skillTarget} />}
+            {markdown && <MarkdownViewer markdown={markdown} />}
+        </>
+    );
 }
 
 const TRACES_PATH = "/dashboard/observe/llm-observability";

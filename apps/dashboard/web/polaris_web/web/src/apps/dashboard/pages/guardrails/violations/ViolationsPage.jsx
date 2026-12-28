@@ -54,6 +54,7 @@ import { ActivityGroupBadges, ActivityGroupingToggle, expandToGroupEvents as exp
 import { dateRangeFromSearchParams, fetchEndpointViolationCounts } from "@/apps/dashboard/pages/threat_detection/utils/threatDashboardUtils";
 import { getDashboardCategory, mapLabel } from "@/apps/main/labelHelper";
 import ViolationFlyout from "./ViolationFlyout";
+import SkippedChecksTable, { SKIPPED_CHECKS_TAB, skippedChecksEnabled } from "@/apps/dashboard/pages/guardrails/components/SkippedChecksTable";
 import { HumanApprovalActions, HumanApprovalTabLabel, HumanResponseBadge, humanApprovalTabAccessibilityLabel, isHumanApprovalPending } from "./ViolationFlyoutSections";
 import { coerceToText, sanitizeDisplayText, extractPromptBody, isEmptyJsonText, normalizeReasonPunctuation } from "./violationsData";
 import AdvancedPayloadSearch from "./AdvancedPayloadSearch";
@@ -654,6 +655,7 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
     return {
         id: event.id,
         apiCollectionId: event.apiCollectionId,
+        url: event.url,
         // Only link the asset when its collection actually resolves - events can carry ids that
         // aren't in api_collections, and the inventory page spins forever on those.
         assetLinkable: !!collectionsMap?.[event.apiCollectionId],
@@ -1069,16 +1071,18 @@ function Violations() {
     const isMisconfiguredTab = currentTab === "misconfigured_settings";
     const isVulnerableAppsTab = currentTab === "vulnerable_apps";
     const isHumanApprovalTab = currentTab === "human_approval";
+    // Not a view of violations: it has its own table and no status.
+    const isSkippedChecksTab = currentTab === SKIPPED_CHECKS_TAB.id;
     // Under Review is where cases live: it has the Owner and Notes columns and their filters.
     const isUnderReviewTab = currentTab === "under_review";
     const { owners: caseOwners } = useCaseOwners();
     // Needs Approval / Skills Evaluations / Misconfigured Settings are views over ACTIVE events
     // narrowed by other means. Human Approval is its own status (HUMAN_APPROVAL) so Active's
     // existing status index already excludes those rows — same isolation as Training Data.
-    const activeStatusValue = (isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isVulnerableAppsTab) ? "ACTIVE" : currentTab.toUpperCase();
+    const activeStatusValue = (isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isVulnerableAppsTab || isSkippedChecksTab) ? "ACTIVE" : currentTab.toUpperCase();
     // Drives the summary cards' outline - neither "open" nor "other" card highlights on these
     // orthogonal views, since they're not a status.
-    const selectedCard = currentTab === "active" ? "open" : ((isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isVulnerableAppsTab || isHumanApprovalTab) ? "other-view" : "other");
+    const selectedCard = isSkippedChecksTab ? null : currentTab === "active" ? "open" : ((isSkillsEvaluationsTab || isNeedsApprovalTab || isMisconfiguredTab || isVulnerableAppsTab || isHumanApprovalTab) ? "other-view" : "other");
     const gridRef = useRef(null);
 
     const expandToGroupEvents = useCallback((ids) => {
@@ -1896,6 +1900,7 @@ function Violations() {
                 accessibilityLabel: humanApprovalTabAccessibilityLabel(haCount),
             });
         }
+        if (skippedChecksEnabled()) items.push(SKIPPED_CHECKS_TAB);
         return items;
     }, [summaryData, currentTab]);
     const selectedTabIndex = Math.max(0, tabItems.findIndex(t => t.id === currentTab));
@@ -1909,76 +1914,80 @@ function Violations() {
                     onSelect={(index) => handleTabSelect(tabItems[index].id)}
                 />
             </Box>
-            <AgGridTable
-                key={`violations-grid-${tableKey}-${startTimestamp}-${endTimestamp}`}
-                rowData={rows}
-                columnDefs={colDefs}
-                defaultColDef={DEFAULT_COL_DEF}
-                autoSizeStrategy={AUTO_SIZE_STRATEGY}
-                searchPlaceholder="Search violations"
-                searchValue={payloadSearch}
-                onSearchChange={setPayloadSearch}
-                searchAccessory={
-                    <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-                        <ActivityGroupingToggle pressed={groupActivities} onToggle={() => { setGroupActivities(!groupActivities); triggerTableRefresh(); }} />
+            {isSkippedChecksTab ? (
+                <SkippedChecksTable startTimestamp={startTimestamp} endTimestamp={endTimestamp} />
+            ) : (
+                <AgGridTable
+                    key={`violations-grid-${tableKey}-${startTimestamp}-${endTimestamp}`}
+                    rowData={rows}
+                    columnDefs={colDefs}
+                    defaultColDef={DEFAULT_COL_DEF}
+                    autoSizeStrategy={AUTO_SIZE_STRATEGY}
+                    searchPlaceholder="Search violations"
+                    searchValue={payloadSearch}
+                    onSearchChange={setPayloadSearch}
+                    searchAccessory={
+                        <HorizontalStack gap="2" blockAlign="center" wrap={false}>
+                            <ActivityGroupingToggle pressed={groupActivities} onToggle={() => { setGroupActivities(!groupActivities); triggerTableRefresh(); }} />
+                            <AdvancedPayloadSearch
+                                filters={advancedFilters}
+                                onChange={setAdvancedFilters}
+                                showTags={false}
+                            />
+                        </HorizontalStack>
+                    }
+                    searchBelow={advancedFilters.length > 0 ? (
                         <AdvancedPayloadSearch
                             filters={advancedFilters}
                             onChange={setAdvancedFilters}
-                            showTags={false}
+                            showButton={false}
                         />
-                    </HorizontalStack>
-                }
-                searchBelow={advancedFilters.length > 0 ? (
-                    <AdvancedPayloadSearch
-                        filters={advancedFilters}
-                        onChange={setAdvancedFilters}
-                        showButton={false}
-                    />
-                ) : null}
-                fetchTrigger={advancedFilters}
-                onRowClicked={handleRowClick}
-                suppressRowClickSelection
-                getRowStyle={() => ({ cursor: "pointer" })}
-                getRowClass={getRowClass}
-                gridRef={gridRef}
-                rowSelection={{
-                    mode: "multiRow",
-                    // Dedicated checkbox column (colDef-level checkboxSelection is deprecated in
-                    // AG Grid v32+ and, combined with rowModelType="serverSide", stopped rendering
-                    // altogether — this is the supported replacement).
-                    checkboxes: true,
-                    headerCheckbox: true,
-                    // selectAll: "currentPage"/"filtered" only work for rowModelType="clientSide"
-                    // (AG Grid warns and ignores it otherwise) — SSRM's header checkbox always
-                    // does the abstract "select all" below, regardless of this setting. We handle
-                    // reading the actual selection ourselves (see getSelectedIds/onSelectionChanged)
-                    // instead of fighting that, so this is left at the SSRM-only default.
-                    enableClickSelection: false,
-                }}
-                onSelectionChanged={(e) => {
-                    let count = 0;
-                    let pendingCount = 0;
-                    e.api.forEachNode(node => {
-                        if (!node.stub && node.isSelected()) {
-                            count++;
-                            if (isHumanApprovalPending(node.data?.humanResponse)) pendingCount++;
-                        }
-                    });
-                    setBulkSelectedCount(count);
-                    setBulkPendingCount(pendingCount);
-                }}
-                bulkActionCount={bulkSelectedCount}
-                bulkActions={bulkActions}
-                onClearBulk={clearBulkSelection}
-                paginationPageSize={50}
-                paginationPageSizeSelector={[20, 50, 100]}
-                height={500}
-                domLayout="normal"
-                onServerFetch={onServerFetch}
-                filterStateUrl={gridFilterKey.current}
-                serverSideRowModel
-                getRowId={(params) => params.data.id}
-            />
+                    ) : null}
+                    fetchTrigger={advancedFilters}
+                    onRowClicked={handleRowClick}
+                    suppressRowClickSelection
+                    getRowStyle={() => ({ cursor: "pointer" })}
+                    getRowClass={getRowClass}
+                    gridRef={gridRef}
+                    rowSelection={{
+                        mode: "multiRow",
+                        // Dedicated checkbox column (colDef-level checkboxSelection is deprecated in
+                        // AG Grid v32+ and, combined with rowModelType="serverSide", stopped rendering
+                        // altogether — this is the supported replacement).
+                        checkboxes: true,
+                        headerCheckbox: true,
+                        // selectAll: "currentPage"/"filtered" only work for rowModelType="clientSide"
+                        // (AG Grid warns and ignores it otherwise) — SSRM's header checkbox always
+                        // does the abstract "select all" below, regardless of this setting. We handle
+                        // reading the actual selection ourselves (see getSelectedIds/onSelectionChanged)
+                        // instead of fighting that, so this is left at the SSRM-only default.
+                        enableClickSelection: false,
+                    }}
+                    onSelectionChanged={(e) => {
+                        let count = 0;
+                        let pendingCount = 0;
+                        e.api.forEachNode(node => {
+                            if (!node.stub && node.isSelected()) {
+                                count++;
+                                if (isHumanApprovalPending(node.data?.humanResponse)) pendingCount++;
+                            }
+                        });
+                        setBulkSelectedCount(count);
+                        setBulkPendingCount(pendingCount);
+                    }}
+                    bulkActionCount={bulkSelectedCount}
+                    bulkActions={bulkActions}
+                    onClearBulk={clearBulkSelection}
+                    paginationPageSize={50}
+                    paginationPageSizeSelector={[20, 50, 100]}
+                    height={500}
+                    domLayout="normal"
+                    onServerFetch={onServerFetch}
+                    filterStateUrl={gridFilterKey.current}
+                    serverSideRowModel
+                    getRowId={(params) => params.data.id}
+                />
+            )}
         </Box>
     );
 
@@ -2125,40 +2134,42 @@ function Violations() {
                 <HorizontalStack gap="2" blockAlign="center">
                     <NewLayoutTooltip invert checked={newLayout} onChange={handleLayoutToggle} />
                     <InsightsEntryButton granted={insights.granted} onClick={insights.handleOpen} label="Guardrail Insights" />
-                    <Popover
-                        active={moreActionsOpen}
-                        activator={(
-                            <Button onClick={() => setMoreActionsOpen((v) => !v)} disclosure removeUnderline>
-                                More Actions
-                            </Button>
-                        )}
-                        autofocusTarget="first-node"
-                        onClose={() => setMoreActionsOpen(false)}
-                    >
-                        <Popover.Pane fixed>
-                            <Box minWidth="200px">
-                                <ActionList
-                                    actionRole="menuitem"
-                                    sections={[
-                                        {
-                                            items: [
-                                                {
-                                                    content: "Export as JSON",
-                                                    onAction: () => { setMoreActionsOpen(false); exportViolations(); },
-                                                    prefix: <Box><Icon source={FileMinor} /></Box>,
-                                                },
-                                                {
-                                                    content: "Export as CSV",
-                                                    onAction: () => { setMoreActionsOpen(false); exportViolationsCsv(); },
-                                                    prefix: <Box><Icon source={FileMinor} /></Box>,
-                                                },
-                                            ],
-                                        },
-                                    ]}
-                                />
-                            </Box>
-                        </Popover.Pane>
-                    </Popover>
+                    {!isSkippedChecksTab && (
+                        <Popover
+                            active={moreActionsOpen}
+                            activator={(
+                                <Button onClick={() => setMoreActionsOpen((v) => !v)} disclosure removeUnderline>
+                                    More Actions
+                                </Button>
+                            )}
+                            autofocusTarget="first-node"
+                            onClose={() => setMoreActionsOpen(false)}
+                        >
+                            <Popover.Pane fixed>
+                                <Box minWidth="200px">
+                                    <ActionList
+                                        actionRole="menuitem"
+                                        sections={[
+                                            {
+                                                items: [
+                                                    {
+                                                        content: "Export as JSON",
+                                                        onAction: () => { setMoreActionsOpen(false); exportViolations(); },
+                                                        prefix: <Box><Icon source={FileMinor} /></Box>,
+                                                    },
+                                                    {
+                                                        content: "Export as CSV",
+                                                        onAction: () => { setMoreActionsOpen(false); exportViolationsCsv(); },
+                                                        prefix: <Box><Icon source={FileMinor} /></Box>,
+                                                    },
+                                                ],
+                                            },
+                                        ]}
+                                    />
+                                </Box>
+                            </Popover.Pane>
+                        </Popover>
+                    )}
                 </HorizontalStack>
             }
             primaryAction={

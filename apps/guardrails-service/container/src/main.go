@@ -26,6 +26,9 @@ import (
 	"github.com/akto-api-security/guardrails-service/pkg/metrics"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi"
 	"github.com/akto-api-security/guardrails-service/pkg/nhi/source/endpointshield"
+	"github.com/akto-api-security/guardrails-service/pkg/skipreport"
+	"github.com/akto-api-security/guardrails-service/pkg/threatapi"
+	"github.com/akto-api-security/guardrails-service/pkg/tokenusage"
 	"github.com/akto-api-security/guardrails-service/pkg/validator"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -34,6 +37,7 @@ import (
 
 func main() {
 	cfg := config.LoadConfig()
+	tokenusage.Instrument(scannerAPIURL(), mcp.GetGlobalAPIClient(), mcp.GetGlobalLLMClient())
 
 	logClient := dbabstractor.NewLogClient()
 	logSink := logsink.NewAsyncSink(logClient)
@@ -92,6 +96,12 @@ func main() {
 	validatorService, err := validator.NewService(cfg, logger)
 	if err != nil {
 		logger.Fatal("Failed to initialize validator service", zap.Error(err))
+	}
+
+	if skipreport.Enabled() {
+		reporter := skipreport.New(threatapi.NewClient(), logger, auth.AccountIDFromServiceToken())
+		mcp.SetSkipRecorder(reporter.Record)
+		go reporter.Run(context.Background())
 	}
 
 	if cfg.KafkaEnabled {
