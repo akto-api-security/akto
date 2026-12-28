@@ -229,6 +229,48 @@ class AutomatedAgenticTestExecutorTest {
     }
 
     @Test
+    void theAttackerRoleIsSentAsAnIdentityOnlyWhenThereIsOne() throws Exception {
+        Map<String, Object> identity = new HashMap<>();
+        identity.put("name", "ATTACKER_TOKEN_ALL");
+        identity.put("role", "attacker");
+        identity.put("headers", Collections.singletonMap("cookie", "sid=low"));
+        executor().executeAgenticTest(captured(), "X", null, null, null, null, null, Collections.singletonList(identity));
+        JsonNode identities = sent().get("identities");
+        assertEquals(1, identities.size());
+        assertEquals("ATTACKER_TOKEN_ALL", identities.get(0).get("name").asText());
+        assertEquals("attacker", identities.get(0).get("role").asText());
+        assertEquals("sid=low", identities.get(0).get("headers").get("cookie").asText());
+
+        executor().executeAgenticTest(captured(), "X", null, null, null, null, null, Collections.emptyList());
+        assertFalse(sent().has("identities"));
+        executor().executeAgenticTest(captured(), "X", null, null, null, null, null);
+        assertFalse(sent().has("identities"));
+    }
+
+    @Test
+    void theAttackerIdentityKeepsOnlyTheCredentialsTheRoleReplaced() {
+        RawApi primary = captured();
+        primary.getRequest().getHeaders().put("cookie", Collections.singletonList("sid=high"));
+        primary.getRequest().getHeaders().put("x-csrf-token", Collections.singletonList("csrf-high"));
+        RawApi attacker = primary.copy();
+        attacker.getRequest().getHeaders().put("cookie", Collections.singletonList("sid=low"));
+
+        List<Map<String, Object>> identities = AutomatedAgenticTestExecutor.attackerIdentity(primary, attacker);
+        assertEquals(1, identities.size());
+        @SuppressWarnings("unchecked")
+        Map<String, String> headers = (Map<String, String>) identities.get(0).get("headers");
+        assertEquals("sid=low", headers.get("cookie"));
+        assertFalse(headers.containsKey("x-csrf-token"));
+
+        attacker.getRequest().getHeaders().put("x-csrf-token", Collections.singletonList("csrf-low"));
+        @SuppressWarnings("unchecked")
+        Map<String, String> both = (Map<String, String>) AutomatedAgenticTestExecutor.attackerIdentity(primary, attacker).get(0).get("headers");
+        assertEquals("csrf-low", both.get("x-csrf-token"));
+
+        assertNull(AutomatedAgenticTestExecutor.attackerIdentity(primary, primary.copy()));
+    }
+
+    @Test
     void theRequestsTheTemplateBuiltAreSentOnlyWhenThereAreAny() throws Exception {
         RawApi built = captured();
         built.getRequest().getHeaders().put("authorization", Collections.singletonList("Bearer low"));

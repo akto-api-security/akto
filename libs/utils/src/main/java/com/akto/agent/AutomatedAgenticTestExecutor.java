@@ -98,8 +98,18 @@ public class AutomatedAgenticTestExecutor {
      */
     public PentestExecutionResult executeAgenticTest(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
                                                      Map<String, Object> runContext, Boolean useMemory, List<RawApi> templateRequests) {
+        return executeAgenticTest(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory, templateRequests, null);
+    }
+
+    /**
+     * identities: the other logins of the account (the attacker test role), so access tests can compare two users;
+     * null or empty sends none.
+     */
+    public PentestExecutionResult executeAgenticTest(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
+                                                     Map<String, Object> runContext, Boolean useMemory, List<RawApi> templateRequests,
+                                                     List<Map<String, Object>> identities) {
         try {
-            String body = buildRequestBody(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory, templateRequests);
+            String body = buildRequestBody(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory, templateRequests, identities);
             RequestBody requestBody = RequestBody.create(body, MediaType.parse("application/json"));
 
             Request.Builder requestBuilder = new Request.Builder()
@@ -252,11 +262,17 @@ public class AutomatedAgenticTestExecutor {
     }
 
     private String buildRequestBody(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent) throws Exception {
-        return buildRequestBody(testReq, testSubType, userPrompt, smartAgent, null, null, null);
+        return buildRequestBody(testReq, testSubType, userPrompt, smartAgent, null, null, null, null);
     }
 
     private String buildRequestBody(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
                                     Map<String, Object> runContext, Boolean useMemory, List<RawApi> templateRequests) throws Exception {
+        return buildRequestBody(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory, templateRequests, null);
+    }
+
+    private String buildRequestBody(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
+                                    Map<String, Object> runContext, Boolean useMemory, List<RawApi> templateRequests,
+                                    List<Map<String, Object>> identities) throws Exception {
         OriginalHttpRequest req = testReq.getRequest();
         OriginalHttpResponse resp = testReq.getResponse();
 
@@ -296,8 +312,75 @@ public class AutomatedAgenticTestExecutor {
             }
             payload.put("templateRequests", requests);
         }
+        if (identities != null && !identities.isEmpty()) {
+            payload.put("identities", identities);
+        }
 
         return objectMapper.writeValueAsString(payload);
+    }
+
+    /**
+     * The attacker role as one identity for smart testing: the credential headers it changed on a copy of the
+     * tested request. A credential the role did not replace (the test role's CSRF token, say) is left out, so it
+     * is not sent as the attacker's. Null when nothing changed.
+     */
+    public static List<Map<String, Object>> attackerIdentity(RawApi primary, RawApi attacker) {
+        if (primary == null || primary.getRequest() == null || attacker == null || attacker.getRequest() == null) {
+            return null;
+        }
+        Map<String, String> mine = flattenHeadersOf(primary.getRequest().getHeaders());
+        Map<String, String> theirs = flattenHeadersOf(attacker.getRequest().getHeaders());
+        Map<String, String> headers = new HashMap<>();
+        for (Map.Entry<String, String> header : theirs.entrySet()) {
+            if (!credentialHeader(header.getKey())) continue;
+            String before = headerValue(mine, header.getKey());
+            if (before == null || !before.equals(header.getValue())) {
+                headers.put(header.getKey(), header.getValue());
+            }
+        }
+        Map<String, Object> identity = new HashMap<>();
+        identity.put("name", "ATTACKER_TOKEN_ALL");
+        identity.put("role", "attacker");
+        identity.put("headers", headers);
+        String user = attacker.getRequest().getDigestAuthUsername();
+        String password = attacker.getRequest().getDigestAuthPassword();
+        boolean digestChanged = user != null && password != null
+                && (!user.equals(primary.getRequest().getDigestAuthUsername())
+                    || !password.equals(primary.getRequest().getDigestAuthPassword()));
+        if (digestChanged) {
+            Map<String, String> digestAuth = new HashMap<>();
+            digestAuth.put("username", user);
+            digestAuth.put("password", password);
+            identity.put("digestAuth", digestAuth);
+        }
+        if (headers.isEmpty() && !digestChanged) return null;
+        return Collections.singletonList(identity);
+    }
+
+    private static boolean credentialHeader(String name) {
+        String n = name.toLowerCase();
+        return n.equals("authorization") || n.equals("proxy-authorization") || n.equals("cookie")
+                || n.contains("token") || n.contains("csrf") || n.contains("xsrf") || n.contains("auth")
+                || n.contains("session") || n.contains("secret") || n.contains("jwt")
+                || n.contains("api-key") || n.contains("apikey") || n.contains("api_key");
+    }
+
+    private static String headerValue(Map<String, String> headers, String name) {
+        for (Map.Entry<String, String> header : headers.entrySet()) {
+            if (header.getKey().equalsIgnoreCase(name)) return header.getValue();
+        }
+        return null;
+    }
+
+    private static Map<String, String> flattenHeadersOf(Map<String, List<String>> headers) {
+        Map<String, String> flat = new HashMap<>();
+        if (headers == null) return flat;
+        for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+            if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+                flat.put(entry.getKey(), entry.getValue().get(0));
+            }
+        }
+        return flat;
     }
 
     private Map<String, Object> requestOf(OriginalHttpRequest req) {
