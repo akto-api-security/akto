@@ -7,7 +7,7 @@ Integrate Akto's AI security guardrails into OpenCode to validate prompts, tools
 This plugin adds three security layers to OpenCode:
 1. **Prompt Validation** - Scan user inputs before sending to AI
 2. **Tool Validation** - Verify tool calls against security policies
-3. **Response Logging** - Audit tool responses and execution details
+3. **Response Logging** - Report the model's answers and the results of MCP tools (not blocked: the user has already seen them)
 
 ### Key Features
 
@@ -15,7 +15,7 @@ This plugin adds three security layers to OpenCode:
 ✅ **JSON-RPC Compliance** - Full JSON-RPC 2.0 support for MCP protocol  
 ✅ **Fail-Open Design** - Allows execution if guardrails service is unreachable  
 ✅ **Comprehensive Audit Trail** - Logs all activity to `~/.config/opencode/akto/logs/`  
-✅ **Async Validation** - Non-blocking, doesn't slow down tool execution  
+✅ **Async Mode** - With `AKTO_SYNC_MODE=false` everything is only reported, nothing waits or is blocked  
 ✅ **MCP Server Ready** - Detect and route MCP tools automatically  
 
 ---
@@ -59,7 +59,7 @@ That's it! The plugin is now active and will:
 - **akto-guardrails-plugin.js** - Main plugin (hooks into OpenCode)
 
 ### Validation Handlers
-- **akto-validate-prompt.py** - Prompt validation (before sending to AI)
+- **akto-validate-prompt.py** - Prompt validation (before OpenCode stores it), and the report of the model's answer
 - **akto-validate-tool-request.py** - Tool validation (before execution)
 - **akto-validate-tool-response.py** - Response logging (after execution)
 
@@ -88,7 +88,9 @@ export AKTO_DATA_INGESTION_URL="https://your-akto-instance/guardrails"
 # OPTIONAL
 export AKTO_TIMEOUT=5                    # Request timeout (seconds)
 export LOG_LEVEL="INFO"                  # DEBUG, INFO, WARNING, ERROR
-export LOG_PAYLOADS="false"              # Log full request/response bodies
+export LOG_PAYLOADS="false"              # Log full request/response bodies (needs LOG_LEVEL=DEBUG)
+export AKTO_SYNC_MODE="true"             # false: only report, never block
+export AKTO_INGEST_NON_MCP_TOOLS="false" # true: also report the results of built-in tools (whole files)
 export LOG_DIR="~/.config/opencode/akto/logs"  # Log directory
 export MODE="argus"                      # argus (default) or atlas
 export CONTEXT_SOURCE="ENDPOINT"         # Request classification source
@@ -127,6 +129,15 @@ Example (calculator MCP server):
 
 ## 🔍 How It Works
 
+### What happens to a blocked prompt
+
+OpenCode has no hook that can reject a prompt. The plugin therefore replaces it with a notice before OpenCode stores
+it (`chat.message`), and has the model repeat that notice as its answer. The session's title and all later turns are
+made from the stored text, so the original never reaches the model. The user can get it back with the up arrow.
+Attached files are removed with a blocked prompt, but their contents are not checked.
+
+For tools, a policy that blocks or warns stops the call. A policy that only alerts lets it run, and Akto records it.
+
 ### Architecture Overview
 
 ```
@@ -161,11 +172,11 @@ The plugin automatically detects tool type and routes accordingly:
 
 | Tool Type | Format | Handler | Path |
 |-----------|--------|---------|------|
-| **Non-MCP** | `read`, `glob` | Direct HTTP | `/v1/tools/execute` |
+| **Non-MCP** | `read`, `glob` | `akto-validate-tool-request.py` | `/v1/messages` |
 | **MCP** | `server_tool`, `calculator_add` | JSON-RPC via Python | `/mcp` |
 
 **Detection Logic:**
-- If tool name contains underscore (e.g., `calculator_add`) → MCP
+- If tool name contains underscore (e.g., `calculator_add`) → MCP, except for OpenCode's own `apply_patch`, `plan_*` and `*_mcp_resource*`
 - Otherwise (e.g., `read`, `glob`) → Non-MCP
 
 ---
@@ -179,7 +190,9 @@ User: "read dummy_server.py"
      ↓
 Plugin detects: tool="read" (non-MCP)
      ↓
-Sends HTTP to Akto: {"path": "/v1/tools/execute", ...}
+Spawns: python3 akto-validate-tool-request.py
+     ↓
+Sends to Akto: {"path": "/v1/messages", ...}
      ↓
 Akto returns: ALLOWED
      ↓
@@ -188,10 +201,8 @@ File is read ✅
 
 **Logs:**
 ```
-[TOOL_EXECUTE_BEFORE] {"tool":"read",...}
-[NON_MCP_TOOL_DETECTED] {"tool":"read"}
-[CURL_REQUEST] {...path":"/v1/tools/execute"...}
-[CURL_RESPONSE] {"statusCode":200,...}
+[TOOL_EXECUTE_BEFORE] {"tool":"read","isMcp":false}
+[VALIDATION_ALLOWED] {"script":"akto-validate-tool-request.py","statusCode":0}
 ```
 
 ### Example 2: MCP Tool
@@ -214,14 +225,14 @@ Tool executes, returns 8 ✅
 
 **Logs (plugin):**
 ```
-[TOOL_EXECUTE_BEFORE] {"tool":"calculator_add",...}
-[MCP_TOOL_DETECTED] {"server":"calculator","mcpTool":"add"}
+[TOOL_EXECUTE_BEFORE] {"tool":"calculator_add","isMcp":true}
+[VALIDATION_ALLOWED] {"script":"akto-mcp-request.py","statusCode":0}
 ```
 
 **Logs (Python handler):**
 ```
 INFO - Processing MCP tool: calculator_add (server=calculator, tool=add)
-INFO - API CALL: POST http://.../api/http-proxy?akto_connector=opencode
+INFO - API CALL: POST http://.../api/http-proxy?guardrails=true&akto_connector=opencode&ingest_data=true
 DEBUG - Request payload: {"path": "/mcp", "requestPayload": "{\"jsonrpc\": \"2.0\", \"method\": \"tools/call\"...
 INFO - API RESPONSE: Status 200
 INFO - MCP request ALLOWED
@@ -238,10 +249,13 @@ INFO - MCP request ALLOWED
 ├── akto-guardrails.log          # Plugin activity (prompts, tool detection)
 ├── akto-mcp-request.log         # MCP request validation
 ├── akto-mcp-response.log        # MCP response logging
-├── akto-validate-prompt.log     # Prompt validation details
-├── akto-validate-tool-request.log   # Tool request validation
-└── akto-validate-tool-response.log  # Tool response ingestion
+├── validate-prompt.log          # Prompt validation and answers
+├── validate-tool-request.log    # Tool request validation
+└── validate-tool-response.log   # Tool response ingestion
 ```
+
+Each is limited to 10 MB plus the previous one (`.1`). They contain no token, and prompts, arguments and results only
+with `LOG_PAYLOADS=true` and `LOG_LEVEL=DEBUG`.
 
 ### Log Levels
 
@@ -288,8 +302,7 @@ tail -f ~/.config/opencode/akto/logs/akto-guardrails.log
 
 # Look for:
 # ✅ [TOOL_EXECUTE_BEFORE] with tool="read"
-# ✅ [NON_MCP_TOOL_DETECTED]
-# ✅ [CURL_REQUEST] with path="/v1/tools/execute"
+# ✅ [VALIDATION_ALLOWED] with script="akto-validate-tool-request.py"
 ```
 
 ### Test MCP Tools
@@ -323,11 +336,11 @@ Use calculator_add to add 5 and 3
 ```bash
 # Plugin logs
 tail -f ~/.config/opencode/akto/logs/akto-guardrails.log
-# Should show: [MCP_TOOL_DETECTED] {"server":"calculator",...}
+# Should show: [TOOL_EXECUTE_BEFORE] {"tool":"calculator_add","isMcp":true}
 
 # Python handler logs
 cat ~/.config/opencode/akto/logs/akto-mcp-request.log
-# Should show JSON-RPC payload with method="tools/call"
+# Should show: MCP request ALLOWED for calculator_add
 ```
 
 ---
@@ -338,11 +351,11 @@ cat ~/.config/opencode/akto/logs/akto-mcp-request.log
 
 ```json
 {
-  "path": "/v1/tools/execute",
+  "path": "/v1/messages",
   "method": "POST",
-  "requestPayload": "{\"tool\": \"read\", \"args\": {...}}",
-  "requestHeaders": "{\"host\": \"https://opencode.ai/\", \"x-opencode-hook\": \"PreToolUse\"}",
-  "tag": "{\"gen-ai\": \"Gen AI\", \"tool-use\": \"Tool Execution\", \"source\": \"ENDPOINT\"}"
+  "requestPayload": "{\"body\": {...}, \"toolName\": \"read\"}",
+  "requestHeaders": "{\"host\": \"<device-id>.ai-agent.opencode\", \"x-opencode-hook\": \"PreToolUse\"}",
+  "tag": "{\"gen-ai\": \"Gen AI\", \"tool_server_name\": \"opencode\", \"ai-agent\": \"opencode\", \"source\": \"ENDPOINT\"}"
 }
 ```
 

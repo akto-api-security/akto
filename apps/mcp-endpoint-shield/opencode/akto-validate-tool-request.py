@@ -12,6 +12,7 @@ import ssl
 import sys
 import time
 import urllib.request
+from logging.handlers import RotatingFileHandler
 from typing import Any, Dict, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
@@ -26,7 +27,7 @@ os.makedirs(LOG_DIR, exist_ok=True)
 logger = logging.getLogger(__name__)
 logger.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 
-file_handler = logging.FileHandler(os.path.join(LOG_DIR, "validate-tool-request.log"))
+file_handler = RotatingFileHandler(os.path.join(LOG_DIR, "validate-tool-request.log"), maxBytes=10 * 1024 * 1024, backupCount=1, encoding="utf-8")
 file_handler.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 file_handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
 logger.addHandler(file_handler)
@@ -191,6 +192,11 @@ def call_guardrails(tool_name: str, tool_input: Any, tool_server_name: str) -> T
         guardrails_result = data.get("guardrailsResult", {})
         allowed = guardrails_result.get("Allowed", True)
         reason = guardrails_result.get("Reason", "")
+        behaviour = str(guardrails_result.get("behaviour") or guardrails_result.get("Behaviour") or "").strip().lower()
+
+        if not allowed and behaviour == "alert":
+            logger.info("Alert behaviour: allowing despite violation (server-side alert only)")
+            allowed = True
 
         if allowed:
             logger.info(f"Request ALLOWED for {tool_name}")
@@ -245,8 +251,10 @@ def main():
 
     logger.info(f"Processing tool request: {tool_name} (server: {tool_server_name})")
 
+    # In async mode the call is only reported: nobody waits for the decision.
+    allowed, reason = call_guardrails(tool_name, tool_input, tool_server_name)
+
     if AKTO_SYNC_MODE:
-        allowed, reason = call_guardrails(tool_name, tool_input, tool_server_name)
         if not allowed:
             block_reason = reason or "Policy violation"
             output = {

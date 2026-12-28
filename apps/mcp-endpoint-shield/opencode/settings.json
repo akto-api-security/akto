@@ -17,13 +17,19 @@
       "AKTO_API_TOKEN",
       "MODE",
       "DEVICE_ID",
+      "AKTO_SYNC_MODE",
+      "AKTO_INGEST_NON_MCP_TOOLS",
       "LOG_PAYLOADS",
       "LOG_LEVEL"
     ]
   },
   "hooks": {
+    "chat.message": {
+      "description": "Validates user prompts before OpenCode stores them",
+      "blocking": true
+    },
     "experimental.chat.messages.transform": {
-      "description": "Validates user prompts before sending to AI",
+      "description": "Has the model repeat the notice of a blocked prompt",
       "blocking": true
     },
     "tool.execute.before": {
@@ -31,7 +37,11 @@
       "blocking": true
     },
     "tool.execute.after": {
-      "description": "Logs tool responses after execution",
+      "description": "Reports tool responses after execution",
+      "blocking": false
+    },
+    "experimental.text.complete": {
+      "description": "Reports the model's answers",
       "blocking": false
     }
   }

@@ -188,7 +188,7 @@ If you configured MCP servers:
 
 # Check logs:
 tail ~/.config/opencode/akto/logs/akto-guardrails.log
-# Should show: [MCP_TOOL_DETECTED] {...}
+# Should show: [TOOL_EXECUTE_BEFORE] {"tool":"git_...","isMcp":true}
 
 # Check MCP request logs:
 tail ~/.config/opencode/akto/logs/akto-mcp-request.log

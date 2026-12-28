@@ -2,7 +2,8 @@
 """
 Akto OpenCode Prompt Validation Hook
 Validates user prompts against Akto guardrails before sending to AI
-Hook: experimental.chat.messages.transform
+Hook: chat.message
+With a "response" in the event it reports the model's answer to that prompt instead (experimental.text.complete).
 """
 
 import hashlib
@@ -13,6 +14,7 @@ import ssl
 import sys
 import time
 import urllib.request
+from logging.handlers import RotatingFileHandler
 from typing import Any, Dict, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
@@ -31,7 +33,7 @@ logger = logging.getLogger(__name__)
 logger.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 
 # File handler
-file_handler = logging.FileHandler(os.path.join(LOG_DIR, "validate-prompt.log"))
+file_handler = RotatingFileHandler(os.path.join(LOG_DIR, "validate-prompt.log"), maxBytes=10 * 1024 * 1024, backupCount=1, encoding="utf-8")
 file_handler.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 file_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
 file_handler.setFormatter(file_formatter)
@@ -72,10 +74,12 @@ def create_ssl_context():
     return ssl._create_unverified_context()
 
 
-def build_http_proxy_url(*, guardrails: bool, ingest_data: bool) -> str:
+def build_http_proxy_url(*, guardrails: bool, ingest_data: bool, response_guardrails: bool = False) -> str:
     params = []
     if guardrails:
         params.append("guardrails=true")
+    if response_guardrails:
+        params.append("response_guardrails=true")
     params.append(f"akto_connector={AKTO_CONNECTOR}")
     if ingest_data:
         params.append("ingest_data=true")
@@ -200,8 +204,6 @@ def call_guardrails(query: str, session_info: dict = None) -> Tuple[bool, str, s
     logger.info("Validating prompt against guardrails")
     if LOG_PAYLOADS:
         logger.debug(f"Prompt: {query[:200]}...")
-    else:
-        logger.info(f"Prompt preview: {query[:100]}...")
 
     try:
         request_body = build_validation_request(query, session_info)
@@ -319,6 +321,25 @@ def ingest_blocked_request(user_prompt: str, reason: str, session_info: dict = N
         logger.error(f"Ingestion error: {e}")
 
 
+def report_response(prompt: str, response: str) -> None:
+    """Report the answer. The user has already seen it: Akto records a violation, nothing is blocked."""
+    if not response.strip() or not AKTO_DATA_INGESTION_URL:
+        return
+    try:
+        request_body = build_validation_request(prompt)
+        hook_header = {"x-claude-hook": "Stop", "content-type": "application/json"}
+        request_body["requestHeaders"] = json.dumps({**json.loads(request_body["requestHeaders"]), **hook_header})
+        request_body["responseHeaders"] = json.dumps(hook_header)
+        request_body["responsePayload"] = json.dumps({"body": response.strip()})
+        post_payload_json(
+            build_http_proxy_url(guardrails=False, response_guardrails=True, ingest_data=True),
+            request_body,
+        )
+        logger.info("Response ingestion successful")
+    except Exception as e:
+        logger.error(f"Ingestion error: {e}")
+
+
 def main():
     logger.info(f"=== Hook execution started - Mode: {MODE}, Sync: {AKTO_SYNC_MODE} ===")
 
@@ -330,6 +351,10 @@ def main():
 
     prompt = input_data.get("prompt", "")
 
+    if "response" in input_data:
+        report_response(str(prompt or ""), str(input_data["response"] or ""))
+        sys.exit(0)
+
     session_info = resolve_session_info(input_data, logger, is_prompt_hook=True)
 
     if not prompt.strip():
@@ -338,8 +363,10 @@ def main():
 
     logger.info(f"Processing prompt (length: {len(prompt)} chars)")
 
+    # In async mode the prompt is only reported: nobody waits for the decision.
+    gr_allowed, gr_reason, behaviour = call_guardrails(prompt, session_info)
+
     if AKTO_SYNC_MODE:
-        gr_allowed, gr_reason, behaviour = call_guardrails(prompt, session_info)
         fingerprint = prompt_fingerprint(prompt)
         allowed, _ = apply_warn_resubmit_flow(
             gr_allowed, gr_reason, behaviour, fingerprint

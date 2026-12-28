@@ -12,6 +12,7 @@ import ssl
 import sys
 import time
 import urllib.request
+from logging.handlers import RotatingFileHandler
 from typing import Any, Dict, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
@@ -26,7 +27,7 @@ os.makedirs(LOG_DIR, exist_ok=True)
 logger = logging.getLogger(__name__)
 logger.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 
-file_handler = logging.FileHandler(os.path.join(LOG_DIR, "akto-mcp-response.log"))
+file_handler = RotatingFileHandler(os.path.join(LOG_DIR, "akto-mcp-response.log"), maxBytes=10 * 1024 * 1024, backupCount=1, encoding="utf-8")
 file_handler.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 file_handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
 logger.addHandler(file_handler)
