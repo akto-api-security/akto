@@ -14,12 +14,16 @@ import org.junit.jupiter.api.Test;
 import com.akto.DaoInit;
 import com.akto.dao.ApiCollectionsDao;
 import com.akto.dao.context.Context;
+import com.akto.dao.tracing.SpanDao;
+import com.akto.dao.tracing.TraceDao;
 import com.akto.dto.AccountSettings;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.ApiCollection.ServiceGraphEdgeInfo;
 import com.akto.dto.HttpResponseParams;
 import com.akto.runtime.parser.SampleParser;
 import com.akto.utils.elasticsearch.AgentQueryRecord;
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 import com.mongodb.ConnectionString;
 import com.mongodb.client.model.Filters;
 
@@ -93,14 +97,89 @@ public class BedrockPipelineIntegrationTest {
 
     /** Runs one record the whole way through and returns the collection it was filed under. */
     private ApiCollection ingest(String agentName) throws Exception {
+        return ingest(SampleParser.parseSampleMessage(message(agentName)));
+    }
+
+    private ApiCollection ingest(HttpResponseParams record) throws Exception {
         HttpCallParser parser = new HttpCallParser("test-user", 10, 10, 120, false);
-        HttpResponseParams record = SampleParser.parseSampleMessage(message(agentName));
 
         int collectionId = parser.createApiCollectionId(record);
         record.getRequestParams().setApiCollectionId(collectionId);
         parser.filterHttpResponseParams(Collections.singletonList(record), new AccountSettings());
 
         return ApiCollectionsDao.instance.findOne(Filters.eq("_id", collectionId));
+    }
+
+    /** Unified v4.7 sends a standalone inventory row and may later send a full trace. */
+    private HttpResponseParams toolRecord(String agent, boolean requestOnly) throws Exception {
+        Gson gson = new Gson();
+        JsonObject record = gson.fromJson(message(agent), JsonObject.class);
+        JsonObject tags = gson.fromJson(record.get("tag").getAsString(), JsonObject.class);
+        tags.addProperty("bot-name", agent);
+        tags.remove("request-metadata-agent_name");
+        tags.remove("request-metadata-orchestrator_name");
+        tags.addProperty("operation", requestOnly ? "TOOL_REQUEST" : "InvokeModelWithResponseStream");
+        record.addProperty("tag", tags.toString());
+        if (requestOnly) {
+            record.addProperty("path", "/bedrock/tool/Bash");
+            record.addProperty("requestPayload", "{}");
+            record.addProperty("responsePayload",
+                "{\"toolName\":\"Bash\",\"toolUseId\":\"toolu_bdrk_demo_01\",\"status\":\"requested\"}");
+        } else {
+            record.addProperty("path", "/model/" + MODEL + "/invoke-with-response-stream");
+            record.addProperty("responsePayload", "{\"awsMetadata\":{\"model\":\"" + MODEL
+                + "\",\"bedrock-execution-role\":\"" + ROLE + "\",\"traceData\":{"
+                + "\"toolsSummary\":{\"tools\":[\"Bash\"],\"totalToolCalls\":1}}}}");
+        }
+        return SampleParser.parseSampleMessage(record.toString());
+    }
+
+    @Test
+    public void testToolRequestOnlyUpdatesGraphAndFullTraceEnrichesIt() throws Exception {
+        String agent = "tool_request_agent";
+        long traces = TraceDao.instance.getMCollection().countDocuments();
+        long spans = SpanDao.instance.getMCollection().countDocuments();
+        ApiCollection first = ingest(toolRecord(agent, true));
+        ApiCollection repeated = ingest(toolRecord(agent, true));
+        assertEquals(first.getId(), repeated.getId());
+        Map<String, ServiceGraphEdgeInfo> edges = repeated.getServiceGraphEdges();
+        assertEquals(2, edges.size());
+        assertEquals("User", edges.get(agent).getSourceService());
+        assertEquals(agent, edges.get("Bash").getSourceService());
+        assertEquals("tool", edges.get("Bash").getMetadata().get("type"));
+        assertEquals("tool requested", edges.get("Bash").getMetadata().get("edgeParam"));
+        assertFalse(edges.get("Bash").getMetadata().containsKey("totalToolCalls"));
+        assertEquals(traces, TraceDao.instance.getMCollection().countDocuments());
+        assertEquals(spans, SpanDao.instance.getMCollection().countDocuments());
+
+        ApiCollection complete = ingest(toolRecord(agent, false));
+        assertEquals(first.getId(), complete.getId());
+        assertCompletedToolGraph(complete, agent);
+    }
+
+    @Test
+    public void testToolInventoryRequiresPost() throws Exception {
+        HttpResponseParams record = toolRecord("tool_get_agent", true);
+        record.getRequestParams().setMethod("GET");
+        Map<String, ServiceGraphEdgeInfo> edges = ingest(record).getServiceGraphEdges();
+        assertTrue(edges == null || edges.isEmpty());
+    }
+
+    @Test
+    public void testLateToolRequestPreservesTraceDetails() throws Exception {
+        String agent = "tool_trace_agent";
+        assertCompletedToolGraph(ingest(toolRecord(agent, false)), agent);
+        assertCompletedToolGraph(ingest(toolRecord(agent, true)), agent);
+    }
+
+    private void assertCompletedToolGraph(ApiCollection collection, String agent) {
+        Map<String, ServiceGraphEdgeInfo> edges = collection.getServiceGraphEdges();
+        assertEquals(3, edges.size());
+        assertEquals(ROLE, edges.get(agent).getMetadata().get("role"));
+        assertEquals(agent, edges.get(MODEL).getSourceService());
+        assertEquals(agent, edges.get("Bash").getSourceService());
+        assertEquals("tool call", edges.get("Bash").getMetadata().get("edgeParam"));
+        assertEquals(1, edges.get("Bash").getMetadata().get("totalToolCalls"));
     }
 
     @Test

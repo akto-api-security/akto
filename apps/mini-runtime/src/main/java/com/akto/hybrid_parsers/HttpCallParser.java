@@ -1189,7 +1189,7 @@ public class HttpCallParser {
         }
     }
 
-    private void parseBedrockAgentTrace(HttpResponseParams httpResponseParam) {
+    private void parseBedrockAgentTrace(HttpResponseParams httpResponseParam, Map<String, String> tagsMap) {
         try {
             String payload = httpResponseParam.getPayload();
             if (payload == null || payload.isEmpty()) {
@@ -1199,8 +1199,21 @@ public class HttpCallParser {
             // Parse the responsePayload JSON to extract awsMetadata
             @SuppressWarnings("unchecked")
             Map<String, Object> payloadMap = gson.fromJson(payload, Map.class);
-            if (payloadMap == null || !payloadMap.containsKey("awsMetadata")) {
-                // Not a Bedrock Agent trace response, skip
+            if (payloadMap == null) {
+                return;
+            }
+            if (!payloadMap.containsKey("awsMetadata")) {
+                // The connector emits tool requests separately, even if no final answer arrives.
+                // Update inventory only. There is no conversation or span to store here.
+                HttpRequestParams request = httpResponseParam.getRequestParams();
+                if (request != null && request.getApiCollectionId() != -1 && "POST".equals(request.getMethod())) {
+                    Map<String, ServiceGraphEdgeInfo> edges = BedrockAgentTraceParser.getInstance()
+                        .extractToolRequestGraph(request.getURL(), tagsMap, payloadMap);
+                    if (!edges.isEmpty()) {
+                        ServiceGraphBuilder.getInstance().updateServiceGraphPreferringDeeperChain(
+                            request.getApiCollectionId(), edges);
+                    }
+                }
                 return;
             }
 
@@ -1231,10 +1244,6 @@ public class HttpCallParser {
             // BedrockAgentTraceParser nothing to derive a bot name from — the HTTP-level
             // "bot-name" tag (the same one used to name the collection) covers that gap.
             String fallbackBotName = resolveAgentNameFromTags(httpResponseParam.getTags());
-
-            // Tags map is also read by BedrockAgentTraceParser.extractServiceGraph below for
-            // optional gateway/MCP-server tags — see that method's javadoc for which keys.
-            Map<String, String> tagsMap = parseTagsMap(httpResponseParam.getTags());
 
             // Parse trace using BedrockAgentTraceParser
             TraceParseResult result = BedrockAgentTraceParser.getInstance().parse(bedrockTraceJson, fallbackBotName);
@@ -2149,6 +2158,11 @@ public class HttpCallParser {
             return;
         }
 
+        // A model's tool request belongs in inventory even when there is no conversation.
+        if (BedrockAgentTraceParser.isToolRequest(tagsMap)) {
+            return;
+        }
+
         AgentQueryRecord record = AgentQueryRecord.fromHttpResponseParams(
                 httpResponseParam, tagsMap, getDeviceUserMap(), getDeviceClaudeDesktopInfoMap());
         if (record == null) {
@@ -2356,7 +2370,7 @@ public class HttpCallParser {
 
             // Parse Bedrock Agent trace metadata if this is Bedrock Agent traffic
             if (isBedrockAgentTraffic(tagsMap)) {
-                parseBedrockAgentTrace(httpResponseParam);
+                parseBedrockAgentTrace(httpResponseParam, tagsMap);
                 stripAwsMetadataFromSample(httpResponseParam);
             }
 
