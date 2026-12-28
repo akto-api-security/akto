@@ -75,7 +75,6 @@ public class QRadarForwarder {
   private static final Map<String, String> LEEF_KEYS = Map.of(
       "category", "cat", "latestApiIp", "src", "latestApiEndpoint", "url", "latestApiMethod", "requestMethod",
       "host", "dstHost", "type", "detectionType", "_id", "eventId", "latestApiCollectionId", "apiCollectionId");
-  private static final String TRUNCATED = "...[truncated]";
   private static final int TICK_SECONDS = 5;
 
   private static final MediaType JSON = MediaType.parse("application/json");
@@ -295,15 +294,10 @@ public class QRadarForwarder {
     // latestApiOrig holds the full request/response; it is the only field that can grow, so trim it to fit
     String orig = event.getLatestApiOrig();
     if (orig != null && sentBytes(encoded, syslog) > maxBytes) {
-      // longest prefix that fits; escapes and non-ASCII make bytes != chars, so search rather than compute
-      int lo = 0, hi = orig.length();
-      while (lo < hi) {
-        int mid = (lo + hi + 1) >>> 1;
-        encoded.put("latestApiOrig", new BsonString(orig.substring(0, mid) + TRUNCATED));
-        if (sentBytes(encoded, syslog) <= maxBytes) lo = mid; else hi = mid - 1;
-      }
-      if (lo > 0 && Character.isHighSurrogate(orig.charAt(lo - 1))) lo--; // don't split an emoji or similar
-      encoded.put("latestApiOrig", new BsonString(orig.substring(0, lo) + TRUNCATED));
+      encoded.put("latestApiOrig", new BsonString(SiemPayload.shorten(orig, candidate -> {
+        encoded.put("latestApiOrig", new BsonString(candidate));
+        return sentBytes(encoded, syslog) <= maxBytes;
+      })));
     }
     return encoded;
   }

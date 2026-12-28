@@ -68,7 +68,6 @@ public class SentinelForwarder {
   private static final int BATCH_SIZE = 200;
   // the API takes at most 1 MB per call: 200 rows x 4900 bytes plus the array brackets and commas
   private static final int MAX_ROW_BYTES = 4900;
-  private static final String TRUNCATED = "...[truncated]";
   private static final int MAX_ATTEMPTS = 3; // only for batches Azure rejects; outages never use up attempts
   private static final int MAX_BATCHES_PER_TICK = 25;
   private static final int TICK_SECONDS = 5;
@@ -425,15 +424,10 @@ public class SentinelForwarder {
 
     String raw = event.getLatestApiOrig();
     if (raw != null && bytes(row) > MAX_ROW_BYTES) {
-      // longest prefix that fits; escapes and non-ASCII make bytes != chars, so search rather than compute
-      int lo = 0, hi = raw.length();
-      while (lo < hi) {
-        int mid = (lo + hi + 1) >>> 1;
-        row.put("RawRequest", raw.substring(0, mid) + TRUNCATED);
-        if (bytes(row) <= MAX_ROW_BYTES) lo = mid; else hi = mid - 1;
-      }
-      if (lo > 0 && Character.isHighSurrogate(raw.charAt(lo - 1))) lo--; // don't split an emoji or similar
-      row.put("RawRequest", raw.substring(0, lo) + TRUNCATED);
+      row.put("RawRequest", SiemPayload.shorten(raw, candidate -> {
+        row.put("RawRequest", candidate);
+        return bytes(row) <= MAX_ROW_BYTES;
+      }));
     }
     return row;
   }
