@@ -198,6 +198,20 @@ class QRadarForwarderTest {
     }
 
     @Test
+    void oneFailingAccountDoesNotStopTheOthers() {
+        configure("not a url", true); // throws while the request is built
+        QRadarForwarder.enqueue(account, event("e1"));
+        account = String.valueOf(ACCOUNTS.incrementAndGet());
+        configure(httpUrl(), true);
+        QRadarForwarder.enqueue(account, event("e2"));
+
+        QRadarForwarder.tick();
+
+        assertEquals(1, bodies.size());
+        assertEquals(List.of("e2"), sentIds(0));
+    }
+
+    @Test
     void disablingDiscardsQueuedEvents() {
         configure(httpUrl(), true);
         QRadarForwarder.enqueue(account, event("e1"));

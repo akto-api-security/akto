@@ -1,28 +1,13 @@
 package com.akto.threat.backend.tasks;
 
-import static com.mongodb.client.model.Filters.and;
-import static com.mongodb.client.model.Filters.eq;
-import static com.mongodb.client.model.Filters.in;
-
 import com.akto.dao.context.Context;
 import com.akto.dto.threat_detection_backend.MaliciousEventDto;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
-import com.akto.threat.backend.constants.MongoDBCollection;
 import com.akto.threat.backend.dao.MaliciousEventDao;
-import com.akto.util.DbNames;
+import com.akto.threat.backend.db.QRadarConfig;
 import com.akto.util.http_util.CoreHTTPClient;
-import com.mongodb.ErrorCategory;
-import com.mongodb.MongoWriteException;
-import com.mongodb.ReadPreference;
 import com.mongodb.client.MongoClient;
-import com.mongodb.client.MongoCollection;
-import com.mongodb.client.model.Filters;
-import com.mongodb.client.model.IndexOptions;
-import com.mongodb.client.model.Indexes;
-import com.mongodb.client.model.Projections;
-import com.mongodb.client.model.Sorts;
-import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
 import java.io.BufferedWriter;
 import java.io.OutputStreamWriter;
@@ -37,18 +22,16 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -70,20 +53,16 @@ import org.bson.json.JsonWriterSettings;
  * Forwards malicious events to IBM QRadar. An http(s):// URL posts {"events":[...]} batches to an HTTP Receiver log
  * source; a tcp:// or tls:// URL writes one syslog line per event, in LEEF 2.0, to a TCP or TLS Syslog log source.
  *
- * Events are queued in the per-account siem_outbox collection before they are stored, and leave it only after
- * QRadar answers 2xx (syslog has no reply: after the batch is written and the connection closed cleanly), so a
- * QRadar outage or a pod restart never loses one. A batch keeps the same events across retries (pinned by batchId),
- * and one pod sends at a time (siem_forwarder_lock). A batch is resent only if we crash or lose QRadar's reply after
- * it accepted the batch; every event carries its _id so repeats are identifiable.
+ * Queueing, retries and dead-lettering are SiemOutbox's. HTTP counts as delivered once QRadar answers 2xx; syslog has
+ * no reply, so once the batch is written and the connection closed cleanly. Every event carries its _id so repeats are
+ * identifiable.
  */
 public class QRadarForwarder {
 
   private static final LoggerMaker logger = new LoggerMaker(QRadarForwarder.class, LogDb.THREAT_DETECTION);
 
   private static final String DESTINATION = "qradar";
-  private static final String PENDING = "PENDING", SENDING = "SENDING", FAILED = "FAILED";
-  private static final int BATCH_SIZE = 200;
-  // a full batch stays under 1 MB: 200 x 4900 bytes plus the {"events":[...]} wrapper
+  // a full batch stays under 1 MB: SiemOutbox's 200 x 4900 bytes plus the {"events":[...]} wrapper
   private static final int MAX_EVENT_BYTES = 4900;
   // QRadar's default max TCP syslog payload is 4096 bytes; the LEEF part gets this, the syslog header the rest
   private static final int MAX_SYSLOG_EVENT_BYTES = 4000;
@@ -97,13 +76,7 @@ public class QRadarForwarder {
       "category", "cat", "latestApiIp", "src", "latestApiEndpoint", "url", "latestApiMethod", "requestMethod",
       "host", "dstHost", "type", "detectionType", "_id", "eventId", "latestApiCollectionId", "apiCollectionId");
   private static final String TRUNCATED = "...[truncated]";
-  private static final int MAX_ATTEMPTS = 3; // only for batches QRadar rejects; outages never use up attempts
-  private static final int MAX_BATCHES_PER_TICK = 25;
   private static final int TICK_SECONDS = 5;
-  private static final int LOCK_SECONDS = 60; // well above one send (callTimeout 15s), renewed before every batch
-  private static final int PAUSE_SECONDS = 300;
-  private static final int CONFIG_TTL_SECONDS = 60;
-  private static final int OUTBOX_TTL_DAYS = 7; // bounds the outbox through a long outage or repeated rejections
 
   private static final MediaType JSON = MediaType.parse("application/json");
   private static final JsonWriterSettings RELAXED = JsonWriterSettings.builder().outputMode(JsonMode.RELAXED).build();
@@ -119,43 +92,28 @@ public class QRadarForwarder {
     t.setDaemon(true);
     return t;
   });
-  private static final String OWNER = System.getenv().getOrDefault("HOSTNAME", "threat-backend") + ":" + UUID.randomUUID();
-
-  private static MongoClient mongoClient;
-  private static volatile Map<String, Document> enabledConfigs = Collections.emptyMap();
-  private static volatile int configsFetchedAt = 0;
-  private static final Set<String> indexedAccounts = ConcurrentHashMap.newKeySet();
-  private static final Map<String, Integer> pausedUntil = new ConcurrentHashMap<>();
+  private static final SiemOutbox<QRadarConfig> queue = new SiemOutbox<>(
+      DESTINATION, "QRadar", QRadarConfig.class, QRadarForwarder::deliver, TICK_SECONDS, 0);
 
   public static void start(MongoClient client) {
-    init(client);
-    Executors.newSingleThreadScheduledExecutor()
-        .scheduleWithFixedDelay(QRadarForwarder::tick, TICK_SECONDS, TICK_SECONDS, TimeUnit.SECONDS);
+    queue.start(client);
   }
 
-  /** Without the scheduler, so tests can call tick() themselves. */
   static void init(MongoClient client) {
-    mongoClient = client;
+    queue.init(client);
+  }
+
+  static void tick() {
+    queue.tick();
   }
 
   /** Called before the event is stored. Never throws: a QRadar problem must not stop Akto storing the event. */
   public static void enqueue(String accountId, MaliciousEventDto event) {
-    if (mongoClient == null) return;
     try {
-      Document config = enabledConfigs().get(accountId);
+      QRadarConfig config = queue.enabledConfig(accountId);
       if (config == null) return;
       if (event.getId() == null) event.setId(UUID.randomUUID().toString()); // outbox key; same as the builder assigns
-      ensureIndexes(accountId);
-      outbox(accountId).insertOne(new Document("_id", event.getId() + ":" + DESTINATION)
-          .append("destination", DESTINATION)
-          .append("status", PENDING)
-          .append("attempts", 0)
-          .append("createdAt", new Date()) // a Date, so the TTL index can expire it
-          .append("event", toSiemEvent(accountId, event, isSyslog(config.getString("url")))));
-    } catch (MongoWriteException e) {
-      if (e.getError().getCategory() != ErrorCategory.DUPLICATE_KEY) { // duplicate = already queued
-        logger.errorAndAddToDb("QRadar: could not queue event " + event.getId() + " for account " + accountId + ": " + e.getMessage());
-      }
+      queue.add(accountId, event.getId(), toSiemEvent(accountId, event, isSyslog(config.getUrl())));
     } catch (Exception e) {
       logger.errorAndAddToDb("QRadar: could not queue event " + event.getId() + " for account " + accountId + ": " + e.getMessage());
     }
@@ -163,31 +121,26 @@ public class QRadarForwarder {
 
   // ---- settings, used by DashboardRouter ----
 
+  /** What the dashboard may see: the token is never returned. */
   public static Document fetchConfig(String accountId) {
-    Document config = integrations().find(eq("_id", configId(accountId))).first();
+    QRadarConfig config = queue.savedConfig(accountId);
     if (config == null) return new Document();
-    config.remove("authToken");
-    return config;
+    return new Document("url", config.getUrl()).append("enabled", config.isEnabled());
   }
 
   /** A blank authToken keeps the saved one, since fetchConfig never returns it. */
   public static void saveConfig(String accountId, String url, String authToken, boolean enabled) {
     List<Bson> updates = new ArrayList<>();
-    updates.add(Updates.set("accountId", Integer.parseInt(accountId)));
-    updates.add(Updates.set("type", DESTINATION));
     updates.add(Updates.set("url", url));
-    updates.add(Updates.set("enabled", enabled));
     if (authToken != null && !authToken.isEmpty()) updates.add(Updates.set("authToken", authToken));
-    integrations().updateOne(eq("_id", configId(accountId)), Updates.combine(updates), new UpdateOptions().upsert(true));
-    if (!enabled) outbox(accountId).deleteMany(eq("destination", DESTINATION));
-    configsFetchedAt = 0;
+    queue.saveConfig(accountId, enabled, updates);
   }
 
   /** Sends one sample event; returns null on success, else the error. */
   public static String sendTestEvent(String accountId, String url, String authToken) {
     if (authToken == null || authToken.isEmpty()) {
-      Document saved = integrations().find(eq("_id", configId(accountId))).first();
-      authToken = saved != null ? saved.getString("authToken") : null;
+      QRadarConfig saved = queue.savedConfig(accountId);
+      authToken = saved != null ? saved.getAuthToken() : null;
     }
     MaliciousEventDto sample = MaliciousEventDto.newBuilder()
         .setFilterId("AktoTestEvent").setCategory("TEST").setSubCategory("TEST").setSeverity("LOW")
@@ -196,78 +149,15 @@ public class QRadarForwarder {
     return send(url, authToken, Collections.singletonList(toSiemEvent(accountId, sample, isSyslog(url)))).error;
   }
 
-  // ---- forwarding loop ----
+  // ---- sending ----
 
-  static void tick() {
-    try {
-      Map<String, Document> configs = enabledConfigs();
-      if (configs.isEmpty()) return;
-      for (Map.Entry<String, Document> entry : configs.entrySet()) {
-        if (Context.now() < pausedUntil.getOrDefault(entry.getKey(), 0)) continue;
-        drain(entry.getKey(), entry.getValue());
-      }
-    } catch (Throwable t) {
-      logger.errorAndAddToDb("QRadar forwarder tick failed: " + t.getMessage());
-    }
-  }
-
-  private static void drain(String accountId, Document config) {
-    for (int i = 0; i < MAX_BATCHES_PER_TICK && acquireLock(); i++) {
-      String batchId = claimBatch(accountId);
-      if (batchId == null || !sendBatch(accountId, config, batchId)) return;
-    }
-  }
-
-  /** Resumes an unfinished batch if there is one, else pins the oldest pending events to a new batchId. */
-  private static String claimBatch(String accountId) {
-    MongoCollection<Document> outbox = outbox(accountId);
-    Document inFlight = outbox.find(and(eq("destination", DESTINATION), eq("status", SENDING)))
-        .projection(Projections.include("batchId")).first();
-    if (inFlight != null) return inFlight.getString("batchId");
-
-    List<Object> ids = new ArrayList<>();
-    outbox.find(and(eq("destination", DESTINATION), eq("status", PENDING)))
-        .sort(Sorts.ascending("createdAt")).limit(BATCH_SIZE)
-        .projection(Projections.include("_id"))
-        .forEach(d -> ids.add(d.get("_id")));
-    if (ids.isEmpty()) return null;
-
-    String batchId = UUID.randomUUID().toString();
-    outbox.updateMany(and(in("_id", ids), eq("status", PENDING)),
-        Updates.combine(Updates.set("status", SENDING), Updates.set("batchId", batchId)));
-    return batchId;
-  }
-
-  /** Returns true if the next batch can go out right away. */
-  private static boolean sendBatch(String accountId, Document config, String batchId) {
-    MongoCollection<Document> outbox = outbox(accountId);
-    List<Document> items = outbox.find(eq("batchId", batchId)).sort(Sorts.ascending("_id")).into(new ArrayList<>());
-    if (items.isEmpty()) return true;
-
-    List<Document> events = new ArrayList<>();
-    for (Document item : items) events.add(item.get("event", Document.class));
-
-    SendResult result = send(config.getString("url"), config.getString("authToken"), events);
-    if (result.error == null) {
-      outbox.deleteMany(eq("batchId", batchId));
-      return true;
-    }
-
-    if (result.isOutage()) {
-      pausedUntil.put(accountId, Context.now() + PAUSE_SECONDS);
-      recordError(accountId, result.error);
-      return false;
-    }
-
-    int attempts = items.get(0).getInteger("attempts", 0) + 1;
-    if (attempts >= MAX_ATTEMPTS) {
-      outbox.updateMany(eq("batchId", batchId), Updates.combine(Updates.set("attempts", attempts), Updates.set("status", FAILED)));
-      recordError(accountId, result.error + " (" + items.size() + " events marked FAILED after " + attempts + " attempts)");
-    } else {
-      outbox.updateMany(eq("batchId", batchId), Updates.set("attempts", attempts));
-      recordError(accountId, result.error);
-    }
-    return false;
+  /** QRadar accepts or refuses a batch as a whole. */
+  private static SiemOutbox.Outcome deliver(QRadarConfig config, List<Document> events) {
+    SendResult result = send(config.getUrl(), config.getAuthToken(), events);
+    if (result.error == null) return SiemOutbox.Outcome.delivered();
+    if (result.isOutage()) return SiemOutbox.Outcome.outage(result.error);
+    return SiemOutbox.Outcome.rejected(
+        IntStream.range(0, events.size()).boxed().collect(Collectors.toSet()), result.error);
   }
 
   private static SendResult send(String url, String authToken, List<?> events) {
@@ -393,51 +283,6 @@ public class QRadarForwarder {
     }
   }
 
-  // ---- helpers ----
-
-  private static Map<String, Document> enabledConfigs() {
-    if (Context.now() - configsFetchedAt >= CONFIG_TTL_SECONDS) {
-      Map<String, Document> configs = new HashMap<>();
-      for (Document config : integrations().find(and(eq("type", DESTINATION), eq("enabled", true)))) {
-        configs.put(String.valueOf(config.getInteger("accountId")), config);
-      }
-      enabledConfigs = configs;
-      configsFetchedAt = Context.now();
-    }
-    return enabledConfigs;
-  }
-
-  /** The upsert inserts the lock when it's free; a duplicate key means another pod holds it. */
-  private static boolean acquireLock() {
-    int now = Context.now();
-    try {
-      common(MongoDBCollection.ThreatDetection.SIEM_FORWARDER_LOCK).updateOne(
-          and(eq("_id", DESTINATION), Filters.or(Filters.lt("expiresAt", now), eq("owner", OWNER))),
-          Updates.combine(Updates.set("owner", OWNER), Updates.set("expiresAt", now + LOCK_SECONDS)),
-          new UpdateOptions().upsert(true));
-      return true;
-    } catch (MongoWriteException e) {
-      if (e.getError().getCategory() == ErrorCategory.DUPLICATE_KEY) return false;
-      throw e;
-    }
-  }
-
-  private static void ensureIndexes(String accountId) {
-    if (!indexedAccounts.add(accountId)) return;
-    try {
-      outbox(accountId).createIndex(Indexes.ascending("destination", "status", "createdAt"));
-      outbox(accountId).createIndex(Indexes.ascending("batchId"));
-      outbox(accountId).createIndex(Indexes.ascending("createdAt"), new IndexOptions().expireAfter((long) OUTBOX_TTL_DAYS, TimeUnit.DAYS));
-    } catch (Exception e) {
-      indexedAccounts.remove(accountId);
-      throw e;
-    }
-  }
-
-  private static void recordError(String accountId, String error) {
-    logger.errorAndAddToDb("QRadar forwarding failed for account " + accountId + ": " + error);
-  }
-
   /**
    * The document stored in malicious_events, encoded with the same codec MaliciousEventDao writes with.
    * Only latestApiOrig may be shortened, so the event as sent (JSON, or LEEF for syslog) fits; Mongo keeps the full copy.
@@ -466,24 +311,5 @@ public class QRadarForwarder {
   private static int sentBytes(BsonDocument doc, boolean syslog) {
     String json = doc.toJson(RELAXED);
     return (syslog ? toLeef(Document.parse(json)) : json).getBytes(StandardCharsets.UTF_8).length;
-  }
-
-  private static String configId(String accountId) {
-    return accountId + "_" + DESTINATION;
-  }
-
-  private static MongoCollection<Document> integrations() {
-    return common(MongoDBCollection.ThreatDetection.SIEM_INTEGRATIONS);
-  }
-
-  private static MongoCollection<Document> common(String collection) {
-    return mongoClient.getDatabase(DbNames.COMMON).getCollection(collection).withReadPreference(ReadPreference.primary());
-  }
-
-  // Primary reads: the client defaults to secondaries, and a lagging read of a just-claimed batch would send part
-  // of it and then delete all of it.
-  private static MongoCollection<Document> outbox(String accountId) {
-    return mongoClient.getDatabase(accountId).getCollection(MongoDBCollection.ThreatDetection.SIEM_OUTBOX)
-        .withReadPreference(ReadPreference.primary());
   }
 }
