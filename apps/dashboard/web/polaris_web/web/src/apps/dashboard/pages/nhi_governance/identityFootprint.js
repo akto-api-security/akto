@@ -54,7 +54,7 @@ export function buildIdentityFootprint({ identity, severityCounts = {} }) {
     }
 
     const [latest] = awsActivityOf(identity);
-    if (latest) add("Last observed", { id: "observed", category: "external", label: latest.label, sub: `by ${latest.role}`, tooltip: `${latest.resource} · ${latest.time}`, status: latest.status === "Failed" ? "bad" : undefined });
+    if (latest) add("Last observed", { id: "observed", category: "observed", label: latest.label, sub: `by ${latest.role}`, tooltip: `${latest.resource} · ${latest.time}`, status: latest.status === "Failed" ? "bad" : undefined });
 
     for (let i = 1; i < chain.length; i++) edges.push({ source: chain[i - 1], target: chain[i] });
 

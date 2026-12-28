@@ -63,7 +63,7 @@ function awsDetailsOf(identity) {
         { label: "Created", value: date(meta.createdAt) },
         { label: "Last used", value: date(meta.lastUsedAt) },
         { label: "Secret last rotated", value: date(meta.secretLastRotated) },
-        { label: "Secret last accessed", value: date(meta.secretLastAccessed) },
+        { label: "Secret last accessed", value: meta.secretLastAccessed && new Date(meta.secretLastAccessed).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) },
         { label: "Secret next rotation", value: date(meta.secretNextRotation) },
         { label: "ARN", value: identity.source },
         { label: "First seen", value: identity.firstSeenAt ? func.prettifyEpoch(identity.firstSeenAt) : "" },

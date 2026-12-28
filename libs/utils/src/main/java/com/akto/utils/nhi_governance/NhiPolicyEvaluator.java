@@ -46,7 +46,11 @@ public final class NhiPolicyEvaluator {
                 } catch (IllegalArgumentException ignored) {}
             }
 
-            List<NhiPolicy> policies;
+            boolean referenceOnly = "AGENTIC".equals(identity.getContextSource()) && identity.getAgentCollectionId() != null
+                && ("AWS_AGENTCORE".equals(identity.getSourceType()) || "AWS_BEDROCK".equals(identity.getSourceType()))
+                && identity.getMetadata() != null
+                && "AWS_RESOURCE_ARN".equals(identity.getMetadata().get("hashKind"));
+        List<NhiPolicy> policies;
             try {
                 policies = NhiPolicyDao.instance.findAll(Filters.eq(NhiPolicy.STATUS, "ACTIVE"));
             } catch (Exception e) {
@@ -60,9 +64,9 @@ public final class NhiPolicyEvaluator {
                 try {
                     if (policy.getExpirationTracking() != null && policy.getExpirationTracking().isEnabled())
                         checkExpiration(identity, policy, now);
-                    if (policy.getTokenSegregation() != null && policy.getTokenSegregation().isEnabled())
+                    if (!referenceOnly && policy.getTokenSegregation() != null && policy.getTokenSegregation().isEnabled())
                         checkSegregation(identity, policy, now);
-                    if (policy.getRotationEnforcement() != null && policy.getRotationEnforcement().isEnabled())
+                    if (!referenceOnly && policy.getRotationEnforcement() != null && policy.getRotationEnforcement().isEnabled())
                         checkRotation(identity, policy, now);
                 } catch (Exception e) {
                     logger.errorAndAddToDb("NhiPolicyEvaluator: policy '" + policy.getPolicyName() + "' failed: " + e.getMessage());
