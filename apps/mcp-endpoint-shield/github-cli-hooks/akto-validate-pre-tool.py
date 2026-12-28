@@ -171,84 +171,8 @@ def session_headers(session_id: str, message_id: str) -> Dict[str, str]:
     return headers
 
 
-def _vscode_session_files(transcript_path: str) -> list:
-    """VS Code keeps the chat session beside the transcript:
-    <ws>/GitHub.copilot-chat/transcripts/<id>.jsonl -> <ws>/chatSessions/<id>.jsonl (or .json, older)."""
-    path = os.path.expanduser(transcript_path)
-    session_id = os.path.splitext(os.path.basename(path))[0]
-    storage = os.path.dirname(os.path.dirname(os.path.dirname(path)))
-    user_dir = os.path.dirname(os.path.dirname(storage))
-    return [os.path.join(folder, session_id + ext)
-            for folder in (os.path.join(storage, "chatSessions"),
-                           os.path.join(user_dir, "globalStorage", "emptyWindowChatSessions"))
-            for ext in (".jsonl", ".json")]
-
-
-def _replay_vscode_session(path: str) -> Dict[str, Any]:
-    """A .jsonl session is an operation log: kind 0 = snapshot, 1 = set at k,
-    2 = push onto k (truncated to i first), 3 = delete at k. A .json session is one snapshot."""
-    with open(path, encoding="utf-8") as f:
-        if path.endswith(".json"):
-            state = json.load(f)
-            return state if isinstance(state, dict) else {}
-        state: Any = {}
-        for line in f:
-            try:
-                op = json.loads(line)
-                kind, keys = op.get("kind"), op.get("k") or []
-                if kind == 0:
-                    state = op.get("v")
-                    continue
-                target = state
-                for key in (keys if kind == 2 else keys[:-1]):
-                    target = target[key]
-                if kind == 1 or kind == 3:
-                    value = op.get("v") if kind == 1 else None
-                    if isinstance(target, list) and keys[-1] >= len(target):
-                        target.extend([None] * (keys[-1] - len(target) + 1))
-                    target[keys[-1]] = value
-                elif kind == 2:
-                    if op.get("i") is not None:
-                        del target[op["i"]:]
-                    items = op.get("v")
-                    target.extend(items if isinstance(items, list) else [items])
-            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-                continue
-    return state if isinstance(state, dict) else {}
-
-
-def vscode_session_model(transcript_path: str) -> str:
-    """The model VS Code Copilot will use for this session: the picked model, or for Auto the model
-    the last reply was routed to. VS Code saves this file about every 60s, so a switch made just
-    before the prompt, or a brand-new session, may not be there yet. "" when unknown."""
-    for path in _vscode_session_files(transcript_path):
-        if not os.path.isfile(path):
-            continue
-        try:
-            state = _replay_vscode_session(path)
-        except (OSError, UnicodeError, ValueError):
-            return ""
-        selected = ((state.get("inputState") or {}).get("selectedModel") or {})
-        meta = selected.get("metadata") or {}
-        picked = str(meta.get("id") or str(selected.get("identifier") or "").split("/")[-1]).strip()
-        if picked and picked.lower() != "auto":
-            return picked
-        for request in reversed(state.get("requests") or []):
-            if not isinstance(request, dict):
-                continue
-            resolved = str(((request.get("result") or {}).get("metadata") or {}).get("resolvedModel") or "").strip()
-            if resolved:
-                return resolved
-            used = str(request.get("modelId") or "").split("/")[-1].strip()
-            if used and used.lower() != "auto":
-                return used
-        return ""
-    return ""
-
-
 def transcript_model(input_data: dict, session_id: str) -> str:
-    """The model this session will use next, read from its transcript (hooks don't carry it);
-    VS Code's transcript has no model, so there it comes from the chat session file.
+    """The model this session will use next, read from its transcript (hooks don't carry it).
     The user's choice (session.start selectedModel, then each session.model_change newModel) wins;
     when that is "auto", whichever came last: Auto's routing decision (session.auto_mode_resolved
     chosenModel, written before the prompt hook runs) or the model of the last main-thread reply.
@@ -258,8 +182,6 @@ def transcript_model(input_data: dict, session_id: str) -> str:
         path = os.path.join("~", ".copilot", "session-state", session_id, "events.jsonl")
     if not path:
         return ""
-    if "GitHub.copilot-chat" in path or "github.copilot-chat" in path:
-        return vscode_session_model(path)
     selected = observed = ""
     try:
         with open(os.path.expanduser(path), encoding="utf-8") as transcript:

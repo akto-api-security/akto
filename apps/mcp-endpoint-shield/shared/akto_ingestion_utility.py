@@ -732,10 +732,6 @@ def build_ingestion_payload(
             response["model_source"] = model_source
         if calls:
             response["calls"] = calls
-    elif MODE == "atlas" and AKTO_CONNECTOR == "cursor" and hook_name in ("stop", "afterAgentResponse"):
-        model = cursor_model_id(input_data or {})
-        if model:
-            response["model"] = model
 
     return {
         "path": f"/v1/hooks/{hook_name}",
