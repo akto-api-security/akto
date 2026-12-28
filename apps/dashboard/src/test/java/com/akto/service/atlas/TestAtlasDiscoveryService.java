@@ -135,7 +135,9 @@ public class TestAtlasDiscoveryService {
         AtlasToolRow app = tool("llm", "app-a", 1, NOW - DAY, "d1", "d2");
         AtlasToolRow other = tool("agent", "other", 1, NOW - DAY, "d1");
         other.setClientType("SaaS Agent");
-        Map<String, Object> overview = service(Arrays.asList(agent, app, other), Collections.emptyMap(), Collections.emptySet()).buildOverview();
+        AtlasToolRow skill = tool("service", "service-skill", 1, NOW - DAY, "d1");
+        skill.setClientType("Skill");
+        Map<String, Object> overview = service(Arrays.asList(agent, app, other, skill), Collections.emptyMap(), Collections.emptySet()).buildOverview();
 
         assertEquals(2, section(overview, "statusCounts").get("total"));
         assertEquals(2L, section(overview, "statusCounts").get("needsDecision"));
