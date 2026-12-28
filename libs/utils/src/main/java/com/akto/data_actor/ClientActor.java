@@ -134,10 +134,9 @@ public class ClientActor extends DataActor {
         return dbAbsHost + "/api";
     }
 
-    public void upsertNhiIdentities(JsonArray identities, JsonObject discovery) throws Exception {
+    public void upsertNhiIdentities(JsonArray identities) throws Exception {
         JsonObject body = new JsonObject();
         body.add("nhiIdentities", identities);
-        body.add("awsDiscovery", discovery);
         OriginalHttpRequest request = new OriginalHttpRequest(url + "/upsertNhiIdentities", "", "POST",
                 gson.toJson(body), buildHeaders(), "");
         OriginalHttpResponse response = ApiExecutor.sendRequestBackOff(request, true, null, false, null);
