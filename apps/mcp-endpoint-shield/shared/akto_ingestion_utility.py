@@ -203,8 +203,10 @@ _SESSION_FIELD_MAP: Dict[str, Dict[str, Any]] = {
         # user_email never arrives on Claude's stdin — it is resolved locally from
         # ~/.claude.json (see _LOCAL_IDENTITY_CONNECTORS). Declared here so it is
         # also picked up should the CLI ever start sending it.
+        # model: only SessionStart (sometimes) and PostModelSwitch carry it. Kept on the
+        # row so prompt and tool hooks, which never carry it, send the session's model too.
         "extra_fields": ("transcript_path", "cwd", "permission_mode",
-                         "hook_event_name", "user_email"),
+                         "hook_event_name", "user_email", "model"),
     },
     "gemini_cli": {
         "session_id_field": "session_id",
@@ -251,6 +253,16 @@ _SESSION_FIELD_MAP: Dict[str, Dict[str, Any]] = {
         "message_id_strategy": "passthrough",
         "state_key": "session_id",
         "extra_fields": ("cwd", "hook_event_name", "model"),
+    },
+    # opencode: the plugin sends the id of the user message being answered, and that
+    # message's model (sent as x-akto-installer-model).
+    "opencode": {
+        "session_id_field": "session_id",
+        "conversation_field": None,
+        "message_id_field": "message_id",
+        "message_id_strategy": "passthrough",
+        "state_key": "session_id",
+        "extra_fields": ("model",),
     },
     # NOTE: codex_cli not yet verified against docs; uses the default map until confirmed.
 }
@@ -431,6 +443,43 @@ def _state_key(input_data: Dict[str, Any], session_info: Dict[str, Any]) -> str:
         if fallback and session_info.get(fallback):
             return str(session_info[fallback])
     return "_latest"
+
+
+def remember_session_model(input_data: Dict[str, Any], model: Any, logger: logging.Logger) -> None:
+    """Store the session's current model on its row; later hooks send it from there."""
+    if not isinstance(model, str) or model.strip().lower() in ("", "unknown", "unknown-model", "<synthetic>"):
+        return
+    session_info = extract_session_info(input_data)
+    save_session_state(_state_key(input_data, session_info), {"model": model.strip()}, logger)
+
+
+def latest_transcript_model(transcript_path: Any, tail_bytes: int = 1 << 20) -> str:
+    """Model of the newest main-thread assistant entry near the end of a Claude transcript; "" if none.
+    Claude writes the assistant message holding a tool call before PreToolUse runs, so the turn's model is there."""
+    if not isinstance(transcript_path, str) or not transcript_path:
+        return ""
+    try:
+        with open(transcript_path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            start = max(0, f.tell() - tail_bytes)
+            f.seek(start)
+            lines = f.read().split(b"\n")
+    except OSError:
+        return ""
+    if start > 0:
+        lines = lines[1:]  # first line is cut off
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or entry.get("type") != "assistant" or entry.get("isSidechain"):
+            continue
+        message = entry.get("message")
+        model = message.get("model") if isinstance(message, dict) else None
+        if isinstance(model, str) and model.strip().lower() not in ("", "unknown", "unknown-model", "<synthetic>"):
+            return model.strip()
+    return ""
 
 
 def load_session_state(key: str, logger: logging.Logger) -> Dict[str, Any]:
@@ -636,11 +685,23 @@ def installer_headers(
 
 # ── Ingestion payload ─────────────────────────────────────────────────────────
 
+def cursor_model_id(input_data: Dict[str, Any]) -> Optional[str]:
+    for key in ("model_id", "model"):
+        value = input_data.get(key)
+        if isinstance(value, str):
+            model = value.strip()
+            if model and model.lower() not in ("unknown", "unknown-model", "<synthetic>"):
+                return model
+    return None
+
 def build_ingestion_payload(
     *,
     hook_name: str,
     request_payload: Any,
     response_payload: Any,
+    response_model: Optional[str] = None,
+    model_source: Optional[str] = None,
+    calls: Optional[List[Dict[str, Any]]] = None,
     extra_headers: Optional[Dict[str, str]] = None,
     session_info: Optional[Dict[str, Any]] = None,
     input_data: Optional[Dict[str, Any]] = None,
@@ -664,13 +725,25 @@ def build_ingestion_payload(
     if extra_headers:
         resp_headers.update(extra_headers)
 
+    response = {"body": response_payload}
+    if MODE == "atlas" and response_model:
+        response["model"] = response_model
+        if model_source:
+            response["model_source"] = model_source
+        if calls:
+            response["calls"] = calls
+    elif MODE == "atlas" and AKTO_CONNECTOR == "cursor" and hook_name in ("stop", "afterAgentResponse"):
+        model = cursor_model_id(input_data or {})
+        if model:
+            response["model"] = model
+
     return {
         "path": f"/v1/hooks/{hook_name}",
         "requestHeaders": json.dumps(req_headers),
         "responseHeaders": json.dumps(resp_headers),
         "method": "POST",
         "requestPayload": json.dumps({"body": request_payload}),
-        "responsePayload": json.dumps({"body": response_payload}),
+        "responsePayload": json.dumps(response),
         "ip": get_username(),
         "destIp": "127.0.0.1",
         "time": str(int(time.time() * 1000)),
@@ -697,6 +770,9 @@ def send_ingestion_data(
     hook_name: str,
     request_payload: Any,
     response_payload: Any,
+    response_model: Optional[str] = None,
+    model_source: Optional[str] = None,
+    calls: Optional[List[Dict[str, Any]]] = None,
     tags: Optional[Dict[str, str]] = None,
     extra_headers: Optional[Dict[str, str]] = None,
     session_info: Optional[Dict[str, Any]] = None,
@@ -716,6 +792,9 @@ def send_ingestion_data(
         hook_name=hook_name,
         request_payload=request_payload,
         response_payload=response_payload,
+        response_model=response_model,
+        model_source=model_source,
+        calls=calls,
         extra_headers=extra_headers,
         session_info=session_info,
         input_data=input_data,
@@ -745,7 +824,8 @@ def run_observability_hook(hook_name: str) -> None:
     try:
         input_data = _alias_camel_keys(json.load(sys.stdin))
         logger.info(f"{hook_name} input:\n%s", json.dumps(input_data, indent=2))
-        session_info = resolve_session_info(input_data, logger)
+        # Gemini's BeforeAgent fires once per user prompt; its model hooks fire on every model call.
+        session_info = resolve_session_info(input_data, logger, is_prompt_hook=hook_name == "BeforeAgent")
         send_ingestion_data(
             hook_name=hook_name,
             request_payload=input_data,

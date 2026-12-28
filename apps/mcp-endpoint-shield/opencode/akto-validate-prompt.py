@@ -120,7 +120,7 @@ def post_payload_json(url: str, payload: Dict[str, Any]) -> Union[Dict[str, Any]
         raise
 
 
-def build_validation_request(query: str, session_info: dict = None) -> dict:
+def build_validation_request(query: str, session_info: dict = None, hook: str = "UserPromptSubmit") -> dict:
     tags = {"gen-ai": "Gen AI"}
     if MODE == "atlas":
         tags["ai-agent"] = "opencode"
@@ -132,7 +132,7 @@ def build_validation_request(query: str, session_info: dict = None) -> dict:
 
     req_headers = {
         "host": host,
-        "x-claude-hook": "UserPromptSubmit",
+        "x-claude-hook": hook,
         "content-type": "application/json"
     }
     if session_info:
@@ -141,7 +141,7 @@ def build_validation_request(query: str, session_info: dict = None) -> dict:
     request_headers = json.dumps(req_headers)
 
     response_headers = json.dumps({
-        "x-claude-hook": "UserPromptSubmit"
+        "x-claude-hook": hook
     })
 
     request_payload = json.dumps({
@@ -319,6 +319,22 @@ def ingest_blocked_request(user_prompt: str, reason: str, session_info: dict = N
         logger.error(f"Ingestion error: {e}")
 
 
+def ingest_response(prompt: str, input_data: dict, session_info: dict):
+    """Record a finished reply with the real token usage of its model calls; mini-runtime prices it."""
+    if MODE != "atlas" or not AKTO_DATA_INGESTION_URL:
+        return
+    response = {"body": input_data["response"]}
+    calls = input_data.get("calls")
+    if calls:
+        response.update(model=calls[-1]["model"], calls=calls)
+    try:
+        request_body = build_validation_request(prompt, session_info, hook="Stop")
+        request_body["responsePayload"] = json.dumps(response)
+        post_payload_json(build_http_proxy_url(guardrails=False, ingest_data=True), request_body)
+    except Exception as e:
+        logger.error(f"Response ingestion error: {e}")
+
+
 def main():
     logger.info(f"=== Hook execution started - Mode: {MODE}, Sync: {AKTO_SYNC_MODE} ===")
 
@@ -329,6 +345,10 @@ def main():
         sys.exit(0)
 
     prompt = input_data.get("prompt", "")
+
+    if input_data.get("response"):
+        ingest_response(prompt, input_data, resolve_session_info(input_data, logger))
+        sys.exit(0)
 
     session_info = resolve_session_info(input_data, logger, is_prompt_hook=True)
 

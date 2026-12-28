@@ -59,6 +59,15 @@ else:
     logger.info(f"MODE: {MODE}, OPENCODE_API_URL: {OPENCODE_API_URL}")
 
 
+# The session's model, sent by the plugin (OpenCode's tool hooks carry none). Set once in main().
+SESSION_MODEL = ""
+
+
+def model_header() -> Dict[str, str]:
+    """Same header the other agents send, so a model policy can match OpenCode tool calls too."""
+    return {"x-akto-installer-model": SESSION_MODEL} if SESSION_MODEL else {}
+
+
 def create_ssl_context():
     return ssl._create_unverified_context()
 
@@ -131,6 +140,7 @@ def build_validation_request(tool_name: str, tool_input: Any, tool_server_name: 
             "host": host,
             "x-opencode-hook": "PreToolUse",
             "content-type": "application/json",
+            **model_header(),
         }
     )
     response_headers = json.dumps({"x-opencode-hook": "PreToolUse"})
@@ -239,6 +249,8 @@ def main():
         logger.error(f"Invalid JSON input: {e}")
         sys.exit(0)
 
+    global SESSION_MODEL
+    SESSION_MODEL = str(input_data.get("model") or "").strip()
     tool_name = str(input_data.get("tool_name") or "")
     tool_input = input_data.get("tool_input") or {}
     tool_server_name = extract_tool_server_name(tool_name)

@@ -11,6 +11,7 @@ import tempfile
 import time
 import urllib.request
 from typing import Any, Dict, Optional, Set, Tuple, Union
+from akto_ingestion_utility import installer_headers, resolve_session_info
 from akto_machine_id import get_machine_id, get_username
 
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.gemini/akto/chat-logs"))
@@ -196,11 +197,15 @@ def build_akto_request(
     device_id = os.getenv("DEVICE_ID") or get_machine_id()
     host = GEMINI_API_URL.replace("https://", "").replace("http://", "")
 
-    request_headers = json.dumps({
+    req_headers = {
         "host": host,
         "x-geminicli-hook": "AfterModel",
-        "content-type": "application/json"
-    })
+        "content-type": "application/json",
+    }
+    session_id = (session_metadata or {}).get("session_id")
+    if MODE == "atlas" and isinstance(session_id, str) and session_id:
+        req_headers.update(installer_headers(resolve_session_info(session_metadata, logger)))
+    request_headers = json.dumps(req_headers)
 
     response_headers = json.dumps({
         "x-geminicli-hook": "AfterModel",
@@ -215,9 +220,22 @@ def build_akto_request(
     if usage_metadata:
         response_body["usageMetadata"] = usage_metadata
 
-    response_payload = json.dumps({
-        "body": json.dumps(response_body)
-    })
+    response = {"body": json.dumps(response_body)}
+    if MODE == "atlas" and model:
+        response["model"] = model
+        if usage_metadata:
+            # One AfterModel with a finishReason is one model call; mini-runtime prices it.
+            count = lambda key: usage_metadata.get(key) or 0
+            cached = count("cachedContentTokenCount")
+            response["calls"] = [{
+                "callId": f"{session_id}:{(session_metadata or {}).get('hook_timestamp')}",
+                "model": model,
+                # Gemini counts cached tokens inside the prompt, and bills thinking as output.
+                "inputTokens": count("promptTokenCount") + count("toolUsePromptTokenCount") - cached,
+                "cacheReadTokens": cached,
+                "outputTokens": count("candidatesTokenCount") + count("thoughtsTokenCount"),
+            }]
+    response_payload = json.dumps(response)
 
     metadata: Dict[str, Any] = {"model": model or ""}
     if MODE == "atlas":
@@ -371,6 +389,7 @@ def send_ingestion_data(
     streaming: Optional[bool] = None,
     session_metadata: Optional[Dict[str, Any]] = None,
     usage_metadata: Optional[Dict[str, Any]] = None,
+    blocked_reason: Optional[str] = None,
 ):
     if not user_prompt.strip():
         return
@@ -388,6 +407,11 @@ def send_ingestion_data(
             session_metadata=session_metadata,
             usage_metadata=usage_metadata,
         )
+        if blocked_reason is not None:
+            response = json.loads(request_body["responsePayload"])
+            response["body"] = json.dumps({"x-blocked-by": "Akto Proxy", "reason": blocked_reason or "Policy violation"})
+            request_body["responsePayload"] = json.dumps(response)
+            request_body["statusCode"] = request_body["status"] = "403"
         post_to_akto(
             build_http_proxy_url(
                 response_guardrails=not AKTO_SYNC_MODE,
@@ -421,6 +445,15 @@ def extract_from_after_model(input_data: dict) -> tuple[str, Dict[str, Any], Opt
     return prompt, llm_response, llm_request.get("model"), streaming, session_metadata
 
 
+def reported_response_model(llm_response: Dict[str, Any], requested_model: Optional[str]) -> Optional[str]:
+    for value in (llm_response.get("modelVersion"), requested_model):
+        if isinstance(value, str):
+            model = value.strip()
+            if model and model.lower() not in ("unknown", "unknown-model"):
+                return model
+    return None
+
+
 def main():
     logger.info(f"=== Response hook execution started - Mode: {MODE}, Sync: {AKTO_SYNC_MODE} ===")
     try:
@@ -452,6 +485,7 @@ def main():
         full_response_text = read_accumulated_text_and_clear_file(session_id)
         full_response_text = strip_thinking_blocks(full_response_text)
         usage_metadata = llm_response.get("usageMetadata")
+        reported_model = reported_response_model(llm_response, model) if MODE == "atlas" else model
 
         if AKTO_SYNC_MODE:
             gr_allowed, gr_reason, behaviour = call_response_guardrails(
@@ -471,12 +505,22 @@ def main():
                 logger.warning(f"BLOCKING response - behaviour={behaviour!r}, Reason: {gr_reason}")
                 # Gemini AfterModel docs: "Block Turn / Redact" — `decision: deny` blocks the turn.
                 sys.stdout.write(json.dumps({"decision": "deny", "reason": deny_reason}))
+                sys.stdout.flush()
+                send_ingestion_data(
+                    user_prompt,
+                    full_response_text,
+                    model=reported_model,
+                    streaming=streaming,
+                    session_metadata=session_metadata,
+                    usage_metadata=usage_metadata,
+                    blocked_reason=gr_reason,
+                )
                 sys.exit(0)
 
         send_ingestion_data(
             user_prompt,
             full_response_text,
-            model=model,
+            model=reported_model,
             streaming=streaming,
             session_metadata=session_metadata,
             usage_metadata=usage_metadata,

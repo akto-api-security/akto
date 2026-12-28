@@ -195,13 +195,64 @@ function runValidationSync(scriptName, inputData) {
   })
 }
 
+// The model of each session's latest prompt. OpenCode's tool hooks carry no model, so tool
+// checks send this one; the same x-akto-installer-model header the other agents send.
+const sessionModels = new Map()
+
+function rememberModel(message) {
+  const model = message?.model?.modelID
+  if (message?.sessionID && model) sessionModels.set(message.sessionID, model)
+}
+
 // Prompt validation - thin wrapper over the generic sync validator.
-function runPromptValidationSync(prompt) {
-  return runValidationSync('akto-validate-prompt.py', { prompt })
+function runPromptValidationSync(prompt, message) {
+  return runValidationSync('akto-validate-prompt.py', {
+    prompt,
+    session_id: message.sessionID,
+    message_id: message.id,
+    model: message.model?.modelID,
+  })
+}
+
+const reportedMessages = new Set()
+const pendingReports = new Set()
+
+// Send the finished reply with the model and token usage of each of its model calls.
+async function reportReply(client, sessionId) {
+  const { data: messages } = await client.session.messages({ path: { id: sessionId } })
+  const user = messages?.findLast((m) => m.info.role === 'user')
+  if (!user || reportedMessages.has(user.info.id)) return
+
+  const textOf = (m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('')
+  const replies = messages.filter((m) => m.info.role === 'assistant' && m.info.parentID === user.info.id)
+  const response = replies.map(textOf).findLast((text) => text.trim())
+  if (!response) return
+
+  reportedMessages.add(user.info.id)
+  await runValidationSync('akto-validate-prompt.py', {
+    prompt: textOf(user),
+    response,
+    session_id: sessionId,
+    message_id: user.info.id,
+    calls: replies
+      .filter(({ info }) => info.tokens.input + info.tokens.output + info.tokens.cache.read > 0)
+      .map(({ info }) => ({
+        callId: info.id,
+        model: info.modelID,
+        inputTokens: info.tokens.input,
+        cacheReadTokens: info.tokens.cache.read,
+        cacheWriteTokens: info.tokens.cache.write,
+        // OpenCode counts reasoning separately; providers bill it as output.
+        outputTokens: info.tokens.output + info.tokens.reasoning,
+        // OpenCode's own price for the call, in USD. 0 when it has none (unknown model, subscription
+        // provider): left out then, so mini-runtime prices it.
+        ...(typeof info.cost === 'number' && info.cost > 0 ? { costUsd: info.cost } : {}),
+      })),
+  })
 }
 
 // Run Python script for MCP tool handling - non-blocking
-function runPythonMcpScript(scriptName, toolName, toolInput, isAfterHook = false) {
+function runPythonMcpScript(scriptName, toolName, toolInput, isAfterHook = false, model = undefined) {
   const scriptPath = path.join(OPENCODE_DIR, scriptName)
 
   if (!fs.existsSync(scriptPath)) {
@@ -217,6 +268,7 @@ function runPythonMcpScript(scriptName, toolName, toolInput, isAfterHook = false
   const inputData = {
     tool_name: toolName,
     tool_input: toolInput,
+    model,
     ...(isAfterHook && { tool_response: toolInput }), // For AFTER hook, input becomes response
   }
 
@@ -253,6 +305,20 @@ export default async function aktoGuardrails(ctx) {
   log('PLUGIN_INIT', { message: 'Akto guardrails plugin initialized' })
 
   return {
+    // Report the reply and its token usage once the turn is finished.
+    event: async ({ event }) => {
+      if (event.type !== 'session.idle' || !AKTO_DATA_INGESTION_URL) return
+      const report = reportReply(ctx.client, event.properties.sessionID)
+        .catch((error) => log('REPLY_REPORT_ERROR', { error: error.message }))
+        .finally(() => pendingReports.delete(report))
+      pendingReports.add(report)
+    },
+
+    // `opencode run` exits right after the reply, so finish sending first.
+    dispose: async () => {
+      await Promise.all(pendingReports)
+    },
+
     // Hook 1: Validate prompts BEFORE sending to AI
     "experimental.chat.messages.transform": async (input, output) => {
       try {
@@ -268,6 +334,7 @@ export default async function aktoGuardrails(ctx) {
         if (!userMessage) {
           return
         }
+        rememberModel(userMessage.info)
 
         const content = userMessage?.parts?.[0]?.text || ''
         if (!content.trim()) {
@@ -282,7 +349,7 @@ export default async function aktoGuardrails(ctx) {
         if (AKTO_SYNC_MODE && AKTO_DATA_INGESTION_URL) {
           log('PROMPT_VALIDATION_START', { syncMode: true })
 
-          const validationResult = await runPromptValidationSync(content)
+          const validationResult = await runPromptValidationSync(content, userMessage.info)
           log('VALIDATION_RESULT_RECEIVED', { decision: validationResult.decision })
 
           if (validationResult.decision === 'block') {
@@ -397,6 +464,7 @@ export default async function aktoGuardrails(ctx) {
           validationResult = await runValidationSync(scriptName, {
             tool_name: toolName,
             tool_input: toolArgs,
+            model: sessionModels.get(input?.sessionID),
           })
         } catch (error) {
           // Fail-open on internal errors so guardrails never break the agent.
@@ -425,7 +493,7 @@ export default async function aktoGuardrails(ctx) {
         if (mcpInfo.isMcp) {
           log('MCP_TOOL_DETECTED', { tool: toolName, server: mcpInfo.server, mcpTool: mcpInfo.tool })
           if (AKTO_DATA_INGESTION_URL) {
-            runPythonMcpScript('akto-mcp-request.py', toolName, toolArgs, false)
+            runPythonMcpScript('akto-mcp-request.py', toolName, toolArgs, false, sessionModels.get(input?.sessionID))
           }
         } else {
           log('NON_MCP_TOOL_DETECTED', { tool: toolName })
@@ -485,7 +553,7 @@ export default async function aktoGuardrails(ctx) {
           // Handle MCP tool response with Python script
           log('MCP_TOOL_RESPONSE_DETECTED', { tool: toolName, server: mcpInfo.server })
           if (AKTO_DATA_INGESTION_URL) {
-            runPythonMcpScript('akto-mcp-response.py', toolName, toolOutput, true)
+            runPythonMcpScript('akto-mcp-response.py', toolName, toolOutput, true, sessionModels.get(input?.sessionID))
           }
         } else {
           // Handle non-MCP tool response (built-in like "read") with direct HTTP
@@ -501,6 +569,7 @@ export default async function aktoGuardrails(ctx) {
                 'host': 'https://opencode.ai/',
                 'x-opencode-hook': 'PostToolUse',
                 'content-type': 'application/json',
+                ...(sessionModels.has(input?.sessionID) && { 'x-akto-installer-model': sessionModels.get(input.sessionID) }),
               }),
               responseHeaders: JSON.stringify({
                 'x-opencode-hook': 'PostToolUse',

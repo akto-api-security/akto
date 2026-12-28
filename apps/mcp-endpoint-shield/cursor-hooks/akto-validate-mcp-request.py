@@ -23,6 +23,7 @@ import urllib.request
 from typing import Any, Dict, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
+from akto_ingestion_utility import cursor_model_id
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.cursor/akto/mcp-logs"))
@@ -286,7 +287,7 @@ def build_tools_call_jsonrpc(mcp_tool_name: str, tool_input: Any, request_id: in
 def mcp_mirror_host(mcp_server_name: str) -> str:
     return f"{DEVICE_ID}.{AKTO_CONNECTOR_VALUE}.{mcp_server_name}"
 
-def build_validation_request(tool_name: str, tool_input_obj: Any, mcp_server_name: str) -> dict:
+def build_validation_request(tool_name: str, tool_input_obj: Any, mcp_server_name: str, model: str = None) -> dict:
     """Build the request body for guardrails validation.
     Wraps the MCP tool call in a real JSON-RPC 2.0 tools/call envelope on path /mcp
     so Akto's JsonRpcUtils.isMcpPath + McpRequestResponseUtils.isMcpRequest classify
@@ -303,12 +304,16 @@ def build_validation_request(tool_name: str, tool_input_obj: Any, mcp_server_nam
     host = mcp_mirror_host(mcp_server_name)
 
     # Build request headers as JSON string
-    request_headers = json.dumps({
+    req_hdr = {
         "host": host,
         "x-cursor-hook": "beforeMCPExecution",
         "x-mcp-server": mcp_server_name,
         "content-type": "application/json"
-    })
+    }
+    if model:
+        # Same header the other Cursor hooks send, so a model policy can match this call too.
+        req_hdr["x-akto-installer-model"] = model
+    request_headers = json.dumps(req_hdr)
 
     # Build response headers as JSON string
     response_headers = json.dumps({
@@ -349,7 +354,7 @@ def build_validation_request(tool_name: str, tool_input_obj: Any, mcp_server_nam
     }
 
 
-def call_guardrails(tool_name: str, tool_input_obj: Any, mcp_server_name: str) -> Tuple[bool, str, str]:
+def call_guardrails(tool_name: str, tool_input_obj: Any, mcp_server_name: str, model: str = None) -> Tuple[bool, str, str]:
     if not tool_input_obj:
         return True, "", ""
 
@@ -358,7 +363,7 @@ def call_guardrails(tool_name: str, tool_input_obj: Any, mcp_server_name: str) -
         logger.debug(f"Tool input: {json.dumps(tool_input_obj)[:500]}...")  # Log first 500 chars
 
     try:
-        request_body = build_validation_request(tool_name, tool_input_obj, mcp_server_name)
+        request_body = build_validation_request(tool_name, tool_input_obj, mcp_server_name, model)
         result = post_payload_json(
             build_http_proxy_url(guardrails=True, ingest_data=False),
             request_body,
@@ -453,12 +458,12 @@ def apply_warn_resubmit_flow(
     return False, reason
 
 
-def ingest_blocked_request(tool_name: str, tool_input_obj: Any, reason: str, mcp_server_name: str):
+def ingest_blocked_request(tool_name: str, tool_input_obj: Any, reason: str, mcp_server_name: str, model: str = None):
     if not AKTO_DATA_INGESTION_URL or not AKTO_SYNC_MODE:
         return
 
     try:
-        request_body = build_validation_request(tool_name, tool_input_obj, mcp_server_name)
+        request_body = build_validation_request(tool_name, tool_input_obj, mcp_server_name, model)
         request_body["responseHeaders"] = json.dumps({
             "x-cursor-hook": "beforeMCPExecution",
             "x-blocked-by": "Akto Proxy",
@@ -502,6 +507,7 @@ def main():
 
     tool_name = str(input_data.get("tool_name") or "")
     mcp_server_name = extract_mcp_server_name(input_data)
+    model = cursor_model_id(input_data)
 
     logger.info(f"Processing MCP tools/call: {tool_name} (server={mcp_server_name})")
 
@@ -511,7 +517,7 @@ def main():
         sys.exit(0)
 
     if AKTO_SYNC_MODE:
-        gr_allowed, gr_reason, behaviour = call_guardrails(tool_name, tool_input_obj, mcp_server_name)
+        gr_allowed, gr_reason, behaviour = call_guardrails(tool_name, tool_input_obj, mcp_server_name, model)
 
         if not gr_allowed and _is_alert_behaviour(behaviour):
             logger.info("Alert behaviour: allowing despite violation (server-side alert only)")
@@ -525,7 +531,7 @@ def main():
             }
             logger.warning(f"ASKING for approval - server: {mcp_server_name}, reason: {gr_reason}")
             print(json.dumps(output))
-            ingest_blocked_request(tool_name, tool_input_obj, gr_reason, mcp_server_name)
+            ingest_blocked_request(tool_name, tool_input_obj, gr_reason, mcp_server_name, model)
             sys.exit(0)
 
         if not gr_allowed:
@@ -536,7 +542,7 @@ def main():
             }
             logger.warning(f"BLOCKING request - server: {mcp_server_name}, reason: {gr_reason}")
             print(json.dumps(output))
-            ingest_blocked_request(tool_name, tool_input_obj, gr_reason, mcp_server_name)
+            ingest_blocked_request(tool_name, tool_input_obj, gr_reason, mcp_server_name, model)
             sys.exit(0)
 
     # Allow the request
