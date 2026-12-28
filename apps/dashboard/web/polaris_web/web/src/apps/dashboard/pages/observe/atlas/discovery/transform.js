@@ -187,12 +187,10 @@ export function overviewChatData(data) {
         tiles: (data.tiles?.categories || []).map((tile) => ({
             category: categoryOf(tile.id), tools: tile.count, needingDecision: tile.unapproved, malicious: tile.malicious, employeesOnPersonalAccounts: tile.personalAccounts,
         })),
-        distinctEmployeesOnPersonalAccounts: data.tiles?.distinctPersonalUsers,
         toolsByStatus: data.statusCounts,
         newToolsThisWeek: lastWeek && { ...lastWeek, periodStart: isoOrNull(lastWeek.periodStart) },
         // First page only; a count of the rest, not a total.
         needsDecision: data.decisions && {
-            total: data.decisions.total,
             listed: data.decisions.rows.map((row) => ({ ...chatTool(row), isNew: row.isNew, why: row.why })),
             moreNotListed: Math.max(0, data.decisions.total - data.decisions.rows.length),
         },

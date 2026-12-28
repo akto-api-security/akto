@@ -261,7 +261,6 @@ public class AtlasDiscoveryService {
 
     private Map<String, Object> tiles() {
         List<Map<String, Object>> categories = new ArrayList<>();
-        Set<String> allPersonalUsers = new HashSet<>();
         for (String category : AtlasCategory.ORDER) {
             int count = 0, unapproved = 0, malicious = 0;
             Set<String> personalUsers = new HashSet<>();
@@ -278,12 +277,10 @@ public class AtlasDiscoveryService {
             tile.put("unapproved", unapproved);
             tile.put("malicious", malicious);
             tile.put("personalAccounts", personalUsers.size());
-            allPersonalUsers.addAll(personalUsers);
             categories.add(tile);
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("categories", categories);
-        out.put("distinctPersonalUsers", allPersonalUsers.size());
         return out;
     }
 
