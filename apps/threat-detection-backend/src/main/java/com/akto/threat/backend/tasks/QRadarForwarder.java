@@ -128,9 +128,14 @@ public class QRadarForwarder {
   private static final Map<String, Integer> pausedUntil = new ConcurrentHashMap<>();
 
   public static void start(MongoClient client) {
-    mongoClient = client;
+    init(client);
     Executors.newSingleThreadScheduledExecutor()
         .scheduleWithFixedDelay(QRadarForwarder::tick, TICK_SECONDS, TICK_SECONDS, TimeUnit.SECONDS);
+  }
+
+  /** Without the scheduler, so tests can call tick() themselves. */
+  static void init(MongoClient client) {
+    mongoClient = client;
   }
 
   /** Called before the event is stored. Never throws: a QRadar problem must not stop Akto storing the event. */
@@ -193,7 +198,7 @@ public class QRadarForwarder {
 
   // ---- forwarding loop ----
 
-  private static void tick() {
+  static void tick() {
     try {
       Map<String, Document> configs = enabledConfigs();
       if (configs.isEmpty()) return;
