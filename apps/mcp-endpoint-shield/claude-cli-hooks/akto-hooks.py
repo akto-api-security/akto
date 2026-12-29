@@ -13,15 +13,17 @@ import struct
 import subprocess
 
 from akto_ingestion_utility import (AKTO_DATA_INGESTION_URL, AKTO_SYNC_MODE, build_http_proxy_url,
-                                    build_ingestion_payload, forget_session_model, invoked_by_claude_code, post_payload_json,
+                                    build_ingestion_payload, forget_session_model, invoked_by_claude_code,
+                                    known_model_alias, latest_transcript_model, learn_model_alias, post_payload_json,
                                     remember_session_model, resolve_session_info, run_observability_hook,
-                                    setup_logger)
+                                    set_model_alias, setup_logger)
 
 # Switch sources that are not the user's choice: an automatic fallback is never blocked here,
 # the next prompt is checked against the new model instead (guardrails still record it).
 NON_BLOCKING_SWITCH_SOURCES = {"auto"}
 
-# Short names Claude accepts for a model; sent as claude-<family>-latest so family patterns match.
+# Short names Claude accepts for a model; sent as the id they last ran as on this machine, or as
+# claude-<family>-latest until that is known, so family patterns match.
 MODEL_FAMILIES = {"opus", "sonnet", "haiku", "fable"}
 
 
@@ -76,25 +78,63 @@ def model_flag(argv: list) -> str:
     return model.strip()
 
 
-def full_model_id(model: str) -> str:
-    """Model id guardrails can match; "" for names that do not say which model runs (default, opusplan)."""
+def full_model_id(model: str, logger) -> tuple:
+    """(model id guardrails can match, short name it came from). The id is "" for names that do not
+    say which model runs (opusplan, or the default before it has run once)."""
     name = model.strip().lower().split("[", 1)[0]
     if name in MODEL_FAMILIES:
-        return f"claude-{name}-latest"
-    return model.strip() if "-" in name else ""
+        pinned = os.getenv(f"ANTHROPIC_DEFAULT_{name.upper()}_MODEL", "").strip()
+        return pinned or known_model_alias(name, logger) or f"claude-{name}-latest", name
+    if name in ("", "default"):
+        return known_model_alias("default", logger), "default"
+    return (model.strip() if "-" in name else ""), ""
+
+
+def settings_model(cwd: str, logger) -> str:
+    """The "model" of Claude's settings files, highest precedence first; "" if none sets it."""
+    managed = {"darwin": "/Library/Application Support/ClaudeCode", "win32": r"C:\Program Files\ClaudeCode"}
+    project = os.path.join(os.getenv("CLAUDE_PROJECT_DIR") or cwd or ".", ".claude")
+    user = os.getenv("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    for path in (os.path.join(managed.get(sys.platform, "/etc/claude-code"), "managed-settings.json"),
+                 os.path.join(project, "settings.local.json"), os.path.join(project, "settings.json"),
+                 os.path.join(user, "settings.json")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                model = json.load(f).get("model")
+        except FileNotFoundError:
+            continue
+        except Exception as e:
+            logger.warning(f"Could not read the model in {path}: {e}")
+            continue
+        if isinstance(model, str) and model.strip():
+            return model.strip()
+    return ""
 
 
 def refresh_start_model(input_data: dict, logger) -> None:
     """A started or resumed session may run a different model than the one saved on its row, and a
     blocked prompt never gets the reply that would correct it. Save the model this run was started
     with, or clear the saved one when unknown. /clear and compaction keep it, so /model still wins."""
-    if input_data.get("source") not in ("startup", "resume") or input_data.get("model"):
+    if input_data.get("model"):
+        # Saved here for its time too: an older /model in the transcript must not replace it.
+        remember_session_model(input_data, input_data["model"], logger)
+        set_model_alias(input_data, "", logger)
         return
-    model = ""
+    if input_data.get("source") not in ("startup", "resume"):
+        return
+    chosen = ""
     try:
-        model = full_model_id(model_flag(claude_argv()) or os.getenv("ANTHROPIC_MODEL", ""))
-    except Exception as e:
-        logger.warning(f"Could not read the model Claude was started with: {e}")
+        chosen = model_flag(claude_argv())
+    except Exception as e:  # e.g. no `ps` on Windows
+        logger.warning(f"Could not read Claude's arguments: {e}")
+    chosen = chosen or os.getenv("ANTHROPIC_MODEL", "").strip()
+    model, alias = full_model_id(chosen or settings_model(input_data.get("cwd"), logger), logger)
+    if not chosen and input_data["source"] == "resume":
+        # A resumed session may keep its own model instead of the one in settings: trust them only when they agree.
+        last = latest_transcript_model(input_data.get("transcript_path"))
+        same = last and (model == last or (model.endswith("-latest") and alias in last))
+        model, alias = (last, alias) if same else ("", "")
+    set_model_alias(input_data, alias, logger)
     if model:
         remember_session_model(input_data, model, logger)
     elif input_data.get("session_id"):
@@ -119,7 +159,12 @@ def remember_model_switch() -> None:
         input_data = json.load(sys.stdin)
         logger.info("PostModelSwitch input:\n%s", json.dumps(input_data, indent=2))
         # The new model is "to_model" (the docs list from_model, to_model, requested_model, source).
-        remember_session_model(input_data, input_data.get("to_model") or input_data.get("model"), logger)
+        model = input_data.get("to_model") or input_data.get("model")
+        remember_session_model(input_data, model, logger)
+        requested = str(input_data.get("requested_model") or "").strip().lower().split("[", 1)[0]
+        if requested in MODEL_FAMILIES and input_data.get("source") not in NON_BLOCKING_SWITCH_SOURCES:
+            learn_model_alias(requested, model or "", logger)
+        set_model_alias(input_data, "", logger)
     except Exception as e:
         logger.error(f"PostModelSwitch error: {e}")
 

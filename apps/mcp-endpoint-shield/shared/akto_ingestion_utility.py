@@ -282,6 +282,11 @@ _DEFAULT_FIELD_MAP: Dict[str, Any] = {
 _CURRENT_MESSAGE_ID = "current_message_id"
 _TURN_SEQ = "turn_seq"
 _MODEL_AT = "model_at"  # when the row's model was saved; never sent
+_MODEL_ALIAS = "model_alias"  # short name the session was started with ("opus", "default"); never sent
+
+# Row (not a session) with the full model id each short name last ran as on this machine.
+_ALIASES_KEY = "_model_aliases"
+_ALIAS_MAX_AGE = 7 * 24 * 3600  # a short name moves to newer models; a stale id must not block for long
 
 
 def _field_map() -> Dict[str, Any]:
@@ -462,6 +467,25 @@ def forget_session_model(input_data: Dict[str, Any], logger: logging.Logger) -> 
     save_session_state(_state_key(input_data, session_info), {_MODEL_AT: time.time()}, logger, drop_keys=("model",))
 
 
+def set_model_alias(input_data: Dict[str, Any], alias: str, logger: logging.Logger) -> None:
+    """Note the short name behind the session's model, so its next reply can tell what it stands for; "" for none."""
+    key = _state_key(input_data, extract_session_info(input_data))
+    save_session_state(key, {_MODEL_ALIAS: alias or None}, logger, drop_keys=() if alias else (_MODEL_ALIAS,))
+
+
+def learn_model_alias(alias: Any, model: str, logger: logging.Logger) -> None:
+    """Remember the full id a short name ran as. A family name only takes a model of that family, so an
+    automatic fallback to another model is not learned."""
+    if alias and model and (alias == "default" or alias in model.lower()) and not model.endswith("-latest"):
+        save_session_state(_ALIASES_KEY, {alias: {"model": model, "at": time.time()}}, logger)
+
+
+def known_model_alias(alias: str, logger: logging.Logger) -> str:
+    """Full id the short name recently ran as; "" when not known."""
+    known = load_session_state(_ALIASES_KEY, logger).get(alias) or {}
+    return known.get("model", "") if time.time() - known.get("at", 0) < _ALIAS_MAX_AGE else ""
+
+
 def _transcript_tail(transcript_path: Any, tail_bytes: int = 1 << 20) -> Iterable[Dict[str, Any]]:
     """Entries near the end of a Claude transcript, newest first."""
     if not isinstance(transcript_path, str) or not transcript_path:
@@ -536,6 +560,7 @@ def apply_model_switch(input_data: Dict[str, Any], session_info: Dict[str, Any],
             if switched_at <= float(session_info.get(_MODEL_AT) or 0):
                 return  # already known, or the session was restarted with another model since
             model = _switch_model_id(text[len(_SWITCH_OUTPUT):])
+            set_model_alias(input_data, "", logger)
             if model:
                 session_info["model"] = model
                 remember_session_model(input_data, model, logger)
@@ -723,7 +748,7 @@ def installer_headers(
         )
 
     for key, value in session_info.items():
-        if key in (_TURN_SEQ, _MODEL_AT):
+        if key in (_TURN_SEQ, _MODEL_AT, _MODEL_ALIAS):
             continue
         _put(key, value)
 

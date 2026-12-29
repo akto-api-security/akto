@@ -10,7 +10,8 @@ import urllib.request
 from typing import Any, Dict, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
-from akto_ingestion_utility import installer_headers, invoked_by_claude_code, remember_session_model, resolve_session_info
+from akto_ingestion_utility import (installer_headers, invoked_by_claude_code, learn_model_alias,
+                                    remember_session_model, resolve_session_info)
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.claude/akto/logs"))
@@ -395,7 +396,7 @@ def read_current_turn(transcript_path: str, cursor=None) -> Tuple[str, str]:
                         model = ""
                 elif MODE == "atlas" and last_user and entry.get("type") == "assistant":
                     candidate = message.get("model")
-                    if isinstance(candidate, str) and candidate.strip().lower() not in ("", "unknown", "unknown-model"):
+                    if isinstance(candidate, str) and candidate.strip().lower() not in ("", "unknown", "unknown-model", "<synthetic>"):
                         model = candidate.strip()
     except FileNotFoundError:
         return "", ""
@@ -510,6 +511,9 @@ def main():
         model = input_data.get("model") or model
         # The next prompt and tool hooks send this; their own input has no model.
         remember_session_model(input_data, model, logger)
+        if model:
+            learn_model_alias(session_info.get("model_alias"), model, logger)
+            session_info["model"] = model
 
         if not user_prompt or not response_text:
             logger.info("No complete interaction found in transcript")

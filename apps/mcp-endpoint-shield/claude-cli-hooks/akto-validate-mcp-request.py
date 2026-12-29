@@ -518,8 +518,8 @@ def main():
         sys.exit(0)
 
     session_info = resolve_session_info(input_data, logger)
-    if not session_info.get("model"):
-        # First turn of a session: no Stop has saved the model yet, but this tool call's own
+    if str(session_info.get("model") or "-latest").endswith("-latest"):
+        # First turn of a session: no Stop has saved the full model id yet, but this tool call's own
         # assistant message is already in the transcript. Saved, so later hooks skip this read.
         model = latest_transcript_model(input_data.get("transcript_path"))
         if model:
