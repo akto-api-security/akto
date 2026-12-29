@@ -214,28 +214,46 @@ function runPromptValidationSync(prompt, message) {
   })
 }
 
-const reportedMessages = new Set()
+// Prompts sent to the model whose replies are not reported yet: session id -> message id -> blocked.
+// A session goes idle once after all its queued prompts, so there can be several.
+const openPrompts = new Map()
 const pendingReports = new Set()
 
-// Send the finished reply with the model and token usage of each of its model calls.
-async function reportReply(client, sessionId) {
-  const { data: messages } = await client.session.messages({ path: { id: sessionId } })
-  const user = messages?.findLast((m) => m.info.role === 'user')
-  if (!user || reportedMessages.has(user.info.id)) return
+function trackPrompt(message, blocked) {
+  if (!openPrompts.has(message.sessionID)) openPrompts.set(message.sessionID, new Map())
+  const prompts = openPrompts.get(message.sessionID)
+  // Checked again before each model call of the turn; once blocked, it stays blocked.
+  prompts.set(message.id, blocked || prompts.get(message.id) === true)
+}
 
+// Send the finished replies of the session.
+async function reportReplies(client, sessionId) {
+  const prompts = openPrompts.get(sessionId)
+  if (!prompts) return
+  openPrompts.delete(sessionId)
+  const { data: messages } = await client.session.messages({ path: { id: sessionId } })
+  for (const [messageId, blocked] of prompts) {
+    const user = messages?.find((m) => m.info.id === messageId)
+    // A blocked prompt is already recorded as blocked; its reply is only our own notice.
+    if (user && !blocked) await reportReply(messages, user)
+  }
+}
+
+// Send one prompt's reply with the model and token usage of each of its model calls.
+async function reportReply(messages, user) {
   const textOf = (m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('')
   const replies = messages.filter((m) => m.info.role === 'assistant' && m.info.parentID === user.info.id)
-  const response = replies.map(textOf).findLast((text) => text.trim())
-  if (!response) return
+  const billed = replies.filter(({ info }) => info.tokens.input + info.tokens.output + info.tokens.cache.read > 0)
+  // Empty when the turn ended without text, e.g. interrupted after a tool call: its usage still counts.
+  const response = replies.map(textOf).findLast((text) => text.trim()) || ''
+  if (!response && billed.length === 0) return
 
-  reportedMessages.add(user.info.id)
   await runValidationSync('akto-validate-prompt.py', {
     prompt: textOf(user),
     response,
-    session_id: sessionId,
+    session_id: user.info.sessionID,
     message_id: user.info.id,
-    calls: replies
-      .filter(({ info }) => info.tokens.input + info.tokens.output + info.tokens.cache.read > 0)
+    calls: billed
       .map(({ info }) => ({
         callId: info.id,
         model: info.modelID,
@@ -305,10 +323,10 @@ export default async function aktoGuardrails(ctx) {
   log('PLUGIN_INIT', { message: 'Akto guardrails plugin initialized' })
 
   return {
-    // Report the reply and its token usage once the turn is finished.
+    // Report the replies and their token usage once the session is idle.
     event: async ({ event }) => {
       if (event.type !== 'session.idle' || !AKTO_DATA_INGESTION_URL) return
-      const report = reportReply(ctx.client, event.properties.sessionID)
+      const report = reportReplies(ctx.client, event.properties.sessionID)
         .catch((error) => log('REPLY_REPORT_ERROR', { error: error.message }))
         .finally(() => pendingReports.delete(report))
       pendingReports.add(report)
@@ -341,6 +359,8 @@ export default async function aktoGuardrails(ctx) {
           return
         }
 
+        trackPrompt(userMessage.info, false)
+
         log('PROMPT_RECEIVED', { contentLength: content.length, preview: content.substring(0, 50) })
 
         // ============================================================
@@ -353,6 +373,7 @@ export default async function aktoGuardrails(ctx) {
           log('VALIDATION_RESULT_RECEIVED', { decision: validationResult.decision })
 
           if (validationResult.decision === 'block') {
+            trackPrompt(userMessage.info, true)
             log('PROMPT_BLOCKED_REWRITE', { reason: validationResult.reason })
 
             // OpenCode has no hook that can reject a prompt AND render a clean

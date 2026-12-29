@@ -346,7 +346,7 @@ def main():
 
     prompt = input_data.get("prompt", "")
 
-    if input_data.get("response"):
+    if "response" in input_data:  # a finished reply; its text can be empty
         ingest_response(prompt, input_data, resolve_session_info(input_data, logger))
         sys.exit(0)
 

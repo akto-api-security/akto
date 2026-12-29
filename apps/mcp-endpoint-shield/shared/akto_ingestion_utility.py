@@ -438,6 +438,12 @@ def extract_session_info(input_data: Dict[str, Any]) -> Dict[str, Any]:
         value = input_data.get(key)
         if value is not None:
             info[key] = value
+    if AKTO_CONNECTOR == "cursor":
+        # Same choice as Cursor's MCP and response hooks, so one policy matches them all.
+        info.pop("model", None)
+        model = cursor_model_id(input_data)
+        if model:
+            info["model"] = model
     return info
 
 

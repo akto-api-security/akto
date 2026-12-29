@@ -11,28 +11,6 @@
         ]
       }
     ],
-    "PreModelSwitch": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.claude/hooks/akto-hook-wrapper.sh akto-hooks.py PreModelSwitch",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PostModelSwitch": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash ~/.claude/hooks/akto-hook-wrapper.sh akto-hooks.py PostModelSwitch",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "SessionEnd": [
       {
         "hooks": [

@@ -179,7 +179,7 @@ def transcript_model(input_data: dict, session_id: str) -> str:
     "" when unknown."""
     path = input_data.get("transcript_path") or input_data.get("transcriptPath")
     if not path and session_id:
-        path = os.path.join("~", ".copilot", "session-state", session_id, "events.jsonl")
+        path = os.path.join(os.getenv("COPILOT_HOME") or "~/.copilot", "session-state", session_id, "events.jsonl")
     if not path:
         return ""
     selected = observed = ""
