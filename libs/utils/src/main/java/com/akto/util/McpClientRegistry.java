@@ -188,6 +188,17 @@ public final class McpClientRegistry {
         return sb.toString();
     }
 
+    /**
+     * formatDisplayName without the known-client lookup, for values that are never a client name
+     * (a local model id such as "gpt-oss:20b" or "devstral:24b", which the lookup would turn into
+     * "GPT" / "VS Code"). Same output as formatDisplayName gives a value that matches no client.
+     */
+    public static String formatPlainName(String tagValue) {
+        if (tagValue == null || tagValue.isEmpty()) return "Unknown";
+        if (tagValue.contains(".")) return tagValue;
+        return splitAndCapitalizeNoFilter(tagValue);
+    }
+
     /** Mirrors mcpClientHelper.js's formatDisplayName. */
     public static String formatDisplayName(String tagValue) {
         if (tagValue == null || tagValue.isEmpty()) return "Unknown";

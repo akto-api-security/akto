@@ -8,7 +8,7 @@ import func from "@/util/func";
 import AgenticFlyoutShell from "./AgenticFlyoutShell";
 import FlyoutBreadcrumb from "./FlyoutBreadcrumb";
 import AssetOverview from "./AssetOverview";
-import AssetIcon from "./AssetIcon";
+import AssetIcon, { iconTagValueOf } from "./AssetIcon";
 import ViolationsTab, { fetchAssetViolationsTotal } from "./ViolationsTab";
 import McpComponentsView from "./McpComponentsView";
 import AgentComponentsView from "./AgentComponentsView";
@@ -294,7 +294,7 @@ export default function AgenticAssetFlyout({
     ) : (
         <>
             <DetailPanelHeader
-                icon={<AssetIcon type={asset.type} assetTagValue={asset.assetTagValue} size={36} />}
+                icon={<AssetIcon type={asset.type} assetTagValue={iconTagValueOf(asset)} size={36} />}
                 title={asset.name}
                 badge={(
                     <HorizontalStack gap="2" blockAlign="center">

@@ -365,6 +365,8 @@ export default {
             pluginSkills: resp?.assetPluginSkills || [],
             pluginAgents: resp?.assetPluginAgents || [],
             mcpServers: resp?.assetMcpServers || [],
+            // Subset of mcpServers that are local model servers (llm-app tag).
+            llmServers: resp?.assetLlmServers || [],
             mcpServerCollectionIds: resp?.assetMcpServerCollectionIds || {},
             // Agent rows only — collectionIds of every plugin this agent owns, so the Components tab
             // can search plugin-bundled skill content, not just the agent's own collection.

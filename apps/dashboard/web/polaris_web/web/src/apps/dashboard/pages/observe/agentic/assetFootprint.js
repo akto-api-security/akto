@@ -1,7 +1,7 @@
 import { hostSegmentCounts, typeLabelOf } from "./inventoryCategories";
 import formatDisplayName from "./mcpClientHelper";
 import SkillIcon from "@/assets/Skill.svg";
-import { assetIconSrc } from "./AssetIcon";
+import { assetIconSrc, iconTagValueOf } from "./AssetIcon";
 
 // AI footprint of one AI inventory asset: Employees -> Devices -> asset -> what it connects to ->
 // last-7-days violations by severity. Built only from data the asset panel already loads. Each column
@@ -51,8 +51,12 @@ function connectedColumn(asset) {
     const node = (id, category, label, sub, iconSrc) => ({ id, category, label, sub, iconSrc: iconSrc || undefined });
     switch (asset.type) {
         case "AI Agent": {
+            // Local model servers (llm-app tag) are LLMs, not MCP servers.
+            const llmServers = new Set(asset.llmServers || []);
             const nodes = [
-                ...(asset.mcpServers || []).map((name, i) => node(`mcp-${i}`, "mcp", name, "MCP server", assetIconSrc(null, name))),
+                ...(asset.mcpServers || []).map((name, i) => (llmServers.has(name)
+                    ? node(`mcp-${i}`, "ai-model", name, "LLM server")
+                    : node(`mcp-${i}`, "mcp", name, "MCP server", assetIconSrc(null, name)))),
                 ...(asset.pluginNames || []).map((name, i) => node(`plugin-${i}`, "plugin", name, "Plugin", assetIconSrc(null, name))),
                 ...(asset.skillCount > 0 ? [node("skills", "skill", plural(asset.skillCount, "skill"), "Skills installed", SkillIcon)] : []),
             ];
@@ -141,7 +145,7 @@ export function buildAssetFootprint({ asset, devices = [], deviceTotal = 0, viol
     }
 
     heads.push(typeLabelOf(asset) || asset.type);
-    columns.push([{ id: "asset", category: ASSET_CATEGORY[asset.type], iconSrc: assetIconSrc(asset.type, asset.assetTagValue) || undefined, label: asset.name, sub: asset.approvalStatus || typeLabelOf(asset), status: ASSET_STATUS[asset.approvalStatus] }]);
+    columns.push([{ id: "asset", category: ASSET_CATEGORY[asset.type], iconSrc: assetIconSrc(asset.type, iconTagValueOf(asset)) || undefined, label: asset.name, sub: asset.approvalStatus || typeLabelOf(asset), status: ASSET_STATUS[asset.approvalStatus] }]);
 
     const connected = connectedColumn(asset);
     if (connected.nodes.length) {

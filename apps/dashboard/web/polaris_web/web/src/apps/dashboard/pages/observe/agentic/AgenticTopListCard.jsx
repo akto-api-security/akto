@@ -1,13 +1,13 @@
 import React from "react";
 import { Box, Button, Card, DataTable, HorizontalStack, Text } from "@shopify/polaris";
-import AssetIcon from "./AssetIcon";
+import AssetIcon, { iconTagValueOf } from "./AssetIcon";
 import InfoTooltipIcon from "@/apps/dashboard/components/shared/InfoTooltipIcon";
 
 export default function AgenticTopListCard({ title, titleTooltip, columns = [], rows = [], emptyStateText = "No data available", renderIcon, activeRows, onClearSelection }) {
     const headings = columns.map((c) => c.label);
 
     // renderIcon(row) overrides the default AssetIcon (e.g. a user icon, or null for no icon).
-    const iconFor = (row) => (renderIcon ? renderIcon(row) : <AssetIcon type={row.type} assetTagValue={row.assetTagValue} />);
+    const iconFor = (row) => (renderIcon ? renderIcon(row) : <AssetIcon type={row.type} assetTagValue={iconTagValueOf(row)} />);
 
     const tableRows = rows.length > 0
         ? rows.map((row) => {
