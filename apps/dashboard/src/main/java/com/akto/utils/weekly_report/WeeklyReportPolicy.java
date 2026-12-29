@@ -83,6 +83,16 @@ public final class WeeklyReportPolicy {
                 && category.isEnabledFor(accountId) && permits(load(), user);
     }
 
+    /** The user's role in the current product: a built-in role's enum name, or a custom role's own name. */
+    public static String roleName(int userId, int accountId) {
+        RBAC rbac = RBACDao.getCurrentRBACForUser(userId, accountId);
+        String name = rbac == null ? null : RBACDao.instance.fetchRole(rbac);
+        // Same default as RBACDao.getCurrentRoleForUser
+        if (name == null) return RBAC.Role.MEMBER.name();
+        RBAC.Role builtIn = RBAC.Role.fromName(name);
+        return builtIn == null ? name : builtIn.name();
+    }
+
     /**
      * Changes whenever what the user can see in the current product changes, and only then.
      * Null once they are no longer in the account: the user in their session can be out of date.

@@ -24,6 +24,7 @@ jest.mock('@/apps/main/labelHelper', () => ({
     isApiSecurityCategory: jest.fn(), CATEGORY_API_SECURITY: 'API Security',
     hasScopeAccess: jest.requireActual('@/apps/main/labelHelper').hasScopeAccess,
     getReportCategoryShortName: () => '', shortNameToCategory: {},
+    mapLabel: (value) => value, getDashboardCategory: () => 'API Security',
 }))
 jest.mock('../dashboard/api', () => ({ fetchPostureSnapshot: jest.fn(), fetchEndpointsCount: jest.fn() }))
 jest.mock('../issues/api', () => ({ fetchIssues: jest.fn() }))
@@ -172,7 +173,7 @@ test('a failed report cannot print the error page as a PDF', async () => {
 })
 
 test('manual download submits, polls and saves a PDF using the shared action', async () => {
-    request.mockResolvedValueOnce({ allowed: true }).mockResolvedValueOnce({ featureAccess: { ISSUES: 'READ' }, deniedActions: [] })
+    request.mockResolvedValueOnce({ allowed: true, roleName: 'DEVELOPER' }).mockResolvedValueOnce({ featureAccess: { ISSUES: 'READ' }, deniedActions: [] })
         .mockResolvedValueOnce({ jobId: 'job', status: 'IN_PROGRESS' })
         .mockResolvedValueOnce({ status: 'COMPLETED', pdf: btoa('%PDF-1.4') })
     const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
@@ -181,6 +182,7 @@ test('manual download submits, polls and saves a PDF using the shared action', a
     render(<ApiWeeklyReportView />)
     const button = await screen.findByText('Download PDF')
     await waitFor(() => expect(button.disabled).toBe(false))
+    expect(screen.getAllByText(/Role: Developer/)).toHaveLength(2)
     jest.useFakeTimers()
     try {
         await act(async () => { fireEvent.click(button) })

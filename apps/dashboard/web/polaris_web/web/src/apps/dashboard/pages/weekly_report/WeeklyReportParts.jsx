@@ -1,9 +1,12 @@
 // Shared building blocks for product weekly reports (Argus, Atlas, API Security).
-import { Fragment } from 'react'
+import { Fragment, createContext, useContext } from 'react'
+import { getRoleDisplayName } from '../settings/roles/roleUtils'
 import { SEVERITIES, fmt, fmtDate, isHidden } from './shared'
 
 export const ACCESS_DENIED = 'You don’t have access to this weekly report.'
 export const ACCESS_FAILED = 'Could not check what you have access to. Please try again.'
+/** The role the report was built for, named on every page. */
+export const ReportRole = createContext(null)
 
 const SEVERITY_LABEL = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }
 const CONTACT_EMAIL = 'support@akto.io'
@@ -37,6 +40,8 @@ export function ReportContact({ dashboardUrl }) {
 }
 
 export function ReportHeader({ page, pageCount = 2, period, customer, big, product, title }) {
+    const roleName = useContext(ReportRole)
+    const role = roleName ? ` · Role: ${getRoleDisplayName(roleName)}` : ''
     return (
         <header className={big ? 'awr-header awr-header-big' : 'awr-header'}>
             <div className="awr-brand-row">
@@ -46,7 +51,7 @@ export function ReportHeader({ page, pageCount = 2, period, customer, big, produ
                     <span className="awr-divider" />
                     <span className="awr-product">{product}</span>
                 </div>
-                <span className="awr-muted awr-small">Weekly Security Report · Page {page} of {pageCount}</span>
+                <span className="awr-muted awr-small">Weekly Security Report{role} · Page {page} of {pageCount}</span>
             </div>
             {big ? (
                 <div className="awr-title-row">
@@ -130,7 +135,7 @@ export function Highlights({ items, gap = 12 }) {
 
 /** Print pages: the report, or why there is none. state comes from useWeeklyReport. */
 export function PrintedReport({ id, state, children }) {
-    const { status, retry, report, error } = state
+    const { status, roleName, retry, report, error } = state
     if (status === 'checking') return null
     const message = status === 'denied' ? ACCESS_DENIED
         : status === 'failed' ? ACCESS_FAILED
@@ -144,7 +149,11 @@ export function PrintedReport({ id, state, children }) {
             </div>
         )
     }
-    return <div className="awr-scroll" id={id} data-report-ready="true">{children(report)}</div>
+    return (
+        <div className="awr-scroll" id={id} data-report-ready="true">
+            <ReportRole.Provider value={roleName}>{children(report)}</ReportRole.Provider>
+        </div>
+    )
 }
 
 /** The 8-week trend with its heading. wide fills the page width at the same height. */

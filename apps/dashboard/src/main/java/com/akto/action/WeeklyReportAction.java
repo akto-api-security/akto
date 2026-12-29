@@ -39,10 +39,13 @@ public class WeeklyReportAction extends UserAction {
     @Getter private String error;
 
     @Getter private boolean allowed;
+    // Printed on the report, which differs by role
+    @Getter private String roleName;
 
     public String weeklyReportAccess() {
         WeeklyReportCategory category = WeeklyReportCategory.fromContextSource(Context.contextSource.get());
         allowed = WeeklyReportPolicy.canView(getSUser(), Context.accountId.get(), category);
+        if (allowed) roleName = WeeklyReportPolicy.roleName(getSUser().getId(), Context.accountId.get());
         return SUCCESS.toUpperCase();
     }
 

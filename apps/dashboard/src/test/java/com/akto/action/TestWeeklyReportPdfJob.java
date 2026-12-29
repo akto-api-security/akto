@@ -153,6 +153,29 @@ public class TestWeeklyReportPdfJob extends ArgusScopeTestBase {
         assertFalse(canView(MEMBER));
     }
 
+    private static String roleShown(int userId) {
+        WeeklyReportAction action = action(userId, null);
+        action.weeklyReportAccess();
+        return action.getRoleName();
+    }
+
+    @Test
+    public void theAccessCheckNamesTheRoleInTheProduct() {
+        for (RBAC.Role role : RBAC.Role.values()) {
+            setRole(MEMBER, role.name());
+            assertEquals(role == RBAC.Role.NO_ACCESS ? null : role.name(), roleShown(MEMBER));
+        }
+        // Older records store the display name
+        setRole(MEMBER, RBAC.Role.MEMBER.getName());
+        assertEquals("MEMBER", roleShown(MEMBER));
+        insertCustomRole("GUARDRAIL_GUEST", "GUEST");
+        setRole(MEMBER, "GUARDRAIL_GUEST");
+        assertEquals("GUARDRAIL_GUEST", roleShown(MEMBER));
+        setRole(MEMBER, CONTEXT_SOURCE.ENDPOINT, "DEVELOPER");
+        Context.contextSource.set(CONTEXT_SOURCE.ENDPOINT);
+        assertEquals("DEVELOPER", roleShown(MEMBER));
+    }
+
     @Test
     public void accessFollowsTheRoleInEachProduct() {
         assertTrue(canView(MEMBER));
@@ -208,6 +231,16 @@ public class TestWeeklyReportPdfJob extends ArgusScopeTestBase {
         printerAnswers("COMPLETED", "pdf");
         assertRefused(action(ADMIN, jobId), UNKNOWN);
         assertTrue(saved().isEmpty());
+    }
+
+    @Test
+    public void aFinishedDownloadWithoutAPdfIsNotSaved() {
+        String jobId = start(MEMBER);
+        for (String empty : new String[] { null, "", " " }) {
+            printerAnswers("COMPLETED", empty);
+            assertEquals("SUCCESS", action(MEMBER, jobId).downloadWeeklyReportPdf());
+            assertTrue(saved().isEmpty());
+        }
     }
 
     @Test

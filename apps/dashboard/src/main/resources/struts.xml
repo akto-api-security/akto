@@ -13366,7 +13366,7 @@
                 <param name="accessType">READ</param>
             </interceptor-ref>
             <result name="SUCCESS" type="json">
-                <param name="includeProperties">^allowed</param>
+                <param name="includeProperties">^allowed,^roleName</param>
             </result>
             <result name="FORBIDDEN" type="json">
                 <param name="statusCode">403</param>

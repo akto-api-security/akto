@@ -24,6 +24,7 @@ jest.mock('@/apps/main/labelHelper', () => ({
     hasScopeAccess: jest.requireActual('@/apps/main/labelHelper').hasScopeAccess,
     isApiSecurityCategory: () => true, CATEGORY_API_SECURITY: 'API Security',
     getReportCategoryShortName: () => '', shortNameToCategory: {},
+    mapLabel: (value) => value, getDashboardCategory: () => 'API Security',
 }))
 jest.mock('../dashboard/api', () => ({
     fetchArgusPostureSummary: jest.fn(), fetchWeeklyReportCompliance: jest.fn(), fetchPostureSummary: jest.fn(),
@@ -70,6 +71,7 @@ const ROLES = {
 }
 
 let permissions
+let roleName
 const answer = (denied) => ({ featureAccess: { ISSUES: 'READ' }, deniedActions: denied.map((action) => `api/${action}`) })
 const open = (Page, denied, query = '') => {
     permissions = () => Promise.resolve(answer(denied))
@@ -89,7 +91,8 @@ beforeEach(() => {
     const store = { collectionsMap: { 7: 'support-agent' } }
     PersistStore.mockImplementation((selector) => selector(store))
     PersistStore.getState = () => store
-    request.mockImplementation(({ url }) => (url === '/api/weeklyReportAccess' ? Promise.resolve({ allowed: true }) : permissions()))
+    roleName = 'MEMBER'
+    request.mockImplementation(({ url }) => (url === '/api/weeklyReportAccess' ? Promise.resolve({ allowed: true, roleName }) : permissions()))
 
     dashboardApi.fetchArgusPostureSummary.mockResolvedValue({
         postureScore: { value: 61, delta: 2 },
@@ -273,6 +276,24 @@ describe('API Security', () => {
         cleanup()
         open(ApiWeeklyReportPrint, [...ISSUES, ...TESTS, ...INVENTORY])
         await ready()
+    })
+})
+
+describe('role in the header', () => {
+    test.each([['Argus', ArgusWeeklyReport], ['Atlas', AtlasWeeklyReport], ['API', ApiWeeklyReportPrint]])('%s names it on every page and follows a change', async (_, Page) => {
+        const { container } = open(Page, [])
+        await ready()
+        const expectOnEveryPage = (role) => {
+            const pages = container.querySelectorAll('.awr-page')
+            expect(pages.length).toBeGreaterThan(1)
+            pages.forEach((page) => expect(page.querySelector('.awr-brand-row').textContent).toContain(`· Role: ${role} · Page`))
+        }
+        expectOnEveryPage('Security Engineer')
+        // Same permissions under another role: the header must still change
+        roleName = 'Guardrail Reviewer'
+        await act(async () => { window.dispatchEvent(new Event('focus')) })
+        await ready()
+        expectOnEveryPage('Guardrail Reviewer')
     })
 })
 

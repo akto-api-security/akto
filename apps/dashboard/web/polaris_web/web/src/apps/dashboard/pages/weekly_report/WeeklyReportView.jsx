@@ -6,7 +6,7 @@ import SpinnerCentered from '../../components/progress/SpinnerCentered'
 import func from '@/util/func'
 import request from '@/util/request'
 import { useWeeklyReport } from './useWeeklyReportAccess'
-import { ACCESS_DENIED, ACCESS_FAILED } from './WeeklyReportParts'
+import { ACCESS_DENIED, ACCESS_FAILED, ReportRole } from './WeeklyReportParts'
 import { resolveWeekStart, WEEK } from './shared'
 import './styles.css'
 
@@ -45,7 +45,7 @@ async function downloadPdf(product, contextSource, fileWeek) {
 
 export default function WeeklyReportView({ product, contextSource, backUrl, access, fetchReport, Pages }) {
     const weekStart = resolveWeekStart(null)
-    const { status, retry, report, error } = useWeeklyReport(contextSource, access.allowed, fetchReport, weekStart)
+    const { status, roleName, retry, report, error } = useWeeklyReport(contextSource, access.allowed, fetchReport, weekStart)
     const allowed = status === 'allowed'
     const [downloading, setDownloading] = useState(false)
     const mounted = useRef(true)
@@ -79,7 +79,9 @@ export default function WeeklyReportView({ product, contextSource, backUrl, acce
         <Box padding="8"><SpinnerCentered /></Box>
     ) : (
         <div className="awr-scroll awr-embedded">
-            <Pages report={report} />
+            <ReportRole.Provider value={roleName}>
+                <Pages report={report} />
+            </ReportRole.Provider>
         </div>
     )
 

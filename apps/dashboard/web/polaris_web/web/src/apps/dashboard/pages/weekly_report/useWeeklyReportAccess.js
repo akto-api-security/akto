@@ -8,15 +8,15 @@ const FAILED = { status: 'failed' }
 const post = (url, contextSource) => request({ url, method: 'post', contextSource, data: {} })
 
 // Never publish the test login to the browser.
-const isAllowed = async (source) => (await post('/api/weeklyReportAccess', source))?.allowed === true
+const fetchAccess = (source) => post('/api/weeklyReportAccess', source)
 
 /**
  * What this person can call in the report's product. Not util/permissions: that allows everything when its
  * own request fails, and the report must know the difference between hidden and unavailable data.
  */
 async function loadPermissions(source) {
-    const [allowed, permissions] = await Promise.all([isAllowed(source), post('/api/fetchUserPermissions', source)])
-    if (!allowed) return DENIED
+    const [report, permissions] = await Promise.all([fetchAccess(source), post('/api/fetchUserPermissions', source)])
+    if (report?.allowed !== true) return DENIED
     const { featureAccess, deniedActions } = permissions || {}
     if (!featureAccess || typeof featureAccess !== 'object' || !Object.keys(featureAccess).length || !Array.isArray(deniedActions)) {
         return FAILED
@@ -24,13 +24,14 @@ async function loadPermissions(source) {
     const denied = new Set(deniedActions)
     return {
         status: 'allowed',
-        signature: JSON.stringify([featureAccess, deniedActions]),
+        roleName: report.roleName,
+        signature: JSON.stringify([report.roleName, featureAccess, deniedActions]),
         canCall: (...actions) => actions.every((action) => !denied.has(`api/${action}`)),
     }
 }
 
 async function loadAllowed(source) {
-    return await isAllowed(source) ? { status: 'allowed' } : DENIED
+    return (await fetchAccess(source))?.allowed === true ? { status: 'allowed' } : DENIED
 }
 
 // Checks on entry and after a tab is refocused. A failed or malformed response never counts as allowed.
@@ -89,7 +90,7 @@ export function useWeeklyReport(source, eligible, fetchReport, weekStart) {
         return () => { cancelled = true }
     }, [access, fetchReport, weekStart])
     const current = result?.access === access && result.weekStart === weekStart ? result : null
-    return { status: access.status, retry, report: current?.report || null, error: current?.error || null }
+    return { status: access.status, roleName: access.roleName, retry, report: current?.report || null, error: current?.error || null }
 }
 
 // A printer must never turn an access denial or a failed data load into a successful attachment.
