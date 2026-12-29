@@ -553,6 +553,73 @@ func TestMergePromptTurnEvents(t *testing.T) {
 	}
 }
 
+func TestMergePromptTurnEventsKeepsEveryApiRequestAsACall(t *testing.T) {
+	ev := func(name string, sec int64, attrs map[string]string) model.OtelIngestEvent {
+		attrs["prompt.id"] = "p1"
+		attrs["session.id"] = "sess-1"
+		return model.OtelIngestEvent{EventName: name, Timestamp: time.Unix(sec, 0).UTC(), Attributes: attrs}
+	}
+	batch := Batch{AccountID: 1000000, Events: []model.OtelIngestEvent{
+		ev("claude_code.user_prompt", 100, map[string]string{"prompt": "summarise report.pdf"}),
+		ev("claude_code.api_request", 101, map[string]string{"model": "claude-sonnet-5-5", "input_tokens": "5000",
+			"output_tokens": "80", "cache_read_tokens": "20000", "cache_creation_tokens": "3000", "cost_usd": "0.021"}),
+		ev("claude_code.api_request", 102, map[string]string{"model": "claude-haiku-5-5", "input_tokens": "900",
+			"output_tokens": "0", "cost_usd": "0.001"}),
+		ev("claude_code.api_request", 103, map[string]string{"model": "claude-sonnet-5-5", "input_tokens": "12000",
+			"output_tokens": "400", "speed": "fast"}),
+		ev("claude_code.assistant_response", 104, map[string]string{"response": "The report says"}),
+	}}
+	body, err := toIngestDataRequest(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req ingestDataRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatal(err)
+	}
+	if len(req.BatchData) != 1 || req.BatchData[0].Path != "/v1/messages" {
+		t.Fatalf("want one merged /v1/messages row, got %+v", req.BatchData)
+	}
+	var resp struct {
+		Model string
+		Usage map[string]int
+		Calls []model.LlmCall
+	}
+	if err := json.Unmarshal([]byte(req.BatchData[0].ResponsePayload), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Model != "claude-sonnet-5-5" {
+		t.Fatalf("model = %q", resp.Model)
+	}
+	if resp.Usage["input_tokens"] != 17900 || resp.Usage["output_tokens"] != 480 {
+		t.Fatalf("usage must total every call, got %v", resp.Usage)
+	}
+	if len(resp.Calls) != 3 || resp.Calls[0].CallID != "p1-1" || resp.Calls[2].CallID != "p1-3" {
+		t.Fatalf("calls = %+v", resp.Calls)
+	}
+	first := resp.Calls[0]
+	if first.CacheReadTokens != 20000 || first.CacheWriteTokens != 3000 || first.CostUsd == nil || *first.CostUsd != 0.021 {
+		t.Fatalf("first call = %+v", first)
+	}
+	if resp.Calls[1].Model != "claude-haiku-5-5" || resp.Calls[2].CostUsd != nil || resp.Calls[2].Speed != "fast" {
+		t.Fatalf("calls = %+v", resp.Calls)
+	}
+}
+
+func TestAnthropicMessagesResponseWritesZeroCountsWithCalls(t *testing.T) {
+	got, err := anthropicMessagesResponse("m", "", 7, 0, []model.LlmCall{{CallID: "p-1", Model: "m", InputTokens: 7}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `"output_tokens":0`) || !strings.Contains(got, `"calls":[`) {
+		t.Fatalf("got %s", got)
+	}
+	// Without calls a missing count stays out, as before.
+	if got, _ := anthropicMessagesResponse("m", "hi", 7, 0, nil); strings.Contains(got, "output_tokens") {
+		t.Fatalf("got %s", got)
+	}
+}
+
 func TestNormalizeOsType(t *testing.T) {
 	if normalizeOsType("darwin") != "mac" {
 		t.Fatal("darwin → mac")

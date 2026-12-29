@@ -6,7 +6,7 @@ import SpanSection from "./LLMSpanSection";
 import api from "./api";
 import { enrichRow, traceSummaryState } from "./utils";
 import { SUMMARY_STATE_TEXT } from "./LLMCellRenderers";
-import { formatDurationMs, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
+import { formatDurationMs, truncate, tokenTooltip } from "./constants";
 import { TraceGuardrailEventsLink, withEventVerdicts } from "./GuardrailVerdict";
 import { fetchTraceGuardrailEvents } from "../agentic/agenticObserveApi";
 import { isEndpointSecurityCategory } from "../../../../main/labelHelper";
@@ -255,7 +255,7 @@ export default function TraceDetailView({ trace, currDateRange, initialSpans }) 
         { label: "Model",           value: trace._model },
         { label: "User",            value: trace.userName },
         { label: "Duration",        value: formatDurationMs(trace.durationMs) },
-        { label: "Tokens in / out", value: `${(trace._inputTokens || 0).toLocaleString("en-US")} / ${(trace._outputTokens || 0).toLocaleString("en-US")}`, tooltip: TOKEN_ESTIMATE_TOOLTIP },
+        { label: "Tokens in / out", value: `${(trace._inputTokens || 0).toLocaleString("en-US")} / ${(trace._outputTokens || 0).toLocaleString("en-US")}`, tooltip: tokenTooltip(trace.cachedInputTokens) },
     ];
 
     return (

@@ -21,6 +21,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -50,6 +51,12 @@ public class ElasticSearchClient extends SearchClient {
     private static final String AGG_IN_TOKENS           = "inTokens";
     private static final String AGG_OUT_TOKENS          = "outTokens";
     private static final String AGG_FIRST_HIT           = "firstHit";
+    private static final String AGG_MODEL_HIT           = "modelHit";
+    // What ChatGPT's request asks for; its answer names the model that really ran.
+    private static final String AUTO_MODEL              = "auto";
+    private static final String AGG_USED_MODELS         = "usedModels";
+    private static final String AGG_NAMES               = "names";
+    private static final String KEY_USED_MODELS         = "usedModels";
     private static final String AGG_TOTAL_SESSIONS      = "totalSessions";
     private static final String AGG_TOTAL_INPUT_TOKENS  = "totalInputTokens";
     private static final String AGG_TOTAL_OUTPUT_TOKENS = "totalOutputTokens";
@@ -144,6 +151,7 @@ public class ElasticSearchClient extends SearchClient {
                 .put("importedEnd", new JSONObject().put("max", new JSONObject().put("field", "importedSpan.endTimeMillis")))
                 .put(AGG_IN_TOKENS,   new JSONObject().put("sum", new JSONObject().put("field", AgentQueryRecord.F_INPUT_TOKENS)))
                 .put(AGG_OUT_TOKENS,  new JSONObject().put("sum", new JSONObject().put("field", AgentQueryRecord.F_OUTPUT_TOKENS)))
+                .put(KEY_CACHED_INPUT, sumAgg(KEY_CACHED_INPUT))
                 .put(KEY_MSG_COUNT,   new JSONObject().put("cardinality", new JSONObject().put("field", AgentQueryRecord.F_TRACE_ID_KW)))
                 // Boolean fields aggregate as 0/1 — max is 1 (true) as soon as any span in the
                 // session tripped a guardrail. Sessions with no guardrail-evaluated spans at all
@@ -194,6 +202,14 @@ public class ElasticSearchClient extends SearchClient {
                         .put("size", 1)
                         .put("sort", new JSONArray().put(new JSONObject().put(AgentQueryRecord.F_TIMESTAMP, new JSONObject().put("order", "asc"))))
                         .put("_source", sessionHitSource)))));
+            if (Boolean.TRUE.equals(atlasTrafficFilter)) {
+                // The row shows the most recent model; usedModels lists every model the session's calls ran on.
+                subAggs.put(AGG_MODEL_HIT, sessionModelHitAgg("desc", 10));
+                subAggs.put(AGG_USED_MODELS, new JSONObject()
+                    .put("nested", new JSONObject().put("path", "calls"))
+                    .put("aggs", new JSONObject().put(AGG_NAMES, new JSONObject()
+                        .put("terms", new JSONObject().put("field", "calls.model").put("size", 20)))));
+            }
 
             if (sessionsLimit > 0) {
                 // ── Paginated path: terms agg sorted by latest activity globally ──────
@@ -405,7 +421,7 @@ public class ElasticSearchClient extends SearchClient {
         long latestTs = asLong(last.get(AgentQueryRecord.F_TIMESTAMP));
         long traceEnd = latestTs;
 
-        long sumIn = 0, sumOut = 0;
+        long sumIn = 0, sumOut = 0, sumCached = 0;
         boolean hasGuardrail = false;
         java.util.LinkedHashSet<String> guardrailPolicies = new java.util.LinkedHashSet<>();
         LinkedHashMap<String, java.util.LinkedHashSet<String>> topicHierarchy = new LinkedHashMap<>();
@@ -418,6 +434,7 @@ public class ElasticSearchClient extends SearchClient {
             }
             sumIn  += asLong(d.get(AgentQueryRecord.F_INPUT_TOKENS));
             sumOut += asLong(d.get(AgentQueryRecord.F_OUTPUT_TOKENS));
+            sumCached += asLong(d.get(KEY_CACHED_INPUT));
             if (Boolean.TRUE.equals(d.get(AgentQueryRecord.F_GUARDRAIL_VIOLATED))) hasGuardrail = true;
             String policy = strVal(d.get(AgentQueryRecord.F_GUARDRAIL_POLICY));
             if (!policy.isEmpty()) guardrailPolicies.add(policy);
@@ -438,11 +455,17 @@ public class ElasticSearchClient extends SearchClient {
         row.put(AgentQueryRecord.F_INPUT_TOKENS,  sumIn);
         row.put(AgentQueryRecord.F_OUTPUT_TOKENS, sumOut);
         row.put(KEY_TOTAL_TOKENS, sumIn + sumOut);
+        row.put(KEY_CACHED_INPUT, sumCached);
         row.put(KEY_HAS_ACTIVE_GUARDRAIL, hasGuardrail);
         row.put(KEY_GUARDRAIL_POLICIES, new ArrayList<>(guardrailPolicies));
         Map<String, Object> promptSource = importedRoot == null ? first : importedRoot;
         row.put(AgentQueryRecord.F_QUERY_PAYLOAD,      promptSource.get(AgentQueryRecord.F_QUERY_PAYLOAD));
         row.put(AgentQueryRecord.F_RESPONSE_PAYLOAD,   firstResponseWithModel(groupDocs, promptSource));
+        // Same rule as the sessions table: Atlas rows show the most recent model.
+        if (Boolean.TRUE.equals(first.get("isAtlasTraffic"))) {
+            String model = latestModel(groupDocs);
+            if (!model.isEmpty()) row.put(KEY_MODEL, model);
+        }
         if (importedRoot != null) {
             row.put("importedSpan", importedRoot.get("importedSpan"));
         }
@@ -457,6 +480,18 @@ public class ElasticSearchClient extends SearchClient {
             row.put(KEY_TOPIC_HIERARCHY, hierarchyOut);
         }
         return row;
+    }
+
+    /** The most recent model in docs sorted oldest first; "auto" only when no real model is named. */
+    static String latestModel(List<Map<String, Object>> docsAscByTime) {
+        String fallback = "";
+        for (int i = docsAscByTime.size() - 1; i >= 0; i--) {
+            String model = extractModel(strVal(docsAscByTime.get(i).get(AgentQueryRecord.F_RESPONSE_PAYLOAD)));
+            if (model.isEmpty()) continue;
+            if (!AUTO_MODEL.equals(model)) return model;
+            fallback = model;
+        }
+        return fallback;
     }
 
     private static Object firstResponseWithModel(List<Map<String, Object>> groupDocs, Map<String, Object> fallback) {
@@ -528,7 +563,7 @@ public class ElasticSearchClient extends SearchClient {
                 .put(AGG_TOP_USERS, new JSONObject()
                     .put("terms", new JSONObject().put("field", AgentQueryRecord.F_USER_NAME_KW).put("size", 10))
                     .put("aggs", tokenSubAggs()))
-                .put(AGG_TOP_MODELS, sessionModelSampleAgg())
+                .put(AGG_TOP_MODELS, sessionModelSampleAgg(Boolean.TRUE.equals(atlasTrafficFilter)))
                 .put(AGG_USER_BREAKDOWN, new JSONObject()
                     .put("terms", new JSONObject()
                         .put("field", AgentQueryRecord.F_USER_NAME_KW)
@@ -1489,11 +1524,11 @@ public class ElasticSearchClient extends SearchClient {
     }
 
     /**
-     * Terms agg over the most recent MODEL_SESSION_SAMPLE sessions, each carrying the earliest
-     * document that actually names a model. Only responsePayload is pulled back — the model is
-     * parsed out of it in {@link #parseTopModels}.
+     * Terms agg over the most recent MODEL_SESSION_SAMPLE sessions, each carrying documents
+     * that name a model: the latest ones for Atlas, the earliest otherwise, matching the sessions
+     * table. Only responsePayload is pulled back — the model is parsed out in {@link #parseTopModels}.
      */
-    private static JSONObject sessionModelSampleAgg() throws JSONException {
+    private static JSONObject sessionModelSampleAgg(boolean latest) throws JSONException {
         return new JSONObject()
             .put("terms", new JSONObject()
                 .put("field", AgentQueryRecord.F_SESSION_IDENTIFIER_KW)
@@ -1501,20 +1536,24 @@ public class ElasticSearchClient extends SearchClient {
                 .put("order", new JSONObject().put(KEY_LATEST_TS, "desc")))
             .put("aggs", new JSONObject()
                 .put(KEY_LATEST_TS, new JSONObject().put("max", new JSONObject().put("field", AgentQueryRecord.F_TIMESTAMP)))
-                .put(AGG_FIRST_HIT, new JSONObject()
-                    .put("filter", new JSONObject().put("match_phrase", new JSONObject()
-                        .put(AgentQueryRecord.F_RESPONSE_PAYLOAD, "model")))
-                    .put("aggs", new JSONObject().put("hit", new JSONObject().put("top_hits", new JSONObject()
-                        .put("size", 1)
-                        .put("sort", new JSONArray().put(new JSONObject().put(AgentQueryRecord.F_TIMESTAMP, new JSONObject().put("order", "asc"))))
-                        .put("_source", new JSONArray().put(AgentQueryRecord.F_RESPONSE_PAYLOAD)))))));
+                .put(AGG_MODEL_HIT, latest ? sessionModelHitAgg("desc", 10) : sessionModelHitAgg("asc", 1)));
+    }
+
+    private static JSONObject sessionModelHitAgg(String order, int size) throws JSONException {
+        return new JSONObject()
+            .put("filter", new JSONObject().put("match_phrase", new JSONObject()
+                .put(AgentQueryRecord.F_RESPONSE_PAYLOAD, "model")))
+            .put("aggs", new JSONObject().put("hit", new JSONObject().put("top_hits", new JSONObject()
+                .put("size", size)
+                .put("sort", new JSONArray().put(new JSONObject().put(AgentQueryRecord.F_TIMESTAMP, new JSONObject().put("order", order))))
+                .put("_source", new JSONArray().put(AgentQueryRecord.F_RESPONSE_PAYLOAD)))));
     }
 
     /**
-     * Tallies unique sessions per model from {@link #sessionModelSampleAgg()} and returns the
+     * Tallies unique sessions per model from {@link #sessionModelSampleAgg} and returns the
      * top TOP_N_MODELS as {KEY_MODEL, KEY_COUNT} rows, highest first.
      */
-    private static List<Map<String, Object>> parseTopModels(JSONObject aggsResult) throws JSONException {
+    static List<Map<String, Object>> parseTopModels(JSONObject aggsResult) throws JSONException {
         List<Map<String, Object>> out = new ArrayList<>();
         if (aggsResult == null) return out;
         JSONObject agg = aggsResult.optJSONObject(AGG_TOP_MODELS);
@@ -1526,9 +1565,7 @@ public class ElasticSearchClient extends SearchClient {
         for (int i = 0; i < buckets.length(); i++) {
             JSONObject b = buckets.optJSONObject(i);
             if (b == null) continue;
-            JSONObject src = firstHitSource(b);
-            if (src == null) continue;
-            String model = extractModel(src.optString(AgentQueryRecord.F_RESPONSE_PAYLOAD, ""));
+            String model = firstModel(b.optJSONObject(AGG_MODEL_HIT));
             if (model.isEmpty()) continue;
             sessionsByModel.merge(model, 1L, Long::sum);
         }
@@ -1567,6 +1604,22 @@ public class ElasticSearchClient extends SearchClient {
         JSONArray topHits = hits != null ? hits.optJSONArray("hits") : null;
         if (topHits == null || topHits.length() == 0) return null;
         return topHits.getJSONObject(0).optJSONObject("_source");
+    }
+
+    /** The first model the hits name, "auto" only when no real one is named; "" when none is. */
+    static String firstModel(JSONObject modelAgg) throws JSONException {
+        if (modelAgg == null) return "";
+        JSONObject hits = modelAgg.getJSONObject("hit").getJSONObject("hits");
+        JSONArray topHits = hits.getJSONArray("hits");
+        String fallback = "";
+        for (int i = 0; i < topHits.length(); i++) {
+            JSONObject source = topHits.getJSONObject(i).getJSONObject("_source");
+            String model = extractModel(source.optString(AgentQueryRecord.F_RESPONSE_PAYLOAD, ""));
+            if (model.isEmpty()) continue;
+            if (!AUTO_MODEL.equals(model)) return model;
+            fallback = model;
+        }
+        return fallback;
     }
 
     /**
@@ -1653,6 +1706,7 @@ public class ElasticSearchClient extends SearchClient {
             row.put(AgentQueryRecord.F_INPUT_TOKENS,  inTokens);
             row.put(AgentQueryRecord.F_OUTPUT_TOKENS, outTokens);
             row.put(KEY_TOTAL_TOKENS,                inTokens + outTokens);
+            row.put(KEY_CACHED_INPUT, subAggLong(bucket, KEY_CACHED_INPUT));
             // No traceId on any doc -> fall back to raw doc count (matches fetchMessages, which
             // can't group untraced spans into an existing trace when the session has none at all,
             // so it shows one row per doc there too).
@@ -1673,6 +1727,16 @@ public class ElasticSearchClient extends SearchClient {
                 row.put(AgentQueryRecord.F_TRACE_ID,            src.optString(AgentQueryRecord.F_TRACE_ID,            ""));
                 JSONObject importedSpan = src.optJSONObject("importedSpan");
                 if (importedSpan != null) row.put("importedSpan", jsonObjectToMap(importedSpan));
+            }
+
+            String latestModel = firstModel(bucket.optJSONObject(AGG_MODEL_HIT));
+            if (!latestModel.isEmpty()) row.put(KEY_MODEL, latestModel);
+            JSONObject usedModels = bucket.optJSONObject(AGG_USED_MODELS);
+            if (usedModels != null) {
+                LinkedHashSet<String> models = new LinkedHashSet<>();
+                if (!latestModel.isEmpty()) models.add(latestModel);
+                models.addAll(extractBucketKeyList(usedModels.optJSONObject(AGG_NAMES)));
+                row.put(KEY_USED_MODELS, new ArrayList<>(models));
             }
 
             // Extract topic hierarchy: domain → [subDomain1, subDomain2, ...].

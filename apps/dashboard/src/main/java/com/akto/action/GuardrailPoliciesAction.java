@@ -598,6 +598,9 @@ public class GuardrailPoliciesAction extends UserAction {
         if (p.getBlockedHosts() != null) {
             updates.add(Updates.set("blockedHosts", p.getBlockedHosts()));
         }
+        if (p.getBlockedModels() != null) {
+            updates.add(Updates.set("blockedModels", p.getBlockedModels()));
+        }
         if (p.getIgnorePhrases() != null) {
             updates.add(Updates.set("ignorePhrases", p.getIgnorePhrases()));
         }
@@ -619,6 +622,7 @@ public class GuardrailPoliciesAction extends UserAction {
         updates.add(Updates.set("blockPersonalAccounts", p.isBlockPersonalAccounts()));
         updates.add(Updates.set("blockPublicShare", p.isBlockPublicShare()));
         updates.add(Updates.set("blockedHostsAllowOnly", p.isBlockedHostsAllowOnly()));
+        updates.add(Updates.set("blockedModelsAllowOnly", p.isBlockedModelsAllowOnly()));
         updates.add(Updates.set("skipEnterpriseAccounts", p.isSkipEnterpriseAccounts()));
         if (StringUtils.isNotBlank(p.getBehaviour())) {
             updates.add(Updates.set("behaviour", p.getBehaviour()));

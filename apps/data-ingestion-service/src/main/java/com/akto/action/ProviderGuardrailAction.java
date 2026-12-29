@@ -53,6 +53,8 @@ public class ProviderGuardrailAction extends ActionSupport {
     private static final String SESSION_HEADER = INSTALLER_HEADER_PREFIX + "akto_session_id";
     private static final String MESSAGE_HEADER = INSTALLER_HEADER_PREFIX + "akto_message_id";
     private static final String USER_EMAIL_HEADER = INSTALLER_HEADER_PREFIX + "user_email";
+    // Same model header the CLI hooks send, so a model policy matches webhook traffic too.
+    private static final String MODEL_HEADER = INSTALLER_HEADER_PREFIX + "model";
     private static final String MCP_TOOL_PREFIX = "mcp__";
     private static final String MCP_SEPARATOR = "__";
     private static final String MCP_SERVER_TAG_VALUE = "MCP Server";
@@ -318,6 +320,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         putIfPresent(requestHeaders, SESSION_HEADER, frame.sessionId);
         putIfPresent(requestHeaders, MESSAGE_HEADER, traceId);
         putIfPresent(requestHeaders, USER_EMAIL_HEADER, extractEmail(frame.actor));
+        putIfPresent(requestHeaders, MODEL_HEADER, frame.model);
 
         Map<String, Object> responseHeaders = new HashMap<>();
         responseHeaders.put("content-type", "application/json");
