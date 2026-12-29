@@ -2157,10 +2157,35 @@ public class HttpCallParser {
 
         loggerMaker.infoAndAddToDb("Storing agent query data " + record.toString());
         String payload = httpResponseParam.getRequestParams().getPayload();
-        if (payload != null && payload.length() > 3) {
+        if ((payload != null && payload.length() > 3)
+                || hasCursorResponseModel(record, httpResponseParam, tagsMap)) {
             loggerMaker.info("Actually storing agent record" + record.getSpanId());
             PayloadRedaction.storeAgentRecord(record, httpResponseParam, dataActor::storeAgentQueryData);
         }
+    }
+
+    static final String CLAUDE_USAGE_EVENT = "TranscriptUsage";
+    static final String MODEL_SWITCH_EVENT = "PostModelSwitch";
+
+    /**
+     * Background events of the Claude hooks, not API calls: the token usage of an earlier turn (sent by
+     * the agent gateway) and a model switch. Returns the event name, or null for any other traffic.
+     */
+    public static String agentControlEvent(Map<String, List<String>> headers) {
+        if (CLAUDE_USAGE_EVENT.equals(getHeaderValue(headers, "x-claude-hook"))) return CLAUDE_USAGE_EVENT;
+        if (MODEL_SWITCH_EVENT.equals(getHeaderValue(headers, "x-claudecli-hook"))) return MODEL_SWITCH_EVENT;
+        return null;
+    }
+
+    static boolean hasCursorResponseModel(AgentQueryRecord record, HttpResponseParams params,
+                                          Map<String, String> tagsMap) {
+        if (!record.getIsAtlasTraffic() || !"cursor".equals(tagsMap.get(Constants.AI_AGENT_APP_NAME))
+                || !"afterAgentResponse".equals(getHeaderValue(params.getRequestParams().getHeaders(), "x-cursor-hook"))) {
+            return false;
+        }
+        Map<String, Object> response = JSONUtils.getMap(record.getResponsePayload());
+        Object model = response == null ? null : response.get("model");
+        return model instanceof String && !((String) model).trim().isEmpty();
     }
 
     public List<HttpResponseParams> filterHttpResponseParams(List<HttpResponseParams> httpResponseParamsList, AccountSettings accountSettings) {
@@ -2174,6 +2199,15 @@ public class HttpCallParser {
         Pattern regexPattern = Utils.createRegexPatternFromList(redundantList);
         Map<String, List<ExecutorNode>> executorNodesMap = ParseAndExecute.createExecutorNodeMap(apiCatalogSync.advancedFilterMap);
         for (HttpResponseParams httpResponseParam: httpResponseParamsList) {
+
+            // Not API traffic: no metrics, filters, collection or endpoint. Usage only joins its turn's trace.
+            String controlEvent = agentControlEvent(httpResponseParam.getRequestParams().getHeaders());
+            if (controlEvent != null) {
+                if (CLAUDE_USAGE_EVENT.equals(controlEvent)) {
+                    captureAgentTrace(httpResponseParam, parseTagsMap(httpResponseParam.getTags()));
+                }
+                continue;
+            }
 
             // WebSocket traffic bypasses HTTP-specific filters (status codes, content-types, etc.)
             // but still goes through collection ID assignment

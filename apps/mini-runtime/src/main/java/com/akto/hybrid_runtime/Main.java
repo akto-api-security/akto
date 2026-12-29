@@ -1180,6 +1180,10 @@ public class Main {
                 // send to protobuf kafka topic (separate from central kafka)
                 //loggerMaker.infoAndAddToDb("Sending " + accWiseResponse.size() +" records to protobuf kafka topic");
                 for (HttpResponseParams httpResponseParams: accWiseResponse) {
+                    // Hook background events (usage, model switch) are not traffic to analyse.
+                    if (HttpCallParser.agentControlEvent(httpResponseParams.getRequestParams().getHeaders()) != null) {
+                        continue;
+                    }
                     try {
                         sendToProtobufKafka(httpResponseParams, accountInfo);
                     } catch (Exception e) {
