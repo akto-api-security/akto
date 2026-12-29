@@ -7,10 +7,12 @@ import com.mongodb.BasicDBObject;
 import org.junit.Test;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 
 public class ProviderGuardrailActionTest {
     private final ProviderGuardrailAction action = new ProviderGuardrailAction();
@@ -75,5 +77,54 @@ public class ProviderGuardrailActionTest {
                             + "{'type':'tool_result','content':'external output'}" + extra + "]}]}"));
             assertFalse(tags(frame, null).containsKey("event_type"));
         }
+    }
+
+    private BasicDBObject metadata(ParsedRequest frame, ParsedRequest.ToolCall call, Map<String, Object> payload) {
+        return BasicDBObject.parse((String) action.buildEnvelope(frame, call, payload, "{}", "trace").get("metadata"));
+    }
+
+    private static final String FIRST_ASK = "{'role':'user','content':[{'type':'text','text':'list PRs'}]}";
+    private static final String TOOL_USE = "{'role':'assistant','content':[{'type':'tool_use','id':'t1',"
+            + "'tool_name':'Bash','input':{'command':'gh pr list'}}]}";
+
+    private static ParsedRequest frame(String type, String... messages) {
+        return new ClaudeAdapter().parse(BasicDBObject.parse(
+                "{'type':'" + type + "','messages':[" + String.join(",", messages) + "]}"));
+    }
+
+    @Test
+    public void detectionCanTieACallAndItsResultToTheAsk() {
+        action.setProvider("claude");
+        ParsedRequest ask = frame("prompt", FIRST_ASK);
+        ParsedRequest proposal = frame("tool_call", FIRST_ASK, TOOL_USE);
+        ParsedRequest results = frame("prompt", FIRST_ASK, TOOL_USE, "{'role':'user','content':[{'type':'tool_result',"
+                + "'tool_use_id':'t1','tool_name':'Bash','is_error':true,'content':'AccessDenied'}]}");
+
+        BasicDBObject call = metadata(proposal, proposal.toolCalls.get(0), Collections.emptyMap());
+        assertEquals(ask.turnKey, call.get("turn_key"));
+        assertEquals("gh pr list", ((Map<?, ?>) call.get("tool_input")).get("command"));
+
+        BasicDBObject answered = metadata(results, null, results.input);
+        assertEquals(ask.turnKey, answered.get("turn_key"));
+        assertEquals("t1", ((Map<?, ?>) ((List<?>) answered.get("tool_results")).get(0)).get("tool_use_id"));
+        // Only the guardrails call about new input carries results, not the step ingested as traffic.
+        assertFalse(metadata(results, null, results.step.request).containsKey("tool_results"));
+    }
+
+    @Test
+    public void aNewAskCarriesThePreviousReplyAndItsOwnTurn() {
+        action.setProvider("claude");
+        String reply = "{'role':'assistant','content':'Shall I merge it?'}";
+        String nextAsk = "{'role':'user','content':'yes, go ahead'}";
+        ParsedRequest first = frame("prompt", FIRST_ASK);
+        ParsedRequest second = frame("prompt", FIRST_ASK, reply, nextAsk);
+
+        BasicDBObject meta = metadata(second, null, second.input);
+        Map<?, ?> previous = (Map<?, ?>) meta.get("previous_turn");
+        assertEquals("Shall I merge it?", previous.get("reply"));
+        assertEquals(first.turnKey, previous.get("turn_key"));
+        assertNotEquals(first.turnKey, meta.get("turn_key"));
+        // After compaction the message count repeats; the text still tells the turns apart.
+        assertNotEquals(first.turnKey, frame("prompt", nextAsk).turnKey);
     }
 }

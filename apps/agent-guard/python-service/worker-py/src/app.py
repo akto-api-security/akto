@@ -20,6 +20,8 @@ import scan_diag
 from constants import get_default_config, get_enrichment_config
 from model_map import build_arbiter
 from ocr import handle_ocr
+from rogue_agent import MAX_BODY_BYTES as MAX_ROGUE_AGENT_BODY_BYTES
+from rogue_agent import evaluate_rogue_agent
 from scan_handler import scan_payload, scanners_metadata
 from settings import is_on, settings
 from token_usage import collect_usage
@@ -216,6 +218,17 @@ async def guardrails_llm_session(body: GuardrailsLLMRequest):
     """The session risk summary. Also runs after the turn, so it gets the larger reply ceiling, but
     the summary feeds the next turn's verdict, so it always stays on the core model."""
     return await _run_guardrails_llm(body, "/guardrails/llm/session", relaxed=True)
+
+
+@app.post("/guardrails/rogue-agent")
+async def rogue_agent(request: Request):
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > MAX_ROGUE_AGENT_BODY_BYTES:
+            return JSONResponse(status_code=413, content={"verdict": "unavailable", "outcome": "payload_too_large"})
+        raw.extend(chunk)
+    status, result = await evaluate_rogue_agent(bytes(raw))
+    return JSONResponse(status_code=status, content=result)
 
 
 @app.post("/guardrails/llm/verify")

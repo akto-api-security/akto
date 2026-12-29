@@ -3,6 +3,10 @@ package com.akto.action.guardrail;
 import com.akto.utils.HarnessContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -75,6 +79,7 @@ public class ClaudeAdapter implements ProviderAdapter {
                 return frame;
             }
             frame.userTurns = countUserTurns(msgs);
+            frame.turnKey = turnKey(msgs);
             msgs = msgs.subList(msgs.size() - 1, msgs.size());
             List<ParsedRequest.ToolCall> calls = collectToolCalls(msgs);
             frame.toolCalls = calls.isEmpty() ? null : calls;
@@ -117,6 +122,7 @@ public class ClaudeAdapter implements ProviderAdapter {
 
     private void buildStep(ParsedRequest frame, List<Object> msgs) {
         frame.userTurns = countUserTurns(msgs);
+        frame.turnKey = turnKey(msgs);
         int end = msgs.size() - 1;
         while (end >= 0 && !isAssistant(msgs.get(end))) {
             end--;
@@ -137,6 +143,7 @@ public class ClaudeAdapter implements ProviderAdapter {
         List<Object> reply = msgs.subList(start, end + 1);
         ParsedRequest.Step step = new ParsedRequest.Step();
         step.turn = countUserTurns(msgs.subList(0, start));
+        step.turnKey = turnKey(msgs.subList(0, start));
         step.request = side(USER, msgs.subList(inputStart, start), null);
         step.response = side(ASSISTANT, reply, frame.model);
         step.toolCalls = collectToolCalls(reply);
@@ -175,6 +182,28 @@ public class ClaudeAdapter implements ProviderAdapter {
             }
         }
         return out;
+    }
+
+    /** A short hash of the latest new user message, or null when there is none. */
+    @SuppressWarnings("unchecked")
+    private String turnKey(List<Object> msgs) {
+        for (int i = msgs.size() - 1; i >= 0; i--) {
+            Object msg = msgs.get(i);
+            if (msg instanceof Map && USER.equals(stringOrEmpty(((Map<String, Object>) msg).get("role")))
+                    && isNewUserMessage(((Map<String, Object>) msg).get("content"))) {
+                return sha256(flatten(msgs.subList(i, i + 1), true)).substring(0, 16);
+            }
+        }
+        return null;
+    }
+
+    private static String sha256(String text) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            return String.format("%064x", new BigInteger(1, hash));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @SuppressWarnings("unchecked")

@@ -1996,8 +1996,7 @@ func (s *Service) fetchAndParsePolicies() ([]types.Policy, map[string]*types.Aud
 	if err := json.Unmarshal(rawGuardrailPolicies, &response); err != nil {
 		s.logger.Error("Failed to parse guardrail policies",
 			zap.Error(err),
-			zap.Int("size", len(rawGuardrailPolicies)),
-			zap.String("rawResponsePreview", string(rawGuardrailPolicies[:min(len(rawGuardrailPolicies), 500)])))
+			zap.Int("size", len(rawGuardrailPolicies)))
 		return nil, nil, nil, false, nil, nil, nil, auditDecisions{}, fmt.Errorf("failed to parse guardrail policies: %w", err)
 	}
 

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/akto-api-security/guardrails-service/models"
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
 	"github.com/akto-api-security/guardrails-service/pkg/config"
+	"github.com/akto-api-security/guardrails-service/pkg/drift"
 	"github.com/akto-api-security/guardrails-service/pkg/filecache"
 	"github.com/akto-api-security/guardrails-service/pkg/fileprocessor"
 	"github.com/akto-api-security/guardrails-service/pkg/metrics"
@@ -28,14 +30,17 @@ import (
 // policy fetch already runs under. The body field is untrusted, so cache
 // partitioning, metrics, and logging must key off a deployment-owned identity;
 // the body value survives only when neither source is available (local/dev).
-func applyAuthenticatedAccount(c *gin.Context, params *models.ValidateRequestParams) {
+// The return value contains only an authenticated or deployment-owned account.
+func applyAuthenticatedAccount(c *gin.Context, params *models.ValidateRequestParams) string {
 	if acct, ok := auth.AccountIDFromContext(c); ok {
 		params.AktoAccountID = strconv.Itoa(acct)
-		return
+		return params.AktoAccountID
 	}
-	if acct := auth.AccountIDFromServiceToken(); acct != "" {
+	acct := auth.AccountIDFromServiceToken()
+	if acct != "" {
 		params.AktoAccountID = acct
 	}
+	return acct
 }
 
 // ValidationHandler handles validation requests
@@ -49,6 +54,16 @@ type ValidationHandler struct {
 	// fileCache remembers inspected, allowed files; nil turns it off. policyFingerprint scopes
 	// its entries to the policies that apply, so a policy change misses the cache.
 	fileCache         filecache.Store
+	driftStore        traceStateRecorder
+	taskCapture       *drift.TaskCapture
+	intentGate        toolGate
+	traceAuditor      traceAuditor
+	rogueAgentOn      func() bool
+	rogueAgentPolicy  func(string, string, validator.RogueAgentScope) (string, []drift.PolicyGroup)
+	pathSkipped       func(requestHeaders, path string) bool
+	marks             findingMarks
+	reportFinding     func(context.Context, rogueFinding) error
+	recordSkip        mcp.SkipRecorder
 	policyFingerprint policyFingerprint
 	// validateFileChunk checks one chunk of a file's text (validator.Service.ValidateRequest).
 	validateFileChunk fileRequestValidator
@@ -61,7 +76,7 @@ type policyGate func(contextSource, requestHeaders, tag string) (bool, error)
 type policyFingerprint func(contextSource, requestHeaders, tag string) (string, error)
 
 // NewValidationHandler creates a new validation handler
-func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store) *ValidationHandler {
+func NewValidationHandler(validatorService *validator.Service, logger *zap.Logger, cfg *config.Config, fileRegistry *fileprocessor.Registry, acc *metrics.Accumulator, fileCache filecache.Store, driftStore *drift.StateStore, taskCapture *drift.TaskCapture, intentGate *drift.IntentGate, auditor *drift.TraceAuditor) *ValidationHandler {
 	h := &ValidationHandler{
 		validatorService: validatorService,
 		logger:           logger,
@@ -69,8 +84,22 @@ func NewValidationHandler(validatorService *validator.Service, logger *zap.Logge
 		fileRegistry:     fileRegistry,
 		metrics:          acc,
 		fileCache:        fileCache,
+		taskCapture:      taskCapture,
+		reportFinding:    reportRogueThreat,
+	}
+	if driftStore != nil {
+		h.driftStore = driftStore
+	}
+	if intentGate != nil {
+		h.intentGate = intentGate
+	}
+	if auditor != nil {
+		h.traceAuditor = auditor
 	}
 	if validatorService != nil {
+		h.rogueAgentOn = validatorService.RogueAgentConfigured
+		h.rogueAgentPolicy = validatorService.RogueAgentPolicies
+		h.pathSkipped = validatorService.SkipsPath
 		h.policyGate = validatorService.HasApplicablePolicies
 		h.policyFingerprint = validatorService.ApplicablePoliciesFingerprint
 		h.validateFileChunk = validatorService.ValidateRequest
@@ -149,6 +178,16 @@ func (h *ValidationHandler) IngestData(c *gin.Context) {
 	})
 }
 
+// driftAccount is the account detection runs under: the caller's verified account, else the
+// deployment's, as for policies and threat reports. A client-supplied id is never used.
+func driftAccount(c *gin.Context) int {
+	if account, ok := auth.AccountIDFromContext(c); ok {
+		return account
+	}
+	account, _ := strconv.Atoi(auth.AccountIDFromServiceToken())
+	return account
+}
+
 // ValidateRequest validates a single request payload
 func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 	start := time.Now()
@@ -170,6 +209,15 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 
 	if req.ActivityID != "" {
 		h.checkHumanApprovalStatus(c, req.ActivityID)
+		return
+	}
+
+	check := h.observeEndpointHook(c.Request.Context(), driftAccount(c), &req, "", false)
+
+	// A failed tool call has already run. Its hook is sent only so detection sees the failure, so
+	// no other rule reads it.
+	if drift.IsToolFailure(req.Tag, req.RequestHeaders) {
+		c.JSON(http.StatusOK, &mcp.ValidationResult{Allowed: true})
 		return
 	}
 
@@ -242,6 +290,8 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 		})
 		return
 	}
+
+	result, activityID = check.apply(result, activityID)
 
 	h.logger.Info("ValidateRequest - completed",
 		zap.String("path", req.Path),
@@ -446,6 +496,7 @@ func (h *ValidationHandler) ValidateResponse(c *gin.Context) {
 	if responseBody == "" {
 		responseBody = req.LegacyPayload
 	}
+	h.observeEndpointHook(c.Request.Context(), driftAccount(c), &req, responseBody, true)
 	if responseBody == "" {
 		h.logger.Error("ValidateResponse - missing response body",
 			zap.Int64("latencyMs", time.Since(start).Milliseconds()))

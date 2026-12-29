@@ -18,6 +18,7 @@ import (
 	"github.com/akto-api-security/guardrails-service/pkg/auth"
 	"github.com/akto-api-security/guardrails-service/pkg/config"
 	"github.com/akto-api-security/guardrails-service/pkg/dbabstractor"
+	"github.com/akto-api-security/guardrails-service/pkg/drift"
 	"github.com/akto-api-security/guardrails-service/pkg/filecache"
 	"github.com/akto-api-security/guardrails-service/pkg/fileprocessor"
 	"github.com/akto-api-security/guardrails-service/pkg/kafka"
@@ -98,16 +99,18 @@ func main() {
 		logger.Fatal("Failed to initialize validator service", zap.Error(err))
 	}
 
+	var recordSkip mcp.SkipRecorder
 	if skipreport.Enabled() {
 		reporter := skipreport.New(threatapi.NewClient(), logger, auth.AccountIDFromServiceToken())
-		mcp.SetSkipRecorder(reporter.Record)
+		recordSkip = reporter.Record
+		mcp.SetSkipRecorder(recordSkip)
 		go reporter.Run(context.Background())
 	}
 
 	if cfg.KafkaEnabled {
 		runKafkaConsumer(cfg, validatorService, logger)
 	} else {
-		runHTTPServer(cfg, validatorService, logger)
+		runHTTPServer(cfg, validatorService, logger, recordSkip)
 	}
 }
 
@@ -170,7 +173,7 @@ func flushMetrics(dbClient *dbabstractor.Client, logger *zap.Logger, account str
 	}
 }
 
-func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logger *zap.Logger) {
+func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logger *zap.Logger, recordSkip mcp.SkipRecorder) {
 	startPprofIfEnabled(logger)
 
 	fileRegistry := fileprocessor.DefaultRegistry(cfg.File.MaxTextFileBytes)
@@ -197,13 +200,20 @@ func runHTTPServer(cfg *config.Config, validatorService *validator.Service, logg
 		logger.Info("NHI sources disabled (NHI_ENABLED=false)")
 	}
 
-	fileCache := filecache.NewRedis(guardcache.GetRedisClient(), time.Duration(cfg.File.CacheTTLSec)*time.Second, logger)
+	redisClient := guardcache.GetRedisClient()
+	fileCache := filecache.NewRedis(redisClient, time.Duration(cfg.File.CacheTTLSec)*time.Second, logger)
 	if fileCache == nil {
 		logger.Info("File verdict cache off (needs REDIS_URL and FILE_VALIDATE_CACHE_TTL_SEC > 0)")
 	} else {
 		logger.Info("File verdict cache on", zap.Int("ttlSec", cfg.File.CacheTTLSec))
 	}
-	validationHandler := handlers.NewValidationHandler(validatorService, logger, cfg, fileRegistry, acc, fileCache)
+	// The policy toggle is the switch. All of these are nil without REDIS_URL.
+	tasks := drift.NewRedisTasks(redisClient)
+	taskCapture := drift.NewTaskCapture(tasks, logger)
+	intentGate := drift.NewIntentGate(tasks, drift.NewRealtimeJudge(tasks, scannerAPIURL()))
+	traceAuditor := drift.NewTraceAuditor(tasks, scannerAPIURL(), logger)
+	validationHandler := handlers.NewValidationHandler(validatorService, logger, cfg, fileRegistry, acc, fileCache, drift.NewRedisStateStore(redisClient), taskCapture, intentGate, traceAuditor)
+	validationHandler.SetRogueAgentRecords(tasks, recordSkip)
 
 	var authMiddleware gin.HandlerFunc
 	if cfg.AuthEnabled {

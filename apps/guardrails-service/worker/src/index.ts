@@ -5,7 +5,7 @@ export class Backend extends Container {
   sleepAfter = "2h"; // only sleep a container if it hasn't gotten requests in 2 hours
   maxStartupTime = "60s"; // allow more time for container startup
 
-  constructor(state: DurableObjectState, env: Env) {
+  constructor(state: ConstructorParameters<typeof Container>[0], env: Env) {
     super(state, env);
 
     // Validate required environment variables
@@ -31,6 +31,10 @@ export class Backend extends Container {
       THREAT_BACKEND_TOKEN: env.THREAT_BACKEND_TOKEN!,
       LOG_LEVEL: env.LOG_LEVEL || "info",
       GIN_MODE: env.GIN_MODE || "release",
+      SCANNER_API_URL: env.SCANNER_API_URL || "",
+      REDIS_URL: env.REDIS_URL || "",
+      AKTO_GR_AUTHENTICATE: env.AKTO_GR_AUTHENTICATE || "false",
+      RSA_PUBLIC_KEY: env.RSA_PUBLIC_KEY || "",
     };
   }
 }
@@ -46,6 +50,10 @@ export interface Env {
   THREAT_BACKEND_TOKEN?: string;
   LOG_LEVEL?: string;
   GIN_MODE?: string;
+  SCANNER_API_URL?: string;
+  REDIS_URL?: string;
+  AKTO_GR_AUTHENTICATE?: string;
+  RSA_PUBLIC_KEY?: string;
 }
 
 export default {

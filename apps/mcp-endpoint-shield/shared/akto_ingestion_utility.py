@@ -587,10 +587,16 @@ def resolve_session_info(
         merged.update(session_info)
         if not merged.get(_CURRENT_MESSAGE_ID) and row.get(_CURRENT_MESSAGE_ID):
             merged[_CURRENT_MESSAGE_ID] = row[_CURRENT_MESSAGE_ID]
-        return merged
     except Exception as e:
         logger.error(f"resolve_session_info error: {e}")
-        return extract_session_info(input_data)
+        merged = extract_session_info(input_data)
+
+    # Event-specific IDs belong to this delivery and stay out of the session row.
+    for key, alias in (("prompt_id", "promptId"), ("tool_use_id", "toolUseId")):
+        value = input_data.get(key) or input_data.get(alias)
+        if isinstance(value, str) and 0 < len(value) <= 128:
+            merged[key] = value
+    return merged
 
 
 def installer_headers(

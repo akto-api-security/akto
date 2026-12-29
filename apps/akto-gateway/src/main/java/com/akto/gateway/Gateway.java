@@ -32,12 +32,17 @@ public class Gateway {
     // skip reporting in guardrails-service. Not final so tests can set it.
     static boolean markSkippedChecks =
         "true".equalsIgnoreCase(System.getenv("GUARDRAILS_SKIP_REPORTING_ENABLED"));
+    private static final String TOOL_FAILURE_HOOK_PATH = "/v1/hooks/PostToolUseFailure";
     private static Gateway instance;
     private final GuardrailsClient guardrailsClient;
     private DataPublisher dataPublisher;
 
     private Gateway() {
-        this.guardrailsClient = new GuardrailsClient();
+        this(new GuardrailsClient());
+    }
+
+    Gateway(GuardrailsClient guardrailsClient) {
+        this.guardrailsClient = guardrailsClient;
     }
 
     public static synchronized Gateway getInstance() {
@@ -105,6 +110,10 @@ public class Gateway {
                 // caller, and the trace shows the prompt with no sign of whether it was an attack,
                 // which policy was hit, or why it was blocked.
                 recordGuardrailVerdict(requestData, guardrailsResult);
+            } else if (TOOL_FAILURE_HOOK_PATH.equalsIgnoreCase(getStringField(requestData, "path"))) {
+                // The hooks only ingest a failed tool call, and rogue-agent detection has to see the
+                // denial. No rule reads it, so no verdict is recorded on the traffic.
+                guardrailsClient.callValidateRequest(requestData);
             }
 
             String ingestData = getStringField(requestData, "ingest_data");

@@ -63,13 +63,24 @@ public class ProviderGuardrailAction extends ActionSupport {
     private static final String THIRD_PARTY_TOOL = "third_party";
     private static final String EMPTY_JSON = "{}";
     private static final int SESSION_TURNS_CAPACITY = 10_000;
-    private static final Map<String, Integer> SESSION_TURNS = Collections.synchronizedMap(
-            new LinkedHashMap<String, Integer>(16, 0.75f, true) {
+    // The latest turn of each session, for tool_call events that carry no user message.
+    private static final Map<String, Turn> SESSION_TURNS = Collections.synchronizedMap(
+            new LinkedHashMap<String, Turn>(16, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<String, Turn> eldest) {
                     return size() > SESSION_TURNS_CAPACITY;
                 }
             });
+
+    private static final class Turn {
+        private final int number;
+        private final String key;
+
+        private Turn(int number, String key) {
+            this.number = number;
+            this.key = key;
+        }
+    }
 
     static {
         gateway.setDataPublisher(new KafkaDataPublisher());
@@ -121,6 +132,10 @@ public class ProviderGuardrailAction extends ActionSupport {
         List<ParsedRequest.ToolCall> calls = frame.toolCalls != null
                 ? frame.toolCalls
                 : Collections.<ParsedRequest.ToolCall>singletonList(null);
+        if (frame.turnKey == null && hasSession(frame)) {
+            Turn last = SESSION_TURNS.get(frame.sessionId);
+            frame.turnKey = last != null ? last.key : null;
+        }
         for (ParsedRequest.ToolCall call : calls) {
             Map<String, Object> requestData = buildEnvelope(frame, call,
                     requestPayload(frame, call, mcpTarget(call)), EMPTY_JSON, toolCallTraceId(frame));
@@ -138,7 +153,7 @@ public class ProviderGuardrailAction extends ActionSupport {
 
     private Map<String, Object> processPrompt(ParsedRequest frame) {
         if (hasSession(frame) && frame.userTurns > 0) {
-            SESSION_TURNS.put(frame.sessionId, frame.userTurns);
+            SESSION_TURNS.put(frame.sessionId, new Turn(frame.userTurns, frame.turnKey));
         }
         Map<String, Object> input = frame.input != null ? frame.input : Collections.singletonMap("body", frame.prompt);
         Map<String, Object> requestData = buildEnvelope(frame, null,
@@ -293,7 +308,8 @@ public class ProviderGuardrailAction extends ActionSupport {
         if (!hasSession(frame)) {
             return frame.requestId;
         }
-        int turn = frame.userTurns > 0 ? frame.userTurns : SESSION_TURNS.getOrDefault(frame.sessionId, 0);
+        Turn last = SESSION_TURNS.get(frame.sessionId);
+        int turn = frame.userTurns > 0 ? frame.userTurns : last != null ? last.number : 0;
         return turn > 0 ? turnTraceId(frame, turn) : frame.requestId;
     }
 
@@ -393,6 +409,7 @@ public class ProviderGuardrailAction extends ActionSupport {
         if (mcp != null) {
             meta.put("mcp_server", mcp[0]);
         }
+        addDetectionFacts(meta, frame, call, requestPayload);
 
         String path = "/" + provider.toLowerCase() + "/guardrail";
         if (mcp != null) {
@@ -425,6 +442,33 @@ public class ProviderGuardrailAction extends ActionSupport {
         envelope.put("metadata", toJson(meta));
         envelope.put("contextSource", "ENDPOINT");
         return envelope;
+    }
+
+    /**
+     * What rogue-agent detection in guardrails-service reads, beyond the text the other rules scan.
+     * Metadata is not scanned by any rule.
+     */
+    private static void addDetectionFacts(Map<String, Object> meta, ParsedRequest frame, ParsedRequest.ToolCall call,
+                                          Map<String, Object> requestPayload) {
+        putIfPresent(meta, "turn_key", frame.turnKey);
+        if (call != null && TOOL_CALL_EVENT.equals(frame.eventType)) {
+            meta.put("tool_input", call.input);
+        }
+        if (frame.input == null || requestPayload != frame.input) {
+            return;
+        }
+        Object results = frame.input.get("tool_results");
+        if (results instanceof List && !((List<?>) results).isEmpty()) {
+            meta.put("tool_results", results);
+        }
+        // Anthropic never sends the last reply on its own; a new prompt is the first time it is seen.
+        if (frame.step != null && frame.lastResponse != null && isUserPrompt(frame.input)) {
+            Map<String, Object> previous = new HashMap<>();
+            previous.put("message_id", turnTraceId(frame, frame.step.turn));
+            previous.put("turn_key", frame.step.turnKey);
+            previous.put("reply", frame.lastResponse);
+            meta.put("previous_turn", previous);
+        }
     }
 
     @SuppressWarnings("unchecked")

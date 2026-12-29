@@ -24,6 +24,7 @@ public class ParsedRequest {
 
     public static class Step {
         public int turn;
+        public String turnKey;
         public Map<String, Object> request;
         public Map<String, Object> response;
         public List<ToolCall> toolCalls;
@@ -74,4 +75,6 @@ public class ParsedRequest {
     public Step step;
     public Map<String, Object> input;
     public int userTurns;
+    /** Hash of the latest user message; tells turns apart when the message count repeats. */
+    public String turnKey;
 }
