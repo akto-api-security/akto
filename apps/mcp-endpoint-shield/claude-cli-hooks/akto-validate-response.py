@@ -11,7 +11,7 @@ from typing import Any, Dict, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
 from akto_ingestion_utility import (installer_headers, invoked_by_claude_code, learn_model_alias,
-                                    remember_session_model, resolve_session_info)
+                                    remember_reply_model, resolve_session_info)
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.claude/akto/logs"))
@@ -510,7 +510,7 @@ def main():
         user_prompt, model = read_current_turn(transcript_path, cursor)
         model = input_data.get("model") or model
         # The next prompt and tool hooks send this; their own input has no model.
-        remember_session_model(input_data, model, logger)
+        remember_reply_model(input_data, model, logger)
         if model:
             learn_model_alias(session_info.get("model_alias"), model, logger)
             session_info["model"] = model

@@ -282,6 +282,7 @@ _DEFAULT_FIELD_MAP: Dict[str, Any] = {
 _CURRENT_MESSAGE_ID = "current_message_id"
 _TURN_SEQ = "turn_seq"
 _MODEL_AT = "model_at"  # when the row's model was saved; never sent
+_PROMPT_AT = "prompt_at"  # when the session's latest prompt was sent (Claude); never sent
 _MODEL_ALIAS = "model_alias"  # short name the session was started with ("opus", "default"); never sent
 
 # Row (not a session) with the full model id each short name last ran as on this machine.
@@ -459,12 +460,22 @@ def _state_key(input_data: Dict[str, Any], session_info: Dict[str, Any]) -> str:
     return "_latest"
 
 
-def remember_session_model(input_data: Dict[str, Any], model: Any, logger: logging.Logger) -> None:
-    """Store the session's current model on its row; later hooks send it from there."""
+def remember_session_model(input_data: Dict[str, Any], model: Any, logger: logging.Logger, at: float = 0) -> None:
+    """Store the session's current model on its row; later hooks send it from there.
+    at: since when the session uses it (default now)."""
     if not isinstance(model, str) or model.strip().lower() in ("", "unknown", "unknown-model", "<synthetic>"):
         return
     session_info = extract_session_info(input_data)
-    save_session_state(_state_key(input_data, session_info), {"model": model.strip(), _MODEL_AT: time.time()}, logger)
+    save_session_state(_state_key(input_data, session_info), {"model": model.strip(), _MODEL_AT: at or time.time()}, logger)
+
+
+def remember_reply_model(input_data: Dict[str, Any], model: Any, logger: logging.Logger) -> None:
+    """Store the model a Claude reply ran on, unless the user switched models while it was running:
+    the reply still reports the old model, and the next prompt runs on the new one."""
+    row = load_session_state(_state_key(input_data, extract_session_info(input_data)), logger)
+    prompt_at = row.get(_PROMPT_AT) or 0
+    if (row.get(_MODEL_AT) or 0) <= prompt_at:
+        remember_session_model(input_data, model, logger, at=prompt_at)
 
 
 def forget_session_model(input_data: Dict[str, Any], logger: logging.Logger) -> None:
@@ -515,9 +526,9 @@ def _transcript_tail(transcript_path: Any, tail_bytes: int = 1 << 20) -> Iterabl
             yield entry
 
 
-def _reply_model(entry: Dict[str, Any]) -> str:
-    """Model of a main-thread assistant entry; "" for any other entry."""
-    if entry.get("type") != "assistant" or entry.get("isSidechain"):
+def _reply_model(entry: Dict[str, Any], sidechain: bool = False) -> str:
+    """Model of a main-thread (or, with sidechain, a subagent's) assistant entry; "" for any other entry."""
+    if entry.get("type") != "assistant" or bool(entry.get("isSidechain")) != sidechain:
         return ""
     message = entry.get("message")
     model = message.get("model") if isinstance(message, dict) else None
@@ -530,6 +541,17 @@ def latest_transcript_model(transcript_path: Any) -> str:
     """Model of the newest main-thread assistant entry near the end of a Claude transcript; "" if none.
     Claude writes the assistant message holding a tool call before PreToolUse runs, so the turn's model is there."""
     return next(filter(None, map(_reply_model, _transcript_tail(transcript_path))), "")
+
+
+def _subagent_model(input_data: Dict[str, Any]) -> str:
+    """Model of the Claude subagent an event comes from; "" if unknown. Older Claude versions do not
+    send it, so it is read from the subagent's own transcript: <session>/subagents/agent-<id>.jsonl."""
+    model = input_data.get("model")
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    session_dir = os.path.splitext(str(input_data.get("transcript_path") or ""))[0]
+    path = os.path.join(session_dir, "subagents", f"agent-{input_data['agent_id']}.jsonl")
+    return next(filter(None, (_reply_model(e, sidechain=True) for e in _transcript_tail(path))), "")
 
 
 _SWITCH_OUTPUT = "<local-command-stdout>Set model to "
@@ -547,13 +569,21 @@ def _switch_model_id(label: str) -> str:
     return label if label and " " not in label and "-" in label else ""
 
 
+def _entry_time(entry: Dict[str, Any]) -> float:
+    try:
+        return datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, AttributeError, ValueError):
+        return 0
+
+
 def apply_model_switch(input_data: Dict[str, Any], session_info: Dict[str, Any], logger: logging.Logger) -> None:
-    """Use the model of a /model switch made since the last reply. PostModelSwitch does not run on Windows
+    """Use the model of a /model switch made since the last reply started. PostModelSwitch does not run on Windows
     or on Claude Code before 2.1.251, and a blocked prompt gets no reply that would correct the saved
     model: without this, a session whose model was blocked stays blocked after switching to an allowed one."""
     try:
+        model_at = float(session_info.get(_MODEL_AT) or 0)
         for entry in _transcript_tail(input_data.get("transcript_path")):
-            if _reply_model(entry):
+            if _reply_model(entry) and (not model_at or _entry_time(entry) <= model_at):
                 return  # the reply's model is already saved
             message = entry.get("message")
             text = message.get("content") if isinstance(message, dict) else entry.get("content")
@@ -562,14 +592,14 @@ def apply_model_switch(input_data: Dict[str, Any], session_info: Dict[str, Any],
             text = re.sub(r"\x1b\[[0-9;]*m|`", "", text)
             if not text.startswith(_SWITCH_OUTPUT):
                 continue
-            switched_at = datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
-            if switched_at <= float(session_info.get(_MODEL_AT) or 0):
+            switched_at = _entry_time(entry)
+            if switched_at <= model_at:
                 return  # already known, or the session was restarted with another model since
             model = _switch_model_id(text[len(_SWITCH_OUTPUT):])
             set_model_alias(input_data, "", logger)
             if model:
                 session_info["model"] = model
-                remember_session_model(input_data, model, logger)
+                remember_session_model(input_data, model, logger, at=switched_at)
             else:
                 session_info.pop("model", None)
                 forget_session_model(input_data, logger)
@@ -708,6 +738,19 @@ def resolve_session_info(
         state_key = _state_key(input_data, session_info)
         row = load_session_state(state_key, logger)
 
+        event_model = ""
+        if AKTO_CONNECTOR == "claude_code_cli":
+            if is_prompt_hook:
+                session_info[_PROMPT_AT] = time.time()
+            if input_data.get("agent_id"):
+                # A subagent can run another model than the main thread. Use it for this event only: saved on
+                # the row, the main thread's next prompt (which carries no model) would be checked with it.
+                event_model = _subagent_model(input_data)
+                session_info.pop("model", None)
+            elif session_info.get("model"):
+                event_model = session_info.pop("model")
+                remember_reply_model(input_data, event_model, logger)
+
         # Resolve identity on EVERY event (not just prompt hooks), so an account
         # switch mid-session propagates on the next hook of any kind.
         drop_keys: Tuple[str, ...] = ()
@@ -732,6 +775,8 @@ def resolve_session_info(
         merged.update(session_info)
         if not merged.get(_CURRENT_MESSAGE_ID) and row.get(_CURRENT_MESSAGE_ID):
             merged[_CURRENT_MESSAGE_ID] = row[_CURRENT_MESSAGE_ID]
+        if event_model:
+            merged["model"] = event_model
         return merged
     except Exception as e:
         logger.error(f"resolve_session_info error: {e}")
@@ -754,7 +799,7 @@ def installer_headers(
         )
 
     for key, value in session_info.items():
-        if key in (_TURN_SEQ, _MODEL_AT, _MODEL_ALIAS):
+        if key in (_TURN_SEQ, _MODEL_AT, _PROMPT_AT, _MODEL_ALIAS):
             continue
         _put(key, value)
 

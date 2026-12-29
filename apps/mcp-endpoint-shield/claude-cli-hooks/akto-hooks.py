@@ -9,14 +9,29 @@ if not os.getenv("LOG_DIR"):
 import ctypes
 import io
 import json
+import re
 import struct
 import subprocess
 
 from akto_ingestion_utility import (AKTO_DATA_INGESTION_URL, AKTO_SYNC_MODE, build_http_proxy_url,
                                     build_ingestion_payload, forget_session_model, invoked_by_claude_code,
-                                    known_model_alias, latest_transcript_model, learn_model_alias, post_payload_json,
+                                    known_model_alias, latest_transcript_model, learn_model_alias, load_session_state, post_payload_json,
                                     remember_session_model, resolve_session_info, run_observability_hook,
-                                    set_model_alias, setup_logger)
+                                    save_session_state, set_model_alias, setup_logger)
+
+# "<process id> <command line>" of a process and its parents, nearest first. Windows has no ps or /proc.
+WINDOWS_PARENTS_SCRIPT = """
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$id = %d
+$lines = @()
+for ($i = 0; $i -lt 8 -and $id; $i++) {
+    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$id"
+    if (-not $process) { break }
+    $lines += "$id $($process.CommandLine)"
+    $id = $process.ParentProcessId
+}
+ConvertTo-Json -Compress -InputObject $lines
+"""
 
 # Switch sources that are not the user's choice: an automatic fallback is never blocked here,
 # the next prompt is checked against the new model instead (guardrails still record it).
@@ -28,7 +43,7 @@ MODEL_FAMILIES = {"opus", "sonnet", "haiku", "fable"}
 
 
 def process_argv(pid: int) -> list:
-    """Exact argument list of a process; [] when unavailable (Windows, no permission).
+    """Exact argument list of a process; [] when unavailable (e.g. no permission).
     Not `ps`: it joins arguments with spaces, so a prompt containing "--model x" would look like the flag."""
     if sys.platform == "darwin":
         libc = ctypes.CDLL(None, use_errno=True)
@@ -51,31 +66,53 @@ def process_argv(pid: int) -> list:
     return [a.decode("utf-8", "replace") for a in args]
 
 
-def claude_argv() -> list:
-    """Arguments of the Claude process that launched this hook (nearest one, through the shell wrappers)."""
+def split_windows_args(line: str) -> list:
+    """Arguments of a Windows command line. Quoted text stays one argument, so a prompt containing
+    "--model x" does not look like the flag."""
+    args = re.findall(r'(?:\\"|[^\s"]|"(?:\\.|[^"\\])*(?:"|$))+', line)
+    return [re.sub(r'(\\?)"', lambda m: '"' if m[1] else "", arg) for arg in args]
+
+
+def is_claude(argv: list) -> bool:
+    if not argv:
+        return False
+    program = re.sub(r"\.exe$", "", re.split(r"[\\/]", argv[0])[-1].lower())
+    return program == "claude" or (program == "node" and len(argv) > 1 and "claude" in argv[1])
+
+
+def claude_process() -> tuple:
+    """(process id, arguments) of the Claude that launched this hook, through the shell wrappers; (0, []) if not found."""
+    if sys.platform == "win32":
+        out = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                                       WINDOWS_PARENTS_SCRIPT % os.getppid()], timeout=4, stdin=subprocess.DEVNULL)
+        for line in json.loads(out.decode("utf-8-sig")):
+            pid, _, command = line.partition(" ")
+            argv = split_windows_args(command)
+            if is_claude(argv):
+                return int(pid), argv
+        return 0, []
     pid = os.getppid()
     for _ in range(6):
         if pid <= 1:
             break
         argv = process_argv(pid)
-        program = os.path.basename(argv[0]) if argv else ""
-        if program == "claude" or (program == "node" and len(argv) > 1 and "claude" in argv[1]):
-            return argv
+        if is_claude(argv):
+            return pid, argv
         pid = int(subprocess.check_output(["ps", "-o", "ppid=", "-p", str(pid)], timeout=2).strip() or 0)
-    return []
+    return 0, []
 
 
-def model_flag(argv: list) -> str:
-    """Value of the last --model flag; "" if there is none."""
-    model = ""
+def flag_value(argv: list, flag: str) -> str:
+    """Value of the last such flag (e.g. "--model"); "" if there is none."""
+    value = ""
     for i, arg in enumerate(argv[1:], start=1):
         if arg == "--":
             break
-        if arg == "--model" and i + 1 < len(argv):
-            model = argv[i + 1]
-        elif arg.startswith("--model="):
-            model = arg.split("=", 1)[1]
-    return model.strip()
+        if arg == flag and i + 1 < len(argv):
+            value = argv[i + 1]
+        elif arg.startswith(flag + "="):
+            value = arg.split("=", 1)[1]
+    return value.strip()
 
 
 def full_model_id(model: str, logger) -> tuple:
@@ -90,17 +127,24 @@ def full_model_id(model: str, logger) -> tuple:
     return (model.strip() if "-" in name else ""), ""
 
 
-def settings_model(cwd: str, logger) -> str:
-    """The "model" of Claude's settings files, highest precedence first; "" if none sets it."""
+def settings_model(cwd: str, logger, extra: str = "") -> str:
+    """The "model" of Claude's settings files, highest precedence first; "" if none sets it.
+    extra: value of the --settings flag (a file or JSON), which only the managed settings overrule."""
     managed = {"darwin": "/Library/Application Support/ClaudeCode", "win32": r"C:\Program Files\ClaudeCode"}
     project = os.path.join(os.getenv("CLAUDE_PROJECT_DIR") or cwd or ".", ".claude")
     user = os.getenv("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     for path in (os.path.join(managed.get(sys.platform, "/etc/claude-code"), "managed-settings.json"),
+                 extra and (extra if extra.startswith("{") else os.path.join(cwd or ".", os.path.expanduser(extra))),
                  os.path.join(project, "settings.local.json"), os.path.join(project, "settings.json"),
                  os.path.join(user, "settings.json")):
+        if not path:
+            continue
         try:
-            with open(path, encoding="utf-8") as f:
-                model = json.load(f).get("model")
+            if path.startswith("{"):
+                model = json.loads(path).get("model")
+            else:
+                with open(path, encoding="utf-8") as f:
+                    model = json.load(f).get("model")
         except FileNotFoundError:
             continue
         except Exception as e:
@@ -115,29 +159,50 @@ def refresh_start_model(input_data: dict, logger) -> None:
     """A started or resumed session may run a different model than the one saved on its row, and a
     blocked prompt never gets the reply that would correct it. Save the model this run was started
     with, or clear the saved one when unknown. /clear and compaction keep it, so /model still wins."""
+    source, session = input_data.get("source"), input_data.get("session_id")
+    if source not in ("startup", "resume", "clear", "fork") and not input_data.get("model"):
+        return
+    pid, argv = 0, []
+    try:
+        pid, argv = claude_process()
+    except Exception as e:  # e.g. no `ps`
+        logger.warning(f"Could not read Claude's arguments: {e}")
+    previous = ""
+    if pid and session:
+        key = f"_claude_{pid}"  # /clear and /branch start a new session id in the same Claude process
+        previous = load_session_state(key, logger).get("session")
+        save_session_state(key, {"session": session}, logger)
     if input_data.get("model"):
         # Saved here for its time too: an older /model in the transcript must not replace it.
         remember_session_model(input_data, input_data["model"], logger)
         set_model_alias(input_data, "", logger)
         return
-    if input_data.get("source") not in ("startup", "resume"):
+    if source in ("clear", "fork") and previous and previous != session:
+        row = load_session_state(previous, logger)
+        save_session_state(session, {k: row.get(k) for k in ("model", "model_at", "model_alias")}, logger)
         return
-    chosen = ""
-    try:
-        chosen = model_flag(claude_argv())
-    except Exception as e:  # e.g. no `ps` on Windows
-        logger.warning(f"Could not read Claude's arguments: {e}")
-    chosen = chosen or os.getenv("ANTHROPIC_MODEL", "").strip()
-    model, alias = full_model_id(chosen or settings_model(input_data.get("cwd"), logger), logger)
-    if not chosen and input_data["source"] == "resume":
+    if source == "clear":
+        return
+    model = flag_value(argv, "--model")
+    if (not argv and sys.platform == "win32") or (input_data.get("agent_type") and not model):
+        # A --model flag we cannot see, or --agent, whose agent can name its own model: no model is
+        # better than checking the wrong one.
+        set_model_alias(input_data, "", logger)
+        forget_session_model(input_data, logger)
+        return
+    chosen = model or os.getenv("ANTHROPIC_MODEL", "").strip()
+    if not chosen:
+        model = settings_model(input_data.get("cwd"), logger, flag_value(argv, "--settings"))
+    model, alias = full_model_id(chosen or model, logger)
+    if not chosen and source in ("resume", "fork"):
         # A resumed session may keep its own model instead of the one in settings: trust them only when they agree.
         last = latest_transcript_model(input_data.get("transcript_path"))
-        same = last and (model == last or (model.endswith("-latest") and alias in last))
+        same = last and (model.split("[", 1)[0] == last.split("[", 1)[0] or (model.endswith("-latest") and alias in last))
         model, alias = (last, alias) if same else ("", "")
     set_model_alias(input_data, alias, logger)
     if model:
         remember_session_model(input_data, model, logger)
-    elif input_data.get("session_id"):
+    elif session:
         forget_session_model(input_data, logger)
 
 

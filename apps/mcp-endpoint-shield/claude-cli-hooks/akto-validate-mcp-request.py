@@ -14,7 +14,7 @@ from typing import Any, Dict, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
 from akto_ingestion_utility import (installer_headers, invoked_by_claude_code, latest_transcript_model,
-                                    remember_session_model, resolve_session_info)
+                                    remember_reply_model, resolve_session_info)
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.claude/akto/logs"))
@@ -524,7 +524,7 @@ def main():
         model = latest_transcript_model(input_data.get("transcript_path"))
         if model:
             session_info["model"] = model
-            remember_session_model(input_data, model, logger)
+            remember_reply_model(input_data, model, logger)
 
     tool_name = str(input_data.get("tool_name") or "")
     tool_input = input_data.get("tool_input") or {}

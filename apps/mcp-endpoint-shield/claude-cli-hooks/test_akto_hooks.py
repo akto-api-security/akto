@@ -64,7 +64,7 @@ class StartModelTest(unittest.TestCase):
     def saved_after(self, argv, env="", source="resume", saved="claude-sonnet-5-6", **extra):
         event = {"session_id": self.id(), "source": source, **extra}
         save_session_state(self.id(), {"model": saved, "cwd": "/x"}, LOG)
-        with mock.patch.object(hooks, "claude_argv", return_value=argv), \
+        with mock.patch.object(hooks, "claude_process", return_value=(1 if argv else 0, argv)), \
                 mock.patch.dict(os.environ, {"ANTHROPIC_MODEL": env}):
             hooks.refresh_start_model(event, LOG)
         row = load_session_state(self.id(), LOG)
@@ -83,13 +83,36 @@ class StartModelTest(unittest.TestCase):
         self.assertIsNone(self.saved_after(["claude"]))
         self.assertIsNone(self.saved_after(["claude", "--model", "default"]))
 
-    def test_clear_and_compact_keep_switched_model(self):
-        for source in ("clear", "compact"):
-            self.assertEqual(self.saved_after(["claude", "--model", "opus"], source=source), "claude-sonnet-5-6")
+    def test_compact_keeps_switched_model(self):
+        self.assertEqual(self.saved_after(["claude", "--model", "opus"], source="compact"), "claude-sonnet-5-6")
+
+    def test_clear_and_branch_carry_the_model_to_the_new_session(self):
+        for i, source in enumerate(("clear", "fork")):
+            old, new, process = f"old{i}", f"new{i}", (4000 + i, ["claude", "--model", "opus"])
+            with mock.patch.object(hooks, "claude_process", return_value=process):
+                hooks.refresh_start_model({"session_id": old, "source": "startup"}, LOG)
+                remember_session_model({"session_id": old}, "claude-sonnet-5-6", LOG)  # /model since
+                hooks.refresh_start_model({"session_id": new, "source": source}, LOG)
+            self.assertEqual(load_session_state(new, LOG).get("model"), "claude-sonnet-5-6", source)
+
+    def test_agent_can_change_the_model(self):
+        self.settings("opus")
+        self.assertIsNone(self.saved_after(["claude", "--agent", "x"], source="startup", agent_type="x"))
+        self.assertEqual(self.saved_after(["claude", "--agent", "x", "--model", "haiku"], source="startup", agent_type="x"),
+                         "claude-haiku-latest")
+
+    def test_settings_flag(self):
+        self.settings("opus")
+        path = os.path.join(tempfile.mkdtemp(), "s.json")
+        with open(path, "w") as f:
+            json.dump({"model": "claude-haiku-5-5"}, f)
+        for value in (path, '{"model": "claude-haiku-5-5"}'):
+            self.assertEqual(self.saved_after(["claude", "--settings", value], source="startup"), "claude-haiku-5-5")
+        self.assertEqual(self.saved_after(["claude", "--settings", "{}"], source="startup"), "claude-opus-latest")
 
     def test_prompt_text_is_not_the_flag(self):
-        self.assertEqual(hooks.model_flag(["claude", "-p", "explain --model sonnet"]), "")
-        self.assertEqual(hooks.model_flag(["claude", "--", "--model", "sonnet"]), "")
+        self.assertEqual(hooks.flag_value(["claude", "-p", "explain --model sonnet"], "--model"), "")
+        self.assertEqual(hooks.flag_value(["claude", "--", "--model", "sonnet"], "--model"), "")
 
     def test_short_names(self):
         self.assertEqual(hooks.full_model_id("sonnet[1m]", LOG), ("claude-sonnet-latest", "sonnet"))
@@ -99,10 +122,29 @@ class StartModelTest(unittest.TestCase):
 
     def test_env_is_read_without_ps(self):
         event = {"session_id": self.id(), "source": "startup"}
-        with mock.patch.object(hooks, "claude_argv", side_effect=FileNotFoundError("ps")), \
+        with mock.patch.object(hooks, "claude_process", side_effect=FileNotFoundError("ps")), \
                 mock.patch.dict(os.environ, {"ANTHROPIC_MODEL": "claude-opus-5-6"}):
             hooks.refresh_start_model(event, LOG)
         self.assertEqual(load_session_state(self.id(), LOG).get("model"), "claude-opus-5-6")
+
+    def windows(self, lines):
+        """Saved model of a session started on Windows, whose hook has these parent command lines."""
+        event = {"session_id": self.id(), "source": "startup"}
+        with mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.object(hooks.subprocess, "check_output", return_value=json.dumps([f"{9 + i} {x}" for i, x in enumerate(lines)]).encode()), \
+                mock.patch.dict(os.environ, {"ANTHROPIC_MODEL": ""}):
+            hooks.refresh_start_model(event, LOG)
+        return load_session_state(self.id(), LOG).get("model")
+
+    def test_windows_command_line(self):
+        self.settings("opus")
+        shell = r'powershell.exe -NoProfile -File "C:\Users\a b\.claude\hooks\akto-hook-wrapper.ps1" SessionStart'
+        claude = r'"C:\Users\a b\.local\bin\claude.exe"'
+        node = r'"C:\Program Files\nodejs\node.exe" "C:\npm\@anthropic-ai\claude-code\cli.js"'
+        self.assertEqual(self.windows([shell, "", claude + " --model sonnet"]), "claude-sonnet-latest")
+        self.assertEqual(self.windows([shell, node + " --model=claude-haiku-5-5"]), "claude-haiku-5-5")
+        self.assertEqual(self.windows([shell, claude + r' -p "say \"hi\" --model sonnet"']), "claude-opus-latest")
+        self.assertIsNone(self.windows([shell]))  # Claude not found: the flag is unknown
 
     def test_settings_model(self):
         self.settings("claude-haiku-5-5")
@@ -116,6 +158,11 @@ class StartModelTest(unittest.TestCase):
         for last, want in (("claude-opus-5-6", "claude-opus-5-6"), ("claude-haiku-5-5", None)):
             path = transcript(message("assistant", "a", model=last))
             self.assertEqual(self.saved_after(["claude"], transcript_path=path), want)
+
+    def test_resume_ignores_the_context_suffix(self):
+        self.settings("claude-opus-5-6[1m]")
+        path = transcript(message("assistant", "a", model="claude-opus-5-6"))
+        self.assertEqual(self.saved_after(["claude"], transcript_path=path), "claude-opus-5-6")
 
     def reply(self, model):
         """Run the Stop hook for a reply of this model; returns the headers it sent to guardrails."""
@@ -175,6 +222,37 @@ class StartModelTest(unittest.TestCase):
             child.communicate(b"\n")
 
 
+class SubagentModelTest(unittest.TestCase):
+    def setUp(self):
+        self.main = transcript(message("assistant", "hi", model="claude-sonnet-5-6"))
+        self.session = {"session_id": self.main, "transcript_path": self.main}
+        remember_session_model(self.session, "claude-sonnet-5-6", LOG)
+
+    def model(self, **event):
+        return resolve_session_info({**self.session, **event}, LOG).get("model")
+
+    def test_subagent_model_is_used_but_not_saved(self):
+        for event in ("PreToolUse", "PostToolUse", "SubagentStop"):
+            self.assertEqual(self.model(hook_event_name=event, agent_id="a1", model="claude-opus-5-6"), "claude-opus-5-6")
+            self.assertEqual(self.model(hook_event_name="UserPromptSubmit"), "claude-sonnet-5-6")
+
+    def test_model_is_read_from_the_subagent_transcript(self):
+        folder = os.path.join(os.path.splitext(self.main)[0], "subagents")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "agent-a1.jsonl"), "w") as f:
+            f.write(json.dumps(dict(message("assistant", "x", model="claude-opus-5-6"), isSidechain=True)) + "\n")
+        self.assertEqual(self.model(hook_event_name="PreToolUse", agent_id="a1"), "claude-opus-5-6")
+        self.assertEqual(self.model(hook_event_name="UserPromptSubmit"), "claude-sonnet-5-6")
+
+    def test_unknown_subagent_model_uses_the_session_model(self):
+        self.assertEqual(self.model(hook_event_name="PreToolUse", agent_id="a2"), "claude-sonnet-5-6")
+
+    def test_main_thread_model_is_still_saved(self):
+        resolve_session_info(self.session, LOG, is_prompt_hook=True)
+        self.model(hook_event_name="PreToolUse", model="claude-opus-5-6")
+        self.assertEqual(self.model(hook_event_name="UserPromptSubmit"), "claude-opus-5-6")
+
+
 class ModelSwitchTest(unittest.TestCase):
     """Without PostModelSwitch (Windows, older Claude Code) the prompt hook finds /model in the transcript."""
 
@@ -218,8 +296,25 @@ class ModelSwitchTest(unittest.TestCase):
 
     def test_older_switches_are_ignored(self):
         # Before the last reply, and before the model was saved (e.g. resumed with --model since).
-        self.assertEqual(self.sent(self.switch("Haiku 5.5"), self.reply("claude-opus-5-6")), "claude-opus-5-6")
+        self.assertEqual(self.sent(self.switch("Haiku 5.5", -2), self.reply("claude-opus-5-6")), "claude-opus-5-6")
         self.assertEqual(self.sent(self.switch("Haiku 5.5", -60)), "claude-opus-5-6")
+
+    def test_switch_during_a_reply_is_kept(self):
+        """The reply that was running still reports the old model, with and without PostModelSwitch."""
+        for hook in (True, False):
+            event = {"session_id": f"{self.id()}{hook}"}
+            remember_session_model(event, "claude-opus-5-6", LOG)
+            resolve_session_info(event, LOG, is_prompt_hook=True)
+            entries = [self.switch("Haiku 5.5", 0.01), self.reply("claude-opus-5-6", 0.02)]
+            time.sleep(0.03)
+            if hook:
+                remember_session_model(event, "claude-haiku-5-5", LOG)
+            stop = resolve_session_info({**event, "hook_event_name": "Stop", "model": "claude-opus-5-6"}, LOG)
+            self.assertEqual(stop["model"], "claude-opus-5-6")
+            event["transcript_path"] = transcript(*entries)
+            info = resolve_session_info(event, LOG, is_prompt_hook=True)
+            apply_model_switch(event, info, LOG)
+            self.assertEqual(info["model"], "claude-haiku-5-5", hook)
 
     def test_switch_before_a_resume_is_ignored(self):
         event = {"session_id": self.id()}

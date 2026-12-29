@@ -30,6 +30,7 @@ class CopilotTurn(NamedTuple):
     observed_model: Optional[str] = None
     selected_model: Optional[str] = None
     complete: bool = False
+    turn_id: str = ""
 
 
 def _model_id(value: object) -> Optional[str]:
@@ -43,7 +44,7 @@ def _model_id(value: object) -> Optional[str]:
 def _extract_last_turn(transcript_path: str, stop_time: Optional[int], logger: logging.Logger) -> CopilotTurn:
     """Read the last user turn and distinguish inference metadata from session selection."""
     complete = False
-    prompt = ""
+    prompt = turn_id = ""
     response_parts: List[str] = []
     selected_model = None
     response_selection = None
@@ -61,12 +62,15 @@ def _extract_last_turn(transcript_path: str, stop_time: Optional[int], logger: l
                 content = data.get("content")
                 if event == "session.start":
                     selected_model = _model_id(data.get("selectedModel"))
+                elif event == "session.resume":
+                    selected_model = _model_id(data.get("selectedModel")) or selected_model
                 elif event == "session.model_change":
                     selected_model = _model_id(data.get("newModel")) or selected_model
                 elif event == "hook.start" and stop_time and data.get("hookType") == "agentStop":
                     complete = complete or (data.get("input") or {}).get("timestamp") == stop_time
                 elif event == "user.message" and isinstance(content, str) and content:
                     prompt = content
+                    turn_id = str(entry.get("id") or "")
                     response_parts.clear()
                     observed_model = None
                     response_selection = None
@@ -85,7 +89,7 @@ def _extract_last_turn(transcript_path: str, stop_time: Optional[int], logger: l
         logger.warning(f"Could not read transcript {transcript_path}: {exc}")
         return CopilotTurn()
 
-    return CopilotTurn(prompt, "".join(response_parts), observed_model, response_selection, complete)
+    return CopilotTurn(prompt, "".join(response_parts), observed_model, response_selection, complete, turn_id)
 
 
 def _read_turn(transcript_path: str, stop_time: Optional[int], logger: logging.Logger) -> CopilotTurn:
@@ -148,10 +152,12 @@ def run_agent_stop_hook() -> None:
         turn = _read_turn(transcript_path, timestamp if isinstance(timestamp, int) else None, logger)
         session_id = str(input_data.get("session_id") or "")
         usage_key = f"usage:{session_id}"
+        saved = load_session_state(usage_key, logger)
+        if isinstance(timestamp, int) and not turn.complete and turn.turn_id and turn.turn_id == saved.get("last_turn"):
+            turn = CopilotTurn()  # Still the previous turn, already recorded: send only this turn's usage.
         calls: List[Dict[str, Any]] = []
         if MODE == "atlas":
-            last_id = load_session_state(usage_key, logger).get("last_id", 0)
-            calls = _read_calls(session_id, transcript_path, last_id, logger)
+            calls = _read_calls(session_id, transcript_path, saved.get("last_id", 0), logger)
         model, model_source = turn.observed_model or (calls[-1]["model"] if calls else None), "transcript"
         if model is None and turn.reply:
             model, model_source = turn.selected_model, "session_selection"
@@ -173,8 +179,11 @@ def run_agent_stop_hook() -> None:
             guardrails=False,
             logger=logger,
         )
-        if calls and sent is not None:
-            save_session_state(usage_key, {"last_id": int(calls[-1]["callId"].rsplit(":", 1)[1])}, logger)
+        if sent is not None:
+            save_session_state(usage_key, {
+                "last_id": int(calls[-1]["callId"].rsplit(":", 1)[1]) if calls else None,
+                "last_turn": turn.turn_id or None,
+            }, logger)
         logger.info("=== agentStop hook completed ===")
     except Exception as e:
         logger.error(f"Main error: {e}")

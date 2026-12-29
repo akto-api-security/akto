@@ -155,7 +155,7 @@ def session_headers(session_id: str, message_id: str) -> Dict[str, str]:
 
 def transcript_model(input_data: dict, session_id: str) -> str:
     """The model this session will use next, read from its transcript (hooks don't carry it).
-    The user's choice (session.start selectedModel, then each session.model_change newModel) wins;
+    The user's choice (session.start or session.resume selectedModel, then each session.model_change newModel) wins;
     when that is "auto", whichever came last: Auto's routing decision (session.auto_mode_resolved
     chosenModel, written before the prompt hook runs) or the model of the last main-thread reply.
     "" when unknown."""
@@ -180,6 +180,8 @@ def transcript_model(input_data: dict, session_id: str) -> str:
                 event = entry.get("type")
                 if event == "session.start":
                     selected = str(data.get("selectedModel") or "").strip()
+                elif event == "session.resume":
+                    selected = str(data.get("selectedModel") or "").strip() or selected
                 elif event == "session.model_change":
                     selected = str(data.get("newModel") or "").strip() or selected
                 elif event == "session.auto_mode_resolved":
