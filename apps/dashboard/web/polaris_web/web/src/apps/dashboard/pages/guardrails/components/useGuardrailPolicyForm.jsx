@@ -256,6 +256,9 @@ export default function useGuardrailPolicyForm({
     // Host + path suggestions are sourced from the browser extension configs.
     const [blockedHosts, setBlockedHosts] = useState([]);
     const [blockedHostsAllowOnly, setBlockedHostsAllowOnly] = useState(false);
+    // Model restrictions: { pattern } entries (exact id or glob), block list or allow-list.
+    const [blockedModels, setBlockedModels] = useState([]);
+    const [blockedModelsAllowOnly, setBlockedModelsAllowOnly] = useState(false);
     const [blockPersonalAccounts, setBlockPersonalAccounts] = useState(false);
     const [blockPublicShare, setBlockPublicShare] = useState(false);
     const [browserConfigs, setBrowserConfigs] = useState([]);
@@ -374,6 +377,8 @@ export default function useGuardrailPolicyForm({
         // Step 11
         blockedHosts,
         blockedHostsAllowOnly,
+        blockedModels,
+        blockedModelsAllowOnly,
         blockPublicShare,
         blockPersonalAccounts,
         // Step 13
@@ -703,6 +708,8 @@ export default function useGuardrailPolicyForm({
         setSelectedBrowserLlms([]);
         setBlockedHosts([]);
         setBlockedHostsAllowOnly(false);
+        setBlockedModels([]);
+        setBlockedModelsAllowOnly(false);
         setBlockPersonalAccounts(false);
         setBlockPublicShare(false);
         setIgnorePhrases([]);
@@ -876,6 +883,10 @@ export default function useGuardrailPolicyForm({
             pattern: entry.pattern || ""
         })));
         setBlockedHostsAllowOnly(policy.blockedHostsAllowOnly || false);
+        setBlockedModels((policy.blockedModels || []).map(entry => ({
+            pattern: entry.pattern || ""
+        })));
+        setBlockedModelsAllowOnly(policy.blockedModelsAllowOnly || false);
         setBlockPersonalAccounts(policy.blockPersonalAccounts || false);
         setBlockPublicShare(policy.blockPublicShare || false);
 
@@ -937,6 +948,9 @@ export default function useGuardrailPolicyForm({
         const cleanedBlockedHosts = (blockedHosts || [])
             .filter(entry => entry && (entry.pattern || "").trim())
             .map(entry => ({ pattern: entry.pattern.trim() }));
+        const cleanedBlockedModels = (blockedModels || [])
+            .filter(entry => entry && (entry.pattern || "").trim())
+            .map(entry => ({ pattern: entry.pattern.trim().toLowerCase() }));
 
         // Drop empty rows and normalize ignore phrases before persisting.
         const cleanedIgnorePhrases = (ignorePhrases || [])
@@ -1038,6 +1052,8 @@ export default function useGuardrailPolicyForm({
             selectedLlmServersV2: transformedLlmServers,
             blockedHosts: cleanedBlockedHosts,
             blockedHostsAllowOnly,
+            blockedModels: cleanedBlockedModels,
+            blockedModelsAllowOnly,
             blockPersonalAccounts,
             blockPublicShare,
             ignorePhrases: cleanedIgnorePhrases,
@@ -1089,7 +1105,7 @@ export default function useGuardrailPolicyForm({
         secretsConfidenceScore, enableSentiment, sentimentConfidenceScore, enableTokenLimit,
         tokenLimitThreshold, enableAnomalyDetection, anomalyToolCallLimit, anomalyErrorLimit,
         enableExternalModel, url, confidenceScore, applyToAllServers, negatedAgentServers,
-        negatedMcpServers, negatedLlmServers, blockedHostsAllowOnly, blockPersonalAccounts,
+        negatedMcpServers, negatedLlmServers, blockedHostsAllowOnly, blockedModels, blockedModelsAllowOnly, blockPersonalAccounts,
         blockPublicShare, applyOnResponse, applyOnRequest, applyToAllUsers, targetTags,
         targetDeviceIds, targetUserNames, negatedTargetTags, negatedTargetDeviceIds,
         negatedTargetUserNames, deviceValueToIdentity, enterpriseLicenseComplianceCategories,
@@ -1368,6 +1384,10 @@ export default function useGuardrailPolicyForm({
                         setBlockedHosts={setBlockedHosts}
                         blockedHostsAllowOnly={blockedHostsAllowOnly}
                         setBlockedHostsAllowOnly={setBlockedHostsAllowOnly}
+                        blockedModels={blockedModels}
+                        setBlockedModels={setBlockedModels}
+                        blockedModelsAllowOnly={blockedModelsAllowOnly}
+                        setBlockedModelsAllowOnly={setBlockedModelsAllowOnly}
                         blockPersonalAccounts={blockPersonalAccounts}
                         setBlockPersonalAccounts={setBlockPersonalAccounts}
                         blockPublicShare={blockPublicShare}
@@ -1535,6 +1555,10 @@ export default function useGuardrailPolicyForm({
                 .filter(entry => entry && (entry.pattern || "").trim())
                 .map(entry => ({ pattern: entry.pattern.trim() })),
             blockedHostsAllowOnly,
+            blockedModels: (blockedModels || [])
+                .filter(entry => entry && (entry.pattern || "").trim())
+                .map(entry => ({ pattern: entry.pattern.trim().toLowerCase() })),
+            blockedModelsAllowOnly,
             blockPersonalAccounts,
             blockPublicShare,
             ignorePhrases: (ignorePhrases || [])
@@ -1876,6 +1900,8 @@ export default function useGuardrailPolicyForm({
         // step 11
         blockedHosts, setBlockedHosts,
         blockedHostsAllowOnly, setBlockedHostsAllowOnly,
+        blockedModels, setBlockedModels,
+        blockedModelsAllowOnly, setBlockedModelsAllowOnly,
         blockPersonalAccounts, setBlockPersonalAccounts,
         blockPublicShare, setBlockPublicShare,
         browserConfigs,

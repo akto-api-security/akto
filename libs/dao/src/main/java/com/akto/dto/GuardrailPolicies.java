@@ -155,6 +155,14 @@ public class GuardrailPolicies {
     // When true, blockedHosts is an allow-list: hosts matching none of the entries are blocked.
     private boolean blockedHostsAllowOnly;
 
+    // Model restrictions — exact model ids or globs (e.g. "claude-opus-*"), matched against the
+    // normalized model of a prompt, tool call, model switch or inference request. Reuses the
+    // { pattern } entry shape of blockedHosts.
+    private List<BlockedHostEntry> blockedModels;
+
+    // When true, blockedModels is an allow-list: models matching none of the entries are blocked.
+    private boolean blockedModelsAllowOnly;
+
     // Exception phrases — stripped from the text (for evaluation only, never forwarded
     // downstream) before every detector in this policy runs, to avoid false positives on
     // known-safe strings (e.g. sample data, internal keywords). Applied as a union across
