@@ -6,10 +6,12 @@ import base64
 import json
 import logging
 import os
+import re
 import ssl
 import sys
 import time
 import urllib.request
+from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 try:  # POSIX only; on Windows session-state writes stay unlocked, as before.
@@ -279,6 +281,7 @@ _DEFAULT_FIELD_MAP: Dict[str, Any] = {
 # Field written onto the row to carry the current message turn across events.
 _CURRENT_MESSAGE_ID = "current_message_id"
 _TURN_SEQ = "turn_seq"
+_MODEL_AT = "model_at"  # when the row's model was saved; never sent
 
 
 def _field_map() -> Dict[str, Any]:
@@ -450,14 +453,19 @@ def remember_session_model(input_data: Dict[str, Any], model: Any, logger: loggi
     if not isinstance(model, str) or model.strip().lower() in ("", "unknown", "unknown-model", "<synthetic>"):
         return
     session_info = extract_session_info(input_data)
-    save_session_state(_state_key(input_data, session_info), {"model": model.strip()}, logger)
+    save_session_state(_state_key(input_data, session_info), {"model": model.strip(), _MODEL_AT: time.time()}, logger)
 
 
-def latest_transcript_model(transcript_path: Any, tail_bytes: int = 1 << 20) -> str:
-    """Model of the newest main-thread assistant entry near the end of a Claude transcript; "" if none.
-    Claude writes the assistant message holding a tool call before PreToolUse runs, so the turn's model is there."""
+def forget_session_model(input_data: Dict[str, Any], logger: logging.Logger) -> None:
+    """The session now runs a model we cannot name: send none rather than the old one."""
+    session_info = extract_session_info(input_data)
+    save_session_state(_state_key(input_data, session_info), {_MODEL_AT: time.time()}, logger, drop_keys=("model",))
+
+
+def _transcript_tail(transcript_path: Any, tail_bytes: int = 1 << 20) -> Iterable[Dict[str, Any]]:
+    """Entries near the end of a Claude transcript, newest first."""
     if not isinstance(transcript_path, str) or not transcript_path:
-        return ""
+        return
     try:
         with open(transcript_path, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -465,7 +473,7 @@ def latest_transcript_model(transcript_path: Any, tail_bytes: int = 1 << 20) -> 
             f.seek(start)
             lines = f.read().split(b"\n")
     except OSError:
-        return ""
+        return
     if start > 0:
         lines = lines[1:]  # first line is cut off
     for line in reversed(lines):
@@ -473,13 +481,70 @@ def latest_transcript_model(transcript_path: Any, tail_bytes: int = 1 << 20) -> 
             entry = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("type") != "assistant" or entry.get("isSidechain"):
-            continue
-        message = entry.get("message")
-        model = message.get("model") if isinstance(message, dict) else None
-        if isinstance(model, str) and model.strip().lower() not in ("", "unknown", "unknown-model", "<synthetic>"):
-            return model.strip()
+        if isinstance(entry, dict):
+            yield entry
+
+
+def _reply_model(entry: Dict[str, Any]) -> str:
+    """Model of a main-thread assistant entry; "" for any other entry."""
+    if entry.get("type") != "assistant" or entry.get("isSidechain"):
+        return ""
+    message = entry.get("message")
+    model = message.get("model") if isinstance(message, dict) else None
+    if isinstance(model, str) and model.strip().lower() not in ("", "unknown", "unknown-model", "<synthetic>"):
+        return model.strip()
     return ""
+
+
+def latest_transcript_model(transcript_path: Any) -> str:
+    """Model of the newest main-thread assistant entry near the end of a Claude transcript; "" if none.
+    Claude writes the assistant message holding a tool call before PreToolUse runs, so the turn's model is there."""
+    return next(filter(None, map(_reply_model, _transcript_tail(transcript_path))), "")
+
+
+_SWITCH_OUTPUT = "<local-command-stdout>Set model to "
+
+
+def _switch_model_id(label: str) -> str:
+    """Model id from the name /model prints ("Opus 5.6", "claude-sonnet-5-6"); "" if it names no single model."""
+    label = re.split(r"</local-command-stdout>| and saved | for this session", label)[0].strip()
+    if re.search(r"claude-\w", label):
+        return re.search(r"claude-[\w.\-]+", label).group()
+    names = re.findall(r"\b(opus|sonnet|haiku|fable|mythos)\b(?: (\d+(?:\.\d+)*))?", label.lower())
+    if len(names) == 1 and "plan" not in label.lower():
+        family, version = names[0]
+        return f"claude-{family}-{version.replace('.', '-') or 'latest'}"
+    return label if label and " " not in label and "-" in label else ""
+
+
+def apply_model_switch(input_data: Dict[str, Any], session_info: Dict[str, Any], logger: logging.Logger) -> None:
+    """Use the model of a /model switch made since the last reply. PostModelSwitch does not run on Windows
+    or on Claude Code before 2.1.251, and a blocked prompt gets no reply that would correct the saved
+    model: without this, a session whose model was blocked stays blocked after switching to an allowed one."""
+    try:
+        for entry in _transcript_tail(input_data.get("transcript_path")):
+            if _reply_model(entry):
+                return  # the reply's model is already saved
+            message = entry.get("message")
+            text = message.get("content") if isinstance(message, dict) else entry.get("content")
+            if not isinstance(text, str):
+                continue
+            text = re.sub(r"\x1b\[[0-9;]*m|`", "", text)
+            if not text.startswith(_SWITCH_OUTPUT):
+                continue
+            switched_at = datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")).timestamp()
+            if switched_at <= float(session_info.get(_MODEL_AT) or 0):
+                return  # already known, or the session was restarted with another model since
+            model = _switch_model_id(text[len(_SWITCH_OUTPUT):])
+            if model:
+                session_info["model"] = model
+                remember_session_model(input_data, model, logger)
+            else:
+                session_info.pop("model", None)
+                forget_session_model(input_data, logger)
+            return
+    except Exception as e:
+        logger.warning(f"Could not read a model switch from the transcript: {e}")
 
 
 def load_session_state(key: str, logger: logging.Logger) -> Dict[str, Any]:
@@ -658,7 +723,7 @@ def installer_headers(
         )
 
     for key, value in session_info.items():
-        if key == _TURN_SEQ:
+        if key in (_TURN_SEQ, _MODEL_AT):
             continue
         _put(key, value)
 

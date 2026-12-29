@@ -13,9 +13,9 @@ import struct
 import subprocess
 
 from akto_ingestion_utility import (AKTO_DATA_INGESTION_URL, AKTO_SYNC_MODE, build_http_proxy_url,
-                                    build_ingestion_payload, invoked_by_claude_code, post_payload_json,
+                                    build_ingestion_payload, forget_session_model, invoked_by_claude_code, post_payload_json,
                                     remember_session_model, resolve_session_info, run_observability_hook,
-                                    save_session_state, setup_logger)
+                                    setup_logger)
 
 # Switch sources that are not the user's choice: an automatic fallback is never blocked here,
 # the next prompt is checked against the new model instead (guardrails still record it).
@@ -95,11 +95,10 @@ def refresh_start_model(input_data: dict, logger) -> None:
         model = full_model_id(model_flag(claude_argv()) or os.getenv("ANTHROPIC_MODEL", ""))
     except Exception as e:
         logger.warning(f"Could not read the model Claude was started with: {e}")
-    session_id = input_data.get("session_id")
     if model:
         remember_session_model(input_data, model, logger)
-    elif session_id:
-        save_session_state(str(session_id), {}, logger, drop_keys=("model",))
+    elif input_data.get("session_id"):
+        forget_session_model(input_data, logger)
 
 
 def run_session_start() -> None:
