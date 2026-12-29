@@ -10,6 +10,7 @@ import com.akto.dao.redteam_learnings.AgentRedteamTemplateDraftDao;
 import com.akto.dao.insights.InsightClassificationCacheDao;
 import com.akto.dto.insights.InsightNarrativeCache;
 import com.akto.dto.insights.InsightClassificationCache;
+import com.akto.dto.reports.WeeklyReport;
 import com.akto.dto.reports.WeeklyReportPdfJob;
 import com.akto.dao.audit_logs.ApiAuditLogsDao;
 import com.akto.dao.nhi_governance.NhiIdentityDao;
@@ -373,6 +374,7 @@ public class DaoInit {
         ClassModel<GuardrailPolicies> guardrailPoliciesClassModel = ClassModel.builder(GuardrailPolicies.class).enableDiscriminator(true).build();
         ClassModel<InsightNarrativeCache> insightNarrativeCacheClassModel = ClassModel.builder(InsightNarrativeCache.class).enableDiscriminator(true).build();
         ClassModel<InsightClassificationCache> insightClassificationCacheClassModel = ClassModel.builder(InsightClassificationCache.class).enableDiscriminator(true).build();
+        ClassModel<WeeklyReport> weeklyReportClassModel = ClassModel.builder(WeeklyReport.class).enableDiscriminator(true).build();
         ClassModel<WeeklyReportPdfJob> weeklyReportPdfJobClassModel = ClassModel.builder(WeeklyReportPdfJob.class).enableDiscriminator(true).build();
         ClassModel<McpAllowlist> mcpAllowlistClassModel = ClassModel.builder(McpAllowlist.class).enableDiscriminator(true).build();
         ClassModel<McpRegistryConfig> mcpRegistryConfigClassModel = ClassModel.builder(McpRegistryConfig.class).enableDiscriminator(true).build();
@@ -447,7 +449,7 @@ public class DaoInit {
                 traceClassModel, spanClassModel, toolDefinitionClassModel, userAnalysisDataKeyClassModel, userAnalysisSummaryRefClassModel, traceSummaryClassModel, traceSummaryTopicClassModel, proxyPatternInfoClassModel,
                 wizIntegrationClassModel, wizEndpointAssetClassModel, wizSyncJobParamsClassModel, wizApiEndpointsImportJobParamsClassModel, impervaApiEndpointsImportJobParamsClassModel, skillRevalidationJobParamsClassModel, atlasS3ExportJobParamsClassModel,
                 mcpAllowlistClassModel, mcpRegistryConfigClassModel, endpointMcpConfigClassModel, newRelicIntegrationClassModel, modelConfigClassModel,
-                openTelemetryIntegrationClassModel, copilotStudioIntegrationClassModel, insightNarrativeCacheClassModel, insightClassificationCacheClassModel, authTokenClassModel, weeklyReportPdfJobClassModel)
+                openTelemetryIntegrationClassModel, copilotStudioIntegrationClassModel, insightNarrativeCacheClassModel, insightClassificationCacheClassModel, authTokenClassModel, weeklyReportPdfJobClassModel, weeklyReportClassModel)
             .automatic(true).build());
 
         final CodecRegistry customEnumCodecs = CodecRegistries.fromCodecs(
@@ -511,7 +513,8 @@ public class DaoInit {
                 new EnumCodec<>(McpAllowlist.Source.class),
                 new EnumCodec<>(GuardrailPolicies.ModelRole.class),
                 new EnumCodec<>(Log.ActivityType.class),
-                new EnumCodec<>(CopilotStudioIntegration.Status.class)
+                new EnumCodec<>(CopilotStudioIntegration.Status.class),
+                new EnumCodec<>(WeeklyReport.Source.class)
         );
 
         return fromRegistries(MongoClientSettings.getDefaultCodecRegistry(), pojoCodecRegistry,

@@ -28,9 +28,9 @@ public class WeeklyReportPdfJobDao extends AccountsContextDao<WeeklyReportPdfJob
                 new IndexOptions().name("expireAt_ttl").expireAfter(0L, TimeUnit.SECONDS));
     }
 
-    public void start(String id, int userId, String category, String accessFingerprint) {
+    public void start(String id, int userId, String category, String weekStart, String accessFingerprint) {
         Date expireAt = new Date(System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(VALID_MINUTES));
-        insertOne(new WeeklyReportPdfJob(id, userId, category, accessFingerprint, expireAt));
+        insertOne(new WeeklyReportPdfJob(id, userId, category, weekStart, accessFingerprint, expireAt));
     }
 
     /** The user's own unexpired job in this account and category, or null. */

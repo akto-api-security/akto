@@ -26,6 +26,9 @@ public class WeeklyReportPdfJob {
     public static final String CATEGORY = "category";
     private String category;
 
+    // Monday of the reported week, YYYY-MM-DD
+    private String weekStart;
+
     private String accessFingerprint;
 
     public static final String EXPIRE_AT = "expireAt";

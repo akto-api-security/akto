@@ -2,12 +2,14 @@ package com.akto.action;
 
 import com.akto.dao.context.Context;
 import com.akto.dao.reports.WeeklyReportPdfJobDao;
+import com.akto.dto.reports.WeeklyReport;
 import com.akto.dto.reports.WeeklyReportPdfJob;
 import com.akto.utils.crons.WeeklyReportCron;
 import com.akto.utils.weekly_report.WeeklyReportCategory;
 import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.akto.utils.weekly_report.WeeklyReportTimes;
 import com.akto.utils.weekly_report.WeeklyReportPolicy;
+import com.akto.utils.weekly_report.WeeklyReportStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Getter;
 import lombok.Setter;
@@ -65,7 +67,7 @@ public class WeeklyReportAction extends UserAction {
         try {
             String access = currentAccess();
             if (access == null) throw new WeeklyReportLog.Failure("ACCOUNT_MEMBERSHIP_REQUIRED");
-            WeeklyReportPdfJobDao.instance.start(jobId, getSUser().getId(), category.name(), access);
+            WeeklyReportPdfJobDao.instance.start(jobId, getSUser().getId(), category.name(), weekStart.toString(), access);
             String reportUrl = WeeklyReportCron.reportUrl(category, weekStart);
             PDFDownloadService.startWeeklyDownload(jobId, reportUrl, getSUser());
         } catch (Exception e) {
@@ -93,6 +95,7 @@ public class WeeklyReportAction extends UserAction {
             // Access can change while the printer answers
             if (!job.getAccessFingerprint().equals(currentAccess())) return accessChanged(category);
             pdf = node.get("base64PDF").textValue();
+            WeeklyReportStore.save(jobId, job.getUserId(), category, job.getWeekStart(), WeeklyReport.Source.DOWNLOAD, pdf);
         } else if (!"IN_PROGRESS".equals(status)) {
             error = node != null && node.get("message") != null ? node.get("message").textValue() : "The PDF could not be generated";
         }

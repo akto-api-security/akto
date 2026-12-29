@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.bson.Document;
@@ -32,6 +33,7 @@ import com.akto.dao.RBACDao;
 import com.akto.dao.RbacCacheVersionDao;
 import com.akto.dao.UsersDao;
 import com.akto.dao.context.Context;
+import com.akto.dao.reports.WeeklyReportDao;
 import com.akto.dao.reports.WeeklyReportPdfJobDao;
 import com.akto.dto.CustomRole;
 import com.akto.dto.RBAC;
@@ -41,6 +43,7 @@ import com.akto.dto.billing.FeatureAccess;
 import com.akto.dto.rbac.RbacEnums.Feature;
 import com.akto.dto.rbac.RbacEnums.ReadWriteAccess;
 import com.akto.dto.rbac.UsersCollectionsList;
+import com.akto.dto.reports.WeeklyReport;
 import com.akto.dto.reports.WeeklyReportPdfJob;
 import com.akto.usage.UsageMetricCalculator;
 import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
@@ -63,6 +66,7 @@ public class TestWeeklyReportPdfJob extends ArgusScopeTestBase {
 
     @Before
     public void setupReport() {
+        WeeklyReportDao.instance.deleteAll(new BasicDBObject());
         WeeklyReportPdfJobDao.instance.deleteAll(new BasicDBObject());
         Map<String, UserAccountEntry> accounts = new HashMap<>();
         accounts.put(String.valueOf(ACCOUNT_ID), new UserAccountEntry(ACCOUNT_ID));
@@ -71,8 +75,7 @@ public class TestWeeklyReportPdfJob extends ArgusScopeTestBase {
         grants = mockStatic(UsageMetricUtils.class);
         grants.when(() -> UsageMetricUtils.getFeatureAccessSaas(anyInt(), anyString())).thenReturn(FeatureAccess.fullAccess);
         printer = mockStatic(PDFDownloadService.class);
-        printer.when(() -> PDFDownloadService.pollWeeklyJob(anyString(), anyString(), anyLong())).thenReturn(
-                JsonNodeFactory.instance.objectNode().put("status", "COMPLETED").put("base64PDF", "pdf"));
+        printerAnswers("COMPLETED", "pdf");
     }
 
     @After
@@ -108,6 +111,15 @@ public class TestWeeklyReportPdfJob extends ArgusScopeTestBase {
         assertNotEquals("SUCCESS", action.downloadWeeklyReportPdf());
         assertNull(action.getPdf());
         assertTrue(action.getActionErrors().toString(), action.getActionErrors().toString().contains(error));
+    }
+
+    private static List<WeeklyReport> saved() {
+        return WeeklyReportDao.instance.findAll(new BasicDBObject());
+    }
+
+    private void printerAnswers(String status, String pdf) {
+        printer.when(() -> PDFDownloadService.pollWeeklyJob(anyString(), anyString(), anyLong())).thenReturn(
+                JsonNodeFactory.instance.objectNode().put("status", status).put("base64PDF", pdf));
     }
 
     private void assertPrinterPolled(int times) {
@@ -162,6 +174,51 @@ public class TestWeeklyReportPdfJob extends ArgusScopeTestBase {
                 Updates.set(WeeklyReportPdfJob.EXPIRE_AT, new Date(System.currentTimeMillis() - 1000)));
         assertRefused(action(MEMBER, jobId), UNKNOWN);
         assertPrinterPolled(1);
+    }
+
+    @Test
+    public void aDownloadedPdfIsSavedOnceForItsOwnerUnderTheWeekItWasStartedFor() {
+        String jobId = start(MEMBER);
+        assertEquals(WeeklyReportAction.lastWeek(Context.now()).toString(),
+                WeeklyReportPdfJobDao.instance.findOwn(jobId, MEMBER, WeeklyReportCategory.AGENTIC.name()).getWeekStart());
+        // As if Monday came between the start and the download
+        WeeklyReportPdfJobDao.instance.updateOneNoUpsert(Filters.eq(WeeklyReportPdfJob.ID, jobId),
+                Updates.set("weekStart", "2026-12-14"));
+        assertDownloads(MEMBER, jobId);
+        assertDownloads(MEMBER, jobId);
+
+        assertEquals(1, saved().size());
+        WeeklyReport report = saved().get(0);
+        assertEquals(jobId, report.getId());
+        assertEquals(MEMBER, report.getUserId());
+        assertEquals("AGENTIC", report.getCategory());
+        assertEquals("2026-12-14", report.getWeekStart());
+        assertEquals(WeeklyReport.Source.DOWNLOAD, report.getSource());
+        assertEquals("pdf", report.getPdfReportString());
+        assertTrue(Math.abs(Context.now() - report.getCreatedAt()) < 60);
+    }
+
+    @Test
+    public void unfinishedFailedOrUnknownDownloadsAreNotSaved() {
+        String jobId = start(MEMBER);
+        for (String status : new String[] { "IN_PROGRESS", "FAILED" }) {
+            printerAnswers(status, null);
+            assertEquals("SUCCESS", action(MEMBER, jobId).downloadWeeklyReportPdf());
+        }
+        printerAnswers("COMPLETED", "pdf");
+        assertRefused(action(ADMIN, jobId), UNKNOWN);
+        assertTrue(saved().isEmpty());
+    }
+
+    @Test
+    public void aPdfTooLargeForMongoStillDownloads() {
+        String jobId = start(MEMBER);
+        String large = String.join("", Collections.nCopies(17 * 1024 * 1024, "a"));
+        printerAnswers("COMPLETED", large);
+        WeeklyReportAction action = action(MEMBER, jobId);
+        assertEquals("SUCCESS", action.downloadWeeklyReportPdf());
+        assertEquals(large.length(), action.getPdf().length());
+        assertTrue(saved().isEmpty());
     }
 
     @Test
@@ -297,6 +354,7 @@ public class TestWeeklyReportPdfJob extends ArgusScopeTestBase {
         WeeklyReportAction action = action(THREAT_ENGINEER_ALL, jobId);
         assertRefused(action, "Your access changed");
         assertNull(action.getStatus());
+        assertTrue(saved().isEmpty());
     }
 
     @Test

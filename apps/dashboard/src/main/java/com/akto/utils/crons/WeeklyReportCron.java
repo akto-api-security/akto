@@ -22,6 +22,7 @@ import com.akto.dto.Config.WeeklyReportConfig;
 import com.akto.dto.RBAC.Role;
 import com.akto.dto.RBAC;
 import com.akto.dto.User;
+import com.akto.dto.reports.WeeklyReport;
 import com.akto.dto.reports.WeeklyReportSchedule.Status;
 import com.akto.dto.reports.WeeklyReportSchedule;
 import com.akto.listener.InitializerListener;
@@ -37,11 +38,13 @@ import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.akto.utils.weekly_report.WeeklyReportPolicy;
 import com.akto.utils.weekly_report.WeeklyReportSlack.Outcome;
 import com.akto.utils.weekly_report.WeeklyReportSlack;
+import com.akto.utils.weekly_report.WeeklyReportStore;
 import com.akto.utils.weekly_report.WeeklyReportTimes;
 import com.mongodb.ReadPreference;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Projections;
 import com.sendgrid.Response;
+import org.bson.types.ObjectId;
 
 /** One cluster-wide poller. Synchronization failures must not block deliveries that already have a schedule. */
 public class WeeklyReportCron {
@@ -241,6 +244,8 @@ public class WeeklyReportCron {
         if (response == null || response.getStatusCode() / 100 != 2) {
             throw new WeeklyReportLog.Failure("Mail delivery rejected");
         }
+        WeeklyReportStore.save(new ObjectId().toHexString(), admin.getId(), category, report.weekStart.toString(),
+                WeeklyReport.Source.EMAIL, pdf);
         return true;
     }
 

@@ -66,7 +66,7 @@ public class TestWeeklyReportAction extends MongoBasedTest {
 
     private void saveJob(String id, WeeklyReportCategory category) {
         WeeklyReportPdfJobDao.instance.deleteAll(new BasicDBObject());
-        WeeklyReportPdfJobDao.instance.start(id, admin().getId(), category.name(), ACCESS);
+        WeeklyReportPdfJobDao.instance.start(id, admin().getId(), category.name(), "2026-12-14", ACCESS);
     }
 
     private WeeklyReportAction actionForAdmin() {
