@@ -40,6 +40,16 @@ public class AgentQueryRecord {
     private String guardrailReason;
     private String guardrailSeverity;
 
+    // Real usage of the turn's model calls, priced by mini-runtime. calls is a JSON array.
+    private String calls;
+    private Double costUsd;
+    // True when the token counts are a guess, false when they are real. Null from older mini-runtimes.
+    private Boolean tokensEstimated;
+    // Cache reads and writes of the turn. inputTokens is uncached, so this is kept apart. Null when unknown.
+    private Integer cachedInputTokens;
+    // True when costUsd was worked out from estimated token counts. Null when there is no cost.
+    private Boolean costEstimated;
+
     // Java Introspector maps JSON key "isAtlasTraffic" → setIsAtlasTraffic()
     public void setIsAtlasTraffic(boolean isAtlasTraffic) {
         this.isAtlasTraffic = isAtlasTraffic;
