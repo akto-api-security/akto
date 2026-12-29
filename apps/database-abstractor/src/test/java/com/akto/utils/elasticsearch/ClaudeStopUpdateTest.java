@@ -7,10 +7,14 @@ import static org.junit.Assert.*;
 
 public class ClaudeStopUpdateTest {
     private static String[] write(String kind, int account) throws Exception {
+        return write(kind, account, "claudecli", true);
+    }
+
+    private static String[] write(String kind, int account, String serviceId, boolean atlas) throws Exception {
         AgentQueryRecord r = new AgentQueryRecord();
         r.setAccountId(account);
-        r.setIsAtlasTraffic(true);
-        r.setServiceId("claudecli");
+        r.setIsAtlasTraffic(atlas);
+        r.setServiceId(serviceId);
         r.setDeviceId("device");
         r.setTraceId("trace");
         r.setSessionIdentifier("session");
@@ -21,6 +25,20 @@ public class ClaudeStopUpdateTest {
                 .put("costUsd", 0.5).put("tokensEstimated", !"claude-usage".equals(kind)).put("cachedInputTokens", 7).put("costEstimated", !"claude-usage".equals(kind)).put("calls", new JSONArray(r.getCalls()))
                 .put("responsePayload", "preserved").put("guardrailViolated", true));
         return batch.toString().split("\n");
+    }
+
+    @Test
+    public void everyClaudeCliServiceIdIsMerged() throws Exception {
+        String plainIndex = "{\"index\":{}}";
+        for (String serviceId : new String[]{"claudecli", "claude-cli", "claude-cli-org-1"}) {
+            String[] stop = write("claude-stop", 1, serviceId, true);
+            assertNotEquals(serviceId, plainIndex, stop[0]);
+            assertEquals(serviceId, stop[0], write("claude-usage", 1, serviceId, true)[0]);
+            assertEquals(serviceId, plainIndex, write("claude-stop", 1, serviceId, false)[0]);
+        }
+        for (String serviceId : new String[]{null, "claude-desktop", "claude-client", "codexcli"}) {
+            assertEquals(plainIndex, write("claude-stop", 1, serviceId, true)[0]);
+        }
     }
 
     @Test

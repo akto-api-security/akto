@@ -6,16 +6,25 @@ import org.json.JSONObject;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 final class ClaudeStopUpdate {
+    private static final Pattern CLAUDE_KEY = Pattern.compile("claude-(stop|usage):[a-f0-9]{32}");
+
     private ClaudeStopUpdate() {}
+
+    // "claude-cli" may carry the org: claude-cli-<orgId>. Keep in step with mini-runtime's AgentQueryRecord.
+    private static boolean isClaudeCli(String serviceId) {
+        return serviceId != null && (serviceId.equals("claudecli") || serviceId.equals("claude-cli")
+                || serviceId.startsWith("claude-cli-"));
+    }
 
     // Claude's trace and its usage arrive separately and are saved as one document. Each writes
     // only its own fields, so they work in either order, including Kafka replay.
     static void append(StringBuilder batch, AgentQueryRecord record, JSONObject doc) throws JSONException {
         String key = record.getDocId();
-        if (key == null || !key.matches("claude-(stop|usage):[a-f0-9]{32}")
-                || !record.isAtlasTraffic() || !"claudecli".equals(record.getServiceId())) {
+        if (!record.isAtlasTraffic() || !isClaudeCli(record.getServiceId())
+                || key == null || !CLAUDE_KEY.matcher(key).matches()) {
             batch.append("{\"index\":{}}\n").append(doc).append('\n');
             return;
         }

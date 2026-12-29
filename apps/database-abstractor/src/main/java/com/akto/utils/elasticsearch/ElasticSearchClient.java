@@ -67,6 +67,7 @@ public class ElasticSearchClient {
                 + (ES_INDEX != null && !ES_INDEX.isEmpty()));
             return;
         }
+        records.forEach(AgentUsage::resolve);
         // Also decides costUsd: written before the mapping exists, Elasticsearch types it as float, and
         // the mapping (double) is then refused for good.
         boolean saveCalls = records.stream().anyMatch(r -> r.getCalls() != null || r.getCostUsd() != null) && ensureCallsMapping();
@@ -269,6 +270,8 @@ public class ElasticSearchClient {
             source.optString("guardrailRule", ""),
             source.optString("guardrailReason", ""),
             source.optString("guardrailSeverity", ""),
+            null,
+            null,
             null,
             null,
             null,
