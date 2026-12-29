@@ -52,8 +52,6 @@ public class ElasticSearchClient extends SearchClient {
     private static final String AGG_OUT_TOKENS          = "outTokens";
     private static final String AGG_FIRST_HIT           = "firstHit";
     private static final String AGG_MODEL_HIT           = "modelHit";
-    // What ChatGPT's request asks for; its answer names the model that really ran.
-    private static final String AUTO_MODEL              = "auto";
     private static final String AGG_USED_MODELS         = "usedModels";
     private static final String AGG_NAMES               = "names";
     private static final String KEY_USED_MODELS         = "usedModels";
@@ -204,7 +202,7 @@ public class ElasticSearchClient extends SearchClient {
                         .put("_source", sessionHitSource)))));
             if (Boolean.TRUE.equals(atlasTrafficFilter)) {
                 // The row shows the most recent model; usedModels lists every model the session's calls ran on.
-                subAggs.put(AGG_MODEL_HIT, sessionModelHitAgg("desc", 10));
+                subAggs.put(AGG_MODEL_HIT, sessionModelHitAgg(true));
                 subAggs.put(AGG_USED_MODELS, new JSONObject()
                     .put("nested", new JSONObject().put("path", "calls"))
                     .put("aggs", new JSONObject().put(AGG_NAMES, new JSONObject()
@@ -482,16 +480,13 @@ public class ElasticSearchClient extends SearchClient {
         return row;
     }
 
-    /** The most recent model in docs sorted oldest first; "auto" only when no real model is named. */
+    /** The most recent model in docs sorted oldest first; "" when none is named. */
     static String latestModel(List<Map<String, Object>> docsAscByTime) {
-        String fallback = "";
         for (int i = docsAscByTime.size() - 1; i >= 0; i--) {
             String model = extractModel(strVal(docsAscByTime.get(i).get(AgentQueryRecord.F_RESPONSE_PAYLOAD)));
-            if (model.isEmpty()) continue;
-            if (!AUTO_MODEL.equals(model)) return model;
-            fallback = model;
+            if (!model.isEmpty()) return model;
         }
-        return fallback;
+        return "";
     }
 
     private static Object firstResponseWithModel(List<Map<String, Object>> groupDocs, Map<String, Object> fallback) {
@@ -1524,8 +1519,8 @@ public class ElasticSearchClient extends SearchClient {
     }
 
     /**
-     * Terms agg over the most recent MODEL_SESSION_SAMPLE sessions, each carrying documents
-     * that name a model: the latest ones for Atlas, the earliest otherwise, matching the sessions
+     * Terms agg over the most recent MODEL_SESSION_SAMPLE sessions, each carrying the document
+     * that names a model: the latest one for Atlas, the earliest otherwise, matching the sessions
      * table. Only responsePayload is pulled back — the model is parsed out in {@link #parseTopModels}.
      */
     private static JSONObject sessionModelSampleAgg(boolean latest) throws JSONException {
@@ -1536,16 +1531,17 @@ public class ElasticSearchClient extends SearchClient {
                 .put("order", new JSONObject().put(KEY_LATEST_TS, "desc")))
             .put("aggs", new JSONObject()
                 .put(KEY_LATEST_TS, new JSONObject().put("max", new JSONObject().put("field", AgentQueryRecord.F_TIMESTAMP)))
-                .put(AGG_MODEL_HIT, latest ? sessionModelHitAgg("desc", 10) : sessionModelHitAgg("asc", 1)));
+                .put(AGG_MODEL_HIT, sessionModelHitAgg(latest)));
     }
 
-    private static JSONObject sessionModelHitAgg(String order, int size) throws JSONException {
+    /** One document only, as each carries a whole response. */
+    private static JSONObject sessionModelHitAgg(boolean latest) throws JSONException {
         return new JSONObject()
             .put("filter", new JSONObject().put("match_phrase", new JSONObject()
                 .put(AgentQueryRecord.F_RESPONSE_PAYLOAD, "model")))
             .put("aggs", new JSONObject().put("hit", new JSONObject().put("top_hits", new JSONObject()
-                .put("size", size)
-                .put("sort", new JSONArray().put(new JSONObject().put(AgentQueryRecord.F_TIMESTAMP, new JSONObject().put("order", order))))
+                .put("size", 1)
+                .put("sort", new JSONArray().put(new JSONObject().put(AgentQueryRecord.F_TIMESTAMP, new JSONObject().put("order", latest ? "desc" : "asc"))))
                 .put("_source", new JSONArray().put(AgentQueryRecord.F_RESPONSE_PAYLOAD)))));
     }
 
@@ -1565,7 +1561,7 @@ public class ElasticSearchClient extends SearchClient {
         for (int i = 0; i < buckets.length(); i++) {
             JSONObject b = buckets.optJSONObject(i);
             if (b == null) continue;
-            String model = firstModel(b.optJSONObject(AGG_MODEL_HIT));
+            String model = hitModel(b.optJSONObject(AGG_MODEL_HIT));
             if (model.isEmpty()) continue;
             sessionsByModel.merge(model, 1L, Long::sum);
         }
@@ -1606,20 +1602,12 @@ public class ElasticSearchClient extends SearchClient {
         return topHits.getJSONObject(0).optJSONObject("_source");
     }
 
-    /** The first model the hits name, "auto" only when no real one is named; "" when none is. */
-    static String firstModel(JSONObject modelAgg) throws JSONException {
+    /** The model named by the agg's single hit; "" when there is none. */
+    static String hitModel(JSONObject modelAgg) throws JSONException {
         if (modelAgg == null) return "";
-        JSONObject hits = modelAgg.getJSONObject("hit").getJSONObject("hits");
-        JSONArray topHits = hits.getJSONArray("hits");
-        String fallback = "";
-        for (int i = 0; i < topHits.length(); i++) {
-            JSONObject source = topHits.getJSONObject(i).getJSONObject("_source");
-            String model = extractModel(source.optString(AgentQueryRecord.F_RESPONSE_PAYLOAD, ""));
-            if (model.isEmpty()) continue;
-            if (!AUTO_MODEL.equals(model)) return model;
-            fallback = model;
-        }
-        return fallback;
+        JSONArray hits = modelAgg.getJSONObject("hit").getJSONObject("hits").getJSONArray("hits");
+        if (hits.length() == 0) return "";
+        return extractModel(hits.getJSONObject(0).getJSONObject("_source").optString(AgentQueryRecord.F_RESPONSE_PAYLOAD, ""));
     }
 
     /**
@@ -1729,7 +1717,7 @@ public class ElasticSearchClient extends SearchClient {
                 if (importedSpan != null) row.put("importedSpan", jsonObjectToMap(importedSpan));
             }
 
-            String latestModel = firstModel(bucket.optJSONObject(AGG_MODEL_HIT));
+            String latestModel = hitModel(bucket.optJSONObject(AGG_MODEL_HIT));
             if (!latestModel.isEmpty()) row.put(KEY_MODEL, latestModel);
             JSONObject usedModels = bucket.optJSONObject(AGG_USED_MODELS);
             if (usedModels != null) {

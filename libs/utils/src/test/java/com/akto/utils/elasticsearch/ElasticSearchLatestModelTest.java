@@ -24,22 +24,18 @@ class ElasticSearchLatestModelTest {
         return ElasticSearchClient.latestModel(docs);
     }
 
-    /** Models newest first, as the sessions query returns its hits. */
-    private static String sessionModel(String... models) throws Exception {
-        JSONArray hits = new JSONArray();
-        for (String model : models) {
-            hits.put(new JSONObject().put("_source", new JSONObject().put("responsePayload", payload(model))));
-        }
-        return ElasticSearchClient.firstModel(modelHit(hits));
+    /** The sessions query returns one hit, the latest; none when no response names a model. */
+    private static String sessionModel(String... model) throws Exception {
+        return ElasticSearchClient.hitModel(bucket(model).getJSONObject("modelHit"));
     }
 
     private static JSONObject modelHit(JSONArray hits) throws Exception {
         return new JSONObject().put("hit", new JSONObject().put("hits", new JSONObject().put("hits", hits)));
     }
 
-    private static JSONObject bucket(String... modelsNewestFirst) throws Exception {
+    private static JSONObject bucket(String... latestModel) throws Exception {
         JSONArray hits = new JSONArray();
-        for (String model : modelsNewestFirst) {
+        for (String model : latestModel) {
             hits.put(new JSONObject().put("_source", new JSONObject().put("responsePayload", payload(model))));
         }
         return new JSONObject().put("modelHit", modelHit(hits));
@@ -50,37 +46,31 @@ class ElasticSearchLatestModelTest {
     }
 
     @Test
-    void theAnswersModelReplacesAuto() throws Exception {
+    void theLatestNamedModelIsShown() throws Exception {
         assertEquals("gpt-6-mini", traceModel("auto", "gpt-6-mini"));
-        assertEquals("gpt-6-mini", sessionModel("gpt-6-mini", "auto"));
-    }
-
-    @Test
-    void anUnansweredPromptDoesNotBringAutoBack() throws Exception {
-        assertEquals("gpt-6-mini", traceModel("auto", "gpt-6-mini", "auto"));
-        assertEquals("gpt-6-mini", sessionModel("auto", "gpt-6-mini", "auto"));
-    }
-
-    @Test
-    void theLatestOfTwoRealModelsWins() throws Exception {
         assertEquals("claude-haiku-5-5", traceModel("claude-sonnet-5-6", "claude-haiku-5-5", null));
-        assertEquals("claude-haiku-5-5", sessionModel(null, "claude-haiku-5-5", "claude-sonnet-5-6"));
+        assertEquals("claude-haiku-5-5", sessionModel("claude-haiku-5-5"));
     }
 
     @Test
-    void autoShowsWhenNothingElseIsKnown() throws Exception {
-        assertEquals("auto", traceModel("auto", null));
+    void autoIsShownWhenItIsTheLatest() throws Exception {
+        assertEquals("auto", traceModel("gpt-6-mini", "auto"));
         assertEquals("auto", sessionModel("auto"));
+    }
+
+    @Test
+    void noModelGivesEmpty() throws Exception {
         assertEquals("", traceModel((String) null));
+        assertEquals("", sessionModel((String) null));
         assertEquals("", sessionModel());
     }
 
     @Test
-    void topModelsCountsEachSessionOnceUnderItsLatestModel() throws Exception {
+    void topModelsCountsEachSessionOnce() throws Exception {
         JSONArray buckets = new JSONArray()
-                .put(bucket("gpt-6-mini", "auto"))
-                .put(bucket("auto", "gpt-6-mini", "auto"))
-                .put(bucket("claude-haiku-5-5", "claude-sonnet-5-6"))
+                .put(bucket("gpt-6-mini"))
+                .put(bucket("gpt-6-mini"))
+                .put(bucket("claude-haiku-5-5"))
                 .put(bucket());
         List<Map<String, Object>> rows = ElasticSearchClient.parseTopModels(
                 new JSONObject().put("topModelsBySessions", new JSONObject().put("buckets", buckets)));
