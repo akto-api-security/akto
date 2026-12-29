@@ -199,8 +199,7 @@ public class VertexPipelineIntegrationTest {
         assertEquals(CALLER, r.getUserName(), "the caller id sent as ip, not the org admin");
         assertEquals("sess_1", r.getSessionIdentifier());
         assertEquals("req_" + key("trace-agent"), r.getTraceId());
-        assertEquals(10, r.getInputTokens());
-        assertEquals(5, r.getOutputTokens());
+        assertEquals("PROXY", r.getUsageKind(), "cyborg reads the token counts from the payload");
         assertFalse(r.getResponsePayload().contains("vertexMetadata"));
         assertTrue(r.getResponsePayload().contains("\"model\":\"gemini-2.5-flash\""));
     }

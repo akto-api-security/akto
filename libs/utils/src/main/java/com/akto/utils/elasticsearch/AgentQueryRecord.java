@@ -56,11 +56,20 @@ public class AgentQueryRecord {
     // "UNAVAILABLE" or "BASIC" when redaction was not complete; null (omitted by Gson) otherwise.
     private String payloadRedaction;
 
+    // Token counts and cost are worked out by cyborg, not here: parsing and counting would slow ingestion.
+    // usageKind tells it how to read this record ("HOOK": a CLI hook's row, "PROXY": a model call). Null
+    // means the counts above are already final (imported traces).
+    private String usageKind;
+    // The session's model, which CLI hooks send as a header on every row. Cyborg adds it to the response.
+    private String sessionModel;
+
     private static final String HEADER_PREFIX   = "x-akto-installer-";
     private static final String HEADER_DEVICE_ID = "device_id";
     private static final String HEADER_USER_EMAIL = "user_email";
     private static final String HEADER_SESSION_ID = "akto_session_id";
     private static final String HEADER_TRACE_ID   = "akto_message_id";
+    private static final String HEADER_USAGE_ID   = "usage_id";
+    private static final String HEADER_MODEL      = "model";
     private static final String TAG_BROWSER_USER_EMAIL = "browser-user-email";
 
     private static final String SESSIONS_PATH_SEGMENT = "sessions";
@@ -140,6 +149,8 @@ public class AgentQueryRecord {
     public String getGuardrailReason()    { return guardrailReason; }
     public String getGuardrailSeverity()  { return guardrailSeverity; }
     public String getPayloadRedaction()   { return payloadRedaction; }
+    public String getUsageKind()          { return usageKind; }
+    public String getSessionModel()       { return sessionModel; }
 
     /** Copy with new payloads; every other field and the token counts are kept. A null payload keeps the current one. */
     public AgentQueryRecord withPayloads(String queryPayload, String responsePayload, String payloadRedaction) {
@@ -156,6 +167,8 @@ public class AgentQueryRecord {
         copy.guardrailSeverity = guardrailSeverity;
         copy.payloadRedaction = payloadRedaction;
         copy.importedSpan = importedSpan;
+        copy.usageKind = usageKind;
+        copy.sessionModel = sessionModel;
         return copy;
     }
 
@@ -309,8 +322,6 @@ public class AgentQueryRecord {
         if (Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(source)) {
             responsePayload = withBedrockModel(responsePayload, tagsMap, headers);
         }
-        int inputTokens  = resolveTokenCount(responsePayload, requestPayload, true);
-        int outputTokens = resolveTokenCount(responsePayload, responsePayload, false);
 
         String messageIdHeader = getFirstHeader(headers, Constants.AKTO_MESSAGE_ID_HEADER);
         String spanId;
@@ -327,8 +338,18 @@ public class AgentQueryRecord {
             spanId = syntheticSpanId(p.getTime(), serviceId, requestPayload, responsePayload);
         }
 
+        // Claude's usage arrives after the trace. Both carry this key, so they are saved as one document.
+        String docId = null;
+        if (isAtlasTraffic && isClaudeCli(serviceId)) {
+            String key = getFirstHeader(headers, HEADER_PREFIX + HEADER_USAGE_ID);
+            String hook = getFirstHeader(headers, "x-claude-hook");
+            if (key != null && key.matches("[0-9a-f]{32}")) {
+                if ("Stop".equals(hook)) docId = "claude-stop:" + key;
+                if ("TranscriptUsage".equals(hook)) docId = "claude-usage:" + key;
+            }
+        }
         AgentQueryRecord record = new AgentQueryRecord(
-                null,
+                docId,
                 Context.getActualAccountId(),
                 serviceId,
                 deviceId,
@@ -337,14 +358,16 @@ public class AgentQueryRecord {
                 requestPayload,
                 responsePayload,
                 Context.now() * 1000L,
-                inputTokens,
-                outputTokens,
+                0, // token counts: see usageKind
+                0,
                 traceId,
                 spanId,
                 // Browser collections are registered source=ENDPOINT, so their traffic reports as Atlas too.
                 isAtlasTraffic || isBrowserExtensionTraffic
         );
         record.setGuardrailVerdict(p.getGuardrailVerdict());
+        record.usageKind = isAtlasTraffic ? "HOOK" : "PROXY";
+        if (isAtlasTraffic) record.sessionModel = getFirstHeader(headers, HEADER_PREFIX + HEADER_MODEL);
         return record;
     }
 
@@ -486,32 +509,10 @@ public class AgentQueryRecord {
         return (values != null && !values.isEmpty()) ? values.get(0) : null;
     }
 
-    /** Prefer usage block from LLM response JSON; fall back to payload string length. */
-    static int resolveTokenCount(String responsePayload, String fallbackPayload, boolean input) {
-        int fromUsage = parseUsageTokens(responsePayload, input);
-        if (fromUsage >= 0) {
-            return fromUsage;
-        }
-        return fallbackPayload != null ? fallbackPayload.length() : 0;
-    }
-
-    static int parseUsageTokens(String json, boolean input) {
-        if (json == null || json.isEmpty()) {
-            return -1;
-        }
-        try {
-            JSONObject obj = new JSONObject(json);
-            if (obj.has("usage")) {
-                JSONObject usage = obj.getJSONObject("usage");
-                int fromUsage = readTokenField(usage, input);
-                if (fromUsage >= 0) {
-                    return fromUsage;
-                }
-            }
-            return readTokenField(obj, input);
-        } catch (Exception ignored) {
-            return -1;
-        }
+    // "claude-cli" may carry the org: claude-cli-<orgId>. Keep in step with cyborg's ClaudeStopUpdate.
+    private static boolean isClaudeCli(String serviceId) {
+        return serviceId != null && (serviceId.equals("claudecli") || serviceId.equals("claude-cli")
+                || serviceId.startsWith("claude-cli-"));
     }
 
     /**
@@ -539,17 +540,6 @@ public class AgentQueryRecord {
         return null;
     }
 
-    private static int readTokenField(JSONObject obj, boolean input) throws JSONException{
-        if (input) {
-            if (obj.has("input_tokens")) return obj.getInt("input_tokens");
-            if (obj.has("prompt_tokens")) return obj.getInt("prompt_tokens");
-        } else {
-            if (obj.has("output_tokens")) return obj.getInt("output_tokens");
-            if (obj.has("completion_tokens")) return obj.getInt("completion_tokens");
-        }
-        return -1;
-    }
-    
     @Override
     public String toString() {
         return "Record{" +

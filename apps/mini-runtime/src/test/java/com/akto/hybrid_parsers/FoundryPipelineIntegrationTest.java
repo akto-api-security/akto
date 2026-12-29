@@ -153,8 +153,7 @@ public class FoundryPipelineIntegrationTest {
         assertEquals(CALLER, r.getUserName(), "the Entra object id sent as ip, not the org admin");
         assertEquals("conv_1", r.getSessionIdentifier());
         assertEquals("resp_trace-agent", r.getTraceId());
-        assertEquals(10, r.getInputTokens());
-        assertEquals(5, r.getOutputTokens());
+        assertEquals("PROXY", r.getUsageKind(), "cyborg reads the token counts from the payload");
         assertFalse(r.getResponsePayload().contains("foundryMetadata"));
         assertTrue(r.getResponsePayload().contains("\"model\":\"model-router\""));
     }

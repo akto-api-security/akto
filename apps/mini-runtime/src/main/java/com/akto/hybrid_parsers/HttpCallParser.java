@@ -2171,10 +2171,43 @@ public class HttpCallParser {
 
         loggerMaker.infoAndAddToDb("Storing agent query data " + record.toString());
         String payload = httpResponseParam.getRequestParams().getPayload();
-        if (payload != null && payload.length() > 3) {
+        if ((payload != null && payload.length() > 3)
+                || hasCursorResponseModel(record, httpResponseParam, tagsMap)) {
             loggerMaker.info("Actually storing agent record" + record.getSpanId());
             PayloadRedaction.storeAgentRecord(record, httpResponseParam, dataActor::storeAgentQueryData);
         }
+    }
+
+    static final String CLAUDE_USAGE_EVENT = "TranscriptUsage";
+    static final String MODEL_SWITCH_EVENT = "PostModelSwitch";
+
+    private static final String AI_AGENT_TAG = "\"" + Constants.AI_AGENT_APP_NAME + "\"";
+    private static final Pattern NON_BLANK_MODEL = Pattern.compile("\"model\"\\s*:\\s*\"\\s*[^\"\\s]");
+
+    /**
+     * Background events of the Claude hooks, not API calls: the token usage of an earlier turn (sent by
+     * the agent gateway) and a model switch. Returns the event name, or null for any other traffic.
+     * Runs for every message, so headers are read only when the raw tags name an AI agent, as these events' do.
+     */
+    public static String agentControlEvent(HttpResponseParams params) {
+        String tags = params.getTags();
+        if (tags == null || !tags.contains(AI_AGENT_TAG)) return null;
+        Map<String, List<String>> headers = params.getRequestParams().getHeaders();
+        if (CLAUDE_USAGE_EVENT.equals(getHeaderValue(headers, "x-claude-hook"))) return CLAUDE_USAGE_EVENT;
+        if (MODEL_SWITCH_EVENT.equals(getHeaderValue(headers, "x-claudecli-hook"))) return MODEL_SWITCH_EVENT;
+        return null;
+    }
+
+    /** Cursor's reply has no request text, but is worth storing when it names the model. */
+    static boolean hasCursorResponseModel(AgentQueryRecord record, HttpResponseParams params,
+                                          Map<String, String> tagsMap) {
+        if (!record.getIsAtlasTraffic() || !"cursor".equals(tagsMap.get(Constants.AI_AGENT_APP_NAME))
+                || !"afterAgentResponse".equals(getHeaderValue(params.getRequestParams().getHeaders(), "x-cursor-hook"))) {
+            return false;
+        }
+        String sessionModel = record.getSessionModel();
+        return (sessionModel != null && !sessionModel.trim().isEmpty())
+                || NON_BLANK_MODEL.matcher(record.getResponsePayload()).find();
     }
 
     public List<HttpResponseParams> filterHttpResponseParams(List<HttpResponseParams> httpResponseParamsList, AccountSettings accountSettings) {
@@ -2243,6 +2276,14 @@ public class HttpCallParser {
             }
 
             Map<String, String> tagsMap = parseTagsMap(httpResponseParam.getTags());
+            // Not API traffic: no filters, collection or endpoint. Usage only joins its turn's trace.
+            String controlEvent = agentControlEvent(httpResponseParam);
+            if (controlEvent != null) {
+                if (CLAUDE_USAGE_EVENT.equals(controlEvent)) {
+                    captureAgentTrace(httpResponseParam, tagsMap);
+                }
+                continue;
+            }
             boolean importedTraceTraffic = isImportedTraceTraffic(tagsMap);
             if (!importedTraceTraffic) {
                 SaasGuardrailForwarder.offer(httpResponseParam);
