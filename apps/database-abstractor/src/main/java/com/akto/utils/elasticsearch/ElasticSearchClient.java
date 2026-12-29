@@ -40,6 +40,7 @@ public class ElasticSearchClient {
     public static ElasticSearchClient instance() { return INSTANCE; }
 
     private final OkHttpClient http;
+    private volatile boolean callsMapped;
 
     private ElasticSearchClient() {
         this.http = CoreHTTPClient.client.newBuilder()
@@ -67,6 +68,10 @@ public class ElasticSearchClient {
                 + (ES_INDEX != null && !ES_INDEX.isEmpty()));
             return;
         }
+        records.forEach(AgentUsage::resolve);
+        // Also decides costUsd: written before the mapping exists, Elasticsearch types it as float, and
+        // the mapping (double) is then refused for good.
+        boolean saveCalls = records.stream().anyMatch(r -> r.getCalls() != null || r.getCostUsd() != null) && ensureCallsMapping();
         StringBuilder ndjson = new StringBuilder();
         for (AgentQueryRecord r : records) {
             try {
@@ -97,8 +102,15 @@ public class ElasticSearchClient {
                        .put("guardrailReason",   emptyIfNull(r.getGuardrailReason()))
                        .put("guardrailSeverity", emptyIfNull(r.getGuardrailSeverity()));
                 }
+                doc.putOpt("tokensEstimated", r.getTokensEstimated());
+                doc.putOpt("cachedInputTokens", r.getCachedInputTokens());
+                if (saveCalls) {
+                    if (r.getCalls() != null) doc.put("calls", new JSONArray(r.getCalls()));
+                    doc.putOpt("costUsd", r.getCostUsd());
+                    doc.putOpt("costEstimated", r.getCostEstimated());
+                }
                 if (r.getImportedSpan() == null) {
-                    ndjson.append("{\"index\":{}}\n").append(doc.put("topicProcessed", false)).append('\n');
+                    ClaudeStopUpdate.append(ndjson, r, doc.put("topicProcessed", false));
                 } else if (validImportedSpan(r)) {
                     JSONObject importedSpan = new JSONObject(r.getImportedSpan());
                     if (!importedSpan.has("parentSpanId")) importedSpan.put("parentSpanId", JSONObject.NULL);
@@ -148,6 +160,32 @@ public class ElasticSearchClient {
         } catch (Exception e) {
             logger.error("ES bulk index error for " + url + ": " + e, e);
         }
+    }
+
+    /**
+     * "calls" must be mapped as nested before the first document has it: Elasticsearch would otherwise
+     * guess a plain object, which mixes up the models of one turn and cannot be changed later.
+     */
+    private boolean ensureCallsMapping() {
+        if (callsMapped) return true;
+        String mapping = "{\"properties\":{\"costUsd\":{\"type\":\"double\"},\"calls\":{\"type\":\"nested\",\"properties\":{"
+            + "\"callId\":{\"type\":\"keyword\"},\"model\":{\"type\":\"keyword\"},\"costUsd\":{\"type\":\"double\"},"
+            + "\"inputTokens\":{\"type\":\"long\"},\"cacheReadTokens\":{\"type\":\"long\"},"
+            + "\"cacheWriteTokens\":{\"type\":\"long\"},\"outputTokens\":{\"type\":\"long\"}}}}}";
+        Request.Builder rb = new Request.Builder()
+            .url(trimTrailingSlash(ES_HOST) + "/" + ES_INDEX + "/_mapping")
+            .method("PUT", RequestBody.create(mapping, JSON_MEDIA));
+        addAuthHeader(rb);
+        try (Response resp = http.newCall(rb.build()).execute()) {
+            callsMapped = resp.isSuccessful();
+            if (!callsMapped) {
+                logger.error("ES mapping for calls failed (" + resp.code() + "), saving token totals only: "
+                    + (resp.body() != null ? resp.body().string() : ""));
+            }
+        } catch (Exception e) {
+            logger.error("ES mapping for calls failed, saving token totals only: " + e.getMessage());
+        }
+        return callsMapped;
     }
 
     private static boolean validImportedSpan(AgentQueryRecord record) {
@@ -232,7 +270,14 @@ public class ElasticSearchClient {
             source.optString("guardrailPolicy", ""),
             source.optString("guardrailRule", ""),
             source.optString("guardrailReason", ""),
-            source.optString("guardrailSeverity", "")
+            source.optString("guardrailSeverity", ""),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
         );
     }
 

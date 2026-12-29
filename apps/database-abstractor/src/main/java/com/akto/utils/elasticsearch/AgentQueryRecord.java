@@ -40,6 +40,22 @@ public class AgentQueryRecord {
     private String guardrailReason;
     private String guardrailSeverity;
 
+    // How AgentUsage must count this record: "HOOK" (a CLI hook's row) or "PROXY" (a model call). Null keeps
+    // the counts as sent: older mini-runtimes and imported traces.
+    private String usageKind;
+    // The session's model, sent by CLI hooks on every row.
+    private String sessionModel;
+
+    // Real usage of the turn's model calls. calls is a JSON array. Set by AgentUsage, like the fields below.
+    private String calls;
+    private Double costUsd;
+    // True when the token counts are a guess, false when they are real. Null when not worked out here.
+    private Boolean tokensEstimated;
+    // Cache reads and writes of the turn. inputTokens is uncached, so this is kept apart. Null when unknown.
+    private Integer cachedInputTokens;
+    // True when costUsd was worked out from estimated token counts. Null when there is no cost.
+    private Boolean costEstimated;
+
     // Java Introspector maps JSON key "isAtlasTraffic" → setIsAtlasTraffic()
     public void setIsAtlasTraffic(boolean isAtlasTraffic) {
         this.isAtlasTraffic = isAtlasTraffic;
