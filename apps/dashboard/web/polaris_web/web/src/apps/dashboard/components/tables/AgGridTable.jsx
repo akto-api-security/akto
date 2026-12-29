@@ -221,6 +221,7 @@ export default function AgGridTable({
     searchAccessory,
     searchBelow,
     fetchTrigger,
+    resetSelectionOnRefresh = false,
     filterStateUrl,
     // Opt-in: use AG Grid's native Server-Side Row Model + built-in pagination footer
     // instead of the custom Polaris Pagination bar. Only affects callers that pass this;
@@ -357,6 +358,7 @@ export default function AgGridTable({
         // Without this, a user on page N whose search narrows the result set below N pages lands
         // on a blank page with no indication why — refreshServerSide alone re-fetches the current
         // page index against the new filter, it doesn't reset it.
+        if (resetSelectionOnRefresh) gridRef.current?.api?.deselectAll();
         gridRef.current?.api?.paginationGoToFirstPage();
         gridRef.current?.api?.refreshServerSide({ purge: true });
     }, [debouncedSearchValue, fetchTrigger]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -106,11 +106,11 @@ function GuardrailPolicies() {
     const [searchParams, setSearchParams] = useSearchParams();
 
     const policyName = searchParams.get("policy");
-    const [initialSelectedResourceIds, setInitialSelectedResourceIds] = useState(() => {
-        const raw = new URLSearchParams(window.location.search).get("policyIds");
+    const raw = searchParams.get("policyIds");
+    const initialSelectedResourceIds = useMemo(() => {
         if (!raw) return undefined;
         return raw.split(",").map(s => s.trim()).filter(Boolean);
-    });
+    }, [raw]);
 
     useEffect(() => {
         if (initialSelectedResourceIds?.length) {
@@ -119,7 +119,6 @@ function GuardrailPolicies() {
     }, [initialSelectedResourceIds]);
 
     const clearInsightScopedView = useCallback(() => {
-        setInitialSelectedResourceIds(undefined);
         setSelectedIds([]);
         setSearchParams(prev => {
             const next = new URLSearchParams(prev);
@@ -209,6 +208,8 @@ function GuardrailPolicies() {
         if (match) {
             handleEditPolicy(match);
             setOpenedViaDeepLink(true);
+        } else {
+            func.setToast(true, true, "This policy is no longer available.");
         }
         setPendingPolicyName(null);
     }, [pendingPolicyName, policyData, loading]);
@@ -435,6 +436,10 @@ function GuardrailPolicies() {
 
     const handleBulkBackfill = (ids) => {
         const selectedRows = tablePolicyData.filter(row => ids.includes(row.id) && !row.isDraft);
+        if (!selectedRows.length) {
+            func.setToast(true, true, "Select a published policy to backfill history.");
+            return;
+        }
         setBackfillPolicies(selectedRows.map(row => ({
             name: row.originalData.name,
             hexId: row.originalData.hexId,
@@ -534,10 +539,11 @@ function GuardrailPolicies() {
 
     if (showCreateModal) {
         const handleCloseCreate = () => {
-            if (openedViaDeepLink) {
+            if (openedViaDeepLink && !policyName) {
                 navigate(-1);
                 return;
             }
+            setOpenedViaDeepLink(false);
             setShowCreateModal(false);
             setEditingPolicy(null);
             setIsEditMode(false);
@@ -548,6 +554,18 @@ function GuardrailPolicies() {
             func.updateQueryParams(searchParams, setSearchParams, "policy", "");
             fetchGuardrailPolicies();
         };
+        if (isEditMode && (!canManagePolicies || !canCall("api/createGuardrailPolicy"))) {
+            return (
+                <Box padding="5">
+                    <Button onClick={handleCloseCreate}>Back to policies</Button>
+                    <h2>{editingPolicy.name}</h2>
+                    <p>{editingPolicy.description}</p>
+                    <p>{editingPolicy.active ? "Active" : "Inactive"}</p>
+                    <p>Severity: {editingPolicy.severity}</p>
+                    <p>Read-only policy details</p>
+                </Box>
+            );
+        }
         const showOldPage = oldLayout && !isDraft;
         if (showOldPage) {
             return (
@@ -640,7 +658,7 @@ function GuardrailPolicies() {
 
     const promotedBulkActions = (selectedPolicies) =>
         [
-            {
+            tablePolicyData.some(row => !row.isDraft && selectedPolicies.includes(row.id)) && {
                 content: "Backfill history",
                 requires: "api/startPolicyBackfillReplay",
                 onAction: () => handleBulkBackfill(selectedPolicies),

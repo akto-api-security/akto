@@ -86,7 +86,7 @@ function PolicyDetailsStep({ name, setName, description, setDescription, selecte
                                 setSelected={setSelectedAgents}
                                 preSelected={selectedAgents}
                                 allowMultiple
-                                placeholder="All Selected"
+                                placeholder={selectedAgents.length ? selectedAgents.length + " agents selected" : "All Selected"}
                                 itemName="agent"
                             />
                         </VerticalStack>
@@ -100,7 +100,7 @@ function PolicyDetailsStep({ name, setName, description, setDescription, selecte
                                 setSelected={setSelectedNhis}
                                 preSelected={selectedNhis}
                                 allowMultiple
-                                placeholder="All Selected"
+                                placeholder={selectedNhis.length ? selectedNhis.length + " identities selected" : "All Selected"}
                                 itemName="NHI"
                             />
                         </VerticalStack>
@@ -220,7 +220,7 @@ function RotationEnforcementStep({ rotationEnabled, setRotationEnabled, maxAgeDa
 }
 
 // ── Main page ──────────────────────────────────────────────────────────────────
-export default function CreateNhiPolicyModal({ onClose, onSave, onDisable, editingPolicy = null, isEditMode = false }) {
+export default function CreateNhiPolicyModal({ onClose, onSave, onToggleStatus, editingPolicy = null, isEditMode = false }) {
     const [currentStep, setCurrentStep] = useState(1);
     const [loading, setLoading] = useState(false);
 
@@ -231,6 +231,7 @@ export default function CreateNhiPolicyModal({ onClose, onSave, onDisable, editi
     const bottomRef = useRef(null);
 
     // Dynamic dropdown options fetched from nhi_identities
+    const [scopeState, setScopeState] = useState("loading");
     const [agentOptions, setAgentOptions] = useState([]);
     const [nhiOptions, setNhiOptions]     = useState([]);
 
@@ -262,16 +263,17 @@ export default function CreateNhiPolicyModal({ onClose, onSave, onDisable, editi
 
     useEffect(() => {
         observeRequests.fetchNhiIdentities().then((identities) => {
-            if (!Array.isArray(identities)) return;
+            if (!Array.isArray(identities)) throw new Error("Missing identity list");
             const agents = [...new Set(identities.map((i) => i.agentName).filter(Boolean))]
                 .sort().map((n) => ({ label: n, value: n }));
             const nhis = identities
                 .filter((i) => i.hexId && i.identityName)
-                .map((i) => ({ label: i.identityName, value: i.hexId }))
+                .map((i) => ({ label: [i.identityName, i.agentName, i.hexId.slice(-8)].filter(Boolean).join(" · "), value: i.hexId }))
                 .sort((a, b) => a.label.localeCompare(b.label));
             setAgentOptions(agents);
             setNhiOptions(nhis);
-        }).catch(() => {});
+            setScopeState("ready");
+        }).catch(() => setScopeState("failed"));
     }, []);
 
     useEffect(() => {
@@ -341,12 +343,12 @@ export default function CreateNhiPolicyModal({ onClose, onSave, onDisable, editi
     ];
 
     const stepsWithMeta = getStepsWithMeta();
-    const allStepsValid = stepsWithMeta.every((s) => s.isValid);
+    const allStepsValid = scopeState === "ready" && stepsWithMeta.every((s) => s.isValid);
 
     const buildPayload = (status) => ({
         policyName: name.trim() || "Untitled Policy",
         description,
-        status: status || "ACTIVE",
+        ...(isEditMode ? {} : { status: status || "ACTIVE" }),
         contextSource: IS_ARGUS ? "AGENTIC" : "ENDPOINT",
         scope: { agents: selectedAgents, nhiIds: selectedNhis },
         tokenSegregation: { enabled: tokenSegEnabled },
@@ -509,12 +511,13 @@ export default function CreateNhiPolicyModal({ onClose, onSave, onDisable, editi
                         </Box>
                     </div>
 
+                    {scopeState === "failed" && <div role="alert">Could not load policy scope. Reopen the editor to retry.</div>}
                     {/* Footer */}
                     <div className="guardrail-content-footer">
                         <HorizontalStack align="space-between" blockAlign="center">
                             <HorizontalStack gap="2">
-                                {isEditMode && onDisable && (
-                                    <Button destructive onClick={onDisable}>Disable Policy</Button>
+                                {isEditMode && onToggleStatus && (
+                                    <Button destructive onClick={onToggleStatus}>{editingPolicy?.status?.toUpperCase() === "INACTIVE" ? "Enable Policy" : "Disable Policy"}</Button>
                                 )}
                                 <Button onClick={goPrev} disabled={isFirstStep}>Previous</Button>
                             </HorizontalStack>

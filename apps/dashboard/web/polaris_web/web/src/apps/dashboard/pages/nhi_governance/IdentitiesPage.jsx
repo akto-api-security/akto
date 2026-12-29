@@ -18,7 +18,7 @@ import { ViolationBubbles } from "./nhiViolationsData";
 import AgGridRow from "@/apps/dashboard/components/tables/rows/AgGridRow";
 import { OsIcon } from "../observe/agentic/DeviceEndpoints";
 import { OS_ICON_KEYS } from "../observe/atlas/devices_employees/peopleConstants";
-import { ageText, agentDisplayName, agentServiceOf, expiryText, fingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
+import { ageText, matchingAgentNames, agentDisplayName, agentServiceOf, expiryText, fingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
 
@@ -162,7 +162,7 @@ export default function IdentitiesPage() {
             setStats(await observeRequests.fetchNhiIdentitiesStats(startTimestamp, endTimestamp, []));
         } catch (e) {
             console.error("Error fetching identities overview:", e);
-            setStats({ total: 0, byType: [], topAgents: [], expiringSoon: [], expiringSoonCount: 0, violationsBySeverity: [] });
+            setStats({ failed: true });
         }
     }, [startTimestamp, endTimestamp]);
 
@@ -194,8 +194,8 @@ export default function IdentitiesPage() {
 
 
     const tabs = useMemo(() => [
-        { id: "all", content: "All", badge: String(stats?.total || 0) },
-        ...USED_FOR_TABS.map((t) => ({ id: t.id, content: t.content, badge: String(usedForCounts[t.id] || 0) })),
+        { id: "all", content: "All", badge: stats?.failed ? undefined : String(stats?.total || 0) },
+        ...USED_FOR_TABS.map((t) => ({ id: t.id, content: t.content, badge: stats?.failed ? undefined : String(usedForCounts[t.id] || 0) })),
     ], [stats, usedForCounts]);
     const selectedTab = Math.max(0, tabs.findIndex((t) => t.id === usedForTab));
 
@@ -206,6 +206,7 @@ export default function IdentitiesPage() {
             skip, limit: limit || 50,
             sortKey: SORT_FIELDS[sortKey] || "createdAt", sortOrder: mongoSortOrder,
             queryValue: searchString || undefined,
+            agentNames: matchingAgentNames(searchString),
             lifecycle: lifecycle || undefined,
             identityType: typeFilter || undefined,
             ownerCategory: ownerCategory || undefined,
@@ -269,7 +270,9 @@ export default function IdentitiesPage() {
         </Box>
     ), [lifecycle]);
 
-    const summaryCards = !stats ? (
+    const summaryCards = stats?.failed ? (
+        <div key="summary-error" role="alert">Identity counts unavailable. <button onClick={fetchOverview}>Retry</button></div>
+    ) : !stats ? (
         <Card key="summary-cards"><SpinnerCentered /></Card>
     ) : (
         <HorizontalGrid key="summary-cards" columns={3} gap="4">
@@ -341,7 +344,8 @@ export default function IdentitiesPage() {
             </Box>
             <Tabs tabs={tabs} selected={selectedTab} onSelect={(i) => setUsedForTab(tabs[i]?.id || "all")} />
             <AgGridTable
-                key={`nhi-identities-${startTimestamp}-${endTimestamp}-${usedForTab}-${lifecycle}-${typeFilter}-${ownerCategory}-${refreshKey}`}
+                resetSelectionOnRefresh
+                fetchTrigger={`nhi-identities-${startTimestamp}-${endTimestamp}-${usedForTab}-${lifecycle}-${typeFilter}-${ownerCategory}-${refreshKey}`}
                 gridRef={gridRef}
                 columnDefs={COL_DEFS}
                 defaultColDef={DEFAULT_COL_DEF}

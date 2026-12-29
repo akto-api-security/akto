@@ -55,6 +55,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     @Setter private int limit;
     @Setter private String sortKey;
     @Setter private int sortOrder;      // 1 asc, -1 desc (Mongo convention)
+    @Setter private List<String> agentNames;
     @Setter private String queryValue;  // search on identityName / agentName
     @Setter private String status;      // "Active" / "Expired" / "Disabled" / null-or-"All"
     @Setter private String identityType; // e.g. "OAuth Token"; null = all types
@@ -173,10 +174,13 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             }
             if (StringUtils.isNotBlank(queryValue)) {
                 String q = Pattern.quote(queryValue.trim());
-                matchConditions.add(Filters.or(
-                        Filters.regex(NhiIdentity.IDENTITY_NAME, q, "i"),
-                        Filters.regex(NhiIdentity.AGENT_NAME, q, "i")
-                ));
+                List<Bson> names = new ArrayList<>();
+                names.add(Filters.regex(NhiIdentity.IDENTITY_NAME, q, "i"));
+                names.add(Filters.regex(NhiIdentity.AGENT_NAME, q, "i"));
+                if (agentNames != null && !agentNames.isEmpty()) {
+                    names.add(Filters.in(NhiIdentity.AGENT_NAME, agentNames));
+                }
+                matchConditions.add(Filters.or(names));
             }
             Bson matchFilter = combineIdentityMatch(matchConditions);
 
@@ -188,7 +192,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
 
             List<Bson> pipeline = new ArrayList<>();
             pipeline.add(Aggregates.match(matchFilter));
-            pipeline.add(Aggregates.sort((sortOrder < 0) ? Sorts.descending(sortField) : Sorts.ascending(sortField)));
+            pipeline.add(Aggregates.sort((sortOrder < 0) ? Sorts.descending(sortField, "_id") : Sorts.ascending(sortField, "_id")));
             pipeline.add(Aggregates.skip(sk));
             pipeline.add(Aggregates.limit(lim));
 

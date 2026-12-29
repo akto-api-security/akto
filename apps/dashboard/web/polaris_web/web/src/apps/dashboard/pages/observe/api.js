@@ -1523,11 +1523,11 @@ export default {
     // Server-side paginated (ATLAS NHI Governance Identities page): pass skip/limit/sortKey/sortOrder/
     // queryValue/status ("Expired"/"Disabled"/omit-for-"All") to get one page. Returns {identities, total}.
     // Also used (with a small limit) to feed IdentityOverviewGraph's topology graph.
-    async fetchAllNhiIdentities(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory } = {}) {
+    async fetchAllNhiIdentities(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, agentNames, status, identityType, usedFor, lifecycle, ownerCategory } = {}) {
         const resp = await request({
             url: '/api/fetchAllNhiIdentities',
             method: 'post',
-            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, status, identityType, usedFor, lifecycle, ownerCategory }
+            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, agentNames, status, identityType, usedFor, lifecycle, ownerCategory }
         })
         return { identities: resp?.identities || [], total: resp?.total || 0, violationCounts: resp?.violationCounts || {} }
     },
@@ -1563,11 +1563,11 @@ export default {
     // to get one page; omit them to get the backend's default page (50 rows). Returns {violations, total}
     // — callers that need charts/tab-counts across the whole range should use fetchNhiViolationsStats
     // instead of paging through everything.
-    async fetchAllNhiViolations(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, status } = {}) {
+    async fetchAllNhiViolations(startTimestamp, endTimestamp, { skip, limit, sortKey, sortOrder, queryValue, status, columnFilters } = {}) {
         const resp = await request({
             url: '/api/fetchAllNhiViolations',
             method: 'post',
-            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, status }
+            data: { startTimestamp, endTimestamp, skip, limit, sortKey, sortOrder, queryValue, status, ...columnFilters }
         })
         return { violations: resp?.violations || [], total: resp?.total || 0 }
     },

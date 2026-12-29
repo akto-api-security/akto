@@ -243,9 +243,8 @@ public final class NhiPolicyEvaluator {
                             Updates.setOnInsert(NhiViolation.VIOLATION_TYPE, violationType),
                             Updates.setOnInsert(NhiViolation.STATUS, "Active"),
                             Updates.setOnInsert(NhiViolation.DISCOVERED_AT, now),
-                            Updates.setOnInsert(NhiViolation.WHY_TRIGGERED,
-                                    "Policy '" + policy.getPolicyName() + "': "
-                                            + StringUtils.defaultString(policy.getDescription())),
+                            Updates.set(NhiViolation.WHY_TRIGGERED,
+                                    "Policy '" + policy.getPolicyName() + "': " + description),
                             Updates.setOnInsert(NhiViolation.AGENT_NAME, ni.getAgentName()),
                             Updates.setOnInsert(NhiViolation.AGENT_TYPE, ni.getAgentType()),
                             Updates.setOnInsert(NhiViolation.CONTEXT_SOURCE, ni.getContextSource()),

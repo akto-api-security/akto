@@ -924,6 +924,7 @@ export default function useGuardrailPolicyForm({
     };
 
     const handleNext = () => {
+        if (currentStep === PolicyDetailsConfig.number && !steps[0].isValid) return;
         const idx = steps.findIndex(s => s.number === currentStep);
         if (idx >= 0 && idx < steps.length - 1) {
             setCurrentStep(steps[idx + 1].number);
@@ -1113,6 +1114,7 @@ export default function useGuardrailPolicyForm({
     ]);
 
     const handleSave = async (options = {}) => {
+        if (!steps.every(step => step.isValid)) return;
         setLoading(true);
         try {
             // Wait for any in-flight autosave so it cannot recreate a draft after publish deletes it.

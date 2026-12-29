@@ -1869,12 +1869,15 @@ getDeprecatedEndpoints(apiInfoList, unusedEndpoints, apiCollectionId) {
  },
  getConnectorSearchItems() {
   const searchItems = []
+  const seen = new Set()
 
   const connectorCategories = quickStartFunc.getConnectorsListCategorized()
 
   for (const categoryArr of Object.values(connectorCategories)) {
       for (const connector of categoryArr) {
         const connectorKey = connector.key?.toLowerCase() ?? "";
+        if (seen.has(connectorKey)) continue
+        seen.add(connectorKey)
         const connectorUrl = `${searchResultSections.connectors.sectionPath}?connector=${connectorKey}`
         const searchResult = this.createSearchResult(
           searchResultSections.connectors,
@@ -2630,7 +2633,7 @@ showConfirmationModal(modalContent, primaryActionContent, primaryAction) {
   // default by index into that array, so a 30-day default is built here instead.
   getLast30DaysRange(){
     const until = new Date(new Date().setHours(23, 59, 59, 999));
-    const since = new Date(new Date(new Date().setDate(until.getDate() - 30)).setHours(0, 0, 0, 0));
+    const since = new Date(new Date(new Date().setDate(until.getDate() - 29)).setHours(0, 0, 0, 0));
     return { title: "Last 30 days", alias: "last30days", period: { since, until } };
   },
   // Selected accounts default to "All time" in Atlas and Argus; undefined for everyone else.

@@ -231,7 +231,7 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
     const stepFooter = (<WizardStepFooter wrap={false} left={<Button icon={ArrowLeftMinor} onClick={form.handlePrevious} disabled={stepIndex <= 0}>
         Previous
       </Button>} right={<>
-        <Button icon={ArrowRightMinor} onClick={form.handleNext} disabled={stepIndex >= form.steps.length - 1}>
+        <Button icon={ArrowRightMinor} onClick={form.handleNext} disabled={stepIndex >= form.steps.length - 1 || (stepIndex === 0 && !form.steps[0].isValid)}>
           Next
         </Button>
         <AllowedAction allowed={form.canCall('api/createGuardrailPolicy')}>

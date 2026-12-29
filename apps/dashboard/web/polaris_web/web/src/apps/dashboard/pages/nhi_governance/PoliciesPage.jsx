@@ -70,6 +70,7 @@ function transformApiPolicy(apiPolicy, violCountByPolicy = {}) {
         scope,
         status,
         totalViolations: vc.total,
+        scopeText: [agents.join(", ") || "All agents", nhiIds.join(", ") || "All identities"].join(" / "),
         violCrit: vc.critical, violHigh: vc.high, violMed: vc.medium, violLow: vc.low,
         lastTriggered: apiPolicy.lastTriggeredAt ? formatRelativeTime(apiPolicy.lastTriggeredAt) : "Never",
         lastModified: apiPolicy.updatedAt ? formatRelativeTime(apiPolicy.updatedAt) : "—",
@@ -84,8 +85,8 @@ function transformApiPolicy(apiPolicy, violCountByPolicy = {}) {
 // ── Headers ────────────────────────────────────────────────────────────────────
 const headers = [
     { text: "Policy Name",    value: "policyNameComp", title: "Policy Name"                         },
-    { text: "Violations",     value: "violationsComp", title: "Violations"                           },
-    { text: "Scope",          value: "scopeComp",      title: "Scope"                               },
+    { text: "Violations",     value: "violationsComp", textValue: "totalViolations", title: "Violations"                           },
+    { text: "Scope",          value: "scopeComp", textValue: "scopeText",      title: "Scope"                               },
     { text: "Status",         value: "statusComp",     title: "Status"                              },
     { text: "Last Triggered", value: "lastTriggered",  title: "Last Triggered", type: CellType.TEXT },
     { text: "Last Modified",  value: "lastModified",   title: "Last Modified",  type: CellType.TEXT },
@@ -117,6 +118,7 @@ export default function PoliciesPage() {
 
     // API state
     const [rawPolicies, setRawPolicies]   = useState([]);
+    const [loadError, setLoadError] = useState(null);
     const [rawViolations, setRawViolations] = useState([]);
     const [loading, setLoading]           = useState(true);
 
@@ -136,20 +138,22 @@ export default function PoliciesPage() {
     // bubbles/tile async right after, instead of blocking first paint on both calls together.
     const fetchPolicies = async () => {
         try {
+            setLoadError(null);
             setLoading(true);
             const policiesResp = await observeRequests.fetchNhiPolicies();
             setRawPolicies(Array.isArray(policiesResp) ? policiesResp : []);
-            setLoading(false);
 
             try {
                 const violationsResp = await observeRequests.fetchViolationCountsByPolicy();
                 setRawViolations(Array.isArray(violationsResp) ? violationsResp : []);
             } catch (violErr) {
                 console.error("Error fetching violation counts by policy:", violErr);
+                setLoadError("Violation counts could not be loaded.");
                 setRawViolations([]);
             }
         } catch (err) {
             console.error("Error fetching NHI policies:", err);
+            setLoadError("Policies could not be loaded.");
             setRawPolicies([]);
         } finally {
             setLoading(false);
@@ -223,18 +227,20 @@ export default function PoliciesPage() {
             await fetchPolicies();
         } catch (err) {
             func.setToast(true, true, "Failed to save policy");
+            throw err;
         }
     };
 
-    const handleDisablePolicy = async (row) => {
+    const togglePolicyStatus = async (row) => {
         const policyId = row.hexId || row._id?.$oid;
         if (!policyId) return;
         try {
-            await observeRequests.saveNhiPolicy({ status: "INACTIVE" }, policyId);
-            func.setToast(true, false, "Policy disabled successfully");
+            const enable = row.status?.toUpperCase() === "INACTIVE";
+            await observeRequests.saveNhiPolicy({ status: enable ? "ACTIVE" : "INACTIVE" }, policyId);
+            func.setToast(true, false, enable ? "Policy enabled successfully" : "Policy disabled successfully");
             await fetchPolicies();
         } catch (err) {
-            func.setToast(true, true, "Failed to disable policy");
+            func.setToast(true, true, "Failed to update policy status");
         }
     };
 
@@ -262,7 +268,7 @@ export default function PoliciesPage() {
                         ? <span style={{ color: "#D72C0D" }}>Disable policy</span>
                         : <span style={{ color: "#008060" }}>Enable policy</span>,
                     icon: CancelMinor,
-                    onAction: () => handleDisablePolicy(item),
+                    onAction: () => togglePolicyStatus(item),
                     destructive: isActive,
                 },
                 {
@@ -297,6 +303,7 @@ export default function PoliciesPage() {
     ], [tableData]);
 
     if (loading) return <SpinnerCentered />;
+    if (loadError) return <div role="alert">{loadError} <button onClick={fetchPolicies}>Retry</button></div>;
 
     if (showCreateModal) {
         const closeModal = () => { setShowCreateModal(false); setEditingPolicy(null); setIsEditMode(false); };
@@ -304,7 +311,7 @@ export default function PoliciesPage() {
             <CreateNhiPolicyModal
                 onClose={closeModal}
                 onSave={handleSavePolicy}
-                onDisable={isEditMode && editingPolicy ? async () => { await handleDisablePolicy(editingPolicy); closeModal(); } : undefined}
+                onToggleStatus={isEditMode && editingPolicy ? async () => { await togglePolicyStatus(editingPolicy); closeModal(); } : undefined}
                 editingPolicy={editingPolicy}
                 isEditMode={isEditMode}
             />

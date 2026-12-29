@@ -4312,11 +4312,26 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
         return rows;
     }
 
-    // Host names of one Atlas tool's group, so its violations can be summed from per-host counts.
-    public Set<String> fetchAtlasToolHosts(String rowType, String groupKey) {
+    // Use the overview resolver so aliases, agentic twins and configuration hosts match the same collections.
+    public Set<String> fetchAtlasEventHosts(String toolKey, String sourceType, List<String> eventHosts) {
         ClassificationCacheEntry cached = getOrBuildClassification(getOrComputeTrafficMap(), getOrComputeRiskScoreMap(), Collections.emptyMap());
-        GroupSummary group = cached.groups.get(rowType + "|" + groupKey);
-        return group == null ? Collections.emptySet() : new HashSet<>(group.hostNames);
+        Set<Integer> ids = new HashSet<>();
+        if (StringUtils.isNotBlank(toolKey)) {
+            GroupSummary group = cached.groups.get(toolKey);
+            if (group == null) return Collections.emptySet();
+            ids.addAll(group.collectionIds);
+        } else {
+            for (ApiCollection collection : cached.collections) {
+                if (sourceType.equals(AgenticObserveUtil.getTypeFromCollection(collection))) ids.add(collection.getId());
+            }
+        }
+        HostCollectionResolver resolver = new HostCollectionResolver(cached.collections);
+        Set<String> result = new HashSet<>();
+        for (String host : eventHosts) {
+            List<Integer> resolved = resolver.resolve(host);
+            if ("Other".equals(sourceType) ? resolved.isEmpty() : !Collections.disjoint(ids, resolved)) result.add(host);
+        }
+        return result;
     }
 
     // A malicious-tagged MCP server collection, or a skill the skill scan flagged ("<collectionId>|<skill>" keys).

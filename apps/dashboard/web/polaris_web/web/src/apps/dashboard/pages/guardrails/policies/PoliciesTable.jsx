@@ -298,7 +298,7 @@ export default function PoliciesTable({
   }, []);
 
   const bulkActions = useMemo(() => [
-    onBulkBackfill && {
+    onBulkBackfill && rows.some(row => !row.isDraft && selectedIds.includes(row.id)) && {
       label: "Backfill history",
       requires: "api/startPolicyBackfillReplay",
       onAction: () => onBulkBackfill(selectedIds),
@@ -308,7 +308,7 @@ export default function PoliciesTable({
       requires: "api/deleteGuardrailPolicies",
       onAction: () => onBulkDelete(selectedIds),
     },
-  ].filter(Boolean), [onBulkBackfill, onBulkDelete, canManagePolicies, selectedIds]);
+  ].filter(Boolean), [onBulkBackfill, onBulkDelete, canManagePolicies, selectedIds, rows]);
 
   const showAgentFilter = !isEndpointSecurityCategory() && agentFilterOptions.length > 0;
 

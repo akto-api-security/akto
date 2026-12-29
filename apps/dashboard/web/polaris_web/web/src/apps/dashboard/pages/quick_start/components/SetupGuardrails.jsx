@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React from 'react'
 import { Avatar, Box, Button, Card, Divider, HorizontalStack, Tag, Text, VerticalStack } from '@shopify/polaris'
 import GridRows from '../../../components/shared/GridRows'
 import FlyLayout from '../../../components/layouts/FlyLayout'
@@ -48,8 +48,7 @@ function GuardrailsSetupGuide() {
     )
 }
 
-function SetupGuardrails() {
-    const [show, setShow] = useState(false)
+function SetupGuardrails({ show, setShow, onOpen }) {
 
     return (
         <>
@@ -64,11 +63,11 @@ function SetupGuardrails() {
                     columns="3"
                     items={[guardrailsCard]}
                     buttonText="Connect"
-                    onButtonClick={() => setShow(true)}
+                    onButtonClick={onOpen}
                 />
             </VerticalStack>
-            <FlyLayout
-                width={"27vw"}
+            <FlyLayout closeOnEscape
+                width="min(100vw, max(420px, 27vw))"
                 titleComp={
                     <TitleWithInfo
                         tooltipContent={"Deploy Akto guardrails in your environment"}

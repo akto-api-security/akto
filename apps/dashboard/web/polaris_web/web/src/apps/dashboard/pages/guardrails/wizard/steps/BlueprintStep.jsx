@@ -11,13 +11,15 @@ import GuardrailTag from '../../components/GuardrailTag';
 import { CheckIcon } from '../../components/icons/GuardrailIcons';
 import WizardStepFooter from '../components/WizardStepFooter';
 import { SEVERITY_OPTIONS } from '../../utils';
+import { isPolicyNameValid } from "../../components/steps/PolicyDetailsStep";
+
 const INSERT_VARS = ['{policy_name}', '{event_id}', '{reason}'];
 // Ascending (Low → Critical), the reverse of SEVERITY_OPTIONS' declaration order.
 const SEVERITY_SEGMENTS = [...SEVERITY_OPTIONS].reverse().map(({ value, label }) => ({ value, label, showDot: true }));
 export default function BlueprintStep({ name, setName, description, setDescription, blockedMessage, setBlockedMessage, severity, setSeverity, applyToResponses, setApplyToResponses, applyBlueprint, onCancel, onNext, onCreate, creating = false, canCreate = false, }) {
     const [blueprintId, setBlueprintId] = useState('blank');
     const messageWrapRef = useRef(null);
-    const nameOk = !!name.trim();
+    const nameOk = isPolicyNameValid(name);
     const messageOk = !!blockedMessage.trim();
     const canProceed = nameOk && messageOk;
     const bpIds = BLUEPRINTS.map((b) => b.id);
@@ -94,7 +96,7 @@ export default function BlueprintStep({ name, setName, description, setDescripti
             <Text as="h2" variant="headingSm">Policy details</Text>
 
             <HorizontalGrid columns={{ xs: 1, md: 2 }} gap="5" alignItems="start">
-              <TextField label="Name" requiredIndicator value={name} onChange={(v) => setName(v.slice(0, 50))} maxLength={50} showCharacterCount helpText="Letters, numbers, _ and -" autoComplete="off"/>
+              <TextField label="Name" error={name && !nameOk ? "Use up to 50 letters, digits, underscores or hyphens." : undefined} requiredIndicator value={name} onChange={(v) => setName(v.slice(0, 50))} maxLength={50} showCharacterCount helpText="Letters, numbers, _ and -" autoComplete="off"/>
               <Labelled id="gw-severity" label="Severity" helpText={SEVERITY_HELP[severityValue]}>
                 <SegmentedControl ariaLabel="Severity" value={severityValue} onChange={(v) => setSeverity(v)} options={SEVERITY_SEGMENTS}/>
               </Labelled>

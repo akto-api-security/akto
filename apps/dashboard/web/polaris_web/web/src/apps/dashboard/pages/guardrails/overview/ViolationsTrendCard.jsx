@@ -15,6 +15,13 @@ const DAY_MS = DAY_SECONDS * 1000
 const MAX_BARS = 60
 
 // The days are UTC buckets, so the axis is read in UTC too; a local axis would label them a day early west of UTC.
+// Highcharts reads legendItem before checking bounds when tabbing past the last series.
+function guardLegendNavigation(chart) {
+    const highlight = chart.highlightLegendItem
+    if (highlight) chart.highlightLegendItem = (index) =>
+        chart.legend?.allItems?.[index] ? highlight.call(chart, index) : false
+}
+
 const CHART_OPTIONS = { time: { useUTC: true } }
 const X_AXIS = {
     type: 'datetime',
@@ -81,6 +88,7 @@ function ViolationsTrendCard({ points, onOpenRange, title = 'Violations over tim
                 noGap={true}
                 customXaxis={X_AXIS}
                 defaultChartOptions={CHART_OPTIONS}
+                onChartReady={guardLegendNavigation}
                 tooltipFormatter={tooltip}
                 graphPointClick={openBar}
                 exportingDisabled={true}

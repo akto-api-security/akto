@@ -126,6 +126,7 @@ function StackedChart(props) {
                 key={"chart"}
                 highcharts={Highcharts}
                 options={chartOptions}
+                callback={props.onChartReady}
                 ref={chartComponentRef}
             />
             {modal}

@@ -2,6 +2,7 @@ import { Box, Button, Frame, HorizontalStack, Text, TopBar, VerticalStack } from
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import api from '../api'
+import { loadReportEvents } from './reportEvents'
 import func from '@/util/func'
 import { isApiSecurityCategory, isAgenticSecurityCategory, isEndpointSecurityCategory, shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
@@ -131,8 +132,9 @@ const ThreatReport = () => {
             const isGuardrail = isAgenticSecurityCategory() || isEndpointSecurityCategory()
             const eventLabel = isGuardrail ? LABELS.GUARDRAIL : LABELS.THREAT
 
-            const threatResponse = await api.fetchSuspectSampleData(
-                0,
+            const savedSeverity = filters?.severity || []
+            const allThreats = await loadReportEvents((offset, size) => api.fetchSuspectSampleData(
+                offset,
                 savedIps,
                 [],
                 savedUrls,
@@ -141,17 +143,18 @@ const ThreatReport = () => {
                 startTs,
                 endTs,
                 [],
-                500,
+                size,
                 undefined,
                 isGuardrail ? undefined : true,
                 eventLabel,
                 savedHosts,
                 undefined,
                 [],
-                true
-            )
-
-            const allThreats = threatResponse.maliciousEvents || []
+                true,
+                isGuardrail ? savedSeverity : [],
+                undefined, undefined, undefined, undefined, undefined,
+                true // Report groups are built from individual events, including session context.
+            ))
 
             // API Security: include only successful exploits. Guardrail (Agentic/Endpoint):
             // include all events — the backend skips the successfulExploit filter for these.
@@ -175,6 +178,12 @@ const ThreatReport = () => {
                 })
             }
 
+            if (savedSeverity.length) {
+                filteredThreats = filteredThreats.filter(event => {
+                    const severity = isGuardrail ? event.severity : localThreatFiltersMap[event.filterId]?.severity
+                    return savedSeverity.includes((severity || 'HIGH').toUpperCase())
+                })
+            }
             if (isApiSecurity && allThreats.length > filteredThreats.length) {
                 func.setToast(true, false, `Report shows ${filteredThreats.length} successful threats out of ${allThreats.length} total threats detected. Only successful exploits are included in this report.`)
             }

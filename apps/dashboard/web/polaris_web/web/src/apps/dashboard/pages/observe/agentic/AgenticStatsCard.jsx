@@ -18,8 +18,17 @@ export function LegendDot({ color }) {
 export function BreakdownChip({ b, activeFilter, onFilterClick }) {
     const active = activeFilter?.has(b.key ?? b.label);
     return (
-        <Box
-            onClick={() => onFilterClick?.(b.key ?? b.label)}
+        <div
+            {...(onFilterClick ? {
+                role: "button", tabIndex: 0, "aria-pressed": !!active,
+                onClick: () => onFilterClick(b.key ?? b.label),
+                onKeyDown: (event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onFilterClick(b.key ?? b.label);
+                    }
+                },
+            } : {})}
             className="agentic-chip"
             style={active ? { borderColor: "var(--p-color-border)", background: "var(--p-color-bg-subdued)" } : undefined}
         >
@@ -29,7 +38,7 @@ export function BreakdownChip({ b, activeFilter, onFilterClick }) {
                     {b.label} ({typeof b.count === "number" ? b.count.toLocaleString("en-US") : b.count})
                 </Text>
             </HorizontalStack>
-        </Box>
+        </div>
     );
 }
 

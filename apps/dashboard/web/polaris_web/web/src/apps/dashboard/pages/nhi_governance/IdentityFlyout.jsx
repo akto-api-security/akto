@@ -84,7 +84,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                 setTotal(count || 0);
                 setSeverityCounts(stats?.bySeverityOpen || {});
             })
-            .catch(() => { if (!cancelled) { setViolations([]); setTotal(0); } });
+            .catch(() => { if (!cancelled) { setViolations([]); setTotal(-1); } });
         return () => { cancelled = true; };
     }, [identity?.hexId]);
 
@@ -99,7 +99,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
 
     const tabs = useMemo(() => [
         { id: "overview", content: "Overview" },
-        { id: "violations", content: total == null ? "Violations" : `Violations (${total})` },
+        { id: "violations", content: total === -1 ? "Violations unavailable" : total == null ? "Violations" : `Violations (${total})` },
     ], [total]);
 
     if (!identity) return null;
@@ -149,7 +149,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                 )}
                 {selectedTab === 1 && (
                     <Box padding="2" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-                        {violations == null ? (
+                        {total === -1 ? <Box padding="4">Could not load violations. Reopen this identity to retry.</Box> : violations == null ? (
                             <Box padding="8"><Spinner accessibilityLabel="Loading violations" size="large" /></Box>
                         ) : (
                             <AgGridTable

@@ -18,6 +18,7 @@ function UpdateConnections(props) {
 
     const { myConnections } = props;
     const obj = quickStartFunc.getConnectorsListCategorized()
+    const [setupOpen, setSetupOpen] = useState(false)
     const [newCol, setNewCol] = useState(0)
 
     const currentCardObj = QuickStartStore(state => state.currentConnector)
@@ -41,6 +42,7 @@ function UpdateConnections(props) {
                     const connectorCardObjKey = connectorCardObj.key?.toLowerCase() ?? "";
                     if (connectorCardObjKey === connectorKey) {
                         setNewCol(2)
+                        setSetupOpen(false);
                         setCurrentCardObj(connectorCardObj);
                         return; 
                     }
@@ -93,7 +95,7 @@ function UpdateConnections(props) {
                             />
                         </VerticalStack>
                     )}
-                    {showSetupGuardrails && <SetupGuardrails />}
+                    {showSetupGuardrails && <SetupGuardrails show={setupOpen} setShow={setSetupOpen} onOpen={() => { closeAction(); setSetupOpen(true) }} />}
                     {Object.keys(obj).filter(key => key !== "").map((key, index) => {
                         return (
                             <VerticalStack gap="4" key={key}>
@@ -111,8 +113,8 @@ function UpdateConnections(props) {
                     })}
                 </VerticalStack>
             </div>
-                {currentCardObj ?<FlyLayout
-                    width={"27vw"}
+                {currentCardObj ?<FlyLayout closeOnEscape
+                    width="min(100vw, max(420px, 27vw))"
                     titleComp={
                         <TitleWithInfo
                                 tooltipContent={"Automate traffic to Akto"}
