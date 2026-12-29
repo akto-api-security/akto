@@ -67,6 +67,8 @@ public class ElasticSearchClient {
                 + (ES_INDEX != null && !ES_INDEX.isEmpty()));
             return;
         }
+        // Also decides costUsd: written before the mapping exists, Elasticsearch types it as float, and
+        // the mapping (double) is then refused for good.
         boolean saveCalls = records.stream().anyMatch(r -> r.getCalls() != null || r.getCostUsd() != null) && ensureCallsMapping();
         StringBuilder ndjson = new StringBuilder();
         for (AgentQueryRecord r : records) {
@@ -100,11 +102,11 @@ public class ElasticSearchClient {
                 }
                 doc.putOpt("tokensEstimated", r.getTokensEstimated());
                 doc.putOpt("cachedInputTokens", r.getCachedInputTokens());
-                if (r.getCalls() != null) {
-                    if (saveCalls) doc.put("calls", new JSONArray(r.getCalls()));
+                if (saveCalls) {
+                    if (r.getCalls() != null) doc.put("calls", new JSONArray(r.getCalls()));
+                    doc.putOpt("costUsd", r.getCostUsd());
+                    doc.putOpt("costEstimated", r.getCostEstimated());
                 }
-                doc.putOpt("costUsd", r.getCostUsd());
-                doc.putOpt("costEstimated", r.getCostEstimated());
                 if (r.getImportedSpan() == null) {
                     ClaudeStopUpdate.append(ndjson, r, doc.put("topicProcessed", false));
                 } else if (validImportedSpan(r)) {
@@ -175,11 +177,11 @@ public class ElasticSearchClient {
         try (Response resp = http.newCall(rb.build()).execute()) {
             callsMapped = resp.isSuccessful();
             if (!callsMapped) {
-                logger.error("ES mapping for calls failed (" + resp.code() + "), saving totals only: "
+                logger.error("ES mapping for calls failed (" + resp.code() + "), saving token totals only: "
                     + (resp.body() != null ? resp.body().string() : ""));
             }
         } catch (Exception e) {
-            logger.error("ES mapping for calls failed, saving totals only: " + e.getMessage());
+            logger.error("ES mapping for calls failed, saving token totals only: " + e.getMessage());
         }
         return callsMapped;
     }
