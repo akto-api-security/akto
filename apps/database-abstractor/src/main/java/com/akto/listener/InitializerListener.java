@@ -32,6 +32,7 @@ import com.akto.utils.EndpointRemoteCommandCleanupCron;
 import com.akto.utils.SkillWatchCron;
 import com.akto.utils.TagMismatchCron;
 import com.akto.utils.TokenBlocklistCron;
+import com.akto.util.SecretUtils;
 import com.mongodb.WriteConcern;
 import com.mongodb.ConnectionString;
 import io.micrometer.core.instrument.binder.mongodb.MongoMetricsConnectionPoolListener;
@@ -85,7 +86,7 @@ public class InitializerListener implements ServletContextListener {
             };
         }
 
-        String mongoURI = System.getenv("AKTO_MONGO_CONN");
+        String mongoURI = SecretUtils.readSecret("AKTO_MONGO_CONN");
         String triggerMergingCron = System.getenv("TRIGGER_MERGING_CRON");
 
         executorService.schedule(new Runnable() {

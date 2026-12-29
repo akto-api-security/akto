@@ -4,6 +4,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
 import com.akto.utils.ImportedTraceIds;
 import com.akto.util.http_util.CoreHTTPClient;
+import com.akto.util.SecretUtils;
 
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -28,8 +29,8 @@ public class ElasticSearchClient {
 
     private static final LoggerMaker logger = new LoggerMaker(ElasticSearchClient.class, LogDb.DB_ABS);
 
-    private static final String ES_HOST = System.getenv("ES_HOST");
-    private static final String ES_API_KEY = System.getenv("ES_API_KEY");
+    private static final String ES_HOST = SecretUtils.readSecret("ES_HOST");
+    private static final String ES_API_KEY = SecretUtils.readSecret("ES_API_KEY");
     private static final String ES_INDEX = System.getenv("ES_INDEX_AGENT_QUERY");
 
     private static final int MAX_QUERY_RESULTS = 500;
