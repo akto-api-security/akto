@@ -160,7 +160,7 @@ const violationsPageTitle = (
         <TitleWithInfo
             titleText="Violations"
             tooltipContent="Policy violations detected across all non-human identities used by your AI agents."
-            docsUrl="https://ai-security-docs.akto.io/nhi-governance/violations"
+            docsUrl="https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/nhi-governance/violations"
         />
         <Badge status="info">Beta</Badge>
     </HorizontalStack>

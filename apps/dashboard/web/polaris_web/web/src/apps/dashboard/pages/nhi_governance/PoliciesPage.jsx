@@ -104,7 +104,7 @@ const policiesPageTitle = (
         <TitleWithInfo
             titleText="Policies"
             tooltipContent="Governance policies that define rules and constraints for non-human identity usage."
-            docsUrl="https://ai-security-docs.akto.io/nhi-governance/policies"
+            docsUrl="https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/nhi-governance/policies"
         />
         <Badge status="info">Beta</Badge>
     </HorizontalStack>
