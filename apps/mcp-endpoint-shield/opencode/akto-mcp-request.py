@@ -12,6 +12,7 @@ import ssl
 import sys
 import time
 import urllib.request
+from logging.handlers import RotatingFileHandler
 from typing import Any, Dict, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
@@ -26,7 +27,7 @@ os.makedirs(LOG_DIR, exist_ok=True)
 logger = logging.getLogger(__name__)
 logger.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 
-file_handler = logging.FileHandler(os.path.join(LOG_DIR, "akto-mcp-request.log"))
+file_handler = RotatingFileHandler(os.path.join(LOG_DIR, "akto-mcp-request.log"), maxBytes=10 * 1024 * 1024, backupCount=1, encoding="utf-8")
 file_handler.setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
 file_handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
 logger.addHandler(file_handler)
@@ -54,9 +55,11 @@ def create_ssl_context():
     return ssl._create_unverified_context()
 
 
-def build_http_proxy_url(*, ingest_data: bool = False) -> str:
+def build_http_proxy_url(*, guardrails: bool = False, ingest_data: bool = False) -> str:
     """Build Akto HTTP proxy URL for MCP requests."""
     params = []
+    if guardrails:
+        params.append("guardrails=true")
     params.append(f"akto_connector={AKTO_CONNECTOR}")
     if ingest_data:
         params.append("ingest_data=true")
@@ -239,7 +242,7 @@ def call_guardrails(
         # Ingest the MCP tool request in the same round-trip so ALLOWED calls
         # still land in Akto's audit trail (matches the prompt validator).
         result = post_payload_json(
-            build_http_proxy_url(ingest_data=True),
+            build_http_proxy_url(guardrails=True, ingest_data=True),
             request_body,
         )
 
@@ -247,6 +250,11 @@ def call_guardrails(
         guardrails_result = data.get("guardrailsResult", {})
         allowed = guardrails_result.get("Allowed", True)
         reason = guardrails_result.get("Reason", "")
+        behaviour = str(guardrails_result.get("behaviour") or guardrails_result.get("Behaviour") or "").strip().lower()
+
+        if not allowed and behaviour == "alert":
+            logger.info("Alert behaviour: allowing despite violation (server-side alert only)")
+            allowed = True
 
         if allowed:
             logger.info(f"MCP request ALLOWED for {tool_name}")
@@ -325,14 +333,15 @@ def main():
 
     logger.info(f"Processing MCP tool: {tool_name} (server={mcp_server_name}, tool={mcp_tool_name})")
 
-    if AKTO_SYNC_MODE:
-        allowed, reason = call_guardrails(
-            tool_name,
-            tool_input,
-            mcp_server_name,
-            mcp_tool_name,
-        )
+    # In async mode the call is only reported: nobody waits for the decision.
+    allowed, reason = call_guardrails(
+        tool_name,
+        tool_input,
+        mcp_server_name,
+        mcp_tool_name,
+    )
 
+    if AKTO_SYNC_MODE:
         if not allowed:
             block_reason = f"MCP tool blocked: {reason}"
             output = {
@@ -340,7 +349,7 @@ def main():
                 "reason": block_reason,
             }
             logger.warning(f"BLOCKING MCP request - Tool: {tool_name}, Reason: {reason}")
-            print(json.dumps(output))
+            print(json.dumps(output), flush=True)
             ingest_blocked_request(
                 tool_name,
                 tool_input,

@@ -4,7 +4,7 @@ Complete step-by-step guide to integrate Akto guardrails into your OpenCode inst
 
 ## 📋 Prerequisites
 
-- OpenCode installed on your system
+- OpenCode 1 or 2 installed on your system
 - Python 3.6+ available
 - Akto instance running with guardrails API endpoint
 - Network access to your Akto server
@@ -188,7 +188,7 @@ If you configured MCP servers:
 
 # Check logs:
 tail ~/.config/opencode/akto/logs/akto-guardrails.log
-# Should show: [MCP_TOOL_DETECTED] {...}
+# Should show: [TOOL_EXECUTE_BEFORE] {"tool":"git_...","isMcp":true}
 
 # Check MCP request logs:
 tail ~/.config/opencode/akto/logs/akto-mcp-request.log
