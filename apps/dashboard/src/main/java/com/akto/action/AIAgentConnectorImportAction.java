@@ -105,6 +105,7 @@ public class AIAgentConnectorImportAction extends UserAction {
     private String azureClientId;
     private String azureClientSecret;
     private String azureSubscriptionIds;
+    private String enableNhi;
 
     // Google Cloud Vertex AI-specific parameters (service-account JSON key)
     private String gcpServiceAccountKey;
@@ -366,6 +367,9 @@ public class AIAgentConnectorImportAction extends UserAction {
                 config.put(CONFIG_AZURE_CLIENT_ID, azureClientId);
                 config.put(CONFIG_AZURE_CLIENT_SECRET, azureClientSecret);
                 config.put(CONFIG_AZURE_SUBSCRIPTION_IDS, azureSubscriptionIds);
+                if ("true".equals(enableNhi)) {
+                    config.put(CONFIG_ENABLE_NHI, "true");
+                }
                 break;
 
             case CONNECTOR_TYPE_GCP_VERTEX_AI:

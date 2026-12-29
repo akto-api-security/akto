@@ -87,7 +87,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
 
     private static final int EXPIRING_SOON_SECONDS = 30 * 24 * 60 * 60;
     private static final int TOP_LIST_SIZE = 5;
-    private static final List<String> AWS_SOURCE_TYPES = Arrays.asList("AWS_BEDROCK", "AWS_AGENTCORE");
+    private static final List<String> CLOUD_SOURCE_TYPES = Arrays.asList("AWS_BEDROCK", "AWS_AGENTCORE", "AZURE_FOUNDRY");
 
     // NhiIdentityDao extends the plain AccountsContextDao (not AccountsContextDaoWithContextSource
     // like NhiViolationDao), so contextSource is applied explicitly here, mirroring
@@ -361,12 +361,12 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
         Map<String, List<String>> out = new HashMap<>();
         List<String> sources = new ArrayList<>();
         for (NhiIdentity identity : page) {
-            if (AWS_SOURCE_TYPES.contains(identity.getSourceType())) sources.add(identity.getSource());
+            if (CLOUD_SOURCE_TYPES.contains(identity.getSourceType())) sources.add(identity.getSource());
         }
         if (sources.isEmpty()) return out;
         List<Bson> pipeline = Arrays.asList(
                 Aggregates.match(Filters.and(Filters.in(NhiIdentity.SOURCE, sources),
-                        Filters.in(NhiIdentity.SOURCE_TYPE, AWS_SOURCE_TYPES), enabledFilter())),
+                        Filters.in(NhiIdentity.SOURCE_TYPE, CLOUD_SOURCE_TYPES), enabledFilter())),
                 Aggregates.group("$" + NhiIdentity.SOURCE, Accumulators.addToSet("agents", "$" + NhiIdentity.AGENT_NAME)),
                 Aggregates.match(Filters.exists("agents.1")));
         try (MongoCursor<BasicDBObject> cursor = NhiIdentityDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor()) {
@@ -384,7 +384,8 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     private static List<BasicDBObject> countBy(Bson filter, String field, int limit) {
         List<Bson> pipeline = new ArrayList<>();
         pipeline.add(Aggregates.match(filter));
-        pipeline.add(Aggregates.group("$" + field, Accumulators.sum("count", 1)));
+        pipeline.add(Aggregates.group("$" + field, Accumulators.sum("count", 1),
+                Accumulators.first(NhiIdentity.SOURCE_TYPE, "$" + NhiIdentity.SOURCE_TYPE)));
         pipeline.add(Aggregates.sort(Sorts.descending("count")));
         if (limit > 0) pipeline.add(Aggregates.limit(limit));
         List<BasicDBObject> out = new ArrayList<>();

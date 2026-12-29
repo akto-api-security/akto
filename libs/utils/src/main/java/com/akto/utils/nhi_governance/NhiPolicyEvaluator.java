@@ -30,6 +30,8 @@ public final class NhiPolicyEvaluator {
             new LoggerMaker(NhiPolicyEvaluator.class, LogDb.DASHBOARD);
 
     private static final int SECONDS_PER_DAY = 86400;
+    private static final List<String> CLOUD_AGENT_SOURCE_TYPES = Arrays.asList("AWS_AGENTCORE", "AWS_BEDROCK", "AZURE_FOUNDRY");
+    private static final List<String> REFERENCE_HASH_KINDS = Arrays.asList("AWS_RESOURCE_ARN", "AZURE_RESOURCE_ID");
 
     private NhiPolicyEvaluator() {}
 
@@ -47,9 +49,9 @@ public final class NhiPolicyEvaluator {
             }
 
             boolean referenceOnly = "AGENTIC".equals(identity.getContextSource()) && identity.getAgentCollectionId() != null
-                && ("AWS_AGENTCORE".equals(identity.getSourceType()) || "AWS_BEDROCK".equals(identity.getSourceType()))
+                && CLOUD_AGENT_SOURCE_TYPES.contains(identity.getSourceType())
                 && identity.getMetadata() != null
-                && "AWS_RESOURCE_ARN".equals(identity.getMetadata().get("hashKind"));
+                && REFERENCE_HASH_KINDS.contains(String.valueOf(identity.getMetadata().get("hashKind")));
         List<NhiPolicy> policies;
             try {
                 policies = NhiPolicyDao.instance.findAll(Filters.eq(NhiPolicy.STATUS, "ACTIVE"));

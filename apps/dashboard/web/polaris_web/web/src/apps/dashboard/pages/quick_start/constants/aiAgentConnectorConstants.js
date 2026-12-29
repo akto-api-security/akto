@@ -75,6 +75,7 @@ export const FIELD_AZURE_TENANT_ID = 'azureTenantId';
 export const FIELD_AZURE_CLIENT_ID = 'azureClientId';
 export const FIELD_AZURE_CLIENT_SECRET = 'azureClientSecret';
 export const FIELD_AZURE_SUBSCRIPTION_IDS = 'azureSubscriptionIds';
+export const FIELD_ENABLE_NHI = 'enableNhi';
 export const FIELD_GCP_SERVICE_ACCOUNT_KEY = 'gcpServiceAccountKey';
 export const FIELD_GCP_PROJECT_IDS = 'gcpProjectIds';
 export const FIELD_GCP_LOCATIONS = 'gcpLocations';
@@ -412,6 +413,19 @@ export const FOUNDRY_FIELDS = [
         placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx, ...',
         configKey: FIELD_AZURE_SUBSCRIPTION_IDS,
         helpText: 'Comma separated. Leave empty to scan every subscription the app registration can read.',
+        required: false
+    },
+    {
+        name: FIELD_ENABLE_NHI,
+        label: 'Non-human identity discovery',
+        type: FIELD_TYPE_SELECT,
+        options: [
+            { label: 'Off', value: 'false' },
+            { label: 'On', value: 'true' }
+        ],
+        defaultValue: 'false',
+        configKey: FIELD_ENABLE_NHI,
+        helpText: 'Reads connection and Key Vault secrets used by your agents to fingerprint them. Secret values are never stored or sent. Needs extra Azure and Microsoft Graph permissions.',
         required: false
     },
     {

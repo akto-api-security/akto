@@ -21,7 +21,7 @@ import { ViolationBubbles } from "./nhiViolationsData";
 import AgGridRow from "@/apps/dashboard/components/tables/rows/AgGridRow";
 import { OsIcon } from "../observe/agentic/DeviceEndpoints";
 import { OS_ICON_KEYS } from "../observe/atlas/devices_employees/peopleConstants";
-import { ageText, agentDisplayName, agentServiceOf, AWS_SOURCES, awsExpiryText, awsIconOf, awsServiceHostOf, BEDROCK_LOGO, expiryText, isAwsIdentity, secretNameOf, fingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
+import { ageText, agentDisplayName, agentServiceOf, CLOUD_SOURCES, cloudExpiryText, cloudIconOf, cloudLogoOf, cloudServiceHostOf, expiryText, isCloudIdentity, secretNameOf, fingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
 
@@ -71,11 +71,11 @@ const twoLine = (icon, title, sub, bold) => (
 );
 const OWNER_CATEGORY_LABELS = Object.fromEntries(OWNER_CATEGORIES.map((c) => [c.key, c.label]));
 
-const bedrockIcon = () => <Avatar source={BEDROCK_LOGO} shape="square" size="extraSmall" />;
+const cloudAgentIcon = (row) => <Avatar source={cloudLogoOf(row.sourceType)} shape="square" size="extraSmall" />;
 // What it is: credential type and fingerprint, with the agent holding it underneath.
 const identityCell = ({ data }) => {
     if (!data) return null;
-    if (isAwsIdentity(data)) return twoLine(<Avatar source={awsIconOf(data)} shape="square" size="extraSmall" />, data.identityName, [data.identityType, awsServiceHostOf(data)].filter(Boolean).join(" · "), true);
+    if (isCloudIdentity(data)) return twoLine(<Avatar source={cloudIconOf(data)} shape="square" size="extraSmall" />, data.identityName, [data.identityType, cloudServiceHostOf(data)].filter(Boolean).join(" · "), true);
     return twoLine(<AssetIcon assetTagValue={data.agentName} />, [data.identityType || "Credential", fingerprintOf(data)].filter(Boolean).join(" · "),
         data.agentName ? `held by ${agentDisplayName(data.agentName)}` : "", true);
 };
@@ -140,7 +140,7 @@ const ARGUS_COLUMNS = [
     { field: "ownerEmail", headerName: "Owner", width: 220,
         cellRenderer: ({ data }) => data ? twoLine(null, data.ownerEmail || "-", data.metadata?.ownerType) : null },
     { field: "expiryDate", headerName: "Expires", width: 180, sortable: true,
-        cellRenderer: ({ data }) => data ? <Text variant="bodyMd">{awsExpiryText(data)}</Text> : null },
+        cellRenderer: ({ data }) => data ? <Text variant="bodyMd">{cloudExpiryText(data)}</Text> : null },
     { field: "secret", headerName: "Secret reference", width: 260,
         cellRenderer: ({ data }) => data ? twoLine(null, secretNameOf(data)) : null },
     columnOf("violations"),
@@ -214,7 +214,7 @@ export default function IdentitiesPage() {
     ];
 
     const topAgentRows = (stats?.topAgents || []).filter((a) => a._id).map((a) => ({
-        id: a._id, name: isArgus ? a._id : agentDisplayName(a._id), assetTagValue: a._id, count: a.count,
+        id: a._id, name: isArgus ? a._id : agentDisplayName(a._id), assetTagValue: a._id, sourceType: a.sourceType, count: a.count,
         renderValue: (row) => <Text variant="bodyMd">{row.count}</Text>,
     }));
 
@@ -288,7 +288,7 @@ export default function IdentitiesPage() {
                 </Box>
                 {isArgus && (
                     <Box width="220px">
-                        <Dropdown id="nhi-source" menuItems={AWS_SOURCES} initial={sourceType} selected={setSourceType} />
+                        <Dropdown id="nhi-source" menuItems={CLOUD_SOURCES} initial={sourceType} selected={setSourceType} />
                     </Box>
                 )}
                 <FilterToggleButtons
@@ -335,7 +335,7 @@ export default function IdentitiesPage() {
                 title="Top AI agents"
                 columns={[{ label: "AI agent" }, { label: "Identities" }]}
                 rows={topAgentRows}
-                renderIcon={isArgus ? bedrockIcon : undefined}
+                renderIcon={isArgus ? cloudAgentIcon : undefined}
                 emptyStateText="No identities yet."
             />
             <Card padding="0">
