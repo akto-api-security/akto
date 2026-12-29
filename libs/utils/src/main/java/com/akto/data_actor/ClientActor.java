@@ -142,7 +142,7 @@ public class ClientActor extends DataActor {
         OriginalHttpResponse response = ApiExecutor.sendRequestBackOff(request, true, null, false, null);
         if (response == null || response.getStatusCode() != 200 || response.getBody() == null
                 || BasicDBObject.parse(response.getBody()).getInt("nhiUpsertedCount", -1) != identities.size()) {
-            throw new IllegalStateException("Cyborg did not acknowledge all AWS identity records");
+            throw new IllegalStateException("Cyborg did not acknowledge all identity records");
         }
     }
 
