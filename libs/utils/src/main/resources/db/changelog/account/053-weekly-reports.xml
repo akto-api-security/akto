@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:mongodb="http://www.liquibase.org/xml/ns/mongodb"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd
+        http://www.liquibase.org/xml/ns/mongodb
+        http://www.liquibase.org/xml/ns/mongodb/liquibase-mongodb-latest.xsd">
+
+    <changeSet id="053-account-create-weekly-reports" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <mongodb:collectionExists collectionName="weekly_reports"/>
+            </not>
+        </preConditions>
+        <mongodb:createCollection collectionName="weekly_reports"/>
+        <!-- Preserve saved report PDFs on rollback. -->
+        <rollback/>
+    </changeSet>
+
+    <changeSet id="053-account-create-weekly-report-pdf-jobs" author="akto">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <mongodb:collectionExists collectionName="weekly_report_pdf_jobs"/>
+            </not>
+        </preConditions>
+        <mongodb:createCollection collectionName="weekly_report_pdf_jobs"/>
+        <rollback>
+            <mongodb:dropCollection collectionName="weekly_report_pdf_jobs"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Name and options match WeeklyReportPdfJobDao, so this is a no-op where the DAO already built it. -->
+    <changeSet id="053-account-weekly-report-pdf-jobs-ttl-index" author="akto">
+        <mongodb:createIndex collectionName="weekly_report_pdf_jobs">
+            <mongodb:keys>{ "expireAt": 1 }</mongodb:keys>
+            <mongodb:options>{ "name": "expireAt_ttl", "expireAfterSeconds": 0 }</mongodb:options>
+        </mongodb:createIndex>
+        <rollback>
+            <mongodb:dropIndex collectionName="weekly_report_pdf_jobs">
+                <mongodb:keys>{ "expireAt": 1 }</mongodb:keys>
+            </mongodb:dropIndex>
+        </rollback>
+    </changeSet>
+
+</databaseChangeLog>
