@@ -61,12 +61,21 @@ class AgentControlEventTest {
 
     @Test
     void recognisesOnlyTheTwoBackgroundEvents() {
-        assertEquals("TranscriptUsage", HttpCallParser.agentControlEvent(headers("x-claude-hook", "TranscriptUsage", "h")));
-        assertEquals("PostModelSwitch", HttpCallParser.agentControlEvent(headers("x-claudecli-hook", "PostModelSwitch", "h")));
-        assertNull(HttpCallParser.agentControlEvent(headers("x-claude-hook", "Stop", "h")));
-        assertNull(HttpCallParser.agentControlEvent(headers("x-claudecli-hook", "SessionStart", "h")));
+        assertEquals("TranscriptUsage", control("x-claude-hook", "TranscriptUsage", TAGS));
+        assertEquals("PostModelSwitch", control("x-claudecli-hook", "PostModelSwitch", TAGS));
+        assertNull(control("x-claude-hook", "Stop", TAGS));
+        assertNull(control("x-claudecli-hook", "SessionStart", TAGS));
         // The model switch arrives on the observability header, not the one the response hook uses.
-        assertNull(HttpCallParser.agentControlEvent(headers("x-claude-hook", "PostModelSwitch", "h")));
+        assertNull(control("x-claude-hook", "PostModelSwitch", TAGS));
+        // Headers are not even read for traffic that is not an AI agent's.
+        assertNull(control("x-claude-hook", "TranscriptUsage", null));
+        assertNull(control("x-claude-hook", "TranscriptUsage", "{\"service\":\"shop\"}"));
+    }
+
+    private static String control(String header, String hook, String tags) {
+        HttpResponseParams params = event(headers(header, hook, "h"), "{}");
+        params.setTags(tags);
+        return HttpCallParser.agentControlEvent(params);
     }
 
     @Test

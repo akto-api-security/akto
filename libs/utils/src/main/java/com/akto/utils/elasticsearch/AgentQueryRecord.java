@@ -9,9 +9,6 @@ import com.akto.log.LoggerMaker.LogDb;
 import com.akto.usage.OrgUtils;
 import com.akto.util.Constants;
 import com.akto.util.JSONUtils;
-import com.knuddels.jtokkit.Encodings;
-import com.knuddels.jtokkit.api.Encoding;
-import com.knuddels.jtokkit.api.EncodingType;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -59,18 +56,12 @@ public class AgentQueryRecord {
     // "UNAVAILABLE" or "BASIC" when redaction was not complete; null (omitted by Gson) otherwise.
     private String payloadRedaction;
 
-    // Real usage of this turn's model calls, when the CLI hook reported it. See LlmUsage.
-    private String calls; // JSON array
-    private Double costUsd;
-    // Cached parts of inputTokens, when the usage was real (null for an estimate). Kept for display; costUsd already prices them.
-    private Integer cacheReadTokens;
-    private Integer cacheWriteTokens;
-    // Cache reads and writes of the turn, kept apart from inputTokens (which is uncached). Null when unknown.
-    private Integer cachedInputTokens;
-    // True when costUsd prices estimated token counts (all input at the full input price), false when it prices real usage.
-    private Boolean costEstimated;
-    // True when the token counts are an estimate (no real usage in the payload), false when they are real.
-    private Boolean tokensEstimated;
+    // Token counts and cost are worked out by cyborg, not here: parsing and counting would slow ingestion.
+    // usageKind tells it how to read this record ("HOOK": a CLI hook's row, "PROXY": a model call). Null
+    // means the counts above are already final (imported traces).
+    private String usageKind;
+    // The session's model, which CLI hooks send as a header on every row. Cyborg adds it to the response.
+    private String sessionModel;
 
     private static final String HEADER_PREFIX   = "x-akto-installer-";
     private static final String HEADER_DEVICE_ID = "device_id";
@@ -158,13 +149,8 @@ public class AgentQueryRecord {
     public String getGuardrailReason()    { return guardrailReason; }
     public String getGuardrailSeverity()  { return guardrailSeverity; }
     public String getPayloadRedaction()   { return payloadRedaction; }
-    public String getCalls()              { return calls; }
-    public Double getCostUsd()            { return costUsd; }
-    public Boolean getTokensEstimated()   { return tokensEstimated; }
-    public Integer getCacheReadTokens()   { return cacheReadTokens; }
-    public Integer getCacheWriteTokens()  { return cacheWriteTokens; }
-    public Integer getCachedInputTokens() { return cachedInputTokens; }
-    public Boolean getCostEstimated()     { return costEstimated; }
+    public String getUsageKind()          { return usageKind; }
+    public String getSessionModel()       { return sessionModel; }
 
     /** Copy with new payloads; every other field and the token counts are kept. A null payload keeps the current one. */
     public AgentQueryRecord withPayloads(String queryPayload, String responsePayload, String payloadRedaction) {
@@ -181,13 +167,8 @@ public class AgentQueryRecord {
         copy.guardrailSeverity = guardrailSeverity;
         copy.payloadRedaction = payloadRedaction;
         copy.importedSpan = importedSpan;
-        copy.calls = calls;
-        copy.costUsd = costUsd;
-        copy.tokensEstimated = tokensEstimated;
-        copy.cacheReadTokens = cacheReadTokens;
-        copy.cacheWriteTokens = cacheWriteTokens;
-        copy.cachedInputTokens = cachedInputTokens;
-        copy.costEstimated = costEstimated;
+        copy.usageKind = usageKind;
+        copy.sessionModel = sessionModel;
         return copy;
     }
 
@@ -341,25 +322,6 @@ public class AgentQueryRecord {
         if (Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(source)) {
             responsePayload = withBedrockModel(responsePayload, tagsMap, headers);
         }
-        LlmUsage usage = isAtlasTraffic ? LlmUsage.parse(responsePayload) : null;
-        if (usage != null) {
-            responsePayload = JSONUtils.removeKey(responsePayload, "calls");
-        } else {
-            // A provider response's own usage block: real counts, cached parts and a cost from the price table.
-            usage = LlmUsage.fromUsageBlock(responsePayload,
-                    isAtlasTraffic ? getFirstHeader(headers, HEADER_PREFIX + HEADER_MODEL) : null);
-        }
-        int inputTokens  = usage != null ? usage.inputTokens : resolveTokenCount(responsePayload, requestPayload, true);
-        int outputTokens = usage != null ? usage.outputTokens : resolveTokenCount(responsePayload, responsePayload, false);
-        // A model the row itself reports marks a model reply. Read before the header model below is copied in:
-        // prompt and tool rows carry only that one, and are not priced from an estimate (see below).
-        String replyModel = modelOf(responsePayload);
-        if (replyModel == null && !isAtlasTraffic) replyModel = modelOf(requestPayload); // proxy traffic: one row per call
-        // CLI hooks send the session's model as a header on every row (prompt and tool rows carry no
-        // model of their own). Added after the token counts so it does not inflate the estimate.
-        if (isAtlasTraffic) {
-            responsePayload = withModel(responsePayload, getFirstHeader(headers, HEADER_PREFIX + HEADER_MODEL));
-        }
 
         String messageIdHeader = getFirstHeader(headers, Constants.AKTO_MESSAGE_ID_HEADER);
         String spanId;
@@ -378,7 +340,7 @@ public class AgentQueryRecord {
 
         // Claude's usage arrives after the trace. Both carry this key, so they are saved as one document.
         String docId = null;
-        if (isAtlasTraffic && "claudecli".equals(serviceId)) {
+        if (isAtlasTraffic && isClaudeCli(serviceId)) {
             String key = getFirstHeader(headers, HEADER_PREFIX + HEADER_USAGE_ID);
             String hook = getFirstHeader(headers, "x-claude-hook");
             if (key != null && key.matches("[0-9a-f]{32}")) {
@@ -396,31 +358,16 @@ public class AgentQueryRecord {
                 requestPayload,
                 responsePayload,
                 Context.now() * 1000L,
-                inputTokens,
-                outputTokens,
+                0, // token counts: see usageKind
+                0,
                 traceId,
                 spanId,
                 // Browser collections are registered source=ENDPOINT, so their traffic reports as Atlas too.
                 isAtlasTraffic || isBrowserExtensionTraffic
         );
         record.setGuardrailVerdict(p.getGuardrailVerdict());
-        if (usage != null) {
-            record.calls = usage.calls;
-            record.costUsd = usage.costUsd;
-            record.cacheReadTokens = usage.cacheReadTokens;
-            record.cacheWriteTokens = usage.cacheWriteTokens;
-            record.cachedInputTokens = usage.cachedInputTokens();
-            if (usage.costUsd != null) record.costEstimated = Boolean.FALSE;
-        } else {
-            // No real usage: price the estimated counts, marked as an estimate. Only on a model reply: an agent
-            // with real usage reports it on that reply, so its prompt and tool rows would count the turn twice.
-            // (Claude CLI's Stop estimate is replaced when its usage arrives; see ClaudeStopUpdate.)
-            record.costUsd = replyModel == null ? null : LlmUsage.estimatedCost(replyModel.trim(), inputTokens, outputTokens);
-            if (record.costUsd != null) record.costEstimated = Boolean.TRUE;
-        }
-        // Real only when the hook sent calls or the response reported both counts; else payload-length based.
-        record.tokensEstimated = usage == null
-                && (parseUsageTokens(responsePayload, true) < 0 || parseUsageTokens(responsePayload, false) < 0);
+        record.usageKind = isAtlasTraffic ? "HOOK" : "PROXY";
+        if (isAtlasTraffic) record.sessionModel = getFirstHeader(headers, HEADER_PREFIX + HEADER_MODEL);
         return record;
     }
 
@@ -510,11 +457,6 @@ public class AgentQueryRecord {
         if (isBlankModel(model)) {
             model = getFirstHeader(headers, Constants.AI_AGENT_HEADER_BEDROCK_MODEL_ID);
         }
-        return withModel(responsePayload, model);
-    }
-
-    /** Sets responsePayload.model when the payload has none; a real value is never replaced. */
-    static String withModel(String responsePayload, String model) {
         if (isBlankModel(model) || responsePayload == null || responsePayload.trim().isEmpty()) {
             return responsePayload;
         }
@@ -527,17 +469,6 @@ public class AgentQueryRecord {
             return obj.toString();
         } catch (JSONException e) {
             return responsePayload;
-        }
-    }
-
-    /** The top-level "model" of a JSON payload, else null. */
-    static String modelOf(String payload) {
-        if (payload == null || !payload.contains("\"model\"")) return null;
-        try {
-            String model = new JSONObject(payload).optString("model", "");
-            return isBlankModel(model) ? null : model;
-        } catch (JSONException e) {
-            return null;
         }
     }
 
@@ -578,55 +509,10 @@ public class AgentQueryRecord {
         return (values != null && !values.isEmpty()) ? values.get(0) : null;
     }
 
-    /**
-     * Prefer the usage block of the LLM response; else count the text with OpenAI's tokenizer (close for other models).
-     * The estimate (tokensEstimated=true) counts visible text only, so it is under what was really used.
-     * For a Claude CLI Stop row it stands in until the real usage arrives, and is kept only if it never does.
-     */
-    static int resolveTokenCount(String responsePayload, String fallbackPayload, boolean input) {
-        int fromUsage = parseUsageTokens(responsePayload, input);
-        if (fromUsage >= 0) {
-            return fromUsage;
-        }
-        return estimateTokens(textOf(fallbackPayload));
-    }
-
-    private static final Encoding TOKENIZER = Encodings.newLazyEncodingRegistry().getEncoding(EncodingType.O200K_BASE);
-    private static final int MAX_TOKENIZED_CHARS = 200_000;
-
-    /** Very large text (tool output) is not worth tokenizing on the ingest path: about 4 characters a token there. */
-    static int estimateTokens(String text) {
-        return text.length() > MAX_TOKENIZED_CHARS ? text.length() / 4 : TOKENIZER.countTokensOrdinary(text);
-    }
-
-    /** Hooks wrap the text as {"body": ...}; anything else is counted whole. */
-    private static String textOf(String payload) {
-        if (payload == null || payload.trim().equals("{}")) return "";
-        try {
-            Object body = new JSONObject(payload).opt("body");
-            return body == null ? payload : body.toString();
-        } catch (JSONException e) {
-            return payload;
-        }
-    }
-
-    static int parseUsageTokens(String json, boolean input) {
-        if (json == null || json.isEmpty()) {
-            return -1;
-        }
-        try {
-            JSONObject obj = new JSONObject(json);
-            if (obj.has("usage")) {
-                JSONObject usage = obj.getJSONObject("usage");
-                int fromUsage = readTokenField(usage, input);
-                if (fromUsage >= 0) {
-                    return fromUsage;
-                }
-            }
-            return readTokenField(obj, input);
-        } catch (Exception ignored) {
-            return -1;
-        }
+    // "claude-cli" may carry the org: claude-cli-<orgId>. Keep in step with cyborg's ClaudeStopUpdate.
+    private static boolean isClaudeCli(String serviceId) {
+        return serviceId != null && (serviceId.equals("claudecli") || serviceId.equals("claude-cli")
+                || serviceId.startsWith("claude-cli-"));
     }
 
     /**
@@ -654,17 +540,6 @@ public class AgentQueryRecord {
         return null;
     }
 
-    private static int readTokenField(JSONObject obj, boolean input) throws JSONException{
-        if (input) {
-            if (obj.has("input_tokens")) return obj.getInt("input_tokens");
-            if (obj.has("prompt_tokens")) return obj.getInt("prompt_tokens");
-        } else {
-            if (obj.has("output_tokens")) return obj.getInt("output_tokens");
-            if (obj.has("completion_tokens")) return obj.getInt("completion_tokens");
-        }
-        return -1;
-    }
-    
     @Override
     public String toString() {
         return "Record{" +
