@@ -87,6 +87,8 @@ public class HttpCallParser {
     private int sync_count = 0;
     private Map<Integer, Integer> apiCollectionIdTagsSyncTimestampMap = new HashMap<>();
     private int last_synced;
+    private static final List<String> NHI_AGENT_SOURCES = Arrays.asList(
+            Constants.AI_AGENT_SOURCE_AWS_BEDROCK, Constants.AI_AGENT_SOURCE_AZURE_FOUNDRY);
     private static final LoggerMaker loggerMaker = new LoggerMaker(HttpCallParser.class, LogDb.RUNTIME);
     private static final Gson gson = new Gson();
     public APICatalogSync apiCatalogSync;
@@ -2167,7 +2169,7 @@ public class HttpCallParser {
         }
     }
 
-    private void upsertAwsNhiIdentities(HttpResponseParams params, int apiCollectionId) {
+    private void upsertCloudNhiIdentities(HttpResponseParams params, int apiCollectionId) {
         if (apiCollectionId == -1 || !(dataActor instanceof ClientActor)) return;
         try {
             JsonArray identities = JsonParser.parseString(params.getRequestParams().getPayload())
@@ -2178,7 +2180,7 @@ public class HttpCallParser {
             }
             ((ClientActor) dataActor).upsertNhiIdentities(identities);
         } catch (Exception e) {
-            loggerMaker.errorAndAddToDb("AWS NHI ingestion failed for collection " + apiCollectionId
+            loggerMaker.errorAndAddToDb("Cloud NHI ingestion failed for collection " + apiCollectionId
                     + " (" + e.getClass().getSimpleName() + ")");
         }
     }
@@ -2364,9 +2366,9 @@ public class HttpCallParser {
             httpResponseParam.requestParams.setApiCollectionId(apiCollectionId);
 
             if (tagsMap != null && "1".equals(tagsMap.get("nhi-schema"))
-                    && Constants.AI_AGENT_SOURCE_AWS_BEDROCK.equals(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE))
+                    && NHI_AGENT_SOURCES.contains(tagsMap.get(Constants.AI_AGENT_TAG_SOURCE))
                     && Constants.AI_AGENT_DISCOVERY_METADATA_ONLY.equals(tagsMap.get(Constants.AI_AGENT_TAG_DISCOVERY_TYPE))) {
-                upsertAwsNhiIdentities(httpResponseParam, apiCollectionId);
+                upsertCloudNhiIdentities(httpResponseParam, apiCollectionId);
             }
 
             if (importedTraceTraffic) {
