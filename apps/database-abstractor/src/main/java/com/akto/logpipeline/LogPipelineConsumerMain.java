@@ -1,6 +1,7 @@
 package com.akto.logpipeline;
 
 import com.akto.DaoInit;
+import com.akto.util.SecretUtils;
 import com.mongodb.ConnectionString;
 import com.mongodb.ReadPreference;
 import org.slf4j.Logger;
@@ -39,7 +40,7 @@ public class LogPipelineConsumerMain {
      * Used by {@link #main} (standalone process) and by the cyborg web app when LOG_CONSUMER_MODE=true.
      */
     public static List<Thread> start() {
-        String mongoUri = System.getenv("AKTO_MONGO_CONN");
+        String mongoUri = SecretUtils.readSecret("AKTO_MONGO_CONN");
         if (mongoUri == null || mongoUri.isEmpty()) {
             throw new IllegalStateException("AKTO_MONGO_CONN (the NEW logs MongoDB) is required");
         }

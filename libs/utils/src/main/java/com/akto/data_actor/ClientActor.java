@@ -64,6 +64,7 @@ import com.akto.dto.type.URLMethods;
 import com.akto.dto.usage.MetricTypes;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.util.SecretUtils;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mongodb.BasicDBList;
@@ -3463,12 +3464,12 @@ public class ClientActor extends DataActor {
     public static final String AUTHORIZATION = "Authorization";
 
     public static String getAuthToken() {
-        return System.getenv("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
+        return SecretUtils.readSecret("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
     }
 
     public static boolean checkAccount() {
         try {
-            String token = System.getenv("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
+            String token = SecretUtils.readSecret("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
             DecodedJWT jwt = JWT.decode(token);
             String payload = jwt.getPayload();
             byte[] decodedBytes = Base64.getUrlDecoder().decode(payload);
