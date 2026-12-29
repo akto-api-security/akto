@@ -52,6 +52,7 @@ type policyCache struct {
 	compiledRules                map[string]*regexp.Regexp
 	hasAuditRules                bool
 	blockedHosts                 []mcp.BlockedHostRule
+	blockedModels                []mcp.BlockedModelRule
 	ignorePhraseMatchersByPolicy map[string]*ignorePhraseMatcher // keyed by policy name, pre-compiled
 	// anomalyByPolicy maps policy ID (== policy name) to its anomaly config.
 	// Only policies with anomaly detection enabled appear here.
@@ -1120,6 +1121,10 @@ func (s *Service) refreshPolicies() ([]types.Policy, map[string]*types.AuditPoli
 	if err != nil {
 		return nil, nil, nil, false, err
 	}
+	blockedModelRules := mcp.CompileBlockedModelRules(policies)
+	s.logger.Info("[BLOCKED_MODEL] compiled blocked-model rules from policies",
+		zap.Int("ruleCount", len(blockedModelRules)),
+		zap.Strings("patterns", mcp.BlockedModelPatterns(blockedModelRules)))
 
 	s.cache.mu.Lock()
 	defer s.cache.mu.Unlock()
@@ -1130,6 +1135,7 @@ func (s *Service) refreshPolicies() ([]types.Policy, map[string]*types.AuditPoli
 	s.cache.compiledRules = compiledRules
 	s.cache.hasAuditRules = hasAuditRules
 	s.cache.blockedHosts = blockedHostRules
+	s.cache.blockedModels = blockedModelRules
 	s.cache.anomalyByPolicy = anomalyMap
 	s.cache.ignorePhraseMatchersByPolicy = ignorePhraseMatchersByPolicy
 	s.cache.rejectedLLMSites = decisions.llmSites
@@ -2510,6 +2516,10 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 		s.reportGuardThreat(params, valCtx, payloadBare, sessionID,
 			blockedHostMetadata(policyName, matchedPattern, string(mcp.BehaviourAlert)), string(mcp.BehaviourAlert))
 	}
+	if model, policyName, matchedPattern, hit := s.matchBlockedModel(params, valCtx, alerting); hit {
+		s.reportGuardThreat(params, valCtx, payloadBare, sessionID,
+			blockedModelMetadata(policyName, model, matchedPattern, string(mcp.BehaviourAlert)), string(mcp.BehaviourAlert))
+	}
 
 	if policyName, blocked := s.resolvePersonalAccountBlock(enforcing, valCtx.Tag, valCtx.FullRequest, params.Path, sessionID); blocked {
 		result := s.reportAndBlockPersonalAccount(ctx, params, payloadBare, sessionID, requestID, policyName, behaviourForPolicy(policies, policyName), severityForPolicy(policies, policyName))
@@ -2529,6 +2539,14 @@ func (s *Service) ValidateRequest(ctx context.Context, params *models.ValidateRe
 	// Host blocklist (block-only). Evaluated after server filtering so only rules from
 	// policies scoped to this server are considered.
 	if blockResult := s.checkBlockedHost(params, valCtx, payloadBare, sessionID, requestID, enforcing); blockResult != nil {
+		blockResult, activityID := s.pendingIfHumanApproval(ctx, blockResult, policies, valCtx, params, payloadBare, sessionID)
+		s.applyBlockedMessageWithBudget(ctx, blockResult, enforcing, valCtx, payloadBare, false)
+		return blockResult, activityID, nil
+	}
+
+	// Model restrictions (block list or allow-list), from policies scoped to this request.
+	// A request whose model is unknown is not checked.
+	if blockResult := s.checkBlockedModel(params, valCtx, payloadBare, sessionID, requestID, enforcing); blockResult != nil {
 		blockResult, activityID := s.pendingIfHumanApproval(ctx, blockResult, policies, valCtx, params, payloadBare, sessionID)
 		s.applyBlockedMessageWithBudget(ctx, blockResult, enforcing, valCtx, payloadBare, false)
 		return blockResult, activityID, nil
