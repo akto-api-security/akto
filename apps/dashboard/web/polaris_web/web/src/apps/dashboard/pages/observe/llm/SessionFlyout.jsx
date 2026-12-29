@@ -14,7 +14,7 @@ import TraceDetailView from "./LLMTraceDetail";
 import api from "./api";
 import { enrichRow } from "./utils";
 import { getTraceColumnDefs } from "./columns";
-import { formatCompact, formatDurationMs, truncate, TOKEN_ESTIMATE_TOOLTIP } from "./constants";
+import { formatCompact, formatDurationMs, truncate, tokenTooltip } from "./constants";
 
 // Ask Akto chat is temporarily hidden here; flip to re-enable.
 const SHOW_ASK_AKTO_CHAT = false;
@@ -28,17 +28,29 @@ const TABS = [
 
 // ─── Session flow graph ───────────────────────────────────────────────────────
 
-function SessionFlowGraph({ session }) {
-    const nodes = useMemo(() => [
-        { id: "user",  type: "topoNode", draggable: false, position: { x: 40,  y: 50 }, data: { component: { category: "external", type: "User",        label: session.userName  || "Unknown" } } },
-        { id: "agent", type: "topoNode", draggable: false, position: { x: 240, y: 50 }, data: { component: { category: "agent",    type: "Application", label: session.serviceId || "Unknown" } } },
-        { id: "model", type: "topoNode", draggable: false, position: { x: 440, y: 50 }, data: { component: { category: "ai-model", type: "LLM",         label: session._model    || "Unknown" } } },
-    ], [session.userName, session.serviceId, session._model]);
+// Every model the session used, latest first; older records only carry the one on the row.
+function sessionModels(session) {
+    if (session.usedModels?.length) return session.usedModels;
+    return session._models || [];
+}
 
-    const edges = useMemo(() => [
-        { id: "e-user-agent",  source: "user",  target: "agent", type: "smoothstep", style: { stroke: "#9CA3AF", strokeWidth: 1.5 } },
-        { id: "e-agent-model", source: "agent", target: "model", type: "smoothstep", style: { stroke: "#ec4899", strokeWidth: 1.5 } },
-    ], []);
+function SessionFlowGraph({ session }) {
+    const { nodes, edges } = useMemo(() => {
+        const used = sessionModels(session);
+        const models = used.length ? used : [session._model || "Unknown"];
+        const midY = ((models.length - 1) * 90) / 2;
+        return {
+            nodes: [
+                { id: "user",  type: "topoNode", draggable: false, position: { x: 40,  y: midY }, data: { component: { category: "external", type: "User",        label: session.userName  || "Unknown" } } },
+                { id: "agent", type: "topoNode", draggable: false, position: { x: 240, y: midY }, data: { component: { category: "agent",    type: "Application", label: session.serviceId || "Unknown" } } },
+                ...models.map((model, i) => ({ id: `model-${i}`, type: "topoNode", draggable: false, position: { x: 440, y: i * 90 }, data: { component: { category: "ai-model", type: "LLM", label: model } } })),
+            ],
+            edges: [
+                { id: "e-user-agent", source: "user", target: "agent", type: "smoothstep", style: { stroke: "#9CA3AF", strokeWidth: 1.5 } },
+                ...models.map((_, i) => ({ id: `e-agent-model-${i}`, source: "agent", target: `model-${i}`, type: "smoothstep", style: { stroke: "#ec4899", strokeWidth: 1.5 } })),
+            ],
+        };
+    }, [session]);
 
     return <AssetTopologyGraph nodes={nodes} edges={edges} />;
 }
@@ -65,7 +77,7 @@ function OverviewContent({ session, traceCount, guardrailViolationCount }) {
     // duration to report - showing a confident "0s" there is worse than showing nothing.
     const stats = [
         { label: "Traces",       value: traceCount },
-        { label: "Total tokens", value: formatCompact(totalTokens), tooltip: TOKEN_ESTIMATE_TOOLTIP },
+        { label: "Total tokens", value: formatCompact(totalTokens), tooltip: tokenTooltip(session.cachedInputTokens) },
         session.durationMs > 0
             ? { label: "Duration", value: formatDurationMs(session.durationMs) }
             : null,
@@ -78,11 +90,12 @@ function OverviewContent({ session, traceCount, guardrailViolationCount }) {
 
     // DetailGrid renders an absent value as "-", so a field the source never populates would
     // read as a known blank rather than as not applicable. Drop those instead.
+    const models = sessionModels(session);
     const detailItems = [
         { label: "User",        value: session.userName },
         { label: "Application", value: session.serviceId },
         { label: "Session ID",  value: truncate(session.sessionIdentifier, 36) },
-        { label: "Models",      value: session._models?.length ? session._models.join(", ") : undefined },
+        { label: "Models",      value: models.length ? models.map(m => <div key={m}>{m}</div>) : undefined },
         { label: "Endpoint ID", value: session.deviceId },
     ].filter(d => d.value);
 

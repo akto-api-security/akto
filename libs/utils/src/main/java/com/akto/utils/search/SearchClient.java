@@ -34,6 +34,7 @@ public abstract class SearchClient {
     protected static final String KEY_FIRST_TS        = "firstTimestamp";
     protected static final String KEY_DURATION_MS     = "durationMs";
     protected static final String KEY_TOTAL_TOKENS    = "totalTokens";
+    protected static final String KEY_CACHED_INPUT    = "cachedInputTokens";
     protected static final String KEY_MSG_COUNT       = "messageCount";
     protected static final String KEY_TOPIC_HIERARCHY = "topicHierarchy";
     protected static final String KEY_LABEL           = "label";

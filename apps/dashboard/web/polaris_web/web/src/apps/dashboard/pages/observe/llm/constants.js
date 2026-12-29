@@ -1,5 +1,11 @@
 export const TOKEN_ESTIMATE_TOOLTIP = "Approximate token count.";
 
+// Input counts exclude cached tokens, so the hover shows them separately.
+export function tokenTooltip(cachedInputTokens) {
+    const cached = Number(cachedInputTokens) || 0;
+    return cached > 0 ? `Cached input tokens: ${cached.toLocaleString("en-US")}` : TOKEN_ESTIMATE_TOOLTIP;
+}
+
 // Converts a currDateRange object (from the date range reducer) to epoch seconds.
 // Centralised here to avoid the same Math.floor/Date.parse expression in every view.
 export function getEpochsFromRange(currDateRange) {
@@ -170,13 +176,15 @@ export function parseTokens(row) {
 }
 
 export function parseModel(row) {
+    // Grouped rows carry the latest model; their responsePayload is the first span's.
+    if (row.model) return row.model;
     if (row.responsePayload) {
         try {
             const obj = JSON.parse(row.responsePayload);
             if (obj.model) return obj.model;
         } catch (_) {}
     }
-    return row.model || "";
+    return "";
 }
 
 // Latency measured by the source (browser extension)
