@@ -6,16 +6,111 @@ import sys
 if not os.getenv("LOG_DIR"):
     os.environ["LOG_DIR"] = os.path.expanduser("~/.claude/akto/logs")
 
+import ctypes
+import io
 import json
+import struct
+import subprocess
 
 from akto_ingestion_utility import (AKTO_DATA_INGESTION_URL, AKTO_SYNC_MODE, build_http_proxy_url,
                                     build_ingestion_payload, invoked_by_claude_code, post_payload_json,
                                     remember_session_model, resolve_session_info, run_observability_hook,
-                                    setup_logger)
+                                    save_session_state, setup_logger)
 
 # Switch sources that are not the user's choice: an automatic fallback is never blocked here,
 # the next prompt is checked against the new model instead (guardrails still record it).
 NON_BLOCKING_SWITCH_SOURCES = {"auto"}
+
+# Short names Claude accepts for a model; sent as claude-<family>-latest so family patterns match.
+MODEL_FAMILIES = {"opus", "sonnet", "haiku", "fable"}
+
+
+def process_argv(pid: int) -> list:
+    """Exact argument list of a process; [] when unavailable (Windows, no permission).
+    Not `ps`: it joins arguments with spaces, so a prompt containing "--model x" would look like the flag."""
+    if sys.platform == "darwin":
+        libc = ctypes.CDLL(None, use_errno=True)
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+        size = ctypes.c_size_t(0)
+        if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
+            return []
+        buf = ctypes.create_string_buffer(size.value)
+        if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+            return []
+        raw = buf.raw[:size.value]
+        argc = struct.unpack("i", raw[:4])[0]
+        # argc, executable path, NUL padding, then the arguments (the environment follows them)
+        args = raw[4:].split(b"\0", 1)[1].lstrip(b"\0").split(b"\0")[:argc]
+    elif sys.platform.startswith("linux"):
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = f.read().split(b"\0")[:-1]
+    else:
+        return []
+    return [a.decode("utf-8", "replace") for a in args]
+
+
+def claude_argv() -> list:
+    """Arguments of the Claude process that launched this hook (nearest one, through the shell wrappers)."""
+    pid = os.getppid()
+    for _ in range(6):
+        if pid <= 1:
+            break
+        argv = process_argv(pid)
+        program = os.path.basename(argv[0]) if argv else ""
+        if program == "claude" or (program == "node" and len(argv) > 1 and "claude" in argv[1]):
+            return argv
+        pid = int(subprocess.check_output(["ps", "-o", "ppid=", "-p", str(pid)], timeout=2).strip() or 0)
+    return []
+
+
+def model_flag(argv: list) -> str:
+    """Value of the last --model flag; "" if there is none."""
+    model = ""
+    for i, arg in enumerate(argv[1:], start=1):
+        if arg == "--":
+            break
+        if arg == "--model" and i + 1 < len(argv):
+            model = argv[i + 1]
+        elif arg.startswith("--model="):
+            model = arg.split("=", 1)[1]
+    return model.strip()
+
+
+def full_model_id(model: str) -> str:
+    """Model id guardrails can match; "" for names that do not say which model runs (default, opusplan)."""
+    name = model.strip().lower().split("[", 1)[0]
+    if name in MODEL_FAMILIES:
+        return f"claude-{name}-latest"
+    return model.strip() if "-" in name else ""
+
+
+def refresh_start_model(input_data: dict, logger) -> None:
+    """A started or resumed session may run a different model than the one saved on its row, and a
+    blocked prompt never gets the reply that would correct it. Save the model this run was started
+    with, or clear the saved one when unknown. /clear and compaction keep it, so /model still wins."""
+    if input_data.get("source") not in ("startup", "resume") or input_data.get("model"):
+        return
+    model = ""
+    try:
+        model = full_model_id(model_flag(claude_argv()) or os.getenv("ANTHROPIC_MODEL", ""))
+    except Exception as e:
+        logger.warning(f"Could not read the model Claude was started with: {e}")
+    session_id = input_data.get("session_id")
+    if model:
+        remember_session_model(input_data, model, logger)
+    elif session_id:
+        save_session_state(str(session_id), {}, logger, drop_keys=("model",))
+
+
+def run_session_start() -> None:
+    logger = setup_logger("hook-executions.log")
+    raw = sys.stdin.read()
+    try:
+        refresh_start_model(json.loads(raw), logger)
+    except Exception as e:
+        logger.error(f"SessionStart model error: {e}")
+    sys.stdin = io.StringIO(raw)  # the observability hook reads the same input
+    run_observability_hook("SessionStart")
 
 
 def remember_model_switch() -> None:
@@ -100,6 +195,8 @@ if __name__ == "__main__":
             output = check_model_switch()
         elif hook == "PostModelSwitch":
             remember_model_switch()
+        elif hook == "SessionStart":
+            run_session_start()
         else:
             run_observability_hook(hook)
     print(json.dumps(output))
