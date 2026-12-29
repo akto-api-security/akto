@@ -4,6 +4,7 @@ import com.akto.dao.context.Context;
 import com.akto.data_actor.ClientActor;
 import com.akto.database_abstractor_authenticator.JwtAuthenticator;
 import com.akto.log.LoggerMaker;
+import com.akto.util.SecretUtils;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Claims;
@@ -44,7 +45,7 @@ public class AuthFilter implements Filter {
 
     private static Set<String> loadRevokedTokens() {
         Set<String> tokens = new HashSet<>();
-        String revoked = System.getenv("AKTO_DI_REVOKED_TOKENS");
+        String revoked = SecretUtils.readSecret("AKTO_DI_REVOKED_TOKENS");
         if (revoked != null && !revoked.trim().isEmpty()) {
             for (String token : revoked.split(",")) {
                 String trimmed = token.trim();

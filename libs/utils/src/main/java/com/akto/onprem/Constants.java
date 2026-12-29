@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 
 import org.bson.types.ObjectId;
 import com.akto.dto.billing.Organization;
+import com.akto.util.SecretUtils;
 
 public class Constants {
     public static final DashboardMode DEFAULT_DASHBOARD_MODE = DashboardMode.LOCAL_DEPLOY;
@@ -43,7 +44,7 @@ public class Constants {
         try {
             // Check if DB client is not already initialized
             if (!MCollection.checkConnection()) {
-                String mongoURI = System.getenv("AKTO_MONGO_CONN");
+                String mongoURI = SecretUtils.readSecret("AKTO_MONGO_CONN");
                 if (mongoURI != null && !mongoURI.isEmpty()) {
                     DaoInit.init(new ConnectionString(mongoURI));
                 }

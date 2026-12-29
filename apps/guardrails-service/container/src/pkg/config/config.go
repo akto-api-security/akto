@@ -4,6 +4,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/akto-api-security/akto-endpoint-shield/utils"
 )
 
 type Config struct {
@@ -198,7 +200,7 @@ func defaultMaxChunks(maxTextFileBytes, chunkSize, overlap int) int {
 }
 
 func LoadConfig() *Config {
-	dbAbstractorToken := getEnv("DATABASE_ABSTRACTOR_SERVICE_TOKEN", "")
+	dbAbstractorToken := getSecret("DATABASE_ABSTRACTOR_SERVICE_TOKEN", "")
 	maxTextFileBytes := getEnvAsInt("FILE_VALIDATE_MAX_TEXT_FILE_BYTES", 5*1024*1024)
 	chunkSize := getEnvAsInt("FILE_VALIDATE_CHUNK_SIZE", defaultChunkSize)
 	chunkOverlap := getEnvAsInt("FILE_VALIDATE_CHUNK_OVERLAP", 200)
@@ -216,8 +218,8 @@ func LoadConfig() *Config {
 		KafkaTopic:                       getEnv("KAFKA_TOPIC", "akto.api.logs"),
 		KafkaGroupID:                     getEnv("KAFKA_GROUP_ID", "guardrails-service"),
 		KafkaUseTLS:                      getEnvAsBool("KAFKA_USE_TLS", false),
-		KafkaUsername:                    getEnv("KAFKA_USERNAME", ""),
-		KafkaPassword:                    getEnv("KAFKA_PASSWORD", ""),
+		KafkaUsername:                    getSecret("KAFKA_USERNAME", ""),
+		KafkaPassword:                    getSecret("KAFKA_PASSWORD", ""),
 		KafkaBatchSize:                   getEnvAsInt("KAFKA_BATCH_SIZE", 100),
 		KafkaBatchLingerSec:              getEnvAsInt("KAFKA_BATCH_LINGER_SEC", 5),
 		KafkaMaxWaitSec:                  getEnvAsInt("KAFKA_MAX_WAIT_SEC", 1),
@@ -293,13 +295,21 @@ func loadThreatKafkaConfig() ThreatKafkaConfig {
 		// AKTO_KAFKA_* are the names the Helm charts and the Java modules
 		// already use. Deliberately not chained to KAFKA_USERNAME/PASSWORD,
 		// which belong to the traffic consumer and may target another cluster.
-		Username: getEnv("GUARDRAILS_THREAT_KAFKA_USERNAME", getEnv("AKTO_KAFKA_USERNAME", "")),
-		Password: getEnv("GUARDRAILS_THREAT_KAFKA_PASSWORD", getEnv("AKTO_KAFKA_PASSWORD", "")),
+		Username: getSecret("GUARDRAILS_THREAT_KAFKA_USERNAME", getSecret("AKTO_KAFKA_USERNAME", "")),
+		Password: getSecret("GUARDRAILS_THREAT_KAFKA_PASSWORD", getSecret("AKTO_KAFKA_PASSWORD", "")),
 	}
 }
 
 func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return defaultValue
+}
+
+// getSecret is getEnv for credentials, which may be mounted as a file named by <key>_FILE.
+func getSecret(key, defaultValue string) string {
+	if value := utils.ReadSecret(key); value != "" {
 		return value
 	}
 	return defaultValue

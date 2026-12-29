@@ -18,6 +18,7 @@ import com.akto.utils.McpCollectionResolver;
 import com.akto.utils.PayloadTokens;
 import com.akto.utils.TopicPublisher;
 import com.akto.utils.TrafficPublisher;
+import com.akto.util.SecretUtils;
 import com.mongodb.ConnectionString;
 
 
@@ -77,7 +78,7 @@ public class InitializerListener implements ServletContextListener {
     }
 
     private void initMongoConnection() {
-        String mongoURI = System.getenv("AKTO_MONGO_CONN");
+        String mongoURI = SecretUtils.readSecret("AKTO_MONGO_CONN");
         if (mongoURI == null || mongoURI.trim().isEmpty()) {
             logger.errorAndAddToDb(new IllegalArgumentException("AKTO_MONGO_CONN is missing"),
                     "AKTO_MONGO_CONN is not set. Mongo-backed auth/config lookups may fail");

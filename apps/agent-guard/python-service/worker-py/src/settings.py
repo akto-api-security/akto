@@ -5,7 +5,10 @@ to on_fetch (`settings.init`). Portable deployments read the same fields from
 `os.environ` via `settings.init_from_env`.
 """
 
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DATABASE_ABSTRACTOR_URL = "https://ultron.akto.io"
 
@@ -13,6 +16,24 @@ DEFAULT_DATABASE_ABSTRACTOR_URL = "https://ultron.akto.io"
 def is_on(value: str | None) -> bool:
     """An on/off switch's value read as on: "1", "true", "yes" or "on", in any case, surrounding spaces ignored."""
     return (value or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _read_env(name: str) -> str | None:
+    """An environment variable's value. When <name>_FILE is set, the contents of that file instead, without
+    trailing whitespace (secrets mounted as files). A file that is missing (normal for a provider that isn't used)
+    or unreadable is logged and reads as unset: falling back to the plain variable would hide a broken mount."""
+    path = os.environ.get(f"{name}_FILE", "").strip()
+    if not path:
+        return os.environ.get(name)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().rstrip()
+    except FileNotFoundError:
+        logger.info("%s is unset: %s does not exist", name, path)
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        logger.error("%s_FILE could not be read: %s", name, e)
+        return None
 
 
 _FIELDS = (
@@ -261,12 +282,12 @@ class Settings:
         """Populate from process environment (idempotent)."""
         if self._loaded:
             return
-        self._apply({f: os.environ.get(f, "") for f in _FIELDS})
+        self._apply({f: _read_env(f) or "" for f in _FIELDS})
 
     def env_value(self, name: str) -> str:
         """Any variable by name, for settings that config names rather than code (OCR_*): from the Worker env
         once init() has seen one, else the process environment."""
-        value = getattr(self._env, name, None) if self._env is not None else os.environ.get(name)
+        value = getattr(self._env, name, None) if self._env is not None else _read_env(name)
         return "" if value is None else str(value)
 
     def database_abstractor_url(self) -> str:

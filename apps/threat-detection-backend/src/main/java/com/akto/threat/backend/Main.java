@@ -29,6 +29,7 @@ import com.akto.threat.backend.cron.CloudflareWafSyncCron;
 import com.akto.dao.context.Context;
 import com.akto.dto.Account;
 import com.akto.util.AccountTask;
+import com.akto.util.SecretUtils;
 import com.mongodb.ConnectionString;
 import com.mongodb.MongoClientSettings;
 import com.mongodb.ReadPreference;
@@ -45,8 +46,8 @@ public class Main {
   public static void main(String[] args) throws Exception {
 
     ConnectionString connectionString =
-        new ConnectionString(System.getenv("AKTO_THREAT_PROTECTION_MONGO_CONN"));
-    String dashboardMongoString = System.getenv("AKTO_MONGO_CONN");
+        new ConnectionString(SecretUtils.readSecret("AKTO_THREAT_PROTECTION_MONGO_CONN"));
+    String dashboardMongoString = SecretUtils.readSecret("AKTO_MONGO_CONN");
     System.out.println("connectionString: " + connectionString);
     CodecRegistry pojoCodecRegistry =
         fromProviders(PojoCodecProvider.builder().automatic(true).build());

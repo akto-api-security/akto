@@ -3,6 +3,7 @@ package com.akto.gateway;
 import com.akto.log.LoggerMaker;
 import com.akto.utils.OperationalAlerts;
 import com.akto.util.http_util.CoreHTTPClient;
+import com.akto.util.SecretUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Tags;
@@ -403,7 +404,7 @@ public class GuardrailsClient {
     private static String loadGuardrailsAuthToken() {
         String token = System.getProperty("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
         if (token == null || token.trim().isEmpty()) {
-            token = System.getenv("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
+            token = SecretUtils.readSecret("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
         }
         return token;
     }
