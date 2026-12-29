@@ -4325,11 +4325,15 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 if (sourceType.equals(AgenticObserveUtil.getTypeFromCollection(collection))) ids.add(collection.getId());
             }
         }
-        HostCollectionResolver resolver = new HostCollectionResolver(cached.collections);
+        return matchingEventHosts(new HostCollectionResolver(cached.collections), ids, eventHosts, "Other".equals(sourceType));
+    }
+
+    static Set<String> matchingEventHosts(HostCollectionResolver resolver, Set<Integer> ids,
+                                          List<String> eventHosts, boolean unmatched) {
         Set<String> result = new HashSet<>();
         for (String host : eventHosts) {
             List<Integer> resolved = resolver.resolve(host);
-            if ("Other".equals(sourceType) ? resolved.isEmpty() : !Collections.disjoint(ids, resolved)) result.add(host);
+            if (unmatched ? resolved.isEmpty() : !Collections.disjoint(ids, resolved)) result.add(host);
         }
         return result;
     }

@@ -27,6 +27,17 @@ public class AgenticObserveViolationsByCollectionTest {
         return c;
     }
 
+    @Test
+    public void drillDownUsesTheSameCollectionAliasesAsOverviewCounts() {
+        HostCollectionResolver resolver = new HostCollectionResolver(Arrays.asList(
+                collection(1, "dev.ai-agent.codex"), collection(2, "dev.ai-agent.codex-cli")));
+        List<String> hosts = Arrays.asList("DEV.ai_agent.codex", "dev.ai-agent.codex-cli", "unmapped");
+        assertEquals(Collections.singleton("DEV.ai_agent.codex"),
+                AgenticObserveAction.matchingEventHosts(resolver, Collections.singleton(1), hosts, false));
+        assertEquals(Collections.singleton("unmapped"),
+                AgenticObserveAction.matchingEventHosts(resolver, Collections.emptySet(), hosts, true));
+    }
+
     private static Map<String, Integer> counts(int critical, int high, int medium, int low) {
         Map<String, Integer> m = new HashMap<>();
         m.put("critical", critical);

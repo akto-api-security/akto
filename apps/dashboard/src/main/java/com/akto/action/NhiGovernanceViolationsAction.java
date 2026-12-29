@@ -225,6 +225,13 @@ public class NhiGovernanceViolationsAction extends UserAction {
             pipeline.add(Aggregates.match(matchFilter));
             boolean sortByPolicy = NhiViolation.POLICY.equals(sortField);
             if (sortByPolicy) pipeline.addAll(policyLookupAndProjectStages());
+            // A multikey sort picks the minimum or maximum array element. The grid
+            // displays the first identity or policy regardless of sort direction.
+            if ("identity".equals(sortKey) || sortByPolicy) {
+                pipeline.add(Aggregates.addFields(new Field<>("displayNameSort",
+                        new Document("$arrayElemAt", Arrays.asList("$" + sortField, 0)))));
+                sortField = "displayNameSort";
+            }
             if ("severityRank".equals(sortField)) {
                 pipeline.add(Aggregates.addFields(new Field<>(sortField, new Document("$indexOfArray",
                         Arrays.asList(Arrays.asList("LOW", "MEDIUM", "HIGH", "CRITICAL"),
