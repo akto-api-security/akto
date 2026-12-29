@@ -5027,7 +5027,9 @@ public class DbLayer {
         NhiIdentity existing = NhiIdentityDao.instance.findOne(filter);
         boolean rotated = existing != null
             && existing.getHash() != null
-            && !existing.getHash().equals(identity.getHash());
+            && !existing.getHash().equals(identity.getHash())
+            && Objects.equals(existing.getMetadata() == null ? null : existing.getMetadata().get("hashKind"),
+                    identity.getMetadata() == null ? null : identity.getMetadata().get("hashKind"));
 
         List<Bson> updates = new ArrayList<>();
         // immutable on insert
