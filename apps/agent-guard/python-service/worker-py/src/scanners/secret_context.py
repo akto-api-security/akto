@@ -24,9 +24,10 @@ _CONTEXT_HINTS = (
     "apikey",
     "api_key",
     "api-key",
-    "clientsecret",
-    "client_secret",
-    "client-secret",
+    "secret",
+    "storage",
+    "account",
+    "private",
     "\\u",
 )
 _KEY_SUFFIX = re.compile(r"\s*:")
@@ -41,6 +42,11 @@ _FIELD_TYPES = {
     "apikey": "API Key Field",
     "xapikey": "API Key Field",
     "clientsecret": "Client Secret Field",
+    "secretkey": "Secret Key Field",
+    "signingsecret": "Signing Secret Field",
+    "storagekey": "Storage Key Field",
+    "accountkey": "Account Key Field",
+    "privatekey": "Private Key Field",
     # Bare "token" is also used for individual words in LLM logprobs.
     "accesstoken": "Token Field",
     "refreshtoken": "Token Field",
@@ -75,9 +81,31 @@ def _field_type(key: str) -> str | None:
     return _FIELD_TYPES.get(key.lower().replace("_", "").replace("-", ""))
 
 
+def canonical_base64(value: str) -> bytes | None:
+    """Check ambiguous key values and line endings for valid padding and unused bits."""
+    standard = value.replace("-", "+").replace("_", "/")
+    padding = -len(standard) % 4
+    if padding and standard.endswith("="):
+        return None
+    padded = standard + "=" * padding
+    try:
+        data = base64.b64decode(padded, validate=True)
+    except ValueError:
+        return None
+    return data if base64.b64encode(data).decode() == padded else None
+
+
 def _credential_value(kind: str, value: str) -> str:
     if kind == "Authorization Credential":
         return _authorization_value(value)
+    # Storage and account keys can also be object paths or identifiers.
+    if kind in {"Storage Key Field", "Account Key Field"}:
+        if len(value) < 32 or re.fullmatch(r"[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}", value, re.I):
+            return ""
+        if canonical_base64(value) is None:
+            return ""
+    if kind == "Private Key Field" and value.startswith(("~/", "./", "../", "/")) and canonical_base64(value) is None:
+        return ""
     return value if _literal(value) else ""
 
 

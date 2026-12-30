@@ -629,9 +629,9 @@ def test_duplicate_base64_tokens_scanned_once_and_cache_is_request_local(monkeyp
     calls = []
     collect_hits = secrets._collect_hits
 
-    def count(text):
+    def count(text, **kwargs):
         calls.append(text)
-        return collect_hits(text)
+        return collect_hits(text, **kwargs)
 
     monkeypatch.setattr(secrets, "_collect_hits", count)
     for _ in range(2):
@@ -657,3 +657,101 @@ def test_multiline_prefilter_finds_secrets_inside_encoded_logs(secret, detector)
     result = run(_encoded(log))
     assert result["details"]["secrets"] == [{"type": detector, "line": 1}]
     assert result["sanitized_text"] == secrets.REDACT_MASK
+
+
+@pytest.mark.parametrize("key", ["secret_key", "signingSecret", "storage-key", "ACCOUNT_KEY", "privateKey"])
+def test_opaque_keys_in_named_fields_are_masked(key):
+    value = base64.b64encode(bytes(range(64))).decode()
+    text = json.dumps({key: value, "other": "keep"})
+    for payload in [text, f"{key}={value}", _encoded(text)]:
+        result = run(payload)
+        assert not result["is_valid"]
+        assert result["sanitized_text"] == (
+            secrets.REDACT_MASK if payload == _encoded(text) else payload.replace(value, secrets.REDACT_MASK)
+        )
+    assert run(json.dumps({key: "${SECRET_KEY}"}))["is_valid"]
+
+
+def test_nonsecret_key_names_and_storage_paths_are_preserved():
+    text = json.dumps(
+        {"storageKey": "reports/annual-summary.pdf", "account_key": "team-123", "public_key": _encoded(_PUBLIC_DATA)}
+    )
+    assert run(text)["is_valid"]
+
+
+def test_decoded_cursor_ignores_hex_entropy_but_keeps_field_and_plaintext_checks():
+    cursor = json.dumps({"id": _OPAQUE_ID, "page": 2})
+    assert run(cursor)["details"]["types"] == ["Hex High Entropy String"]
+    assert run(_encoded(cursor))["is_valid"]
+    assert run(_encoded(json.dumps({"api_key": _OPAQUE_ID})))["details"]["types"] == ["API Key Field"]
+
+
+@pytest.mark.parametrize("width", [64, 76])
+@pytest.mark.parametrize("separator", ["\n", "\r\n", r"\n", r"\r\n"])
+def test_wrapped_credential_is_one_finding_and_fully_masked(width, separator):
+    token = _encoded("x" * (width * 3 // 4 - 9) + "\nAKIAIOSFODNN7EXAMPLE\n" + "y" * 85)
+    wrapped = separator.join(token[i : i + width] for i in range(0, len(token), width))
+    text = 'header\n"' + wrapped + '"\nend'
+    result = run(text)
+    assert result["details"]["secrets"] == [{"type": "AWS Access Key", "line": 2}]
+    assert result["sanitized_text"] == 'header\n"******"\nend'
+
+
+def test_wrapped_attachment_does_not_hide_next_credential():
+    lines = [_encoded(f"{n:057}") for n in range(50)]
+    value = _encoded("password=Blue7!")
+    text = "\n".join([*lines, value])
+    result = run(text)
+    assert result["details"]["secrets"] == [{"type": "Password Field", "line": 51}]
+    assert result["sanitized_text"] == text.replace(value, secrets.REDACT_MASK)
+
+
+def test_many_unique_values_do_not_hide_later_credentials():
+    value = _encoded("password=Blue7!")
+    text = json.dumps([_encoded(f"public item {n}") for n in range(512)] + [value])
+    result = run(text)
+    assert result["sanitized_text"] == text.replace(value, secrets.REDACT_MASK)
+    assert "base64_scan_incomplete" not in result["details"]
+
+
+def test_base64_limit_is_visible_without_disclosing_data_or_skipping_plaintext(monkeypatch):
+    monkeypatch.setattr(secrets, "_MAX_ENCODED_CHARS", 24)
+    text = f"{_encoded('ordinary note')} {_encoded('password=Blue7!')}\npassword=Other7!"
+    result = run(text)
+    assert result["details"]["base64_scan_incomplete"] is True
+    assert "Blue7!" not in str(result["details"])
+    assert "Other7!" not in result["sanitized_text"]
+
+
+@pytest.mark.parametrize("word", ["end", "message", "next", "done"])
+def test_word_after_full_width_base64_cannot_hide_a_credential(word):
+    token = _encoded("x" * 35 + "\nAKIAIOSFODNN7EXAMPLE\n")
+    assert len(token) == 76
+    assert run(f"{token}\n{word}")["sanitized_text"] == f"******\n{word}"
+
+
+def test_paths_and_account_identifiers_are_not_opaque_keys():
+    assert run(
+        json.dumps(
+            {
+                "storageKey": "public/assets/reports/December2026/summary",
+                "account_key": _UUID,
+                "private_key": "~/.ssh/id_rsa",
+            }
+        )
+    )["is_valid"]
+
+
+def test_distinct_token_limit_is_visible_and_does_not_prevent_masking_copies(monkeypatch):
+    monkeypatch.setattr(secrets, "_MAX_DECODED_SCANS", 1)
+    value = _encoded("password=Blue7!")
+    text = json.dumps([value, _encoded(_PUBLIC_DATA), value])
+    result = run(text)
+    assert result["details"]["base64_scan_incomplete"] is True
+    assert result["sanitized_text"] == text.replace(value, secrets.REDACT_MASK)
+
+
+def test_wrapped_urlsafe_utf8_character_spanning_rows():
+    token = base64.urlsafe_b64encode(("x" * 56 + "🌍\npassword=Blue7!").encode()).decode().rstrip("=")
+    text = json.dumps({"file": token[:76] + "\n" + token[76:]})
+    assert json.loads(run(text)["sanitized_text"]) == {"file": secrets.REDACT_MASK}
