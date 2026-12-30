@@ -9,7 +9,8 @@ import { useRadioGroupKeys } from '../components/useRadioGroupKeys';
 import AgenticAssetPicker, { buildAssetCountItems } from '../../components/targeting/AgenticAssetPicker';
 import DeviceUserTargetingCard from '../../components/targeting/DeviceUserTargetingCard';
 import { scopeCount } from '../../components/targeting/scopeSummary';
-import { GUARDRAIL_BEHAVIOUR, GUARDRAIL_BEHAVIOUR_OPTIONS } from '../../utils';
+import { useBehaviourOptions } from '../../components/useBehaviourOptions';
+import { GUARDRAIL_BEHAVIOUR } from '../../utils';
 const MODE_META = {
     [GUARDRAIL_BEHAVIOUR.BLOCK]: {
         icon: 'B',
@@ -29,12 +30,12 @@ const MODE_META = {
     [GUARDRAIL_BEHAVIOUR.APPROVAL]: {
         icon: 'H',
         iconClass: 'redact',
-        body: 'Hold until a reviewer approves or rejects',
+        body: 'Block until a reviewer approves the server',
     },
     [GUARDRAIL_BEHAVIOUR.HUMAN_APPROVAL]: {
         icon: 'H',
         iconClass: 'redact',
-        body: 'Hold with the Argus pending/poll flow',
+        body: 'Hold each call until a reviewer approves or rejects',
     },
 };
 export default function ScopeStep({ onPrevious, onCreate, creating = false, canCreate = false, isEditMode = false, serverSettingsProps, }) {
@@ -60,7 +61,8 @@ export default function ScopeStep({ onPrevious, onCreate, creating = false, canC
     });
     const accountIds = ['all', 'personal'];
     const onAccountKey = useRadioGroupKeys(accountIds, p.skipEnterpriseAccounts ? 'personal' : 'all', (id) => p.setSkipEnterpriseAccounts(id === 'personal'));
-    const behaviourValues = GUARDRAIL_BEHAVIOUR_OPTIONS.map((o) => o.value);
+    const behaviourOptions = useBehaviourOptions(p.policyBehaviour);
+    const behaviourValues = behaviourOptions.map((o) => o.value);
     const onBehaviourKey = useRadioGroupKeys(behaviourValues, p.policyBehaviour, p.setPolicyBehaviour);
     const inScopeAgents = p.applyToAllServers ? agentN : scopeCount(p.negatedAgentServers, p.selectedAgentServers, agentCountItems);
     const inScopeMcp = p.applyToAllServers ? mcpN : scopeCount(p.negatedMcpServers, p.selectedMcpServers, mcpCountItems);
@@ -182,7 +184,7 @@ export default function ScopeStep({ onPrevious, onCreate, creating = false, canC
           <VerticalStack gap="4">
             <Text as="h3" variant="headingSm">When it triggers</Text>
             <div role="radiogroup" aria-label="Rule behaviour" onKeyDown={onBehaviourKey} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
-              {GUARDRAIL_BEHAVIOUR_OPTIONS.map((opt) => {
+              {behaviourOptions.map((opt) => {
             const meta = MODE_META[opt.value] || MODE_META[GUARDRAIL_BEHAVIOUR.BLOCK];
             const selected = p.policyBehaviour === opt.value;
             return (<RadioCard key={opt.value} className="is-mode" selected={selected} onSelect={() => p.setPolicyBehaviour(opt.value)} tabIndex={selected ? 0 : -1} ariaLabel={opt.label}>
