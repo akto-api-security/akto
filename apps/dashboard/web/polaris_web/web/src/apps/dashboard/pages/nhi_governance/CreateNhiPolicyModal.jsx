@@ -1,4 +1,4 @@
-import LoadErrorBanner from '@/apps/dashboard/components/shared/LoadErrorBanner';
+import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
     Box, Button, Checkbox, HorizontalStack, Icon, Select, Text,
@@ -512,7 +512,7 @@ export default function CreateNhiPolicyModal({ onClose, onSave, onToggleStatus, 
                         </Box>
                     </div>
 
-                    {scopeState === "failed" && <LoadErrorBanner message="Could not load policy scope. Reopen the editor to retry." />}
+                    {scopeState === "failed" && <LoadErrorMessage message="Could not load policy scope. Reopen the editor to retry." />}
                     {/* Footer */}
                     <div className="guardrail-content-footer">
                         <HorizontalStack align="space-between" blockAlign="center">

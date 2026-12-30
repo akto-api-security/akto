@@ -251,6 +251,24 @@ test.describe('Ask Akto regression checks', () => {
     await expect(send(page)).toBeDisabled();
   });
 
+  test('Retry reloads a conversation without sending a prompt', async ({ page }) => {
+    let failed = true;
+    const sends = [];
+    page.on('request', req => {
+      if (req.url().endsWith('/api/chatAndStore')) sends.push(req);
+    });
+    await page.route('**/api/fetchHistory', route => failed && route.request().postDataJSON().conversationId
+      ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+    await page.goto(home + '&conversation=saved-1');
+    const error = page.getByRole('alert').filter({ hasText: 'Failed to load this conversation.' });
+    await expect(error).toBeVisible();
+    failed = false;
+    await button(error, 'Retry').press('Enter');
+    await expect(error).toHaveCount(0);
+    await expect(page.getByPlaceholder('Ask a follow up...')).toBeEnabled();
+    expect(sends).toHaveLength(0);
+  });
+
   test('An existing conversation accepts a follow-up after loading', async ({ page }) => {
     await page.goto(home + '&conversation=saved-1');
     const followUp = page.getByPlaceholder('Ask a follow up...');

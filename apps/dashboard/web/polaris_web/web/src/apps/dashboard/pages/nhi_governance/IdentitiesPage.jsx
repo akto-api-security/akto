@@ -1,4 +1,4 @@
-import LoadErrorBanner from '@/apps/dashboard/components/shared/LoadErrorBanner';
+import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { produce } from "immer";
 import { Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
@@ -272,7 +272,7 @@ export default function IdentitiesPage() {
     ), [lifecycle]);
 
     const summaryCards = stats?.failed ? (
-        <LoadErrorBanner key="summary-error" message="Identity counts unavailable." onRetry={fetchOverview} />
+        <LoadErrorMessage key="summary-error" message="Identity counts unavailable." onRetry={fetchOverview} />
     ) : !stats ? (
         <Card key="summary-cards"><SpinnerCentered /></Card>
     ) : (

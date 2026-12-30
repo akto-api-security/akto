@@ -1,4 +1,4 @@
-import LoadErrorBanner from '@/apps/dashboard/components/shared/LoadErrorBanner';
+import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import React, { useEffect, useState } from 'react'
 import NewConnection from './components/NewConnection'
 import api from './api'
@@ -42,7 +42,7 @@ function QuickStart() {
         fetchConnections()
     },[])
 
-    if (failed) return <LoadErrorBanner message="Could not load connectors." onRetry={fetchConnections} />
+    if (failed) return <LoadErrorMessage message="Could not load connectors." onRetry={fetchConnections} />
 
     const component = (
         loading ? <SpinnerCentered/> :

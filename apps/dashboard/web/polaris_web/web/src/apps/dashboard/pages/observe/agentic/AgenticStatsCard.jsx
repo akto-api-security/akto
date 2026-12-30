@@ -31,9 +31,11 @@ export function BreakdownChip({ b, activeFilter, onFilterClick }) {
     if (!onFilterClick) return label;
 
     return (
-        <Button size="slim" pressed={active} onClick={() => onFilterClick(key)}>
-            {label}
-        </Button>
+        <Box className="agentic-filter">
+            <Button size="slim" pressed={active} onClick={() => onFilterClick(key)}>
+                {label}
+            </Button>
+        </Box>
     );
 }
 

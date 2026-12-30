@@ -1,4 +1,4 @@
-import LoadErrorBanner from '@/apps/dashboard/components/shared/LoadErrorBanner';
+import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Box } from '@shopify/polaris';
 import { clearConversationFromLocal, getConversationsList, getConversationUsers } from '../services/agenticService';
@@ -122,7 +122,7 @@ function AgenticHistoryModal({ isOpen, onClose, onHistoryClick, onDelete }) {
                 loading={status === 'loading'}
                 loadingText="Loading conversations…"
                 emptyStateMarkup={status === 'failed' && (
-                    <LoadErrorBanner message="Could not load conversations." onRetry={() => setRetryKey(k => k + 1)} />
+                    <LoadErrorMessage message="Could not load conversations." onRetry={() => setRetryKey(k => k + 1)} />
                 )}
                 resourceName={resourceName}
                 headers={headers}

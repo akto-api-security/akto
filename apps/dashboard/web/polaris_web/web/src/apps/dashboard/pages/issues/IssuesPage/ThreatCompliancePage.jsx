@@ -1,4 +1,4 @@
-import LoadErrorBanner from '@/apps/dashboard/components/shared/LoadErrorBanner';
+import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import PageWithMultipleCards from "../../../components/layouts/PageWithMultipleCards"
 import GithubServerTable from "../../../components/tables/GithubServerTable"
 import { useReducer, useState, useEffect, useCallback } from "react";
@@ -911,7 +911,7 @@ function ThreatCompliancePage() {
                         </HorizontalStack>
                     </Box>
                 ] : loadFailed ? [
-                    <LoadErrorBanner key="report-error" message="Could not load report events." onRetry={() => { setLoadFailed(false); setRefresh(value => value + 1); }} />
+                    <LoadErrorMessage key="report-error" message="Could not load report events." onRetry={() => { setLoadFailed(false); setRefresh(value => value + 1); }} />
                 ] : noComplianceDataAvailable ? [
                     <EmptyScreensLayout
                         key="emptyScreen"
