@@ -36,7 +36,7 @@ public final class NhiPolicyEvaluator {
     private NhiPolicyEvaluator() {}
 
     public static void evaluate(NhiIdentity identity) {
-        if (identity == null || identity.getId() == null) return;
+        if (identity == null || identity.getId() == null || removedFromAzure(identity)) return;
 
         boolean referenceOnly = "AGENTIC".equals(identity.getContextSource()) && identity.getAgentCollectionId() != null
                 && CLOUD_AGENT_SOURCE_TYPES.contains(identity.getSourceType())
@@ -64,6 +64,11 @@ public final class NhiPolicyEvaluator {
                 logger.errorAndAddToDb("NhiPolicyEvaluator: policy '" + policy.getPolicyName() + "' failed: " + e.getMessage());
             }
         }
+    }
+
+    public static boolean removedFromAzure(NhiIdentity identity) {
+        return "AZURE_FOUNDRY".equals(identity.getSourceType()) && identity.getMetadata() != null
+                && "Removed".equals(identity.getMetadata().get("credentialStatus"));
     }
 
     public static int reportedRotation(NhiIdentity identity) {

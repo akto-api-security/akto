@@ -5026,6 +5026,13 @@ public class DbLayer {
         );
 
         NhiIdentity existing = NhiIdentityDao.instance.findOne(filter);
+        if (existing != null && NhiPolicyEvaluator.removedFromAzure(identity)) {
+            NhiIdentityDao.instance.updateOne(filter, Updates.combine(
+                    Updates.set(NhiIdentity.METADATA + ".credentialStatus", "Removed"),
+                    Updates.set(NhiIdentity.UPDATED_AT, now),
+                    Updates.set(NhiIdentity.UPDATED_BY, scannerActor)));
+            return;
+        }
         boolean rotated = existing != null
             && existing.getHash() != null
             && !existing.getHash().equals(identity.getHash())
@@ -5120,6 +5127,9 @@ public class DbLayer {
             o.setName(StringUtils.isNotBlank(sentOwner.getName()) ? sentOwner.getName() : identity.getDeviceLabel());
             o.setEmailCategory(sentOwner.getEmailCategory());
             updates.add(Updates.set(NhiIdentity.OWNER, o));
+        } else if (existing != null && existing.getOwner() != null && "AZURE_FOUNDRY".equals(identity.getSourceType())
+                && identity.getMetadata() != null && identity.getMetadata().get("owner") != null) {
+            updates.add(Updates.unset(NhiIdentity.OWNER));
         } else if (StringUtils.isNotBlank(identity.getDeviceLabel())) {
             if (existing == null) {
                 NhiIdentity.Owner o = new NhiIdentity.Owner();
