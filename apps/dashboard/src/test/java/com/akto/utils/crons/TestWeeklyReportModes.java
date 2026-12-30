@@ -14,12 +14,15 @@ import com.akto.dto.Config.WeeklyReportConfig;
 import com.akto.dto.RBAC;
 import com.akto.dto.User;
 import com.akto.dto.UserAccountEntry;
+import com.akto.dto.reports.WeeklyReport;
 import com.akto.dto.reports.WeeklyReportSchedule;
 import com.akto.utils.ReportRenderToken;
 import com.akto.utils.JWT;
 import com.akto.onprem.Constants;
 import com.akto.utils.weekly_report.WeeklyReportCategory;
+import com.akto.utils.weekly_report.WeeklyReportLog;
 import com.akto.utils.weekly_report.WeeklyReportPolicy;
+import com.akto.utils.weekly_report.WeeklyReportStore;
 import com.mongodb.MongoClientSettings;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.result.UpdateResult;
@@ -236,6 +239,7 @@ public class TestWeeklyReportModes {
         doReturn(accepted).when(sender).send(any(Mail.class));
         try (var tokens = mockStatic(ReportRenderToken.class);
              var printer = mockStatic(PDFDownloadService.class);
+             var store = mockStatic(WeeklyReportStore.class);
              var mail = mockStatic(SendgridEmail.class)) {
             mail.when(SendgridEmail::getInstance).thenReturn(sender);
             for (WeeklyReportCategory category : WeeklyReportCategory.values()) {
@@ -252,6 +256,9 @@ public class TestWeeklyReportModes {
                     assertTrue(cron.sendTo(execution, report, user, 123));
                     printer.verify(() -> PDFDownloadService.renderReportPdf(url, token, 300));
                     assertFalse(cron.sendTo(execution, report, user, 123));
+                    // Only the email that was sent is saved
+                    store.verify(() -> WeeklyReportStore.save(anyString(), eq(user.getId()), eq(category), eq("2026-12-07"),
+                            eq(WeeklyReport.Source.EMAIL), eq("JVBERg==")));
                     var captured = org.mockito.ArgumentCaptor.forClass(Mail.class);
                     verify(sender).send(captured.capture());
                     Mail message = captured.getValue();
@@ -266,6 +273,43 @@ public class TestWeeklyReportModes {
                     clearInvocations(sender);
                 }
             }
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void rejectedEmailsAreNotSavedAndAFailedSaveDoesNotFailTheEmail() throws Exception {
+        var cron = spy(new WeeklyReportCron());
+        var category = WeeklyReportCategory.API;
+        User user = tester(1, "first", 123);
+        var execution = new WeeklyReportExecution(row(category), List.of(user));
+        var report = new WeeklyReportEmail.Report(category, "Test account", java.time.LocalDate.of(2026, 12, 7), "https://dashboard.test");
+        doReturn(true).when(cron).stillAllowed(execution, user, 123, category);
+        var sender = mock(SendgridEmail.class, CALLS_REAL_METHODS);
+        Response response = new Response();
+        doReturn(response).when(sender).send(any(Mail.class));
+        var collection = (MongoCollection<WeeklyReport>) mock(MongoCollection.class, call -> {
+            throw new IllegalStateException("Mongo is down");
+        });
+        Context.accountId.set(123);
+        try (var tokens = mockStatic(ReportRenderToken.class);
+             var printer = mockStatic(PDFDownloadService.class);
+             var mail = mockStatic(SendgridEmail.class);
+             var logs = mockStatic(WeeklyReportLog.class);
+             var mongo = mockStatic(MCollection.class, CALLS_REAL_METHODS)) {
+            mail.when(SendgridEmail::getInstance).thenReturn(sender);
+            printer.when(() -> PDFDownloadService.renderReportPdf(any(), any(), anyInt())).thenReturn("JVBERg==");
+            mongo.when(() -> MCollection.getMCollection("123", "weekly_reports", WeeklyReport.class)).thenReturn(collection);
+
+            response.setStatusCode(400);
+            assertThrows(WeeklyReportLog.Failure.class, () -> cron.sendTo(execution, report, user, 123));
+            verifyNoInteractions(collection);
+
+            response.setStatusCode(202);
+            assertTrue(cron.sendTo(execution, report, user, 123));
+            logs.verify(() -> WeeklyReportLog.job(anyString(), eq("SCHEDULED"), eq("SAVE"), eq("FAILED"), anyLong(), any()));
+        } finally {
+            Context.resetContextThreadLocals();
         }
     }
 

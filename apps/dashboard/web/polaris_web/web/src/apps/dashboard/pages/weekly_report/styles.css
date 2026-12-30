@@ -78,7 +78,7 @@
 .awr-tone-success { color: #0F766E; }
 .awr-tone-neutral { color: #17151F; }
 
-.awr-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.awr-kpi-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
 .awr-kpi { border: 1px solid #E4E2EC; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
 .awr-kpi-label { font-size: 12px; line-height: 1.35; color: #5D5A6B; min-height: 32px; }
 .awr-kpi-value { font-size: 30px; font-weight: 600; line-height: 1; }

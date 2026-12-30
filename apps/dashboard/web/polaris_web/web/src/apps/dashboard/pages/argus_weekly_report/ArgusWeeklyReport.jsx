@@ -3,17 +3,17 @@
 // Print route, with no app chrome: /dashboard/argus/report/weekly?category=AGENTIC&week=YYYY-MM-DD
 // &debug=1 lists the API value behind every number; &variant=notests forces the no-tests page 1.
 // The dashboard shows the same pages in ArgusWeeklyReportView (Posture Overview > Weekly report).
-import { useReportReady, useWeeklyReportAccess } from '../weekly_report/useWeeklyReportAccess'
+import { useReportReady, useWeeklyReport } from '../weekly_report/useWeeklyReportAccess'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
 import { riskBand, RISK_LABEL_FOR_SEVERITY } from '../dashboard/agenticPostureShared'
 import {
-    ReportHeader, Footer, KpiTile, TrendSection, showTrend, SeverityBoxes, AllVsWeekBars, LaterPages,
+    ReportHeader, Footer, KpiGrid, GlanceSection, Highlights, PrintedReport, TrendSection, showTrend, SeverityBoxes, AllVsWeekBars, LaterPages,
     splitPages, reportSection, severitySection, tableHeight, barsHeight, SEVERITY_LABEL,
 } from '../weekly_report/WeeklyReportParts'
-import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart } from '../weekly_report/shared'
+import { fmt, fmtDate, periodLabel, plural, change, changeText, WEEK, weeklyReportAccess, PRODUCT_FEATURE, resolveWeekStart, isHidden, isLoaded, whenLoaded, tileValue } from '../weekly_report/shared'
 import { fetchArgusWeeklyReport } from './argusWeeklyReportData'
 import '../weekly_report/styles.css'
 
@@ -52,20 +52,20 @@ function useAgentNamesSettled(report) {
 
 function buildGlance(r) {
     const parts = []
-    const newCritHigh = (r.findings.newThisWeek.CRITICAL || 0) + (r.findings.newThisWeek.HIGH || 0)
+    const newCritHigh = (r.findings.newThisWeek?.CRITICAL || 0) + (r.findings.newThisWeek?.HIGH || 0)
     if (r.redTeam.testsRun > 0) {
         parts.push(`Red-team testing ran ${plural(r.redTeam.testsRun, 'test')} against your agents this week and ${r.redTeam.failed > 0 ? `found ${plural(r.redTeam.failed, 'failure')}` : 'found no failures'}.`)
-    } else {
+    } else if (!isHidden(r.redTeam.testsRun)) {
         parts.push(r.redTeam.testsRun === null ? 'Red-team results are unavailable.' : 'No red-team tests ran this week.')
     }
-    if (r.guardrail.violations !== null) {
-        const blocked = r.guardrail.thisWeek?.blocked || 0
-        parts.push(`Guardrails recorded ${plural(r.guardrail.violations, 'violation')}, ${fmt(blocked)} of them blocked.`)
+    if (isLoaded(r.guardrail.violations)) {
+        const blocked = isHidden(r.guardrail.blocked) ? '' : `, ${fmt(r.guardrail.blocked || 0)} of them blocked`
+        parts.push(`Guardrails recorded ${plural(r.guardrail.violations, 'violation')}${blocked}.`)
     }
     const openCrit = r.findings.open?.CRITICAL || 0
     if (openCrit > 0) {
         parts.push(`Start with the ${plural(openCrit, 'open critical finding')}${newCritHigh > 0 ? `, ${fmt(newCritHigh)} critical or high found this week` : ''}.`)
-    } else if (r.agents.coveragePercent !== null && r.agents.coveragePercent < 100) {
+    } else if (isLoaded(r.agents.coveragePercent) && r.agents.coveragePercent < 100) {
         parts.push(`Next, put the ${Math.round(100 - r.agents.coveragePercent)}% of agents without a guardrail policy under one.`)
     }
     return parts.join(' ')
@@ -73,34 +73,35 @@ function buildGlance(r) {
 
 function buildHighlights(r) {
     const items = []
-    const newCrit = r.findings.newThisWeek.CRITICAL || 0
-    const newHigh = r.findings.newThisWeek.HIGH || 0
+    const { newThisWeek } = r.findings
+    const newCrit = newThisWeek?.CRITICAL || 0
+    const newHigh = newThisWeek?.HIGH || 0
     const topNew = r.findings.top?.[0]
     if (newCrit + newHigh > 0) {
         const found = [newCrit > 0 ? `${fmt(newCrit)} critical` : null, newHigh > 0 ? `${fmt(newHigh)} high-severity` : null].filter(Boolean).join(' and ')
         items.push(`Red-team testing found ${found} ${newCrit + newHigh === 1 ? 'finding' : 'findings'} this week${topNew ? `; the most severe open one is “${topNew.name}” on ${agentName(topNew.apiCollectionId)}` : ''}.`)
     } else if (r.redTeam.failed > 0) {
-        items.push(`Red-team tests failed ${plural(r.redTeam.failed, 'time')}${r.redTeam.categories[0] ? `, most in “${r.redTeam.categories[0].name}”` : ''}.`)
-    } else if (r.findings.newThisWeek.CRITICAL === null || r.findings.newThisWeek.HIGH === null) {
+        items.push(`Red-team tests failed ${plural(r.redTeam.failed, 'time')}${r.redTeam.categories?.[0] ? `, most in “${r.redTeam.categories[0].name}”` : ''}.`)
+    } else if (newThisWeek?.CRITICAL === null || newThisWeek?.HIGH === null) {
         items.push('New findings for this week are unavailable.')
-    } else {
+    } else if (newThisWeek) {
         items.push('No new critical or high findings this week.')
     }
-    const topPolicy = r.guardrail.topPolicies[0]
+    const topPolicy = r.guardrail.topPolicies?.[0]
     if (topPolicy) {
-        items.push(`“${topPolicy.name}” was the most-triggered guardrail policy (${plural(topPolicy.count, 'event')}); ${fmt(r.promptInjection.blocked)} prompt-injection attempts were blocked.`)
+        items.push(`“${topPolicy.name}” was the most-triggered guardrail policy (${plural(topPolicy.count, 'event')})${isHidden(r.promptInjection.blocked) ? '' : `; ${fmt(r.promptInjection.blocked)} prompt-injection attempts were blocked`}.`)
     } else if (r.guardrail.violations === null) {
         items.push('Guardrail activity for this week is unavailable.')
     } else if (r.guardrail.violations > 0) {
         items.push(`Guardrails recorded ${plural(r.guardrail.violations, 'violation')} this week.`)
-    } else {
+    } else if (r.guardrail.violations === 0) {
         items.push('No guardrail events this week.')
     }
     const diff = change(r.guardrail.violations, r.guardrail.violationsLastWeek)
     if (diff !== null && r.guardrail.violationsLastWeek > 0) {
         const pct = Math.round((diff / r.guardrail.violationsLastWeek) * 100)
         items.push(`Guardrail violations ${diff >= 0 ? 'rose' : 'fell'} ${Math.abs(pct)}% compared with last week (${fmt(r.guardrail.violationsLastWeek)} → ${fmt(r.guardrail.violations)}).`)
-    } else if (r.score.delta !== null && r.score.delta !== undefined) {
+    } else if (isLoaded(r.score?.delta)) {
         items.push(`Your agent posture score ${r.score.delta > 0 ? 'rose' : r.score.delta < 0 ? 'fell' : 'held'}${r.score.delta !== 0 ? ` by ${Math.abs(r.score.delta)} points` : ' steady'} over the last 7 days${r.score.delta > 0 ? ', meaning more risk' : r.score.delta < 0 ? ', meaning less risk' : ''}.`)
     }
     return items.slice(0, 3)
@@ -123,7 +124,7 @@ function buildActions(r) {
             why: `${plural(topCategory.total, 'open issue')}, ${fmt(topCategory.thisWeek)} of them new this week.`,
         })
     }
-    if (r.agents.coveragePercent !== null && r.agents.coveragePercent < 100) {
+    if (isLoaded(r.agents.coveragePercent) && r.agents.coveragePercent < 100) {
         actions.push({
             title: 'Cover every agent with a guardrail policy',
             why: `${Math.round(100 - r.agents.coveragePercent)}% of your agents have no guardrail policy, so attacks on them are not blocked.`,
@@ -139,7 +140,7 @@ function buildActions(r) {
     if (worstCategory) {
         actions.push({ title: `Harden against “${worstCategory.name}”`, why: `${plural(worstCategory.failed, 'test')} failed in this category this week.` })
     }
-    if (actions.length < 3) {
+    if (actions.length < 3 && !isHidden(r.guardrail.blocked)) {
         actions.push({ title: 'Review blocked prompts', why: 'Check the guardrail events of the week for agents that are targeted repeatedly.' })
     }
     return actions.slice(0, 3)
@@ -148,52 +149,67 @@ function buildActions(r) {
 // ---- Pages ----
 
 // Agents covered by a guardrail policy, from the total and the coverage percentage.
-function coveredAgents(r) {
-    return r.agents.total !== null && r.agents.coveragePercent !== null
-        ? Math.round((r.agents.total * r.agents.coveragePercent) / 100) : null
+function coveredAgents({ agents }) {
+    return whenLoaded(agents.total, (total) =>
+        whenLoaded(agents.coveragePercent, (percent) => Math.round((total * percent) / 100)))
+}
+
+function ScoreCard({ score }) {
+    const { value = null, delta = null, deltaTone } = score || {}
+    const band = riskBand(value)
+    return (
+        <div className="awr-score-card">
+            <span className="awr-score-head">
+                <span className="awr-small awr-strong awr-muted">Agent posture score</span>
+                {band && (
+                    <span className={`awr-pill awr-sev-${band.severity.toLowerCase()}`}>
+                        {RISK_LABEL_FOR_SEVERITY[band.severity]}
+                    </span>
+                )}
+            </span>
+            <span className="awr-score-line">
+                <span className="awr-score-value">{fmt(value)}</span>
+                <span className="awr-muted awr-16">/ 100</span>
+            </span>
+            <span className={`awr-small awr-strong awr-tone-${deltaTone || 'neutral'}`}>
+                {delta === null ? 'No score from 7 days ago' : `${delta > 0 ? '+' : delta < 0 ? '−' : '±'}${Math.abs(delta)} pts vs 7 days ago`}
+            </span>
+        </div>
+    )
+}
+
+function Metrics({ r, noTests }) {
+    const { agents, redTeam, promptInjection, guardrail } = r
+    return (
+        <KpiGrid tiles={[
+            {
+                label: 'AI agents protected', value: tileValue(coveredAgents(r)),
+                sub: isLoaded(agents.total) ? `of ${fmt(agents.total)} agents · ${fmt(agents.coveragePercent)}% coverage` : '–',
+            },
+            {
+                label: 'Red-team tests run', value: noTests ? '0' : tileValue(redTeam.testsRun),
+                sub: noTests ? 'No tests run' : changeText(change(redTeam.testsRun, redTeam.testsRunLastWeek)),
+            },
+            {
+                label: 'Prompt-injection attempts blocked', value: tileValue(promptInjection.blocked),
+                sub: changeText(change(promptInjection.blocked, promptInjection.blockedLastWeek)),
+            },
+            {
+                label: 'Guardrail violations', value: tileValue(guardrail.violations),
+                sub: isHidden(guardrail.violationsLastWeek) ? 'This week' : changeText(change(guardrail.violations, guardrail.violationsLastWeek)),
+            },
+        ]} />
+    )
 }
 
 function PageOne({ r, customer, period, pageCount }) {
-    const scoreDelta = r.score.delta
-    const covered = coveredAgents(r)
     const trendShown = showTrend(r.guardrail.trend, 'blocked')
     const severity = severitySection('Open findings by severity', r.findings, { row: !trendShown })
     return (
         <div className="awr-page">
             <ReportHeader page={1} pageCount={pageCount} period={period} customer={customer} big product="Argus" title="Your AI agents’ security, this week" />
-            <section className="awr-score-row">
-                <div className="awr-score-card">
-                    <span className="awr-score-head">
-                        <span className="awr-small awr-strong awr-muted">Agent posture score</span>
-                        {riskBand(r.score.value) && (
-                            <span className={`awr-pill awr-sev-${riskBand(r.score.value).severity.toLowerCase()}`}>
-                                {RISK_LABEL_FOR_SEVERITY[riskBand(r.score.value).severity]}
-                            </span>
-                        )}
-                    </span>
-                    <span className="awr-score-line">
-                        <span className="awr-score-value">{fmt(r.score.value)}</span>
-                        <span className="awr-muted awr-16">/ 100</span>
-                    </span>
-                    <span className={`awr-small awr-strong awr-tone-${r.score.deltaTone || 'neutral'}`}>
-                        {scoreDelta === null ? 'No score from 7 days ago' : `${scoreDelta > 0 ? '+' : scoreDelta < 0 ? '−' : '±'}${Math.abs(scoreDelta)} pts vs 7 days ago`}
-                    </span>
-                </div>
-                <div className="awr-col awr-gap-8 awr-pt-4">
-                    <h2 className="awr-h2">This week at a glance</h2>
-                    <p className="awr-p">{buildGlance(r)}</p>
-                </div>
-            </section>
-            <section className="awr-kpi-grid">
-                <KpiTile label="AI agents protected" value={fmt(covered)}
-                    sub={r.agents.total !== null ? `of ${fmt(r.agents.total)} agents · ${fmt(r.agents.coveragePercent)}% coverage` : '–'} />
-                <KpiTile label="Red-team tests run" value={fmt(r.redTeam.testsRun)}
-                    sub={changeText(change(r.redTeam.testsRun, r.redTeam.testsRunLastWeek))} />
-                <KpiTile label="Prompt-injection attempts blocked" value={fmt(r.promptInjection.blocked)}
-                    sub={changeText(change(r.promptInjection.blocked, r.promptInjection.blockedLastWeek))} />
-                <KpiTile label="Guardrail violations" value={fmt(r.guardrail.violations)}
-                    sub={changeText(change(r.guardrail.violations, r.guardrail.violationsLastWeek))} />
-            </section>
+            <GlanceSection scoreCard={isHidden(r.score) ? null : <ScoreCard score={r.score} />} text={buildGlance(r)} />
+            <Metrics r={r} />
             {(severity || trendShown) && (
                 <section className={severity && trendShown ? 'awr-two-col' : 'awr-col'}>
                     {severity?.node}
@@ -204,14 +220,7 @@ function PageOne({ r, customer, period, pageCount }) {
                     )}
                 </section>
             )}
-            <section className="awr-col awr-gap-12">
-                <h2 className="awr-h2">Key highlights</h2>
-                <ol className="awr-list">
-                    {buildHighlights(r).map((text, i) => (
-                        <li key={i}><span className="awr-num">{i + 1}</span><span className="awr-li-text">{text}</span></li>
-                    ))}
-                </ol>
-            </section>
+            <Highlights items={buildHighlights(r)} />
             <Footer customer={customer} />
         </div>
     )
@@ -230,7 +239,7 @@ function PageOneNoTests({ r, customer, period, pageCount }) {
                 <div className="awr-col awr-gap-10">
                     <h2 className="awr-warning-title">No red-team tests were run this week</h2>
                     <p className="awr-p">
-                        None of your {r.agents.total !== null ? `${fmt(r.agents.total)} ` : ''}AI agents were tested between {fmtDate(r.weekStart)} and {fmtDate(r.weekEnd)}.
+                        None of your {isLoaded(r.agents.total) ? `${fmt(r.agents.total)} ` : ''}AI agents were tested between {fmtDate(r.weekStart)} and {fmtDate(r.weekEnd)}.
                         Without regular red-teaming, new prompt-injection weaknesses can go unnoticed. Schedule recurring tests to keep this report meaningful.
                     </p>
                     <div className="awr-buttons">
@@ -239,23 +248,15 @@ function PageOneNoTests({ r, customer, period, pageCount }) {
                     </div>
                 </div>
             </section>
-            <section className="awr-kpi-grid">
-                <KpiTile label="AI agents protected" value={fmt(coveredAgents(r))}
-                    sub={r.agents.total !== null ? `of ${fmt(r.agents.total)} agents · ${fmt(r.agents.coveragePercent)}% coverage` : '–'} />
-                <KpiTile label="Red-team tests run" value="0" sub="No tests run" />
-                <KpiTile label="Prompt-injection attempts blocked" value={fmt(r.promptInjection.blocked)}
-                    sub={changeText(change(r.promptInjection.blocked, r.promptInjection.blockedLastWeek))} />
-                <KpiTile label="Guardrail violations" value={fmt(r.guardrail.violations)}
-                    sub={changeText(change(r.guardrail.violations, r.guardrail.violationsLastWeek))} />
-            </section>
+            <Metrics r={r} noTests />
             <section className="awr-col awr-gap-10">
                 <h2 className="awr-h2">Get back to full coverage</h2>
                 <div className="awr-action-grid">
                     {[
                         ['Schedule recurring red-team tests', 'Run tests weekly so each report reflects your agents’ current state.'],
-                        ['Add your agents to a test suite', r.agents.total !== null ? `You have ${plural(r.agents.total, 'agent')}. Include all of them in the recurring run.` : 'Include all of your agents in the recurring run.'],
-                        ['Turn on runtime guardrails', 'Block prompt injection and data leakage in production while testing catches up.'],
-                    ].map(([title, why], i) => (
+                        ['Add your agents to a test suite', isLoaded(r.agents.total) ? `You have ${plural(r.agents.total, 'agent')}. Include all of them in the recurring run.` : 'Include all of your agents in the recurring run.'],
+                        !isHidden(r.guardrail.blocked) && ['Turn on runtime guardrails', 'Block prompt injection and data leakage in production while testing catches up.'],
+                    ].filter(Boolean).map(([title, why], i) => (
                         <div key={i} className="awr-action">
                             <span className="awr-num">{i + 1}</span>
                             <span className="awr-action-title">{title}</span>
@@ -264,7 +265,7 @@ function PageOneNoTests({ r, customer, period, pageCount }) {
                     ))}
                 </div>
             </section>
-            {(open === null || Object.values(open).some((n) => n > 0)) && (
+            {(open === null || Object.values(open || {}).some((n) => n > 0)) && (
                 <section className="awr-col awr-gap-10">
                     <div className="awr-title-row awr-baseline awr-no-border">
                         <h2 className="awr-h2">Open findings from your last results</h2>
@@ -324,8 +325,8 @@ function RedTeamTable({ rows }) {
 function laterPages(r) {
     const { compliance, findings } = r
     const redTeamRows = r.redTeam.categories && r.redTeam.categories.slice(0, RED_TEAM_ROWS)
-    const frameworks = compliance ? compliance.frameworks : null
-    const categories = compliance ? compliance.categories : null
+    const frameworks = whenLoaded(compliance, (c) => c.frameworks)
+    const categories = whenLoaded(compliance, (c) => c.categories)
     return splitPages({
         details: [
             reportSection({
@@ -367,20 +368,20 @@ function laterPages(r) {
 
 function DebugPanel({ r }) {
     const rows = [
-        ['Agent posture score', r.score.value, 'fetchArgusPostureSummary(asOf = week end) → postureScore.value (last hourly score before the week ended)'],
-        ['Score change', r.score.delta, 'fetchArgusPostureSummary(asOf) → postureScore.delta (week end vs 7 days before)'],
+        ['Agent posture score', whenLoaded(r.score, (s) => s.value), 'fetchArgusPostureSummary(asOf = week end) → postureScore.value (last hourly score before the week ended)'],
+        ['Score change', whenLoaded(r.score, (s) => s.delta), 'fetchArgusPostureSummary(asOf) → postureScore.delta (week end vs 7 days before)'],
         ['Agents (total)', r.agents.total, 'fetchArgusPostureSummary → kpis[assets] (today)'],
         ['Guardrail coverage %', r.agents.coveragePercent, 'fetchArgusPostureSummary → kpis[protectionCoverage] (today)'],
-        ['Red-team tests run', `${r.redTeam.testsRun} (last week ${r.redTeam.testsRunLastWeek})`, 'fetchCategoryWiseScores(redteaming) → Σ pass+fail'],
+        ['Red-team tests run', tileValue(r.redTeam.testsRun, (n) => `${n} (last week ${r.redTeam.testsRunLastWeek})`), 'fetchCategoryWiseScores(redteaming) → Σ pass+fail'],
         ['Red-team failed', r.redTeam.failed, 'fetchCategoryWiseScores → Σ fail'],
-        ['Prompt injections blocked', `${fmt(r.promptInjection.blocked)} (last week ${fmt(r.promptInjection.blockedLastWeek)})`, 'fetchGuardrailActionCounts({subCategory:[PromptInjection]}) → total.blocked'],
-        ['Guardrail violations', `${fmt(r.guardrail.violations)} (last week ${fmt(r.guardrail.violationsLastWeek)})`, 'fetchGuardrailActionCounts → total blocked+alerted+flagged'],
+        ['Prompt injections blocked', tileValue(r.promptInjection.blocked, (n) => `${fmt(n)} (last week ${fmt(r.promptInjection.blockedLastWeek)})`), 'fetchGuardrailActionCounts({subCategory:[PromptInjection]}) → total.blocked'],
+        ['Guardrail violations', tileValue(r.guardrail.violations, (n) => `${fmt(n)} (last week ${fmt(r.guardrail.violationsLastWeek)})`), 'fetchGuardrailActionCounts → total blocked+alerted+flagged; without guardrail access fetchArgusPostureSummary → kpis[guardrailViolations]'],
         ['Open findings', JSON.stringify(r.findings.open), 'fetchSeverityInfoForIssues(OPEN, created before week end) → Σ over agents'],
         ['New findings this week', JSON.stringify(r.findings.newThisWeek), 'fetchAllIssues(severity, creationTime in week) → open+fixed+ignored counts'],
-        ['8-week trend', r.guardrail.trend === null ? '–' : r.guardrail.trend.map((b) => b.blocked).join(', '), 'fetchGuardrailActionCounts(56 days) → days[].blocked summed per week'],
-        ['Top policy', r.guardrail.topPolicies.map((p) => `${p.name}: ${p.count}`).join(', '), 'fetchGuardrailTopPolicies'],
-        ['Last test run', r.lastRun ? `${r.lastRun.name} @ ${r.lastRun.endTimestamp}` : '–', 'retrieveAllCollectionTests (scheduled before week end; newest that finished before it)'],
-        ['Compliance', r.compliance ? `${fmt(r.compliance.total)} open issues, ${fmt(r.compliance.thisWeek)} this week` : '–', 'fetchWeeklyReportCompliance → open issues mapped to frameworks and attack categories'],
+        ['8-week trend', whenLoaded(r.guardrail.trend, (buckets) => buckets.map((b) => b.blocked).join(', ')), 'fetchGuardrailActionCounts(56 days) → days[].blocked summed per week'],
+        ['Top policy', whenLoaded(r.guardrail.topPolicies, (rows) => rows.map((p) => `${p.name}: ${p.count}`).join(', ')), 'fetchGuardrailTopPolicies'],
+        ['Last test run', isHidden(r.redTeam.testsRun) ? undefined : r.lastRun ? `${r.lastRun.name} @ ${r.lastRun.endTimestamp}` : '–', 'retrieveAllCollectionTests (scheduled before week end; newest that finished before it)'],
+        ['Compliance', whenLoaded(r.compliance, (c) => `${fmt(c.total)} open issues, ${fmt(c.thisWeek)} this week`), 'fetchWeeklyReportCompliance → open issues mapped to frameworks and attack categories'],
     ]
     return (
         <div className="awr-debug">
@@ -394,7 +395,7 @@ function DebugPanel({ r }) {
             )}
             <table className="awr-table">
                 <thead><tr><th>Number</th><th>Value</th><th>Source</th></tr></thead>
-                <tbody>{rows.map(([a, b, c]) => <tr key={a}><td>{a}</td><td>{b === null || b === undefined ? '–' : String(b)}</td><td className="awr-muted">{c}</td></tr>)}</tbody>
+                <tbody>{rows.filter(([, value]) => !isHidden(value)).map(([a, b, c]) => <tr key={a}><td>{a}</td><td>{b === null || b === undefined ? '–' : String(b)}</td><td className="awr-muted">{c}</td></tr>)}</tbody>
             </table>
             <details>
                 <summary>Raw API responses</summary>
@@ -409,41 +410,28 @@ const ArgusWeeklyReport = () => {
     const weekStart = resolveWeekStart(searchParams.get('week'))
     const debug = searchParams.get('debug') === '1'
     const forceNoTests = searchParams.get('variant') === 'notests'
-    const [report, setReport] = useState(null)
-    const [error, setError] = useState(null)
     const { allowed: eligible } = weeklyReportAccess(PRODUCT_FEATURE.ARGUS)
-    const namesSettled = useAgentNamesSettled(report)
-
-    const allowed = useWeeklyReportAccess('AGENTIC', eligible)
-    useEffect(() => {
-        if (!allowed) return undefined
-        setError(null)
-        let cancelled = false
-        setReport(null)
-        fetchArgusWeeklyReport(weekStart)
-            .then((r) => { if (!cancelled) setReport(r) })
-            .catch((e) => { if (!cancelled) setError(e?.message || String(e)) })
-        return () => { cancelled = true }
-    }, [weekStart, allowed])
-
-    useReportReady(allowed, namesSettled ? report : null, weekStart, error)
-    if (allowed === undefined) return null
-    if (!allowed) return <div className="awr-scroll"><p className="awr-p awr-muted">The weekly report is available to admins of accounts that have it enabled.</p></div>
-    if (error) return <div className="awr-scroll"><p className="awr-p">Could not build the report: {error}</p></div>
-    if (!report) return <div className="awr-scroll"><p className="awr-p awr-muted awr-loading">Loading report…</p></div>
+    const state = useWeeklyReport('AGENTIC', eligible, fetchArgusWeeklyReport, weekStart)
+    const namesSettled = useAgentNamesSettled(state.report)
+    useReportReady(state, !namesSettled)
 
     return (
-        <div className="awr-scroll" id="argus-weekly-report" data-report-ready="true">
-            <ArgusWeeklyReportPages report={report} forceNoTests={forceNoTests} />
-            {debug && <DebugPanel r={report} />}
-        </div>
+        <PrintedReport id="argus-weekly-report" state={state}>
+            {(report) => (
+                <>
+                    <ArgusWeeklyReportPages report={report} forceNoTests={forceNoTests} />
+                    {debug && <DebugPanel r={report} />}
+                </>
+            )}
+        </PrintedReport>
     )
 }
 
 export function ArgusWeeklyReportPages({ report, forceNoTests }) {
     const customer = window.ACCOUNT_NAME || 'your team'
     const period = periodLabel(report.weekStart, report.weekStart + WEEK - 1)
-    const noTests = forceNoTests || report.redTeam.testsRun === 0
+    const { testsRun } = report.redTeam
+    const noTests = testsRun === 0 || (forceNoTests && !isHidden(testsRun))
     const pages = laterPages(report)
     const FirstPage = noTests ? PageOneNoTests : PageOne
     return (
