@@ -2,6 +2,7 @@ import { Box, Button, Frame, HorizontalStack, Text, TopBar, VerticalStack } from
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import api from '../api'
+import { loadReportEvents } from './reportEvents'
 import func from '@/util/func'
 import { isApiSecurityCategory, isAgenticSecurityCategory, isEndpointSecurityCategory, shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
@@ -131,8 +132,8 @@ const ThreatReport = () => {
             const isGuardrail = isAgenticSecurityCategory() || isEndpointSecurityCategory()
             const eventLabel = isGuardrail ? LABELS.GUARDRAIL : LABELS.THREAT
 
-            const threatResponse = await api.fetchSuspectSampleData(
-                0,
+            const fetchEventPage = (offset, size) => api.fetchSuspectSampleData(
+                offset,
                 savedIps,
                 [],
                 savedUrls,
@@ -141,7 +142,7 @@ const ThreatReport = () => {
                 startTs,
                 endTs,
                 [],
-                500,
+                size,
                 undefined,
                 isGuardrail ? undefined : true,
                 eventLabel,
@@ -151,7 +152,7 @@ const ThreatReport = () => {
                 true
             )
 
-            const allThreats = threatResponse.maliciousEvents || []
+            const allThreats = await loadReportEvents(fetchEventPage)
 
             // API Security: include only successful exploits. Guardrail (Agentic/Endpoint):
             // include all events — the backend skips the successfulExploit filter for these.
