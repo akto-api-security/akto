@@ -13,6 +13,11 @@ from typing import Any, Dict, Set, Tuple, Union
 from akto_machine_id import get_machine_id, get_username
 from akto_heartbeat import send_heartbeat
 
+try:
+    from akto_copilot_common import vscode_model
+except ImportError:  # Older installs copied the hooks without it; they keep working, without VS Code's model.
+    vscode_model = None
+
 # Configuration
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOG_PAYLOADS = os.getenv("LOG_PAYLOADS", "false").lower() == "true"
@@ -49,7 +54,7 @@ def get_connector_config(connector: str) -> dict:
             "hook_header": "x-vscode-hook",
             "atlas_domain": "ai-agent.copilot",
             "log_dir_default": "~/.github/akto/vscode/logs",
-            "blocked_exit_code": 2
+            "blocked_exit_code": 0,  # the JSON output blocks; on Windows VS Code sees exit 2 as 1 and ignores it
         }
     else:
         api_url = os.getenv("GITHUB_COPILOT_API_URL", "https://api.github.com")
@@ -467,7 +472,8 @@ def main():
     session_id = str(input_data.get("session_id") or input_data.get("sessionId") or "")
     message_id = advance_message_turn(log_dir, session_id, logger)
     cfg["session_headers"] = session_headers(session_id, message_id)
-    model = transcript_model(input_data, session_id)
+    model = vscode_model(session_id, logger, new_prompt=True) if cfg["is_vscode"] and vscode_model else ""
+    model = model or transcript_model(input_data, session_id)
     if model:
         # Same header the other agents send, so a model policy can match Copilot traffic too.
         cfg["session_headers"]["x-akto-installer-model"] = model

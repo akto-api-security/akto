@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Read agentStop transcripts for GitHub Copilot CLI and VS Code Copilot."""
+"""Read agentStop transcripts for GitHub Copilot CLI and VS Code Copilot, and the model VS Code Copilot runs."""
+import glob
 import json
 import logging
 import os
 import pathlib
+import re
 import sys
 import time
 from typing import Any, Dict, List, NamedTuple, Optional
@@ -136,6 +138,87 @@ def _read_calls(session_id: str, transcript_path: str, last_id: int, logger: log
         "outputTokens": output or 0,
         "nanoAiu": nano_aiu or 0,
     } for row_id, model, prompt, cached, written, output, nano_aiu in rows if model]
+
+
+def _vscode_user_dir() -> str:
+    """User data folder of the VS Code (stable or Insiders) that saved its settings last; "" when there is none."""
+    if sys.platform == "win32":
+        base = os.getenv("APPDATA") or os.path.expanduser("~/AppData/Roaming")
+    elif sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support")
+    else:
+        base = os.getenv("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    found = []
+    for name in ("Code", "Code - Insiders"):
+        user_dir = os.path.join(base, name, "User")
+        try:
+            found.append((os.path.getmtime(os.path.join(user_dir, "globalStorage", "state.vscdb")), user_dir))
+        except OSError:
+            continue
+    return max(found)[1] if found else ""
+
+
+def _vscode_picker(user_dir: str, logger: logging.Logger) -> str:
+    """The model picked last in any VS Code window, as VS Code saves it: "copilot/auto", "copilot/gpt-6-luna"."""
+    if not user_dir or sqlite3 is None:
+        return ""
+    uri = pathlib.Path(user_dir, "globalStorage", "state.vscdb").as_uri() + "?mode=ro"
+    try:
+        db = sqlite3.connect(uri, uri=True, timeout=0.5)
+        try:
+            row = db.execute("SELECT value FROM ItemTable WHERE key = 'chat.currentLanguageModel.panel'").fetchone()
+        finally:
+            db.close()
+    except sqlite3.Error as e:
+        logger.warning(f"Could not read the VS Code model setting: {e}")
+        return ""
+    value = row[0] if row else ""
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value or "")
+
+
+def _vscode_answered_model(user_dir: str, session_id: str) -> str:
+    """The model that gave this chat's last saved reply; on Auto nothing names it earlier."""
+    if not user_dir or not session_id:
+        return ""
+    name = glob.escape(session_id) + ".jsonl"
+    root = glob.escape(user_dir)
+    for path in (glob.glob(os.path.join(root, "globalStorage", "emptyWindowChatSessions", name))
+                 + glob.glob(os.path.join(root, "workspaceStorage", "*", "chatSessions", name))):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as chat:
+                models = re.findall(r'"resolvedModel":"([^"]+)"', chat.read())
+        except OSError:
+            continue
+        if models:
+            return models[-1]
+    return ""
+
+
+def vscode_model(session_id: str, logger: logging.Logger, new_prompt: bool = False) -> str:
+    """The model a VS Code chat runs, "" when unknown. Its hooks name the model only when the chat starts.
+
+    The model picker is shared by all windows, so it counts only once it changes after this chat's previous
+    prompt; until then the chat keeps the model it started with. new_prompt: this is the prompt hook, which
+    remembers the picker for the next one."""
+    try:
+        saved = str(load_session_state(session_id, logger).get("model") or "") if session_id else ""
+        user_dir = _vscode_user_dir()
+        picker = _vscode_picker(user_dir, logger)
+        picked = picker.rsplit("/", 1)[-1]
+        picker_key = f"vscode_picker:{session_id}"  # a row of its own: the session's row is sent as headers
+        model = saved or picked
+        if new_prompt and session_id and picker:
+            before = load_session_state(picker_key, logger).get("model")
+            if before and before != picker:
+                model = picked
+            save_session_state(picker_key, {"model": picker}, logger)
+            save_session_state(session_id, {"model": model}, logger)
+        if model.lower() == "auto":
+            model = _vscode_answered_model(user_dir, session_id)
+        return _model_id(model) or ""
+    except Exception as e:  # Without a model the prompt is still checked, only not by model.
+        logger.warning(f"Could not find the VS Code model: {e}")
+        return ""
 
 
 def run_agent_stop_hook() -> None:
