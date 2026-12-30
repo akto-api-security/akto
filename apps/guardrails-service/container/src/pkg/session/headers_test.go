@@ -17,6 +17,33 @@ func TestExtractConversationID(t *testing.T) {
 		"conversation in the body":  {map[string]string{"X-Session-Id": "s2"}, `{"x-conversation-id":"c1"}`, "c1"},
 		"user id is not a session":  {map[string]string{"X-User-Id": "u1"}, `{"x-user-id":"u1"}`, ""},
 		"invalid body":              {nil, "{", ""},
+
+		"first conversation in shared session": {
+			body: `{"x-akto-installer-akto_session_id":"shared","x-akto-installer-akto_conversation_id":"thread-a"}`,
+			want: "thread-a",
+		},
+		"second conversation in shared session": {
+			body: `{"x-akto-installer-akto_session_id":"shared","x-akto-installer-akto_conversation_id":"thread-b"}`,
+			want: "thread-b",
+		},
+		"installer conversation over outer session": {
+			header: map[string]string{"X-Session-Id": "s2"},
+			body:   `{"x-akto-installer-akto_conversation_id":"c2"}`,
+			want:   "c2",
+		},
+		"installer conversation in outer header": {
+			header: map[string]string{"x-akto-installer-akto_conversation_id": "c2"},
+			want:   "c2",
+		},
+		"explicit conversation over installer": {
+			header: map[string]string{"x-akto-installer-akto_conversation_id": "c2"},
+			body:   `{"x-conversation-id":"c1"}`,
+			want:   "c1",
+		},
+		"empty installer conversation": {
+			body: `{"x-akto-installer-akto_session_id":"s1","x-akto-installer-akto_conversation_id":""}`,
+			want: "s1",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &http.Request{Header: http.Header{}}

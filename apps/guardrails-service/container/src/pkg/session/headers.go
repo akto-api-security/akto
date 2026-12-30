@@ -22,6 +22,11 @@ var sessionIDHeaders = []string{
 
 var conversationIDHeaders = []string{"x-conversation-id", "X-Conversation-Id"}
 
+// Hooks can supply a narrower conversation ID in addition to their session ID.
+var installerConversationHeaders = []string{
+	"X-Akto-Installer-Akto_conversation_id", "x-akto-installer-akto_conversation_id",
+}
+
 var userIDHeaders = []string{"x-user-id", "X-User-Id"}
 
 // ExtractSessionID extracts session ID from headers with fallback chain
@@ -45,7 +50,7 @@ func ExtractConversationID(r *http.Request, requestHeadersJSON string) string {
 	if json.Unmarshal([]byte(requestHeadersJSON), &inner) != nil {
 		inner = nil
 	}
-	for _, keys := range [][]string{conversationIDHeaders, sessionIDHeaders} {
+	for _, keys := range [][]string{conversationIDHeaders, installerConversationHeaders, sessionIDHeaders} {
 		if id := cmp.Or(firstSessionID(outer, keys), firstSessionID(inner, keys)); id != "" {
 			return id
 		}
