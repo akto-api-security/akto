@@ -73,7 +73,7 @@ function cloudDetailsOf(identity) {
         { label: "Last token issued", value: date(meta.lastIssuedAt) },
         { label: "Created", value: date(meta.createdAt) },
         { label: "Last used", value: date(meta.lastUsedAt) },
-        { label: "Secret last rotated", value: date(meta.secretLastRotated) },
+        { label: "Secret last rotated", value: date(meta.secretLastRotated) || (identity.previousHash && identity.lastRotatedAt ? func.prettifyEpoch(identity.lastRotatedAt) : "") },
         { label: "Secret last accessed", value: meta.secretLastAccessed && new Date(meta.secretLastAccessed).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) },
         { label: "Secret next rotation", value: date(meta.secretNextRotation) },
         { label: azure ? "Source" : "ARN", value: identity.source },
