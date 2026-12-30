@@ -103,22 +103,6 @@
     color: #6D7175;
 }
 
-.agentic-action {
-    background: none;
-    border: 0;
-    padding: 0;
-    font: inherit;
-    color: inherit;
-    text-align: left;
-    min-width: 0;
-    cursor: pointer;
-}
-
-.agentic-action:focus-visible {
-    outline: 2px solid var(--p-color-border-focus);
-    outline-offset: 2px;
-}
-
 @media (max-width: 48em) {
     .agentic-follow-up {
         --agentic-sidebar: 0px;

@@ -1,6 +1,7 @@
 import React from "react";
 import {
     Box,
+    Button,
     Card,
     HorizontalStack,
     Text,
@@ -16,29 +17,23 @@ export function LegendDot({ color }) {
 }
 
 export function BreakdownChip({ b, activeFilter, onFilterClick }) {
-    const active = activeFilter?.has(b.key ?? b.label);
+    const key = b.key ?? b.label;
+    const active = !!activeFilter?.has(key);
+    const label = (
+        <HorizontalStack gap="1" blockAlign="center" wrap={false}>
+            <LegendDot color={b.color} />
+            <Text as="span" variant="bodySm" color={active ? undefined : "subdued"} fontWeight={active ? "semibold" : undefined}>
+                {b.label} ({typeof b.count === "number" ? b.count.toLocaleString("en-US") : b.count})
+            </Text>
+        </HorizontalStack>
+    );
+
+    if (!onFilterClick) return label;
+
     return (
-        <div
-            {...(onFilterClick ? {
-                role: "button", tabIndex: 0, "aria-pressed": !!active,
-                onClick: () => onFilterClick(b.key ?? b.label),
-                onKeyDown: (event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onFilterClick(b.key ?? b.label);
-                    }
-                },
-            } : {})}
-            className="agentic-chip"
-            style={active ? { borderColor: "var(--p-color-border)", background: "var(--p-color-bg-subdued)" } : undefined}
-        >
-            <HorizontalStack gap="1" blockAlign="center">
-                <LegendDot color={b.color} />
-                <Text variant="bodySm" color={active ? undefined : "subdued"} fontWeight={active ? "semibold" : undefined}>
-                    {b.label} ({typeof b.count === "number" ? b.count.toLocaleString("en-US") : b.count})
-                </Text>
-            </HorizontalStack>
-        </div>
+        <Button size="slim" pressed={active} onClick={() => onFilterClick(key)}>
+            {label}
+        </Button>
     );
 }
 

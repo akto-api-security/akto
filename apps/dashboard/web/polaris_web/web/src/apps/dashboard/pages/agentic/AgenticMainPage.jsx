@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Page, VerticalStack } from '@shopify/polaris';
+import { Box, Page, VerticalStack } from '@shopify/polaris';
 import AgenticWelcomeHeader from './components/AgenticWelcomeHeader';
 import AgenticSearchInput from './components/AgenticSearchInput';
 import AgenticSuggestions from './components/AgenticSuggestions';
@@ -92,7 +92,7 @@ function AgenticMainPage() {
 
     return (
         <Page id="agentic-main-page" fullWidth>
-            <div style={{ minHeight: '100vh', display: 'grid', alignItems: 'center', maxWidth: 550, margin: '0 auto', gridTemplateColumns: 'minmax(0, 1fr)' }}>
+            <Box style={{ minHeight: '100vh', display: 'grid', alignItems: 'center', maxWidth: 550, margin: '0 auto', gridTemplateColumns: 'minmax(0, 1fr)' }}>
                 <VerticalStack gap="16" align="center">
                     <VerticalStack gap={"8"}>
                         <AgenticWelcomeHeader username={username} />
@@ -115,7 +115,7 @@ function AgenticMainPage() {
                         onViewAllClick={handleViewAllClick}
                     />
                 </VerticalStack>
-            </div>
+            </Box>
             {/* History Modal */}
             <AgenticHistoryModal
                 isOpen={showHistoryModal}

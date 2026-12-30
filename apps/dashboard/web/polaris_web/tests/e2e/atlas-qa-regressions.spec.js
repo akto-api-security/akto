@@ -292,7 +292,7 @@ test.describe('Ask Akto regression checks', () => {
     await page.route('**/api/fetchHistory', route => fail && route.request().postDataJSON().limit === 3
       ? route.fulfill({ status: 500, json: {} }) : route.fallback());
     await page.goto(home);
-    await expect(page.getByText(/Could not load recent conversations/)).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not load recent conversations.' })).toBeVisible();
     await expect(button(page, 'View all')).toBeVisible();
     fail = false;
     await button(page, 'Retry').click();
@@ -316,7 +316,7 @@ test.describe('Ask Akto regression checks', () => {
       await expect(drawer.getByText(/Loading conversations/)).toBeVisible();
       await expect(drawer.getByText(/No conversations found/)).toHaveCount(0);
       release();
-      await expect(drawer.getByText(/Could not load conversations/)).toBeVisible();
+      await expect(drawer.getByRole('alert').filter({ hasText: 'Could not load conversations.' })).toBeVisible();
       await expect(drawer.getByText(/No conversations found/)).toHaveCount(0);
       fail = false;
       await button(drawer, 'Retry').click();
@@ -325,4 +325,44 @@ test.describe('Ask Akto regression checks', () => {
       await expect(button(drawer, 'Retry')).toHaveCount(0);
     });
   }
+});
+
+test('Identity count banner retries and only interactive breakdowns toggle filters', async ({ page }) => {
+  await page.setViewportSize({ width: 1350, height: 900 });
+  let failed = true;
+  const filters = [];
+  await page.route('**/api/fetchNhiIdentitiesStats', route => route.fulfill(failed
+    ? { status: 500, json: {} }
+    : { json: {
+      statTotal: 12,
+      statLifecycle: { HEALTHY: 5, EXPIRED: 3, EXPIRING_SOON: 2, NO_EXPIRY: 2 },
+      statViolationsBySeverity: [{ _id: 'High', count: 2 }],
+      statByType: [{ _id: 'OAuth', count: 12 }],
+    } }
+  ));
+  await page.route('**/api/fetchAllNhiIdentities', route => {
+    filters.push(route.request().postDataJSON());
+    return route.fulfill({ json: { identities: [], total: 0 } });
+  });
+  await page.goto('/dashboard/nhi/identities?category=ENDPOINT');
+  const error = page.getByRole('alert').filter({ hasText: 'Identity counts unavailable.' });
+  await expect(error).toBeVisible();
+  failed = false;
+  await button(error, 'Retry').press('Enter');
+  await expect(error).toHaveCount(0);
+  const expired = button(page, 'Expired (3)');
+  await expect(expired).toHaveAttribute('aria-pressed', 'false');
+  const healthy = await button(page, 'Healthy (5)').boundingBox();
+  const section = await page.locator('.agentic-stats-card-item').first().boundingBox();
+  expect(healthy.y + healthy.height).toBeLessThanOrEqual(section.y + section.height);
+  await expired.press('Space');
+  await expect(expired).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => filters.at(-1)?.lifecycle).toBe('EXPIRED');
+  await expired.press('Enter');
+  await expect(expired).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => filters.at(-1)?.lifecycle).toBeUndefined();
+  await button(page, 'OAuth (12)').click();
+  await expect.poll(() => filters.at(-1)?.identityType).toBe('OAuth');
+  await expect(page.getByText('High (2)', { exact: true })).toBeVisible();
+  await expect(button(page, 'High (2)')).toHaveCount(0);
 });

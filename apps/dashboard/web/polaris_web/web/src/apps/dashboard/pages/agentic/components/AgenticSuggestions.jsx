@@ -1,4 +1,4 @@
-import { Text, Box, VerticalStack } from '@shopify/polaris';
+import { Text, Box, Button, HorizontalStack, VerticalStack } from '@shopify/polaris';
 
 function AgenticSuggestions({ onSuggestionClick, hide }) {
     const suggestions = [
@@ -8,25 +8,28 @@ function AgenticSuggestions({ onSuggestionClick, hide }) {
     ];
 
     return (
-        <div style={{ visibility: hide ? 'hidden' : 'visible' }}>
+        <Box style={{ visibility: hide ? 'hidden' : 'visible' }}>
             <Box paddingInline="3">
                 <VerticalStack gap="1">
                     {suggestions.map(suggestion => (
-                        <button
-                            type="button"
+                        <Button
                             key={suggestion}
-                            className="agentic-action"
-                            style={{ display: 'flex', gap: 8 }}
+                            plain
+                            monochrome
+                            removeUnderline
+                            textAlign="left"
                             disabled={hide}
                             onClick={() => onSuggestionClick(suggestion)}
                         >
-                            <img src="/public/suggestion.svg" alt="" width="20" height="20" />
-                            <Text as="span" color="subdued" variant="bodyMd">{suggestion}</Text>
-                        </button>
+                            <HorizontalStack gap="2" wrap={false}>
+                                <img src="/public/suggestion.svg" alt="" width="20" height="20" />
+                                <Text as="span" color="subdued" variant="bodyMd">{suggestion}</Text>
+                            </HorizontalStack>
+                        </Button>
                     ))}
                 </VerticalStack>
             </Box>
-        </div>
+        </Box>
     );
 }
 

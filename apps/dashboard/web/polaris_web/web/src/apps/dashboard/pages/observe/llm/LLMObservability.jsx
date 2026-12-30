@@ -1,3 +1,4 @@
+import LoadErrorBanner from '@/apps/dashboard/components/shared/LoadErrorBanner';
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { Box, Card, Divider, HorizontalGrid, HorizontalStack, LegacyTabs, Text, VerticalStack } from "@shopify/polaris";
 import { produce } from "immer";
@@ -385,7 +386,7 @@ export default function LLMObservability() {
                         </Box>
                     ) : !isArgus && !sessionStats ? (
                         <Box key="session-stats-error" padding="5">
-                            <div role="alert">Session statistics are unavailable for this date range.</div>
+                            <LoadErrorBanner message="Session statistics are unavailable for this date range." />
                         </Box>
                     ) : topCards,
                     isArgus ? (

@@ -1,3 +1,4 @@
+import LoadErrorBanner from '@/apps/dashboard/components/shared/LoadErrorBanner';
 import { useState, useMemo, useEffect } from "react";
 import { IndexFiltersMode } from "@shopify/polaris";
 import { Badge, Box, Button, HorizontalStack, Modal, Text, Tooltip, VerticalStack } from "@shopify/polaris";
@@ -303,7 +304,7 @@ export default function PoliciesPage() {
     ], [tableData]);
 
     if (loading) return <SpinnerCentered />;
-    if (loadError) return <div role="alert">{loadError} <button onClick={fetchPolicies}>Retry</button></div>;
+    if (loadError) return <LoadErrorBanner message={loadError} onRetry={fetchPolicies} />;
 
     if (showCreateModal) {
         const closeModal = () => { setShowCreateModal(false); setEditingPolicy(null); setIsEditMode(false); };
