@@ -448,8 +448,8 @@ export function PromptResponseSection({ detail, host, anchorTimestamp }) {
 
     const responseItems = [
         { label: "Behaviour", value: pr.behaviour ? func.toSentenceCase(pr.behaviour) : "N/A" },
-        { label: "Blocked At", value: blockedAtDisplay },
-        { label: "Blocked By", value: pr.blockedBy || "N/A" },
+        { label: pr.passive ? "Detected At" : "Blocked At", value: blockedAtDisplay },
+        { label: pr.passive ? "Detected By" : "Blocked By", value: pr.blockedBy || "N/A" },
     ];
 
     return (
