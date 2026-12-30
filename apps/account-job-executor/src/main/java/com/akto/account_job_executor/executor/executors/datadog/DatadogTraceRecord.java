@@ -126,6 +126,7 @@ final class DatadogTraceRecord {
         record.put("is_pending", "false");
         record.put("source", "MIRRORING");
         record.put("tag", JSON.writeValueAsString(tags));
+        record.put("contextSource", "AGENTIC");
         int size = record.get("responsePayload").toString().getBytes(StandardCharsets.UTF_8).length
                 + record.get("requestPayload").toString().getBytes(StandardCharsets.UTF_8).length;
         if (size > MAX_PAYLOAD_BYTES) {
