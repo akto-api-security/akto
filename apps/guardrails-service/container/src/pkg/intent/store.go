@@ -11,10 +11,9 @@ import (
 )
 
 const (
-	keyPrefix       = "guardrails:intent:v1:"
-	recordTTL       = 24 * time.Hour
-	redisTimeout    = 200 * time.Millisecond
-	maxSaveAttempts = 5
+	keyPrefix    = "guardrails:intent:v1:"
+	recordTTL    = 24 * time.Hour
+	redisTimeout = 200 * time.Millisecond
 )
 
 type Store struct {
@@ -38,51 +37,7 @@ func Key(accountID, conversationID string) string {
 func (s *Store) Get(ctx context.Context, key string) (*Record, error) {
 	ctx, cancel := context.WithTimeout(ctx, redisTimeout)
 	defer cancel()
-	return read(ctx, s.client, key)
-}
-
-// Save reports whether the record was written; a stored one may take precedence.
-func (s *Store) Save(ctx context.Context, key string, record Record) (bool, error) {
-	raw, err := json.Marshal(record)
-	if err != nil {
-		return false, fmt.Errorf("failed to encode intent record: %w", err)
-	}
-	ctx, cancel := context.WithTimeout(ctx, redisTimeout)
-	defer cancel()
-
-	saved := false
-	save := func(tx *redis.Tx) error {
-		saved = false
-		current, err := read(ctx, tx, key)
-		if err != nil {
-			return err
-		}
-		if current != nil && !record.replaces(*current) {
-			return nil
-		}
-		if _, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-			pipe.Set(ctx, key, raw, recordTTL)
-			return nil
-		}); err != nil {
-			return err
-		}
-		saved = true
-		return nil
-	}
-	// A concurrent write fails the transaction, so compare again.
-	for range maxSaveAttempts {
-		if err = s.client.Watch(ctx, save, key); !errors.Is(err, redis.TxFailedErr) {
-			break
-		}
-	}
-	if err != nil {
-		return false, fmt.Errorf("failed to save intent record: %w", err)
-	}
-	return saved, nil
-}
-
-func read(ctx context.Context, client redis.Cmdable, key string) (*Record, error) {
-	raw, err := client.Get(ctx, key).Bytes()
+	raw, err := s.client.Get(ctx, key).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return nil, nil
 	}
@@ -94,4 +49,41 @@ func read(ctx context.Context, client redis.Cmdable, key string) (*Record, error
 		return nil, fmt.Errorf("failed to parse intent record: %w", err)
 	}
 	return &record, nil
+}
+
+// Decide and write atomically in one round trip, even when many workers race.
+// Keep the earliest settled prompt. Until one settles, keep the latest rejection.
+// Compare Unix milliseconds and store the original JSON without re-encoding it.
+var saveRecord = redis.NewScript(`
+local current = redis.call('GET', KEYS[1])
+if current then
+    local stored = cjson.decode(current)
+    local storedSettled = stored.status == ARGV[4] or stored.status == ARGV[5]
+    local incomingSettled = ARGV[2] == ARGV[4] or ARGV[2] == ARGV[5]
+    local createdAt = tonumber(ARGV[3])
+    if storedSettled then
+        if not incomingSettled or createdAt >= stored.createdAt then return 0 end
+    elseif not incomingSettled and createdAt < stored.createdAt then
+        return 0
+    end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[6])
+return 1
+`)
+
+// Save reports whether the record was written; a stored one may take precedence.
+func (s *Store) Save(ctx context.Context, key string, record Record) (bool, error) {
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return false, fmt.Errorf("failed to encode intent record: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, redisTimeout)
+	defer cancel()
+
+	written, err := saveRecord.Run(ctx, s.client, []string{key},
+		raw, record.Status, record.CreatedAt, StatusAccepted, StatusUnverified, int64(recordTTL/time.Second)).Int()
+	if err != nil {
+		return false, fmt.Errorf("failed to save intent record: %w", err)
+	}
+	return written == 1, nil
 }

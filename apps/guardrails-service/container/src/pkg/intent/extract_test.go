@@ -108,3 +108,21 @@ func TestExtractWaitsForCapacity(t *testing.T) {
 		t.Fatalf("freed slot: got %+v, %v", got.Task, err)
 	}
 }
+
+func TestExtractAtQueueLimit(t *testing.T) {
+	e := extractorReplying(`{"originalIntent":"Fix the bug","taskCompleteness":"complete"}`, nil)
+	for range cap(e.pending) {
+		e.pending <- struct{}{}
+	}
+	got, err := e.Extract(context.Background(), "overloaded")
+	if err == nil || !got.Failed || got.TaskCompleteness != CompletenessUnresolved {
+		t.Fatalf("full queue: got %+v, %v", got, err)
+	}
+	<-e.pending
+	for range 2 {
+		got, err = e.Extract(context.Background(), "free slot")
+		if err != nil || got.Failed || got.OriginalIntent != "Fix the bug" {
+			t.Fatalf("after overload: got %+v, %v", got, err)
+		}
+	}
+}

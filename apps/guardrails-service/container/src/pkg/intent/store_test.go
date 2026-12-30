@@ -11,7 +11,26 @@ import (
 	redis "github.com/redis/go-redis/v9"
 )
 
-func TestRecordReplaces(t *testing.T) {
+func testRedis(t *testing.T) *redis.Client {
+	t.Helper()
+	url := os.Getenv("REDIS_TEST_URL")
+	if url == "" {
+		t.Skip("REDIS_TEST_URL is not set")
+	}
+	opts, err := redis.ParseURL(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Protocol = 2
+	opts.ContextTimeoutEnabled = true
+	client := redis.NewClient(opts)
+	t.Cleanup(func() { client.Close() })
+	return client
+}
+
+func TestStoreReplacement(t *testing.T) {
+	client := testRedis(t)
+	store, ctx := NewStore(client), context.Background()
 	record := func(status string, createdAt int64) Record {
 		return Record{Status: status, CreatedAt: createdAt}
 	}
@@ -28,27 +47,41 @@ func TestRecordReplaces(t *testing.T) {
 		"older blocked that finished late":    {record(StatusRejected, 1), record(StatusRejected, 2), false},
 		"unverified first prompt stays":       {record(StatusAccepted, 2), record(StatusUnverified, 1), false},
 		"unverified after blocked":            {record(StatusUnverified, 2), record(StatusRejected, 1), true},
+		"rejection after unverified":          {record(StatusRejected, 3), record(StatusUnverified, 2), false},
+		"earlier unverified after accepted":   {record(StatusUnverified, 1), record(StatusAccepted, 2), true},
+		"equal time rejections":               {record(StatusRejected, 3), record(StatusRejected, 3), true},
 		"same accepted prompt processed once": {record(StatusAccepted, 1), record(StatusAccepted, 1), false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := tc.incoming.replaces(tc.stored); got != tc.want {
-				t.Fatalf("replaces = %v, want %v", got, tc.want)
+			key := Key("1", fmt.Sprint(time.Now().UnixNano()))
+			defer client.Del(ctx, key)
+			if saved, err := store.Save(ctx, key, tc.stored); !saved || err != nil {
+				t.Fatalf("initial save = %v, %v", saved, err)
+			}
+			saved, err := store.Save(ctx, key, tc.incoming)
+			if err != nil || saved != tc.want {
+				t.Fatalf("replacement = %v, %v, want %v", saved, err, tc.want)
+			}
+			want := tc.stored
+			if tc.want {
+				want = tc.incoming
+			}
+			got, err := store.Get(ctx, key)
+			if err != nil || got == nil || got.CreatedAt != want.CreatedAt || got.Status != want.Status {
+				t.Fatalf("stored = %+v, %v, want %+v", got, err, want)
 			}
 		})
 	}
 }
 
 func TestStoreConcurrentSaves(t *testing.T) {
-	url := os.Getenv("REDIS_TEST_URL")
-	if url == "" {
-		t.Skip("REDIS_TEST_URL is not set")
+	client := testRedis(t)
+	for i := range 10 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) { testConcurrentSaves(t, client) })
 	}
-	opts, err := redis.ParseURL(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := redis.NewClient(opts)
-	defer client.Close()
+}
+
+func testConcurrentSaves(t *testing.T, client *redis.Client) {
 	store, ctx := NewStore(client), context.Background()
 	key := Key("1", fmt.Sprint(time.Now().UnixNano()))
 	defer client.Del(ctx, key)
@@ -70,7 +103,7 @@ func TestStoreConcurrentSaves(t *testing.T) {
 	}
 	wg.Wait()
 	got, err := store.Get(ctx, key)
-	if err != nil || got.Status != StatusAccepted || got.CreatedAt != 1 {
+	if err != nil || got == nil || got.Status != StatusAccepted || got.CreatedAt != 1 {
 		t.Fatalf("got %+v, %v; want the earliest accepted record", got, err)
 	}
 	if ttl := client.TTL(ctx, key).Val(); ttl <= 0 || ttl > recordTTL {

@@ -53,12 +53,17 @@ type Extraction struct {
 }
 
 type Extractor struct {
-	call  func(ctx context.Context, prompt string) (string, error)
-	slots chan struct{}
+	call    func(ctx context.Context, prompt string) (string, error)
+	slots   chan struct{}
+	pending chan struct{}
 }
 
 func NewExtractor() *Extractor {
-	return &Extractor{call: mcp.CallGuardrailsSessionLLM, slots: make(chan struct{}, maxInFlight)}
+	return &Extractor{
+		call:    mcp.CallGuardrailsSessionLLM,
+		slots:   make(chan struct{}, maxInFlight),
+		pending: make(chan struct{}, 2*maxInFlight),
+	}
 }
 
 // Extract always returns a usable value; on error the task is unresolved.
@@ -66,6 +71,15 @@ func (e *Extractor) Extract(ctx context.Context, prompt string) (Extraction, err
 	shortened := Shorten(prompt)
 	truncated := shortened != prompt
 	unresolved := normalize(Extraction{Failed: true}, truncated)
+
+	// Allow one extra batch to wait for the model. Under sustained overload,
+	// return an unverified result instead of holding every request for 30s.
+	select {
+	case e.pending <- struct{}{}:
+		defer func() { <-e.pending }()
+	default:
+		return unresolved, fmt.Errorf("intent extraction queue is full")
+	}
 	select {
 	case e.slots <- struct{}{}:
 		defer func() { <-e.slots }()
@@ -93,6 +107,9 @@ func (e *Extractor) Extract(ctx context.Context, prompt string) (Extraction, err
 
 // Shorten keeps the start and end of a long prompt, where the user's request usually is.
 func Shorten(prompt string) string {
+	if len(prompt) <= maxPromptChars {
+		return prompt
+	}
 	runes := []rune(prompt)
 	if len(runes) <= maxPromptChars {
 		return prompt

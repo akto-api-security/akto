@@ -62,14 +62,3 @@ func HashPrompt(conversationID, prompt string) string {
 func (r Record) Settled() bool {
 	return r.Status == StatusAccepted || r.Status == StatusUnverified
 }
-
-// replaces keeps the earliest settled prompt, or the latest one until a prompt settles.
-func (r Record) replaces(stored Record) bool {
-	if r.Settled() && stored.Settled() {
-		return r.CreatedAt < stored.CreatedAt
-	}
-	if r.Settled() || stored.Settled() {
-		return r.Settled()
-	}
-	return r.CreatedAt >= stored.CreatedAt
-}
