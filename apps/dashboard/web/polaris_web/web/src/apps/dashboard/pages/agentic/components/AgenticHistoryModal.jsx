@@ -41,7 +41,9 @@ function AgenticHistoryModal({ isOpen, onClose, onHistoryClick, onDelete }) {
 
     useEffect(() => {
         if (isOpen) {
+            const opener = document.activeElement;
             getConversationUsers().then(setUsers).catch(() => setUsers([]));
+            return () => opener?.focus({ preventScroll: true });
         }
     }, [isOpen]);
 
@@ -127,6 +129,7 @@ function AgenticHistoryModal({ isOpen, onClose, onHistoryClick, onDelete }) {
         <FlyLayout
             title="History"
             show={isOpen}
+            closeOnEscape
             setShow={onClose}
             components={[renderHistory]}
             loading={false}

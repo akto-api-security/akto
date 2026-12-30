@@ -149,3 +149,42 @@ for (const change of ['status', 'framework']) {
     await expect(page.getByText(/\d+ selected events?/)).toHaveCount(0);
   });
 }
+
+test.describe('Ask Akto history', () => {
+  test.beforeEach(async ({ page }) => {
+    await mock(page, 'fetchHistory', {
+      history: [{ _id: 'qa-history', title: 'Saved question', firstPrompt: 'Saved question', lastUpdatedAt: 1790000000 }],
+      total: 1,
+      users: [],
+    });
+    await page.goto('/dashboard/ask-ai?category=ENDPOINT');
+  });
+
+  test('Tab reaches View all and Enter opens the history drawer', async ({ page }) => {
+    const viewAll = button(page, 'View all');
+    await expect(viewAll).toBeVisible();
+    await page.getByPlaceholder('How can I help you today?').fill('Unsent draft');
+    // The contact support link can precede View all in the tab order.
+    await page.keyboard.press('Tab');
+    if (await page.getByRole('link', { name: /contact support/i }).and(page.locator(':focus')).count()) {
+      await page.keyboard.press('Tab');
+    }
+    await expect(viewAll).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.flyLayout.show').getByText('Saved question', { exact: true })).toBeVisible();
+  });
+
+  test('Escape closes history, restores focus and preserves the draft', async ({ page }) => {
+    const draft = page.getByPlaceholder('How can I help you today?');
+    await draft.fill('Unsent draft');
+    const viewAll = button(page, 'View all');
+    await viewAll.press('Space');
+    const drawer = page.locator('.flyLayout.show').filter({ hasText: 'History' });
+    await expect(drawer).toBeVisible();
+    await button(drawer, 'Close').focus();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+    await expect(viewAll).toBeFocused();
+    await expect(draft).toHaveValue('Unsent draft');
+  });
+});

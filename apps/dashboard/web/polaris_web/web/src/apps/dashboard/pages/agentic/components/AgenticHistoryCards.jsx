@@ -1,4 +1,4 @@
-import { Box, HorizontalGrid, HorizontalStack, Link, Text, VerticalStack } from '@shopify/polaris';
+import { Box, HorizontalGrid, HorizontalStack, Button, Text, VerticalStack } from '@shopify/polaris';
 import func from '@/util/func';
 
 function AgenticHistoryCards({ historyItems = [], onHistoryClick, onViewAllClick }) {
@@ -16,11 +16,11 @@ function AgenticHistoryCards({ historyItems = [], onHistoryClick, onViewAllClick
                         <Text variant="headingSm" as="h2">
                             History
                         </Text>
-                        <Link onClick={onViewAllClick} monochrome>
+                        <Button plain monochrome onClick={onViewAllClick}>
                             <Text variant="bodyMd" color='text-primary' as="span" tone="interactive">
                                 View all
                             </Text>
-                        </Link>
+                        </Button>
                     </HorizontalStack>
                 </Box>
 
