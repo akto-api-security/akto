@@ -346,5 +346,31 @@ class ModelSwitchTest(unittest.TestCase):
             self.assertIsNone(self.sent(self.switch(name)), name)
 
 
+class SessionStateTest(unittest.TestCase):
+    def test_simultaneous_hooks_keep_every_model(self):
+        """Each hook is its own process, and sessions that start together share one state file."""
+        code = (
+            "import logging, sys; sys.path[:0] = sys.argv[2:]\n"
+            "import akto_ingestion_utility as u\n"
+            "log = logging.getLogger('test')\n"
+            "for i in range(5):\n"
+            "    key = f'{sys.argv[1]}-{i}'\n"
+            "    u.save_session_state(key, {'model': key}, log)\n"
+            "    assert u.load_session_state(key, log).get('model') == key, key\n"
+        )
+        started = [
+            subprocess.Popen([sys.executable, "-c", code, f"{self.id()}-{n}", HERE, os.path.join(HERE, "..", "shared")],
+                             stderr=subprocess.PIPE, text=True)
+            for n in range(4)
+        ]
+        for process in started:
+            _, errors = process.communicate(timeout=60)
+            self.assertEqual(process.returncode, 0, errors)
+        for n in range(4):
+            for i in range(5):
+                key = f"{self.id()}-{n}-{i}"
+                self.assertEqual(load_session_state(key, LOG).get("model"), key)
+
+
 if __name__ == "__main__":
     unittest.main()

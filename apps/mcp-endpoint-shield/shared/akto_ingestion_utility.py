@@ -14,10 +14,14 @@ import urllib.request
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
-try:  # POSIX only; on Windows session-state writes stay unlocked, as before.
+try:  # POSIX only
     import fcntl
 except ImportError:  # pragma: no cover
     fcntl = None
+try:  # Windows only
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 try:
     from akto_machine_id import get_machine_id, get_username
@@ -608,12 +612,28 @@ def apply_model_switch(input_data: Dict[str, Any], session_info: Dict[str, Any],
         logger.warning(f"Could not read a model switch from the transcript: {e}")
 
 
+def _retry_while_in_use(action, seconds: float = 1.0):
+    """Windows refuses to open or replace a file another hook is using at that moment: try again briefly."""
+    deadline = time.time() + seconds
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if msvcrt is None or time.time() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
+def _read_state_file() -> Any:
+    with open(SESSION_STATE_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def load_session_state(key: str, logger: logging.Logger) -> Dict[str, Any]:
     if not os.path.exists(SESSION_STATE_PATH):
         return {}
     try:
-        with open(SESSION_STATE_PATH, encoding="utf-8") as f:
-            data = json.load(f)
+        data = _retry_while_in_use(_read_state_file)
         return data.get(key, {}) if isinstance(data, dict) else {}
     except (json.JSONDecodeError, OSError) as e:
         logger.warning(f"Could not read session state: {e}")
@@ -643,12 +663,17 @@ def save_session_state(
                 fcntl.flock(lock_fd, fcntl.LOCK_EX)
             except OSError as e:
                 logger.warning(f"Could not lock session state, writing unlocked: {e}")
+        elif msvcrt is not None:
+            try:
+                lock_fd = os.open(SESSION_STATE_PATH + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+                _retry_while_in_use(lambda: msvcrt.locking(lock_fd, msvcrt.LK_NBLCK, 1), 2.0)
+            except OSError as e:
+                logger.warning(f"Could not lock session state, writing unlocked: {e}")
         data: Dict[str, Any] = {}
         if os.path.exists(SESSION_STATE_PATH):
-            with open(SESSION_STATE_PATH, encoding="utf-8") as f:
-                loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    data = loaded
+            loaded = _retry_while_in_use(_read_state_file)
+            if isinstance(loaded, dict):
+                data = loaded
         row = data.get(key, {}) if isinstance(data.get(key), dict) else {}
         row.update({k: v for k, v in session_info.items() if v is not None})
         for drop in drop_keys:
@@ -661,12 +686,12 @@ def save_session_state(
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(data, f)
             f.write("\n")
-        os.replace(tmp_path, SESSION_STATE_PATH)
+        _retry_while_in_use(lambda: os.replace(tmp_path, SESSION_STATE_PATH))
     except (json.JSONDecodeError, OSError) as e:
         logger.error(f"Could not persist session state: {e}")
     finally:
         if lock_fd is not None:
-            os.close(lock_fd)  # releases the flock
+            os.close(lock_fd)  # releases the lock
 
 
 def get_last_entry_uuid(transcript_path: str, logger: logging.Logger) -> str:

@@ -12,6 +12,11 @@ from typing import Any, Dict, Set, Tuple, Union
 from akto_machine_id import get_machine_id, get_username
 from akto_heartbeat import send_heartbeat
 
+try:
+    from akto_copilot_common import vscode_model
+except ImportError:  # Older installs copied the hooks without it; they keep working, without VS Code's model.
+    vscode_model = None
+
 # Configuration
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOG_PAYLOADS = os.getenv("LOG_PAYLOADS", "false").lower() == "true"
@@ -637,7 +642,8 @@ def main():
     session_id = str(input_data.get("session_id") or input_data.get("sessionId") or "")
     message_id = current_message_turn(log_dir, session_id, logger)
     cfg["session_headers"] = session_headers(session_id, message_id)
-    model = transcript_model(input_data, session_id)
+    model = vscode_model(session_id, logger) if cfg["is_vscode"] and vscode_model else ""
+    model = model or transcript_model(input_data, session_id)
     if model:
         cfg["session_headers"]["x-akto-installer-model"] = model
 
