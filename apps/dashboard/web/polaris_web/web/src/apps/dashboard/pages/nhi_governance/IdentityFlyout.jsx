@@ -21,6 +21,8 @@ const IDENTITY_VIOLATIONS_LIMIT = 200;
 const STATUS_BADGE = { Active: "success", Expired: "critical", Disabled: undefined, Removed: undefined };
 const SEVERITY_BADGE = { Critical: "critical", High: "warning", Medium: "attention", Low: undefined };
 
+const VIOLATION_COL_DEF = { cellStyle: { display: "flex", alignItems: "center" } };
+
 const VIOLATION_COLS = [
     { field: "violationType", headerName: "Violation", flex: 2, minWidth: 220 },
     { field: "severity", headerName: "Severity", width: 120, cellRenderer: (p) => <Badge status={SEVERITY_BADGE[p.value]}>{p.value}</Badge> },
@@ -72,7 +74,7 @@ function cloudDetailsOf(identity) {
         { label: "Last token issued", value: date(meta.lastIssuedAt) },
         { label: "Created", value: date(meta.createdAt) },
         { label: "Last used", value: date(meta.lastUsedAt) },
-        { label: "Secret last rotated", value: date(meta.secretLastRotated) || (identity.previousHash && identity.lastRotatedAt ? func.prettifyEpoch(identity.lastRotatedAt) : "") },
+        { label: "Secret last rotated", value: date(meta.secretLastRotated) || (identity.lastRotatedAt > identity.createdAt ? func.prettifyEpoch(identity.lastRotatedAt) : "") },
         { label: "Secret last accessed", value: meta.secretLastAccessed && new Date(meta.secretLastAccessed).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) },
         { label: "Secret next rotation", value: date(meta.secretNextRotation) },
         { label: azure ? "Source" : "ARN", value: identity.source },
@@ -201,6 +203,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                             <AgGridTable
                                 rowData={violations}
                                 columnDefs={VIOLATION_COLS}
+                                defaultColDef={VIOLATION_COL_DEF}
                                 noOuterBorder
                                 height={480}
                                 domLayout="normal"

@@ -244,17 +244,19 @@ export default function ViolationDetailsPanel({ row, show, setShow, onUpdated })
                             <Divider />
                         </>
                     )}
-                    <VerticalStack gap="2">
-                        <Text variant="headingSm" color="subdued">Blast Radius</Text>
+                    {row.blastRadius?.length > 0 && (
                         <VerticalStack gap="2">
-                            {(row.blastRadius || []).map((item, i) => (
-                                <HorizontalStack key={i} gap="2" blockAlign="start" wrap={false}>
-                                    <Text variant="bodyMd">•</Text>
-                                    <Text variant="bodyMd">{item}</Text>
-                                </HorizontalStack>
-                            ))}
+                            <Text variant="headingSm" color="subdued">Blast Radius</Text>
+                            <VerticalStack gap="2">
+                                {row.blastRadius.map((item, i) => (
+                                    <HorizontalStack key={i} gap="2" blockAlign="start" wrap={false}>
+                                        <Text variant="bodyMd">•</Text>
+                                        <Text variant="bodyMd">{item}</Text>
+                                    </HorizontalStack>
+                                ))}
+                            </VerticalStack>
                         </VerticalStack>
-                    </VerticalStack>
+                    )}
                 </VerticalStack>
             </Box>
         ),
