@@ -125,6 +125,7 @@ export default function LLMObservability() {
         let cancelled = false;
         setLoading(true);
         if (!isArgus) {
+            setSessionStats(null);
             api.fetchSessionStats(epochs.since, epochs.until)
                 .then(stats => {
                     if (cancelled) return;
@@ -381,6 +382,10 @@ export default function LLMObservability() {
                     loading ? (
                         <Box key="top-cards-loading" padding="5">
                             <SpinnerCentered height="200px" />
+                        </Box>
+                    ) : !isArgus && !sessionStats ? (
+                        <Box key="session-stats-error" padding="5">
+                            <div role="alert">Session statistics are unavailable for this date range.</div>
                         </Box>
                     ) : topCards,
                     isArgus ? (

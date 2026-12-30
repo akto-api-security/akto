@@ -301,6 +301,14 @@ function EndpointShieldMetadata() {
         })();
     }, []);
 
+    const handleSaveDescription = useCallback(async (agentId, agentDescription) => {
+        await settingRequests.updateEndpointShieldDescription(agentId, agentDescription);
+        const update = agent => ({ ...agent, _moduleData: { ...agent._moduleData, agentDescription } });
+        const cached = agentsCacheRef.current[agentId];
+        if (cached) agentsCacheRef.current[agentId] = update(cached);
+        setSelectedAgent(agent => agent?.agentId === agentId ? update(agent) : agent);
+    }, []);
+
     const handleSaveEnv = useCallback(async (moduleId, moduleName, envData) => {
         await settingRequests.updateModuleEnvAndReboot(moduleId, moduleName, envData);
         func.setToast(true, false, "Configuration saved. Agent will pick up changes shortly.");
@@ -479,8 +487,7 @@ function EndpointShieldMetadata() {
     };
 
     const handleRowClick = useCallback((agent) => {
-        // the row already carries the full module (_moduleData) from the paginated fetch
-        setSelectedAgent(agent);
+        setSelectedAgent(agentsCacheRef.current[agent.agentId] || agent);
         setShowFlyout(true);
     }, []);
 
@@ -539,6 +546,7 @@ function EndpointShieldMetadata() {
                 allCollections={allCollections}
                 allowedEnvFields={allowedEnvFields}
                 onSaveEnv={handleSaveEnv}
+                onSaveDescription={handleSaveDescription}
                 startTimestamp={startTimestamp}
                 endTimestamp={endTimestamp}
             />

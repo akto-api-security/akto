@@ -927,6 +927,7 @@ function ThreatCompliancePage() {
                 ] : [
                     <GithubServerTable
                         key={key}
+                        clearSelectionKey={key}
                         onRowClick={() => { }}
                         pageLimit={50}
                         headers={headers}
