@@ -1,8 +1,8 @@
 """Scan plaintext and Base64-encoded text with detect-secrets and credential field checks.
 
-Use the full `SecretsCollection.scan_file` pipeline for both so detect-secrets'
-default false-positive filters apply. Base64 entropy alone is common in ordinary
-attachments, so only the content or credential context should trigger a finding.
+Reuse the same detect-secrets plugins and default filters for the whole request.
+Base64 entropy alone is common in ordinary attachments, so only the content or
+credential context should trigger a finding.
 
 Coverage note vs llm_guard: the ~50 custom-regex plugins llm_guard loads from
 bundled files (niche provider tokens) are omitted — they need on-disk plugin
@@ -10,10 +10,10 @@ files. The built-in detectors below cover the common, high-impact secret types.
 """
 
 import base64
-import os
 import re
-import tempfile
-from typing import Any
+from functools import cache
+from io import StringIO
+from typing import TYPE_CHECKING, Any, cast
 
 from .secret_context import (
     SecretHit,
@@ -24,37 +24,40 @@ from .secret_context import (
     refine_hits,
 )
 
+if TYPE_CHECKING:
+    from detect_secrets.plugins.base import BasePlugin
+    from detect_secrets.types import SelfAwareCallable
+
 REDACT_MASK = "******"
 
-_PLUGINS = [
-    {"name": "SoftlayerDetector"},
-    {"name": "StripeDetector"},
-    {"name": "NpmDetector"},
-    {"name": "IbmCosHmacDetector"},
-    {"name": "DiscordBotTokenDetector"},
-    {"name": "BasicAuthDetector"},
-    {"name": "AzureStorageKeyDetector"},
-    {"name": "ArtifactoryDetector"},
-    {"name": "AWSKeyDetector"},
-    {"name": "CloudantDetector"},
-    {"name": "IbmCloudIamDetector"},
-    {"name": "JwtTokenDetector"},
-    {"name": "MailchimpDetector"},
-    {"name": "SquareOAuthDetector"},
-    {"name": "PrivateKeyDetector"},
-    {"name": "TwilioKeyDetector"},
+_PLUGIN_NAMES = (
+    "SoftlayerDetector",
+    "StripeDetector",
+    "NpmDetector",
+    "IbmCosHmacDetector",
+    "DiscordBotTokenDetector",
+    "BasicAuthDetector",
+    "AzureStorageKeyDetector",
+    "ArtifactoryDetector",
+    "AWSKeyDetector",
+    "CloudantDetector",
+    "IbmCloudIamDetector",
+    "JwtTokenDetector",
+    "MailchimpDetector",
+    "SquareOAuthDetector",
+    "PrivateKeyDetector",
+    "TwilioKeyDetector",
     # Modern prefix-anchored detectors built into detect-secrets but absent from
     # llm_guard's default list. All regex/prefix based (low false-positive), so
     # safe to add and they close real coverage gaps (GitHub/GitLab/OpenAI/etc).
-    {"name": "GitHubTokenDetector"},
-    {"name": "GitLabTokenDetector"},
-    {"name": "OpenAIDetector"},
-    {"name": "SlackDetector"},
-    {"name": "SendGridDetector"},
-    {"name": "PypiTokenDetector"},
-    {"name": "TelegramBotTokenDetector"},
-    {"name": "HexHighEntropyString", "limit": 3.6},
-]
+    "GitHubTokenDetector",
+    "GitLabTokenDetector",
+    "OpenAIDetector",
+    "SlackDetector",
+    "SendGridDetector",
+    "PypiTokenDetector",
+    "TelegramBotTokenDetector",
+)
 
 
 # Eleven characters cover even an unpadded, encoded "passwd=x". Match entire
@@ -68,27 +71,102 @@ _MAX_ENCODED_CHARS = 1 << 20
 _MAX_DECODED_SCANS = 32
 
 
-def _collect_hits(text: str) -> tuple[list[SecretHit], list[SecretHit], bool]:
-    from detect_secrets.core.secrets_collection import SecretsCollection
-    from detect_secrets.settings import transient_settings
+# In detect-secrets 1.5 these four patterns require either a credential
+# assignment or a URL. Avoid running their expensive lookbehinds over blobs.
+_KEY_PLUGINS = {"CloudantDetector", "SoftlayerDetector", "IbmCosHmacDetector", "IbmCloudIamDetector"}
+_KEY_HINT = re.compile(r"""(?:key|pwd?|pass(?:word)?|token)["'\] :=]|://""", re.I)
 
-    hits: list[SecretHit] = []
-    secrets = SecretsCollection()
-    tmp = tempfile.NamedTemporaryFile(delete=False)
-    try:
-        tmp.write(text.encode("utf-8"))
-        tmp.close()
-        with transient_settings({"plugins_used": _PLUGINS}):
-            secrets.scan_file(tmp.name)
 
-        for f in secrets.files:
-            for s in secrets[f]:
-                if s.secret_value is None:
+@cache
+def _detectors() -> tuple[tuple["BasePlugin", ...], tuple["BasePlugin", ...], tuple["SelfAwareCallable", ...]]:
+    """Construct the fixed, read-only detectors once without mutating global settings."""
+    from detect_secrets.core.plugins.initialize import from_plugin_classname
+    from detect_secrets.plugins.high_entropy_strings import HexHighEntropyString
+    from detect_secrets.settings import get_filters
+
+    plugins: tuple[BasePlugin, ...] = tuple(from_plugin_classname(name) for name in _PLUGIN_NAMES) + (
+        HexHighEntropyString(limit=3.6),
+    )
+    common = tuple(p for p in plugins if type(p).__name__ not in _KEY_PLUGINS)
+    # A prompt has no file on disk. Keep all content filters.
+    filters = tuple(check for check in get_filters() if check.injectable_variables != {"filename"})
+    return plugins, common, filters
+
+
+# INI normalization can expose unquoted hex values or provider keys. Short
+# labels and log counters cannot produce these matches. A pragma can change
+# meaning when a config line is normalized, so preserve the library's retry.
+_CONFIG_VALUE = re.compile(r"[\w+/=-]{11,}|pragma:")
+
+
+def _line_hits(lines: list[str], text: str | None = None) -> list[SecretHit]:
+    """Run the file plugins in memory. Only actual matches need snippets and filters."""
+    from detect_secrets.plugins.base import RegexBasedDetector
+    from detect_secrets.util.code_snippet import get_code_snippet
+    from detect_secrets.util.inject import call_function_with_arguments
+
+    plugins, common, filters = _detectors()
+    # For logs, avoid dispatching every plugin on thousands of short lines.
+    # Use each detector's own regexes to rule it out for the entire document.
+    # Unknown plugin implementations always run.
+    bulk = len(lines) > 16
+    if bulk:
+        if text is None:
+            text = "\n".join(lines)
+        eligible = plugins if _KEY_HINT.search(text) else common
+        plugins = tuple(
+            p
+            for p in eligible
+            if not isinstance(p, RegexBasedDetector) or any(regex.search(text) for regex in p.denylist)
+        )
+    found = set()
+    for number, raw in enumerate(lines, 1):
+        line = raw.rstrip()
+        if not line:
+            continue
+        candidates = plugins if bulk or _KEY_HINT.search(line) else common
+        for plugin in candidates:
+            for hit in plugin.analyze_line(filename="prompt", line=line, line_number=number):
+                if hit in found:
                     continue
-                hits.append((s.type, s.line_number, s.secret_value))
-    finally:
-        os.remove(tmp.name)
+                context = get_code_snippet(lines, number)
+                if not any(
+                    call_function_with_arguments(
+                        check, filename="prompt", line=line, plugin=plugin, secret=hit.secret_value, context=context
+                    )
+                    for check in filters
+                ):
+                    found.add(hit)
+    return [(hit.type, hit.line_number, hit.secret_value) for hit in found if hit.secret_value is not None]
 
+
+def _config_lines(text: str, *, eager: bool = False) -> list[str] | None:
+    from detect_secrets.transformers import get_transformed_file
+    from detect_secrets.types import NamedIO
+
+    with StringIO(text, newline=None) as buf:
+        buf.name = "prompt"
+        return get_transformed_file(cast(NamedIO, buf), use_eager_transformers=eager)
+
+
+def _collect_hits(text: str) -> tuple[list[SecretHit], list[SecretHit], bool]:
+    # Match an extensionless file's line endings and INI support. Only try
+    # the headerless config transformer for a plausible first assignment.
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+    first = next((line.lstrip() for line in lines if line.strip() and not line.lstrip().startswith(("#", ";"))), "")
+    if first.startswith("[") and len(lines) > 1 and (transformed := _config_lines(text)):
+        hits = _line_hits(transformed)
+    else:
+        hits = _line_hits(lines, normalized)
+    if (
+        not hits
+        and not first.startswith(("{", "["))
+        and (":" in first or "=" in first.rstrip("="))
+        and _CONFIG_VALUE.search(text)
+        and (transformed := _config_lines(text, eager=True))
+    ):
+        hits = _line_hits(transformed)
     hits, context_hits, structured = refine_hits(text, hits)
     hits = filter_document_revision(text, hits)
     return hits, context_hits, structured
@@ -102,6 +180,9 @@ def _encoded_hits(text: str) -> list[SecretHit]:
     previous = 0
     line = 1
     for match in _BASE64.finditer(text):
+        size = match.end("token") - match.start("token")
+        if size > _MAX_ENCODED_CHARS or size % 4 == 1:
+            continue
         token = match["token"]
         if token not in scanned:
             if len(scanned) >= _MAX_DECODED_SCANS or len(token) > remaining:

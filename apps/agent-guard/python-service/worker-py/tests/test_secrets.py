@@ -577,3 +577,83 @@ def test_base64_data_uri_and_neighbouring_text_are_preserved():
     result = run(text)
     assert result["details"]["types"] == ["AWS Access Key"]
     assert result["sanitized_text"] == text.replace(token, secrets.REDACT_MASK)
+
+
+@pytest.mark.parametrize(
+    ("line", "detector"),
+    [
+        ("cloudant_pw=abbccddefghijkmnopqrstuv", "Cloudant Credentials"),
+        ("softlayer_api_key=" + "o8r4k62c" * 8, "SoftLayer Credentials"),
+        ("IAM_KEY=" + "Ab5_Wd28gfp" * 4, "IBM Cloud IAM Key"),
+        ("secret_access_key=" + "7acdba5432dc" * 4, "IBM COS HMAC Credentials"),
+        ("https://api.softlayer.com/soap/v3/" + "o8r4k62c" * 8, "SoftLayer Credentials"),
+    ],
+)
+def test_keyword_and_url_detectors_still_run_on_plain_and_encoded_lines(line, detector):
+    assert detector in run(line)["details"]["types"]
+    assert detector in run(_encoded(line))["details"]["types"]
+
+
+def test_allowlist_is_contextual_even_on_repeated_lines():
+    key = "AKIAIOSFODNN7EXAMPLE"
+    first = f"# pragma: allowlist nextline secret\r\n{key}"
+    assert run(first)["is_valid"]
+    assert run(_encoded(first))["is_valid"]
+    result = run(f"{first}\r\n{key}")
+    assert result["details"]["secrets"] == [{"type": "AWS Access Key", "line": 3}]
+
+
+@pytest.mark.parametrize("prefix", ["", "[build]\n", "# public config\n"])
+def test_config_transformers_preserve_unquoted_hex_detection(prefix):
+    assert run(prefix + "item=" + _OPAQUE_ID)["details"]["types"] == ["Hex High Entropy String"]
+
+
+def test_many_encoded_values_share_detectors_without_temporary_files(monkeypatch):
+    import tempfile
+
+    def unexpected_file(*args, **kwargs):
+        pytest.fail("Secrets scan wrote a temporary file")
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", unexpected_file)
+    detectors = secrets._detectors()
+    inputs = [_encoded(f"public line number {i}") for i in range(31)] + [_encoded("password=Blue7!")]
+    payload = json.dumps(inputs)
+    result = run(payload)
+    assert result["sanitized_text"] == payload.replace(inputs[-1], secrets.REDACT_MASK)
+    assert secrets._detectors() is detectors
+
+
+def test_duplicate_base64_tokens_scanned_once_and_cache_is_request_local(monkeypatch):
+    token = _encoded("password=Blue7!")
+    payload = json.dumps([token] * 50)
+    calls = []
+    collect_hits = secrets._collect_hits
+
+    def count(text):
+        calls.append(text)
+        return collect_hits(text)
+
+    monkeypatch.setattr(secrets, "_collect_hits", count)
+    for _ in range(2):
+        assert run(payload)["sanitized_text"] == payload.replace(token, secrets.REDACT_MASK)
+    assert calls == [payload, "password=Blue7!"] * 2
+
+
+@pytest.mark.parametrize(
+    ("secret", "detector"),
+    [
+        ("AKIAIOSFODNN7EXAMPLE", "AWS Access Key"),
+        ("AKC" + "0bCd5" * 5, "Artifactory Credentials"),
+        ("-----BEGIN RSA PRIVATE KEY-----", "Private Key"),
+        ("cloudant_pw=abbccddefghijkmnopqrstuv", "Cloudant Credentials"),
+        ("password=Blue7!", "Password Field"),
+    ],
+)
+def test_multiline_prefilter_finds_secrets_inside_encoded_logs(secret, detector):
+    lines = [f"line {n} received" for n in range(100)]
+    lines[53] = secret
+    log = "\r\n".join(lines)
+    assert run(log)["details"]["secrets"] == [{"type": detector, "line": 54}]
+    result = run(_encoded(log))
+    assert result["details"]["secrets"] == [{"type": detector, "line": 1}]
+    assert result["sanitized_text"] == secrets.REDACT_MASK
