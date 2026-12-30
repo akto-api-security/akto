@@ -18,6 +18,7 @@ os.environ["DEVICE_ID"] = "test-device"
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "shared")]
 
 import akto_copilot_common as common  # noqa: E402
+import akto_ingestion_utility as ingestion  # noqa: E402
 
 LOG = logging.getLogger("test")
 
@@ -151,6 +152,91 @@ class VSCodeModelTest(unittest.TestCase):
         self.pick("copilot/claude-haiku-4.5")
         sent = self.run_prompt_hook({"sessionId": self.chat, "prompt": "hi"})
         self.assertEqual([h.get("x-akto-installer-model") for h in sent], [None, None])
+
+
+class VSCodeAgentChatModelTest(unittest.TestCase):
+    """VS Code's agent chats send the Copilot CLI payload and save their picker under a key of their own."""
+    count = 0
+
+    def setUp(self):
+        self.user = tempfile.mkdtemp()
+        self.home = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.user, "globalStorage"))
+        for patch in (mock.patch.object(common, "_vscode_user_dir", lambda: self.user),
+                      mock.patch.dict(os.environ, {"COPILOT_HOME": self.home})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        if os.path.exists(ingestion.SESSION_STATE_PATH):  # the picker row is shared by every chat
+            with open(ingestion.SESSION_STATE_PATH, encoding="utf-8") as f:
+                state = json.load(f)
+            state.pop("vscode_agent_picker", None)
+            with open(ingestion.SESSION_STATE_PATH, "w", encoding="utf-8") as f:
+                json.dump(state, f)
+        VSCodeAgentChatModelTest.count += 1
+        self.chat = self.session(f"agent-chat-{self.count}")
+
+    def session(self, session_id, client="vscode-agent-host", model_change=None):
+        folder = os.path.join(self.home, "session-state", session_id)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "workspace.yaml"), "w", encoding="utf-8") as f:
+            f.write(f"id: {session_id}\nclient_name: {client}\nlast_client_name: {client}\n")
+        events = [{"type": "session.start", "data": {"selectedModel": "ollama/Ollama/claude-haiku-4.5:latest"}}]
+        if model_change:
+            events.append({"type": "session.model_change", "data": {"newModel": model_change}})
+        with open(os.path.join(folder, "events.jsonl"), "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(e) + "\n" for e in events)
+        return session_id
+
+    def pick(self, model):
+        db = sqlite3.connect(os.path.join(self.user, "globalStorage", "state.vscdb"))
+        db.execute("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+        db.execute("INSERT INTO ItemTable VALUES (?, ?)", (common.AGENT_HOST_PICKER_KEY, "agent-host-copilotcli:" + model))
+        db.commit()
+        db.close()
+
+    def model(self, prompt_id, chat=None):
+        return common.vscode_agent_chat_model(chat or self.chat, prompt_id, LOG)
+
+    def test_switch_missing_from_the_transcript(self):
+        """Picked qwen, sent at once: the transcript still names Haiku."""
+        self.pick("ollama/Ollama/claude-haiku-4.5:latest")
+        self.assertEqual(self.model("1"), "ollama/Ollama/claude-haiku-4.5:latest")
+        self.pick("ollama/Ollama/qwen2.5:0.5b")
+        self.assertEqual(self.model("2"), "ollama/Ollama/qwen2.5:0.5b")
+        self.assertEqual(self.model("2"), "ollama/Ollama/qwen2.5:0.5b")  # hooks installed twice: the second run agrees
+        self.assertEqual(self.model("3"), "")  # the next prompt: the transcript has the switch by then
+
+    def test_pick_counts_for_one_chat_only(self):
+        other = self.session(f"other-{self.count}")
+        self.pick("ollama/Ollama/qwen2.5:0.5b")
+        self.assertEqual(self.model("1"), "ollama/Ollama/qwen2.5:0.5b")
+        self.assertEqual(self.model("2", other), "")  # a chat that did not change its model keeps its transcript
+
+    def test_auto_and_missing_picker_use_the_transcript(self):
+        self.assertEqual(self.model("1"), "")
+        self.pick("auto")
+        self.assertEqual(self.model("2"), "")
+
+    def test_copilot_cli_session_ignores_the_picker(self):
+        cli = self.session(f"cli-{self.count}", client="github/cli")
+        self.pick("ollama/Ollama/qwen2.5:0.5b")
+        self.assertEqual(self.model("1", cli), "")
+
+    def test_prompt_hook_sends_the_picked_model(self):
+        self.pick("ollama/Ollama/qwen2.5:0.5b")
+        hook = load("akto-validate-prompt")
+        sent = []
+
+        def post(url, payload, logger):
+            sent.append(json.loads(payload["requestHeaders"]))
+            return {}
+
+        event = {"sessionId": self.chat, "prompt": "hi", "timestamp": 1798644844500, "cwd": self.home}
+        with mock.patch.object(hook, "post_to_akto", post), mock.patch.object(hook, "send_heartbeat"), \
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(event))):
+            with self.assertRaises(SystemExit):
+                hook.main()
+        self.assertEqual([h.get("x-akto-installer-model") for h in sent], ["ollama/Ollama/qwen2.5:0.5b"] * 2)
 
 
 if __name__ == "__main__":

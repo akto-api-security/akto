@@ -14,9 +14,9 @@ from akto_machine_id import get_machine_id, get_username
 from akto_heartbeat import send_heartbeat
 
 try:
-    from akto_copilot_common import vscode_model
+    from akto_copilot_common import vscode_model, vscode_agent_chat_model
 except ImportError:  # Older installs copied the hooks without it; they keep working, without VS Code's model.
-    vscode_model = None
+    vscode_model = vscode_agent_chat_model = None
 
 # Configuration
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -473,6 +473,9 @@ def main():
     message_id = advance_message_turn(log_dir, session_id, logger)
     cfg["session_headers"] = session_headers(session_id, message_id)
     model = vscode_model(session_id, logger, new_prompt=True) if cfg["is_vscode"] and vscode_model else ""
+    # VS Code's agent chats send the Copilot CLI payload, and a model just picked can be missing from the transcript.
+    prompt_id = str(input_data.get("timestamp") or "")
+    model = model or (vscode_agent_chat_model(session_id, prompt_id, logger) if vscode_agent_chat_model else "")
     model = model or transcript_model(input_data, session_id)
     if model:
         # Same header the other agents send, so a model policy can match Copilot traffic too.

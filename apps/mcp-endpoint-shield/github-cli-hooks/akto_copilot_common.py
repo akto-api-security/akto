@@ -158,7 +158,14 @@ def _vscode_user_dir() -> str:
     return max(found)[1] if found else ""
 
 
-def _vscode_picker(user_dir: str, logger: logging.Logger) -> str:
+VSCODE_PICKER_KEY = "chat.currentLanguageModel.panel"
+# VS Code's agent chats run on the Copilot CLI runtime and keep their picker under a key of their own,
+# saved as "agent-host-copilotcli:<model>": "agent-host-copilotcli:auto", "agent-host-copilotcli:ollama/Ollama/qwen2.5:0.5b".
+AGENT_HOST_PICKER_KEY = "chat.currentLanguageModel.panel.agent-host-copilotcli"
+AGENT_HOST_PICKER_PREFIX = "agent-host-copilotcli:"
+
+
+def _vscode_picker(user_dir: str, logger: logging.Logger, key: str = VSCODE_PICKER_KEY) -> str:
     """The model picked last in any VS Code window, as VS Code saves it: "copilot/auto", "copilot/gpt-6-luna"."""
     if not user_dir or sqlite3 is None:
         return ""
@@ -166,7 +173,7 @@ def _vscode_picker(user_dir: str, logger: logging.Logger) -> str:
     try:
         db = sqlite3.connect(uri, uri=True, timeout=0.5)
         try:
-            row = db.execute("SELECT value FROM ItemTable WHERE key = 'chat.currentLanguageModel.panel'").fetchone()
+            row = db.execute("SELECT value FROM ItemTable WHERE key = ?", (key,)).fetchone()
         finally:
             db.close()
     except sqlite3.Error as e:
@@ -218,6 +225,46 @@ def vscode_model(session_id: str, logger: logging.Logger, new_prompt: bool = Fal
         return _model_id(model) or ""
     except Exception as e:  # Without a model the prompt is still checked, only not by model.
         logger.warning(f"Could not find the VS Code model: {e}")
+        return ""
+
+
+def _is_vscode_agent_chat(session_id: str) -> bool:
+    """True when VS Code's agent chat, not the Copilot CLI, started this session (its workspace.yaml says so)."""
+    path = os.path.join(os.path.expanduser(os.getenv("COPILOT_HOME") or "~/.copilot"),
+                        "session-state", session_id, "workspace.yaml")
+    try:
+        with open(path, encoding="utf-8", errors="replace") as workspace:
+            return any(line.split(":", 1)[-1].strip() == "vscode-agent-host"
+                       for line in workspace if line.startswith("client_name:"))
+    except OSError:
+        return False
+
+
+def vscode_agent_chat_model(session_id: str, prompt_id: str, logger: logging.Logger) -> str:
+    """For the prompt hook of a VS Code agent chat: the model just picked in VS Code, "" to use the transcript.
+
+    VS Code hands a picker change to the runtime only when the prompt is sent, and the runtime writes it to the
+    transcript about 0.1 s later, which can be after this hook reads it. VS Code saves the picker as soon as it
+    is picked. The picker is shared by every chat, so it counts only for the first prompt sent from any VS Code
+    agent chat after it changed; otherwise the transcript, written by then, names this chat's model.
+    prompt_id (the hook input's timestamp) lets a second run of the hook for the same prompt agree."""
+    try:
+        if not session_id or not _is_vscode_agent_chat(session_id):
+            return ""
+        picker = _vscode_picker(_vscode_user_dir(), logger, AGENT_HOST_PICKER_KEY)
+        if not picker:
+            return ""
+        last_key = "vscode_agent_picker"  # a row of its own: a session's row is sent as headers
+        last = load_session_state(last_key, logger)
+        if picker == last.get("model"):
+            if (last.get("session"), last.get("prompt")) != (session_id, prompt_id):
+                return ""
+        else:
+            save_session_state(last_key, {"model": picker, "session": session_id, "prompt": prompt_id}, logger)
+        model = picker[len(AGENT_HOST_PICKER_PREFIX):] if picker.startswith(AGENT_HOST_PICKER_PREFIX) else picker
+        return "" if model.strip().lower() == "auto" else (_model_id(model) or "")
+    except Exception as e:  # Without it the transcript still names the model.
+        logger.warning(f"Could not read the VS Code agent chat model: {e}")
         return ""
 
 
