@@ -35,6 +35,15 @@ _AUTHORIZATION = re.compile(r"\s*(bearer|basic)[ \t]+(\S+)\s*", re.I)
 _ASSIGNMENT = re.compile(r"^[ \t]*(?:export[ \t]+)?([a-z][a-z0-9_-]*)[ \t]*[:=][ \t]*(\S[^\r\n]*)", re.I | re.M)
 _PLACEHOLDER = re.compile(r"\$\{[^}]+\}|\$[A-Za-z_]\w*|<[^<>]+>|\{\{[^}]+\}\}|\[(?:[\w]+_)?REDACTED\]|\*{3,}", re.I)
 _PLACEHOLDER_WORDS = {"null", "none", "redacted", "string", "required", "optional", "true", "false", "example"}
+# Config and infrastructure snippets often point to a key instead of supplying it.
+_KEY_REFERENCE = re.compile(
+    # Limit dotted references to configuration namespaces or key-like members.
+    # A literal token can itself contain dot-separated components.
+    r"(?i:settings|config|var|local|env|secrets)(?:\.[A-Za-z_]\w*)+"
+    r"|(?:[A-Za-z_]\w*\.)+(?i:\w*(?:key|secret))"
+    r"|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:secret|key)"  # named resource
+    r"|\S+\.(?i:pem|key|p12|pfx|ppk|der|jks)"  # key file, optionally with a path
+)
 _FIELD_TYPES = {
     "password": "Password Field",
     "passwd": "Password Field",
@@ -98,6 +107,9 @@ def canonical_base64(value: str) -> bytes | None:
 def _credential_value(kind: str, value: str) -> str:
     if kind == "Authorization Credential":
         return _authorization_value(value)
+    if kind in {"Secret Key Field", "Signing Secret Field", "Private Key Field"}:
+        if _KEY_REFERENCE.fullmatch(value.strip()):
+            return ""
     # Storage and account keys can also be object paths or identifiers.
     if kind in {"Storage Key Field", "Account Key Field"}:
         if len(value) < 32 or re.fullmatch(r"[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}", value, re.I):

@@ -755,3 +755,76 @@ def test_wrapped_urlsafe_utf8_character_spanning_rows():
     token = base64.urlsafe_b64encode(("x" * 56 + "🌍\npassword=Blue7!").encode()).decode().rstrip("=")
     text = json.dumps({"file": token[:76] + "\n" + token[76:]})
     assert json.loads(run(text)["sanitized_text"]) == {"file": secrets.REDACT_MASK}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "secret_key = settings.SECRET_KEY",
+        "secret_key = var.secret_key",
+        "secretKey: my-app-secret",
+        "private_key: id_rsa.pem",
+        '{"private_key":"keys/deploy.pem"}',
+        '{"signingSecret":"config.webhook.secret"}',
+        "private_key = /run/secrets/deploy.key",
+    ],
+)
+def test_key_references_do_not_trigger_field_alerts(text):
+    for payload in (text, _encoded(text)):
+        result = run(payload)
+        assert result["is_valid"]
+        assert result["sanitized_text"] == payload
+
+
+def test_key_reference_exceptions_do_not_apply_to_existing_credentials():
+    result = run('{"api_key":"settings.API_KEY","password":"my-app-secret"}')
+    assert result["details"]["types"] == ["API Key Field", "Password Field"]
+    assert json.loads(result["sanitized_text"]) == {"api_key": secrets.REDACT_MASK, "password": secrets.REDACT_MASK}
+
+
+def test_key_reference_does_not_exempt_other_literals():
+    text = json.dumps(
+        {"private_key": "keys/deploy.pem", "secret_key": "Ab7.x9Y.Z21", "signing_secret": "whsec_a28Qp7K"}
+    )
+    result = run(text)
+    assert result["details"]["types"] == ["Secret Key Field", "Signing Secret Field"]
+    assert json.loads(result["sanitized_text"]) == {
+        "private_key": "keys/deploy.pem",
+        "secret_key": secrets.REDACT_MASK,
+        "signing_secret": secrets.REDACT_MASK,
+    }
+
+
+@pytest.mark.parametrize("width", [64, 76])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("split", [False, True])
+def test_nested_json_and_indented_yaml_mask_every_wrapped_row(width, newline, split):
+    prefix = "x" * (width * 3 // 4 - 9 if split else 3)
+    token = _encoded(prefix + "\nAKIAIOSFODNN7EXAMPLE\n" + "y" * 85)
+    rows = [token[i : i + width] for i in range(0, len(token), width)]
+
+    def nested(value):
+        return json.dumps({"body": json.dumps({"data": value, "other": "keep"})})
+
+    def yaml(value):
+        return f"file: |{newline}    {value}{newline}other: keep"
+
+    for payload, expected, line in [
+        (nested(newline.join(rows)), nested(secrets.REDACT_MASK), 1),
+        (yaml((newline + "    ").join(rows)), yaml(secrets.REDACT_MASK), 2),
+    ]:
+        result = run(payload)
+        assert result["details"]["secrets"] == [{"type": "AWS Access Key", "line": line}]
+        assert result["sanitized_text"] == expected
+
+
+def test_benign_wrapped_attachments_stay_intact_in_nested_json_and_yaml():
+    token = _encoded(_PUBLIC_DATA)
+    rows = [token[i : i + 76] for i in range(0, len(token), 76)]
+    for text in (
+        json.dumps({"body": json.dumps({"file": "\n".join(rows)})}),
+        "file: |\n  " + "\n  ".join(rows),
+    ):
+        result = run(text)
+        assert result["is_valid"]
+        assert result["sanitized_text"] == text

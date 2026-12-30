@@ -73,7 +73,9 @@ _MAX_ENCODED_CHARS = 1 << 20
 # Bound detector dispatch and cache size even for a flood of tiny, distinct inputs.
 _MAX_DECODED_SCANS = 4096
 _UTF8_CONTINUATIONS = bytes(range(0x80, 0xC0))
-_LINE_BREAK = re.compile(r"\r?\n|\\(?:r\\)?n")
+# Match the raw spelling so masking covers the same rows in indented blocks,
+# JSON strings and JSON strings nested inside a tool result.
+_LINE_BREAK = re.compile(r"(?:\r?\n|\\(?:r\\)?n|\\\\(?:r\\\\)?n)[ \t]*")
 # Mail and PEM wrapping. Only consume complete, unpadded rows followed by
 # another row, including escaped line breaks inside JSON strings.
 _WRAPPED = {
