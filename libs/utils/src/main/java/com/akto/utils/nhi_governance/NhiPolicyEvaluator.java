@@ -38,7 +38,7 @@ public final class NhiPolicyEvaluator {
     private NhiPolicyEvaluator() {}
 
     public static void evaluate(NhiIdentity identity) {
-        if (identity == null || identity.getId() == null) return;
+        if (identity == null || identity.getId() == null || removedFromAzure(identity)) return;
 
         // Pin contextSource so AccountsContextDaoWithContextSource reads/writes land in the right shard.
         GlobalEnums.CONTEXT_SOURCE prev = Context.contextSource.get();
@@ -79,6 +79,11 @@ public final class NhiPolicyEvaluator {
         } finally {
             Context.contextSource.set(prev);
         }
+    }
+
+    public static boolean removedFromAzure(NhiIdentity identity) {
+        return "AZURE_FOUNDRY".equals(identity.getSourceType()) && identity.getMetadata() != null
+                && "Removed".equals(identity.getMetadata().get("credentialStatus"));
     }
 
     public static int reportedRotation(NhiIdentity identity) {
