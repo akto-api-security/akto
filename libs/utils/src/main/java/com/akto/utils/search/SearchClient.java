@@ -94,24 +94,10 @@ public abstract class SearchClient {
      *  - sessionsLimit == 0: top-500-by-latest-activity summary, used by summary cards.
      *  - sessionsLimit  > 0: cursor-paginated (sessionsAfterKey), used by the sessions table.
      */
-    public SessionsResult fetchSessions(
-        int accountId, long startMs, long endMs, String searchString,
-        Map<String, List<String>> filters, Boolean atlasTrafficFilter,
-        int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent) {
-        return fetchSessions(accountId, startMs, endMs, searchString, filters, atlasTrafficFilter,
-                sessionsLimit, sessionsAfterKey, includeTracesContent, 0);
-    }
-
     public abstract SessionsResult fetchSessions(
         int accountId, long startMs, long endMs, String searchString,
         Map<String, List<String>> filters, Boolean atlasTrafficFilter,
-        int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent, int userSortOrder);
-
-    protected static java.util.Comparator<String> sessionUserOrder(Map<String, String> owners, int direction) {
-        return java.util.Comparator.comparing((String id) -> owners.getOrDefault(id, "").toLowerCase(java.util.Locale.ROOT),
-                direction < 0 ? java.util.Comparator.naturalOrder() : java.util.Comparator.reverseOrder())
-                .thenComparing(java.util.Comparator.naturalOrder());
-    }
+        int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent);
 
     public abstract List<Map<String, Object>> fetchMessages(
         int accountId, long startMs, long endMs,
@@ -395,13 +381,22 @@ public abstract class SearchClient {
 
     // ── Shared, backend-agnostic helpers ───────────────────────────────────────
 
+    /**
+     * Mirrors GroupByTimeRange.groupByAllRange logic for sparkline bucketing.
+     * ≤ 12 days → fine-grained (actual range / 12, min 1 h)
+     * ≤ 84 days → weekly (7 d)
+     * > 84 days → monthly (30 d)
+     * Returns interval in milliseconds; caller computes histStart = endMs - 12*interval.
+     */
     protected static long sparklineIntervalMs(long startMs, long endMs) {
-        long span = endMs - startMs;
-        long day = 86_400_000L;
-        long days = span / day;
-        long minimum = days <= 12 ? 3_600_000L : days <= 84 ? 7 * day : 30 * day;
-        // The chart keeps 12 aligned buckets. Their first and last starts are 11 intervals apart.
-        return Math.max(minimum, (span + 10) / 11);
+        long daysBetween = (endMs - startMs) / (24 * 3600 * 1000L);
+        if (daysBetween <= 12) {
+            return Math.max(3_600_000L, (endMs - startMs) / 12);
+        } else if (daysBetween <= 84) {
+            return 7L * 24 * 3600 * 1000;   // 1 week
+        } else {
+            return 30L * 24 * 3600 * 1000;  // ~1 month
+        }
     }
 
     @SuppressWarnings("unchecked")

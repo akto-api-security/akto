@@ -110,7 +110,7 @@ public class AzureDataExplorerClient extends SearchClient {
     @Override
     public SessionsResult fetchSessions(int accountId, long startMs, long endMs, String searchString,
                                          Map<String, List<String>> filters, Boolean atlasTrafficFilter,
-                                         int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent, int userSortOrder) {
+                                         int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent) {
         List<Map<String, Object>> sessions = new ArrayList<>();
         String nextAfterKey = null;
         long totalSessions = 0;
@@ -128,7 +128,7 @@ public class AzureDataExplorerClient extends SearchClient {
                     catch (NumberFormatException ignored) {}
                 }
                 pageOffset = Math.max(0, Math.min(pageOffset, SESSIONS_PAGINATED_CAP));
-                fetchSize = userSortOrder != 0 ? SESSIONS_PAGINATED_CAP : Math.min(pageOffset + pageSize, SESSIONS_PAGINATED_CAP);
+                fetchSize = Math.min(pageOffset + pageSize, SESSIONS_PAGINATED_CAP);
             } else {
                 fetchSize = SESSIONS_SUMMARY_SIZE;
             }
@@ -153,13 +153,6 @@ public class AzureDataExplorerClient extends SearchClient {
             }
 
             List<String> orderedIds = new ArrayList<>(rows.keySet());
-            if (sessionsLimit > 0 && userSortOrder != 0) {
-                attachFilteredFirstHit(where, groupField, rows.keySet(), rows, false);
-                Map<String, String> owners = new HashMap<>();
-                rows.forEach((id, row) -> owners.put(id, (String) row.getOrDefault(AgentQueryRecord.F_USER_NAME, "")));
-                owners.values().removeIf(java.util.Objects::isNull);
-                orderedIds.sort(sessionUserOrder(owners, userSortOrder));
-            }
             if (sessionsLimit > 0) {
                 int fromIdx = Math.min(pageOffset, orderedIds.size());
                 int toIdx   = Math.min(pageOffset + pageSize, orderedIds.size());

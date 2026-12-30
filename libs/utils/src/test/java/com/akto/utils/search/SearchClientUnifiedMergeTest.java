@@ -319,7 +319,7 @@ public class SearchClientUnifiedMergeTest {
         @Override
         public SessionsResult fetchSessions(int accountId, long startMs, long endMs, String searchString,
                 Map<String, List<String>> filters, Boolean atlasTrafficFilter,
-                int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent, int userSortOrder) {
+                int sessionsLimit, String sessionsAfterKey, boolean includeTracesContent) {
             if (sessionsThrow) throw new IllegalStateException("boom");
             if (sessionsDelayMs > 0) {
                 try { Thread.sleep(sessionsDelayMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }

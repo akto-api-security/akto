@@ -119,8 +119,7 @@ public class LLMObservabilityAction extends UserAction {
                 buildMultiFilters(true), resolveContextAtlasFilter(),
                 // The search client allows deeper pages for the unified view's internal merge;
                 // this public endpoint keeps the 100-row ceiling it always had.
-                Math.min(sessionsLimit, 100), sessionsAfterKey, isUserRoleAdmin(),
-                AgentQueryRecord.F_USER_NAME.equals(sortKey) ? (sortOrder == -1 ? -1 : 1) : 0);
+                Math.min(sessionsLimit, 100), sessionsAfterKey, isUserRoleAdmin());
 
             sessions      = result.sessions;
             nextAfterKey  = result.nextAfterKey;

@@ -202,11 +202,7 @@ const shortTimeCol = (field, headerName = "Time") => ({
 // Sessions table — one row per session (traces grouped on session id).
 export const SESSION_COLUMN_DEFS = [
     leadIdCol("Session", "sessionIdentifier"),
-    userCol(150, { ...SET_FILTER, comparator: (a, b) => {
-        const first = (a || "").toLowerCase();
-        const second = (b || "").toLowerCase();
-        return first < second ? -1 : first > second ? 1 : 0;
-    } }),
+    userCol(150, { ...SET_FILTER, sortable: false }),
     {
         headerName: "Model",
         field: "_models",
