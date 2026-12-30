@@ -41,7 +41,7 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
     const { canCall } = usePermissions();
     const canChat = canCall('api/chatAndStore');
     // Conversation state
-    const [conversationId, setConversationId] = useState(existingConversationId || null);
+    const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
     const [conversationTitle, setConversationTitle] = useState(null);
     const [completedStreamingMessages, setCompletedStreamingMessages] = useState(new Set());
@@ -69,7 +69,8 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
         }
         let cancelled = false;
         shownConversationIdRef.current = existingConversationId;
-        setConversationId(existingConversationId);
+        setConversationId(null);
+        setFollowUpValue('');
         setMessages([]);
         setConversationTitle(null);
         setCompletedStreamingMessages(new Set());
@@ -84,6 +85,7 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
                     setError('This conversation could not be found. It may have been deleted.');
                     return;
                 }
+                setConversationId(existingConversationId);
                 setMessages(toChatMessages(conversation));
             })
             .catch((err) => {
@@ -96,7 +98,10 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
             });
 
         // Ignore this response if another conversation is selected before it arrives
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            if (shownConversationIdRef.current === existingConversationId) shownConversationIdRef.current = null;
+        };
     }, [existingConversationId]);
 
     // Start a new conversation from the query asked on the home page
@@ -119,8 +124,8 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
     // Auto-focus input on keypress
     useEffect(() => {
         const handleKeyDown = (e) => {
-            // Ignore if user is already typing in an input/textarea
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
+            // Preserve keyboard activation on interactive controls
+            if (e.target.closest?.('input, textarea, button, a, [contenteditable="true"]')) {
                 return;
             }
 
@@ -294,7 +299,7 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
                     onChange={setFollowUpValue}
                     onSubmit={() => handleFollowUpSubmit(followUpValue)}
                     placeholder={canChat ? "Ask a follow up..." : NO_PERMISSION_REASON}
-                    disabled={!canChat}
+                    disabled={!canChat || !conversationId || isConversationLoading}
                     isStreaming={isStreaming}
                     isFixed={true}
                     centerAlign={true}

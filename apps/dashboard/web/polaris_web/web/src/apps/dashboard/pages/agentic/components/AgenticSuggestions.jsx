@@ -1,4 +1,4 @@
-import { Text, Box, HorizontalStack, VerticalStack } from '@shopify/polaris';
+import { Text, Box, VerticalStack } from '@shopify/polaris';
 
 function AgenticSuggestions({ onSuggestionClick, hide }) {
     const suggestions = [
@@ -7,47 +7,26 @@ function AgenticSuggestions({ onSuggestionClick, hide }) {
         'What attacks should I red-team against my agents first?'
     ];
 
-    const handleClick = (suggestion) => {
-        if (onSuggestionClick) {
-            onSuggestionClick(suggestion);
-        }
-    };
-
     return (
-        <HorizontalStack align="start">
-        <Box opacity={hide ? 0 : 1} visibility={hide ? 'hidden' : 'visible'} transition="opacity 0.3s ease, visibility 0.3s ease" pointerEvents={hide ? 'none' : 'auto'} paddingInlineEnd={"3"} paddingInlineStart={"3"}>
-            <Box>
+        <div style={{ visibility: hide ? 'hidden' : 'visible' }}>
+            <Box paddingInline="3">
                 <VerticalStack gap="1">
-                {suggestions.map((suggestion, index) => (
-                    <Box
-                        key={index}
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => handleClick(suggestion)}
-                    >
-                        <HorizontalStack gap="2">
-                            <Box style={{ width: '20px', height: '20px' }}>
-                                <img
-                                    src="/public/suggestion.svg"
-                                    alt="Suggestion"
-                                    style={{ width: '100%', height: '100%', display: 'block' }}
-                                />
-                            </Box>
-                            <Box>
-                                <Text
-                                    color="subdued"
-                                    variant="bodyMd"
-                                    fontWeight="regular"
-                                >
-                                    {suggestion}
-                                </Text>
-                            </Box>
-                        </HorizontalStack>
-                    </Box>
-                ))}
+                    {suggestions.map(suggestion => (
+                        <button
+                            type="button"
+                            key={suggestion}
+                            className="agentic-action"
+                            style={{ display: 'flex', gap: 8 }}
+                            disabled={hide}
+                            onClick={() => onSuggestionClick(suggestion)}
+                        >
+                            <img src="/public/suggestion.svg" alt="" width="20" height="20" />
+                            <Text as="span" color="subdued" variant="bodyMd">{suggestion}</Text>
+                        </button>
+                    ))}
                 </VerticalStack>
             </Box>
-        </Box>
-        </HorizontalStack>
+        </div>
     );
 }
 

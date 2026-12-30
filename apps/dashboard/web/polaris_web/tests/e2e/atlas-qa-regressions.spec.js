@@ -164,6 +164,8 @@ test.describe('Ask Akto history', () => {
     const viewAll = button(page, 'View all');
     await expect(viewAll).toBeVisible();
     await page.getByPlaceholder('How can I help you today?').fill('Unsent draft');
+    await page.keyboard.press('Tab');
+    await expect(button(page, 'Send message')).toBeFocused();
     // The contact support link can precede View all in the tab order.
     await page.keyboard.press('Tab');
     if (await page.getByRole('link', { name: /contact support/i }).and(page.locator(':focus')).count()) {
@@ -187,4 +189,140 @@ test.describe('Ask Akto history', () => {
     await expect(viewAll).toBeFocused();
     await expect(draft).toHaveValue('Unsent draft');
   });
+});
+
+test.describe('Ask Akto regression checks', () => {
+  const home = '/dashboard/ask-ai?category=ENDPOINT';
+  const history = [1, 2, 3].map(i => ({
+    _id: 'saved-' + i, title: 'Saved question ' + i, firstPrompt: 'Opening prompt ' + i,
+    conversationType: 'COMMAND_PALETTE', lastUpdatedAt: 1790000000 - i,
+  }));
+  const data = { history, total: 3, users: [] };
+  const draft = page => page.getByPlaceholder('How can I help you today?');
+  const send = page => button(page, 'Send message');
+
+  test.beforeEach(async ({ page }) => {
+    await mock(page, 'fetchHistory', data);
+    await mock(page, 'chatAndStore', { conversationId: 'created', title: 'Test', response: 'Test reply' });
+  });
+
+  test('Send submits once by keyboard and Back clears the submitted prompt', async ({ page }) => {
+    const messages = [];
+    page.on('request', req => {
+      if (req.url().endsWith('/api/chatAndStore')) messages.push(req.postDataJSON().message);
+    });
+    await page.goto(home);
+    await expect(send(page)).toBeDisabled();
+    await draft(page).fill('Test prompt');
+    await page.keyboard.press('Tab');
+    await expect(send(page)).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(page).toHaveURL(/conversation=created/);
+    await page.goBack();
+    await expect(draft(page)).toHaveValue('');
+    expect(messages).toEqual(['Test prompt']);
+  });
+
+  test('Tab reaches all starters and all recent cards, Enter opens a starter', async ({ page }) => {
+    await page.goto(home);
+    await button(page, 'View all').waitFor();
+    await draft(page).focus();
+    await page.keyboard.press('Tab');
+    if (await page.locator('a:focus').count()) await page.keyboard.press('Tab');
+    for (const name of [/Help me understand/, /Summarize my agentic/, /What attacks/, 'View all',
+      /Saved question 1/, /Saved question 2/, /Saved question 3/]) {
+      await expect(page.getByRole('button', { name })).toBeFocused();
+      await page.keyboard.press('Tab');
+    }
+    await button(page, /What attacks/).press('Enter');
+    await expect(page).toHaveURL(/conversation=created/);
+    await page.goBack();
+    await expect(draft(page)).toHaveValue('');
+  });
+
+  test('Space opens a recent card and missing conversations block follow-ups', async ({ page }) => {
+    await page.route('**/api/fetchHistory', route => route.request().postDataJSON().conversationId
+      ? route.fulfill({ json: { history: [] } }) : route.fallback());
+    await page.goto(home);
+    await button(page, /Saved question 2/).press('Space');
+    await expect(page).toHaveURL(/conversation=saved-2/);
+    await expect(page.getByText(/This conversation could not be found/)).toBeVisible();
+    await expect(page.getByPlaceholder('Ask a follow up...')).toBeDisabled();
+    await expect(send(page)).toBeDisabled();
+  });
+
+  test('An existing conversation accepts a follow-up after loading', async ({ page }) => {
+    await page.goto(home + '&conversation=saved-1');
+    const followUp = page.getByPlaceholder('Ask a follow up...');
+    await expect(followUp).toBeEnabled();
+    await followUp.fill('Follow up');
+    const request = page.waitForRequest('**/api/chatAndStore');
+    await send(page).press('Space');
+    expect((await request).postDataJSON()).toMatchObject({ conversationId: 'saved-1', message: 'Follow up' });
+  });
+
+  test('An empty successful history response still shows the empty state', async ({ page }) => {
+    await page.route('**/api/fetchHistory', route => route.request().postDataJSON().limit === 50
+      ? route.fulfill({ json: { history: [], total: 0 } }) : route.fallback());
+    await page.goto(home);
+    await button(page, 'View all').click();
+    await expect(page.getByText(/No conversations found/)).toBeVisible();
+    await expect(button(page, 'Retry')).toHaveCount(0);
+  });
+
+  test('Home and follow-up composers fit narrow screens', async ({ page }) => {
+    for (const url of [home, home + '&conversation=missing']) {
+      await mock(page, 'fetchHistory', { history: [] });
+      await page.goto(url);
+      for (const width of [1024, 768, 400, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        await expect(send(page)).toBeVisible();
+        for (const control of [send(page), page.getByPlaceholder(/How can I help|Ask a follow up/)]) {
+          const box = await control.boundingBox();
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+          expect(box.width).toBeGreaterThan(20);
+        }
+      }
+    }
+  });
+
+  test('Recent history failure keeps View all and Retry restores cards', async ({ page }) => {
+    let fail = true;
+    await page.route('**/api/fetchHistory', route => fail && route.request().postDataJSON().limit === 3
+      ? route.fulfill({ status: 500, json: {} }) : route.fallback());
+    await page.goto(home);
+    await expect(page.getByText(/Could not load recent conversations/)).toBeVisible();
+    await expect(button(page, 'View all')).toBeVisible();
+    fail = false;
+    await button(page, 'Retry').click();
+    await expect(button(page, /Saved question 1/)).toBeVisible();
+    await expect(button(page, 'Retry')).toHaveCount(0);
+  });
+
+  for (const failure of [422, 500, 'timeout']) {
+    test('Full history shows loading, retries ' + failure + ' and renders friendly types', async ({ page }) => {
+      let release;
+      const pending = new Promise(resolve => { release = resolve; });
+      let fail = true;
+      await page.route('**/api/fetchHistory', async route => {
+        if (route.request().postDataJSON().limit !== 50 || !fail) return route.fallback();
+        await pending;
+        return failure === 'timeout' ? route.abort('timedout') : route.fulfill({ status: failure, json: {} });
+      });
+      await page.goto(home);
+      await button(page, 'View all').click();
+      const drawer = page.locator('.flyLayout.show');
+      await expect(drawer.getByText(/Loading conversations/)).toBeVisible();
+      await expect(drawer.getByText(/No conversations found/)).toHaveCount(0);
+      release();
+      await expect(drawer.getByText(/Could not load conversations/)).toBeVisible();
+      await expect(drawer.getByText(/No conversations found/)).toHaveCount(0);
+      fail = false;
+      await button(drawer, 'Retry').click();
+      await expect(drawer.getByText('Opening prompt 1', { exact: true })).toBeVisible();
+      await expect(drawer.getByText('Command palette').first()).toBeVisible();
+      await expect(button(drawer, 'Retry')).toHaveCount(0);
+    });
+  }
 });
