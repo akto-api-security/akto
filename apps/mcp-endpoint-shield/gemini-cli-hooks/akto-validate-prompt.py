@@ -10,6 +10,7 @@ import time
 import urllib.request
 from typing import Any, Dict, Optional, Set, Tuple, Union
 from akto_machine_id import get_machine_id, get_username
+from akto_ingestion_utility import remember_session_model
 
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.gemini/akto/chat-logs"))
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -123,11 +124,15 @@ def build_akto_request(
     device_id = os.getenv("DEVICE_ID") or get_machine_id()
     host = GEMINI_API_URL.replace("https://", "").replace("http://", "")
 
-    request_headers = json.dumps({
+    req_hdr = {
         "host": host,
         "x-geminicli-hook": "BeforeModel",
         "content-type": "application/json"
-    })
+    }
+    if model:
+        # Same header the Claude and Cursor hooks send, so a model policy can match this request.
+        req_hdr["x-akto-installer-model"] = model
+    request_headers = json.dumps(req_hdr)
 
     response_headers = json.dumps({
         "x-geminicli-hook": "BeforeModel"
@@ -357,6 +362,8 @@ def main():
 
     prompt, model, streaming, session_metadata = extract_from_before_model(input_data)
     logger.info(f"BeforeModel: model={model or 'unknown'}, streaming={streaming}")
+    # BeforeTool carries no model: keep it on the session row so tool checks send it too.
+    remember_session_model(input_data, model, logger)
 
     if not prompt.strip():
         logger.info("Empty prompt, allowing")

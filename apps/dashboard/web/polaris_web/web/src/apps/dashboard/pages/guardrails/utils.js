@@ -130,6 +130,8 @@ export const buildGuardrailPolicyRequestObject = (guardrailData) => {
         negatedLlmServers: data.negatedLlmServers || false,
         blockedHosts: data.blockedHosts || [],
         blockedHostsAllowOnly: data.blockedHostsAllowOnly || false,
+        blockedModels: data.blockedModels || [],
+        blockedModelsAllowOnly: data.blockedModelsAllowOnly || false,
         blockPersonalAccounts: data.blockPersonalAccounts || false,
         blockPublicShare: data.blockPublicShare || false,
         ignorePhrases: data.ignorePhrases || [],

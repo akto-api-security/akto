@@ -60,3 +60,6 @@ COPY tests/ ./tests/
 CMD ["python3.13", "-m", "pytest", "-q"]
 
 FROM runtime AS production
+# pip stays in the test stage (it installs pytest) but is dropped here: nothing uses
+# it at runtime, and its vendored setuptools metadata (70.3.0) trips CVE-2025-47273.
+RUN python3.13 -m pip uninstall -y pip

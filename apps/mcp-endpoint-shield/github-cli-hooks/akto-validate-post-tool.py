@@ -153,6 +153,50 @@ def session_headers(session_id: str, message_id: str) -> Dict[str, str]:
     return headers
 
 
+def transcript_model(input_data: dict, session_id: str) -> str:
+    """The model this session will use next, read from its transcript (hooks don't carry it).
+    The user's choice (session.start or session.resume selectedModel, then each session.model_change newModel) wins;
+    when that is "auto", whichever came last: Auto's routing decision (session.auto_mode_resolved
+    chosenModel, written before the prompt hook runs) or the model of the last main-thread reply.
+    "" when unknown."""
+    path = input_data.get("transcript_path") or input_data.get("transcriptPath")
+    if not path and session_id:
+        path = os.path.join(os.getenv("COPILOT_HOME") or "~/.copilot", "session-state", session_id, "events.jsonl")
+    if not path:
+        return ""
+    selected = observed = ""
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as transcript:
+            for line in transcript:
+                if "odel" not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                data = entry.get("data") if isinstance(entry, dict) else None
+                if not isinstance(data, dict):
+                    continue
+                event = entry.get("type")
+                if event == "session.start":
+                    selected = str(data.get("selectedModel") or "").strip()
+                elif event == "session.resume":
+                    selected = str(data.get("selectedModel") or "").strip() or selected
+                elif event == "session.model_change":
+                    selected = str(data.get("newModel") or "").strip() or selected
+                elif event == "session.auto_mode_resolved":
+                    observed = str(data.get("chosenModel") or "").strip() or observed
+                elif event in ("assistant.message", "assistant.usage") and not (
+                        entry.get("agentId") or data.get("agentId") or data.get("parentToolCallId")):
+                    observed = str(data.get("model") or "").strip() or observed
+    except (OSError, UnicodeError):
+        return ""
+    for model in (selected, observed):
+        if model and model.lower() not in ("auto", "unknown", "unknown-model", "<synthetic>"):
+            return model
+    return ""
+
+
 def current_message_turn(log_dir: str, session_id: str, logger) -> str:
     """Reads back the turn id the prompt hook opened, without advancing it."""
     return _load_session_row(log_dir, session_id, logger).get("current_message_id", "")
@@ -593,6 +637,9 @@ def main():
     session_id = str(input_data.get("session_id") or input_data.get("sessionId") or "")
     message_id = current_message_turn(log_dir, session_id, logger)
     cfg["session_headers"] = session_headers(session_id, message_id)
+    model = transcript_model(input_data, session_id)
+    if model:
+        cfg["session_headers"]["x-akto-installer-model"] = model
 
     logger.info(f"=== Post-Tool Use Hook - Connector: {connector}, Mode: {MODE}, Sync: {AKTO_SYNC_MODE} ===")
 

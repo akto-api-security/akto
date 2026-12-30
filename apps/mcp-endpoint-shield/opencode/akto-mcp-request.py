@@ -50,6 +50,15 @@ MCP_INGEST_PATH = os.getenv("MCP_INGEST_PATH", "/mcp")
 SSL_VERIFY = os.getenv("SSL_VERIFY", "true").lower() == "true"
 
 
+# The session's model, sent by the plugin (OpenCode's tool hooks carry none). Set once in main().
+SESSION_MODEL = ""
+
+
+def model_header() -> Dict[str, str]:
+    """Same header the other agents send, so a model policy can match OpenCode tool calls too."""
+    return {"x-akto-installer-model": SESSION_MODEL} if SESSION_MODEL else {}
+
+
 def create_ssl_context():
     return ssl._create_unverified_context()
 
@@ -168,6 +177,7 @@ def build_validation_request(
     }
     if mcp_server_name:
         req_hdr["x-mcp-server"] = mcp_server_name
+    req_hdr.update(model_header())
 
     request_headers = json.dumps(req_hdr)
     response_headers = json.dumps({"x-opencode-hook": "PreToolUse"})
@@ -314,6 +324,8 @@ def main():
         logger.error(f"Invalid JSON input: {e}")
         sys.exit(0)
 
+    global SESSION_MODEL
+    SESSION_MODEL = str(input_data.get("model") or "").strip()
     tool_name = str(input_data.get("tool_name") or "")
     tool_input = input_data.get("tool_input") or {}
 

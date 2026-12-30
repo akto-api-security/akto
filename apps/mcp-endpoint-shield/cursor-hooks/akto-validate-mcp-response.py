@@ -13,6 +13,7 @@ import urllib.request
 from typing import Any, Dict, Union
 
 from akto_machine_id import get_machine_id, get_username
+from akto_ingestion_utility import cursor_model_id
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.cursor/akto/mcp-logs"))
@@ -292,7 +293,7 @@ def mcp_mirror_host(mcp_server_name: str) -> str:
     return f"{DEVICE_ID}.{AKTO_CONNECTOR_VALUE}.{mcp_server_name}"
 
 
-def build_ingestion_payload(tool_name: str, tool_input_obj: Any, tool_response_obj: Any, mcp_server_name: str) -> Dict[str, Any]:
+def build_ingestion_payload(tool_name: str, tool_input_obj: Any, tool_response_obj: Any, mcp_server_name: str, model: str = None) -> Dict[str, Any]:
     """Build the request body for data ingestion.
     Wraps the MCP tool call + result in JSON-RPC 2.0 envelopes on path /mcp so Akto
     classifies this as MCP traffic."""
@@ -310,12 +311,15 @@ def build_ingestion_payload(tool_name: str, tool_input_obj: Any, tool_response_o
     host = mcp_mirror_host(mcp_server_name)
 
     # Build request headers as JSON string
-    request_headers = json.dumps({
+    req_hdr = {
         "host": host,
         "x-cursor-hook": "afterMCPExecution",
         "x-mcp-server": mcp_server_name,
         "content-type": "application/json"
-    })
+    }
+    if model:
+        req_hdr["x-akto-installer-model"] = model
+    request_headers = json.dumps(req_hdr)
     response_headers = json.dumps({
         "x-cursor-hook": "afterMCPExecution",
         "content-type": "application/json"
@@ -355,7 +359,7 @@ def build_ingestion_payload(tool_name: str, tool_input_obj: Any, tool_response_o
     }
 
 
-def send_ingestion_data(tool_name: str, tool_input_obj: Any, tool_response_obj: Any, mcp_server_name: str):
+def send_ingestion_data(tool_name: str, tool_input_obj: Any, tool_response_obj: Any, mcp_server_name: str, model: str = None):
     if not tool_input_obj or not tool_response_obj:
         return
 
@@ -365,7 +369,7 @@ def send_ingestion_data(tool_name: str, tool_input_obj: Any, tool_response_obj: 
         logger.debug(f"Result: {json.dumps(tool_response_obj)[:500]}...")
 
     try:
-        request_body = build_ingestion_payload(tool_name, tool_input_obj, tool_response_obj, mcp_server_name)
+        request_body = build_ingestion_payload(tool_name, tool_input_obj, tool_response_obj, mcp_server_name, model)
         # response_guardrails=true asks Akto to evaluate response-side guardrails on the mirrored result.
         # afterMCPExecution is observe-only per Cursor docs, so we cannot block — but Akto can still alert
         # server-side based on the response_guardrails verdict.
@@ -425,7 +429,7 @@ def main():
         sys.exit(0)
 
     # Send data for ingestion (with response_guardrails=true so Akto evaluates the response)
-    send_ingestion_data(tool_name, tool_input_obj, tool_response_obj, mcp_server_name)
+    send_ingestion_data(tool_name, tool_input_obj, tool_response_obj, mcp_server_name, cursor_model_id(input_data))
 
     # After hooks must return empty JSON (cannot modify/block responses)
     logger.info("Response ingestion completed")

@@ -3,7 +3,7 @@ import { Badge, HorizontalStack, Icon, Text, Link, Tooltip } from "@shopify/pola
 import { LockMinor } from "@shopify/polaris-icons";
 import func from "@/util/func";
 import PermissionStore from "@/util/permissions";
-import { formatDurationMs, latencyColor, truncate } from "./constants";
+import { formatDurationMs, latencyColor, tokenTooltip, truncate } from "./constants";
 import { traceSummaryState } from "./utils";
 import { OsIcon } from "../agentic/DeviceEndpoints";
 import AssetIcon from "../agentic/AssetIcon";
@@ -163,7 +163,8 @@ export function TokensCell({ data }) {
     if (!data) return null;
     const input = Number(data._inputTokens ?? data.inputTokens ?? 0);
     const output = Number(data._outputTokens ?? data.outputTokens ?? 0);
-    return <Text variant="bodySm">{input.toLocaleString("en-US")} / {output.toLocaleString("en-US")}</Text>;
+    const text = <Text variant="bodySm">{input.toLocaleString("en-US")} / {output.toLocaleString("en-US")}</Text>;
+    return data.cachedInputTokens > 0 ? <Tooltip content={tokenTooltip(data.cachedInputTokens)}>{text}</Tooltip> : text;
 }
 
 // Derived duration, coloured by magnitude.

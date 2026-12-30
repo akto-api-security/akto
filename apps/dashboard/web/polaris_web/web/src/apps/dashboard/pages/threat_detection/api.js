@@ -253,6 +253,13 @@ const threatDetectionRequests = {
             data: {startTimestamp, endTimestamp, filters: filters || {}}
         })
     },
+    fetchGuardrailSkippedChecks(startTimestamp, endTimestamp, skip, limit) {
+        return request({
+            url: '/api/fetchGuardrailSkippedChecks',
+            method: 'post',
+            data: {startTimestamp, endTimestamp, skip, limit}
+        })
+    },
     fetchSensitiveParamsForEndpoints (urls) {
         return request({
             url: '/api/fetchSensitiveParamsForEndpoints',

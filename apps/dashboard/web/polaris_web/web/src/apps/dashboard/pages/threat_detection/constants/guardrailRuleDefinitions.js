@@ -733,6 +733,31 @@ This is **working as intended**. The host was blocked on purpose by your organis
 `
     },
 
+    // ─── Blocked Model ─────────────────────────────────────────────────────────
+    {
+        prefixes: ["BlockedModel", "blocked_model"],
+        capability: "blockedModels",
+        heading: "Blocked Model",
+        overview: [
+            {
+                heading: "What is this?",
+                body: "A prompt, tool call, model switch or inference request ran on an AI model that a guardrail policy does not allow - either the model is on the policy's blocked list, or the policy allows only certain models and this one is not among them. This is an intentional policy block, not a detected attack."
+            },
+            {
+                heading: "Why is it blocked?",
+                body: "Organisations restrict models to control cost, keep work on models approved by security and compliance review, or keep data away from providers they have not approved."
+            }
+        ],
+        remediation: `## No remediation needed
+
+This is **working as intended**. The model was blocked on purpose by your organisation's policy, so there is no threat to fix.
+
+### The only things worth doing
+- **If the model should be allowed**, an administrator can edit the policy under Guardrails → Model restrictions: remove the matching pattern, or add the model to the allowed models.
+- **If users keep hitting this block**, remind them which models are approved. In Claude Code, the user can switch with \`/model\`.
+`
+    },
+
     // ─── Blocked LLM (Audit Data → LLMs) ───────────────────────────────────────
     {
         prefixes: ["LLMAccessRejected"],
