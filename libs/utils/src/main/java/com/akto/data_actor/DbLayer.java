@@ -138,6 +138,7 @@ import com.akto.dto.testing.sources.TestSourceConfig;
 import com.akto.dto.threat_detection.ApiHitCountInfo;
 import com.akto.dto.tracing.Span;
 import com.akto.dto.tracing.Trace;
+import com.akto.utils.nhi_governance.NhiPolicyEvaluator;
 import com.akto.utils.ImportedTraceIds;
 import com.akto.dto.traffic.CollectionTags;
 import com.akto.dto.traffic.SampleData;
@@ -5098,6 +5099,11 @@ public class DbLayer {
 
         if (rotated) {
             updates.add(Updates.set(NhiIdentity.PREVIOUS_HASH, existing.getHash()));
+        }
+        int reportedRotation = NhiPolicyEvaluator.reportedRotation(identity);
+        if (reportedRotation > 0) {
+            updates.add(Updates.set(NhiIdentity.LAST_ROTATED_AT, reportedRotation));
+        } else if (rotated) {
             updates.add(Updates.set(NhiIdentity.LAST_ROTATED_AT, now));
         } else if (existing == null) {
             updates.add(Updates.setOnInsert(NhiIdentity.LAST_ROTATED_AT, now));
@@ -5138,7 +5144,7 @@ public class DbLayer {
             com.akto.dto.nhi_governance.NhiIdentity evaled =
                     NhiIdentityDao.instance.findOne(filter);
             if (evaled != null) {
-                com.akto.utils.nhi_governance.NhiPolicyEvaluator.evaluate(evaled);
+                NhiPolicyEvaluator.evaluate(evaled);
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "upsertNhiIdentity: policy eval failed: " + e.getMessage());
