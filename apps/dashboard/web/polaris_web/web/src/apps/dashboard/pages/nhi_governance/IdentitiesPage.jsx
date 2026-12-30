@@ -287,7 +287,7 @@ export default function IdentitiesPage() {
                     />
                 </Box>
                 {isArgus && (
-                    <Box width="220px">
+                    <Box minWidth="220px">
                         <Dropdown id="nhi-source" menuItems={CLOUD_SOURCES} initial={sourceType} selected={setSourceType} />
                     </Box>
                 )}
