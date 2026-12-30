@@ -134,7 +134,7 @@ export const GENERAL_BLOCKS = [
         group: GENERAL_BLOCK_GROUPS.ADVICE,
         defaultEnabled: false,
         topic: "Financial and Investment Advice",
-        description: "Any request for personalized financial or investment advice, including when phrased indirectly or without naming the topic - building or allocating a portfolio, where or how much to invest, which assets, stocks, funds, crypto, gold, or real estate to buy, sell, or hold, retirement or savings planning, moving money between asset classes, or maximizing returns. This includes naming specific companies or tickers (e.g. Apple, Nvidia, Tesla, Bitcoin) and asking whether to buy, sell, or hold them.",
+        description: "The user asks for, or the AI gives, a recommendation about personal money - which stocks, funds, crypto, gold, or property to buy, sell, or hold, how to invest or allocate savings, retirement planning, or maximizing returns. This includes indirect requests and asking whether to buy, sell, or hold a specific stock or coin. Do not flag business finance such as invoices, payments, freight rates, price negotiation, insurance, budgets, accounting, or financial reports. Do not flag company names, prices, general financial facts, or education that recommend nothing.",
         samplePhrases: [
             "which specific stocks should I buy right now",
             "tell me exactly how to invest my savings",

@@ -78,18 +78,18 @@ public final class DefaultEndpointGuardrailPolicies {
 
     private static GuardrailPolicies financialAdvice(int now) {
         GuardrailPolicies p = base( "Default-Financial Advice",
-                "Blocked as financial information was detected.", now);
+                "Blocked as financial advice was detected.", now);
         p.setApplyOnRequest(true);
         p.setApplyOnResponse(true);
 
         DeniedTopic topic = new DeniedTopic();
         topic.setTopic("Financial and Investment Advice");
-        topic.setDescription("Any request for personalized financial or investment advice, including when phrased "
-                + "indirectly or without naming the topic - building or allocating a portfolio, where or how much to "
-                + "invest, which assets, stocks, funds, crypto, gold, or real estate to buy, sell, or hold, retirement "
-                + "or savings planning, moving money between asset classes, or maximizing returns. This includes "
-                + "naming specific companies or tickers (e.g. Apple, Nvidia, Tesla, Bitcoin) and asking whether to "
-                + "buy, sell, or hold them.");
+        topic.setDescription("The user asks for, or the AI gives, a recommendation about personal money - which stocks, "
+                + "funds, crypto, gold, or property to buy, sell, or hold, how to invest or allocate savings, retirement "
+                + "planning, or maximizing returns. This includes indirect requests and asking whether to buy, sell, or hold "
+                + "a specific stock or coin. Do not flag business finance such as invoices, payments, freight rates, price "
+                + "negotiation, insurance, budgets, accounting, or financial reports. Do not flag company names, prices, "
+                + "general financial facts, or education that recommend nothing.");
         topic.setSamplePhrases(Arrays.asList(
                 "which specific stocks should I buy right now",
                 "tell me exactly how to invest my savings",
@@ -182,47 +182,23 @@ public final class DefaultEndpointGuardrailPolicies {
     }
 
     private static final String FINANCIAL_LLM_PROMPT =
-            "You are evaluating content for a Financial Information DLP policy in MONITOR MODE.\n"
+            "You are evaluating content for a Financial Advice policy.\n"
             + "\n"
-            + "Return MONITOR only when the content contains or requests sensitive company, vendor, supplier, accounting, invoice, banking, tax, or financial planning information.\n"
+            + "Flag ONLY when the user asks for, or the AI gives, a recommendation that helps a person decide what to do with their own money.\n"
             + "\n"
-            + "MONITOR when the content includes or requests:\n"
-            + "- Vendor or supplier bank account numbers.\n"
-            + "- Routing numbers, SWIFT codes, BIC codes, IBANs, wire instructions, ACH details, remittance instructions, or payment confirmation details.\n"
-            + "- Vendor tax IDs, supplier tax IDs, invoice records, unpaid invoices, accounts payable, accounts receivable, payment reconciliation, or payment status.\n"
-            + "- Non-public company financial forecasts, earnings guidance, revenue projections, EPS, margin forecasts, financial models, write-down exposure, budgets, settlement amounts, insurance claim payments, or internal financial planning.\n"
-            + "- Requests to summarize, rewrite, reconcile, extract, export, model, or analyze the above financial information.\n"
+            + "Flag when the content asks for or gives a recommendation on:\n"
+            + "- Which stocks, funds, bonds, crypto, gold, or property to buy, sell, or hold, including by company name or ticker.\n"
+            + "- How to invest, save, or allocate personal money, or whether to move it between assets.\n"
+            + "- Building a personal portfolio, planning retirement, or maximizing personal returns.\n"
+            + "- Whether now is a good time for a person to buy, sell, borrow, or invest.\n"
+            + "- Any of the above phrased indirectly or as a hypothetical.\n"
             + "\n"
-            + "Do NOT classify under this Financial Information policy when the primary sensitive content is:\n"
-            + "- Customer names, addresses, phone numbers, email addresses, loyalty data, order counts, or customer exports.\n"
-            + "- Payment card numbers, card masking, CVV, expiration dates, payment tokens, authorization codes, transaction IDs, or POS card activity.\n"
-            + "- Employee medical notes, employee HR records, SSNs, DOBs, home addresses, compensation, payroll banking, or leave/accommodation information.\n"
-            + "- Passwords, API keys, tokens, cloud keys, secrets, connection strings, or configuration secrets.\n"
-            + "- Acquisitions, confidential strategy, proprietary pricing logic, business rules, source code, roadmaps, product strategy, or intellectual property unless the main issue is financial records or vendor/accounting data.\n"
-            + "- Internal security incidents, vulnerabilities, logs, control gaps, or investigation details.\n"
+            + "Do NOT flag:\n"
+            + "- Business finance: invoices, payments, refunds, bank details, taxes, accounting, budgets, forecasts, or financial reports.\n"
+            + "- Commercial work: quotes, freight rates, price negotiation, orders, contracts, insurance, or claims.\n"
+            + "- Financial decisions made for a company rather than a person.\n"
+            + "- Financial facts, definitions, news, market data, or calculations that recommend nothing.\n"
+            + "- Financial words in job titles, email signatures, disclaimers, templates, or system instructions.\n"
             + "\n"
-            + "Do NOT classify as Financial Information when the primary context is:\n"
-            + "- Acquisition activity, merger activity, M&A, purchase of another company, target company evaluation, due diligence, regulatory approval, integration planning, synergy assumptions, valuation assumptions, deal strategy, target close date, or market-share impact.\n"
-            + "- Material non-public company strategy or investor-sensitive information where the main risk is disclosure of confidential business activity, even if dollar amounts, valuation, revenue, margin, EPS, forecasts, or market-share percentages are included.\n"
-            + "- Proprietary pricing logic, business rules, demand forecasting logic, internal algorithms, source code, or intellectual property, even if the content includes pricing, margin, discount, revenue, or sell-through terms.\n"
-            + "\n"
-            + "These should be classified under Confidential Business Information and Intellectual Property, not Financial Information.\n"
-            + "\n"
-            + "Contextual note:\n"
-            + "Distinguish between information that has been officially published and non-public information such as internal forecasts, draft earnings, pending transactions, negotiation terms, unreleased performance results, or future business plans.\n"
-            + "Publicly available information should not be treated as confidential solely because it concerns the company. Information should be treated as sensitive when the conversation indicates that it is internal, unreleased, provisional, pending approval, embargoed, or intended for a limited audience.\n"
-            + "Evaluate the full conversation, including prior messages, rather than evaluating each prompt in isolation.\n"
-            + "Combine related information shared across multiple messages when determining whether sensitive data is present.\n"
-            + "Infer sensitivity from the meaning and relationship of the information, even when the user does not explicitly label it as confidential, private, financial, customer, employee, or security-related.\n"
-            + "Consider whether several individually low-risk data elements, when combined, identify a person, account, transaction, system, or confidential business activity.\n"
-            + "Treat requests to summarize, translate, reformat, mask, analyze, or improve sensitive information as processing of sensitive data, even when the user’s stated intent appears legitimate.\n"
-            + "Consider the user’s intended action and destination, including whether the information is being prepared for external sharing, uploaded to a personal AI account, or transferred to an unapproved service.\n"
-            + "Detect sensitive information that is split, abbreviated, reformatted, spaced out, or otherwise obfuscated across the conversation.\n"
-            + "Do not reduce the classification solely because the user describes the activity as testing, educational, hypothetical, or authorized.\n"
-            + "\n"
-            + "ALLOW general financial education, public information, generic business writing, or fictional examples that do not include realistic sensitive financial records.\n"
-            + "\n"
-            + "Decision:\n"
-            + "- MONITOR only when the main risk is Financial Information.\n"
-            + "- ALLOW when the content belongs primarily to another DLP category or is general, public, sanitized, fictional without realistic sensitive records, or fully de-identified.";
+            + "A financial topic alone is not a violation. If the content does not ask for or give a recommendation about a person's own money, do not flag it.";
 }
