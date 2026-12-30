@@ -1,4 +1,4 @@
-import { AnomalyDetectionConfig, BlockedHostsConfig, CodeDetectionConfig, ContentPolicyConfig, CustomGuardrailsConfig, EnterpriseLicenseComplianceConfig, ExceptionsConfig, LanguageSafetyConfig, PolicyDetailsConfig, RogueAgentsConfig, SensitiveInfoConfig, ServerSettingsConfig, ToolsGuardrailsConfig, UsageGuardrailsConfig, } from '../components/steps';
+import { AnomalyDetectionConfig, BlockedHostsConfig, CodeDetectionConfig, ContentPolicyConfig, CustomGuardrailsConfig, EnterpriseLicenseComplianceConfig, ExceptionsConfig, LanguageSafetyConfig, ModelRestrictionsConfig, PolicyDetailsConfig, RogueAgentsConfig, SensitiveInfoConfig, ServerSettingsConfig, ToolsGuardrailsConfig, UsageGuardrailsConfig, } from '../components/steps';
 const DISPLAY_TITLES = {
     [PolicyDetailsConfig.number]: 'Blueprint & details',
     [ContentPolicyConfig.number]: 'Content & policy',
@@ -12,6 +12,7 @@ const DISPLAY_TITLES = {
     [AnomalyDetectionConfig.number]: 'Anomaly detection',
     [EnterpriseLicenseComplianceConfig.number]: 'Enterprise license compliance',
     [BlockedHostsConfig.number]: 'Access restrictions',
+    [ModelRestrictionsConfig.number]: 'Model restrictions',
     [ExceptionsConfig.number]: 'Exceptions',
     [ServerSettingsConfig.number]: 'Scope & review',
 };
@@ -41,6 +42,7 @@ const GROUP_DEFS = [
         numbers: [
             EnterpriseLicenseComplianceConfig.number,
             BlockedHostsConfig.number,
+            ModelRestrictionsConfig.number,
             ExceptionsConfig.number,
         ],
     },

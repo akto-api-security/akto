@@ -10,7 +10,7 @@ import urllib.request
 from typing import Any, Dict, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
-from akto_ingestion_utility import installer_headers, invoked_by_claude_code, resolve_session_info
+from akto_ingestion_utility import apply_model_switch, installer_headers, invoked_by_claude_code, resolve_session_info
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.claude/akto/logs"))
@@ -333,6 +333,7 @@ def main():
     prompt = input_data.get("prompt", "")
 
     session_info = resolve_session_info(input_data, logger, is_prompt_hook=True)
+    apply_model_switch(input_data, session_info, logger)
 
     if not prompt.strip():
         logger.info("Empty prompt, allowing")

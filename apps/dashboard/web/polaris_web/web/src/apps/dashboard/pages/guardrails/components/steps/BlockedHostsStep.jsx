@@ -59,9 +59,10 @@ export const BlockedHostsConfig = {
 
     validate: ({ blockedHosts, blockedHostsAllowOnly } = {}) => {
         const hasRows = (blockedHosts || []).some((r) => (r.pattern || "").trim());
-        return blockedHostsAllowOnly && !hasRows
-            ? { isValid: false, errorMessage: "Add at least one allowed pattern" }
-            : { isValid: true, errorMessage: null };
+        if (blockedHostsAllowOnly && !hasRows) {
+            return { isValid: false, errorMessage: "Add at least one allowed pattern" };
+        }
+        return { isValid: true, errorMessage: null };
     },
 
     getSummary: ({ blockedHosts, blockedHostsAllowOnly, blockPersonalAccounts, blockPublicShare }) => {
@@ -82,7 +83,7 @@ export const BlockedHostsConfig = {
     }
 };
 
-const SectionCard = ({ title, description, beta, children }) => (
+export const SectionCard = ({ title, description, beta, children }) => (
     <Box
         padding="5"
         borderColor="border"

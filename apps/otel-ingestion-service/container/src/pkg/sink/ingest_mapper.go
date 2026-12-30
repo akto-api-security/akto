@@ -112,6 +112,7 @@ func mergePromptTurnEvents(events []model.OtelIngestEvent) []model.OtelIngestEve
 		model         string
 		inputTokens   int
 		outputTokens  int
+		calls         []model.LlmCall
 		hasUserPrompt bool
 	}
 
@@ -162,15 +163,15 @@ func mergePromptTurnEvents(events []model.OtelIngestEvent) []model.OtelIngestEve
 				turn.base = e
 			}
 		case "api_request":
-			if v := strutil.FirstNonEmpty(e.Attributes, "model"); v != "" {
-				turn.model = v
+			// A turn makes one api_request per model call (several when it uses tools): keep each
+			// one and total them, instead of keeping only the last.
+			call := apiRequestCall(e.Attributes, promptID, len(turn.calls)+1)
+			turn.calls = append(turn.calls, call)
+			if call.Model != "" {
+				turn.model = call.Model
 			}
-			if v := intAttr(e.Attributes, "input_tokens"); v > 0 {
-				turn.inputTokens = v
-			}
-			if v := intAttr(e.Attributes, "output_tokens"); v > 0 {
-				turn.outputTokens = v
-			}
+			turn.inputTokens += call.InputTokens
+			turn.outputTokens += call.OutputTokens
 			if !e.Timestamp.IsZero() {
 				turn.base = e
 			}
@@ -194,15 +195,15 @@ func mergePromptTurnEvents(events []model.OtelIngestEvent) []model.OtelIngestEve
 		if turn.model != "" {
 			attrs["model"] = turn.model
 		}
-		if turn.inputTokens > 0 {
+		if turn.inputTokens > 0 || len(turn.calls) > 0 {
 			attrs["input_tokens"] = strconv.Itoa(turn.inputTokens)
 		}
-		if turn.outputTokens > 0 {
+		if turn.outputTokens > 0 || len(turn.calls) > 0 {
 			attrs["output_tokens"] = strconv.Itoa(turn.outputTokens)
 		}
 
 		eventName := "claude_code.user_prompt"
-		if turn.response != "" || turn.model != "" || turn.inputTokens > 0 || turn.outputTokens > 0 {
+		if turn.response != "" || turn.model != "" || turn.inputTokens > 0 || turn.outputTokens > 0 || len(turn.calls) > 0 {
 			eventName = "claude_code.assistant_response"
 		} else if !turn.hasUserPrompt {
 			continue
@@ -216,10 +217,29 @@ func mergePromptTurnEvents(events []model.OtelIngestEvent) []model.OtelIngestEve
 			Timestamp:     turn.base.Timestamp,
 			CorrelationID: turn.base.CorrelationID,
 			Attributes:    attrs,
+			Calls:         turn.calls,
 		})
 	}
 
 	return out
+}
+
+// apiRequestCall reads one api_request event (Claude Code OTel schema) as a model call.
+// The callId is the prompt id and the call's position in the turn.
+func apiRequestCall(attrs map[string]string, promptID string, position int) model.LlmCall {
+	call := model.LlmCall{
+		CallID:           fmt.Sprintf("%s-%d", promptID, position),
+		Model:            strutil.FirstNonEmpty(attrs, "model"),
+		Speed:            strutil.FirstNonEmpty(attrs, "speed"),
+		InputTokens:      intAttr(attrs, "input_tokens"),
+		CacheReadTokens:  intAttr(attrs, "cache_read_tokens"),
+		CacheWriteTokens: intAttr(attrs, "cache_creation_tokens"),
+		OutputTokens:     intAttr(attrs, "output_tokens"),
+	}
+	if v, err := strconv.ParseFloat(attrs["cost_usd"], 64); err == nil && v >= 0 {
+		call.CostUsd = &v
+	}
+	return call
 }
 
 func eventToIngestRecord(e model.OtelIngestEvent) (ingestDataRecord, error) {
@@ -354,8 +374,8 @@ func buildPathAndPayloads(
 		}
 		reqPayload = string(reqBytes)
 
-		if hookName == "assistant_response" || responseText != "" || modelName != "" || inputTok > 0 || outputTok > 0 {
-			respPayload, err = anthropicMessagesResponse(modelName, responseText, inputTok, outputTok)
+		if hookName == "assistant_response" || responseText != "" || modelName != "" || inputTok > 0 || outputTok > 0 || len(e.Calls) > 0 {
+			respPayload, err = anthropicMessagesResponse(modelName, responseText, inputTok, outputTok, e.Calls)
 			if err != nil {
 				return "", "", "", err
 			}
@@ -773,23 +793,28 @@ func intAttr(attrs map[string]string, key string) int {
 }
 
 // anthropicMessagesResponse shapes ES/dashboard parsers (model, content, usage).
-func anthropicMessagesResponse(model, text string, inputTokens, outputTokens int) (string, error) {
+// With calls, usage is their total and is always written, 0 included: a count left out would
+// read as unknown and mark the trace's tokens as estimated.
+func anthropicMessagesResponse(modelName, text string, inputTokens, outputTokens int, calls []model.LlmCall) (string, error) {
 	payload := map[string]interface{}{}
-	if model != "" {
-		payload["model"] = model
+	if modelName != "" {
+		payload["model"] = modelName
 	}
 	if text != "" {
 		payload["content"] = []map[string]string{{"type": "text", "text": text}}
 	}
 	usage := map[string]int{}
-	if inputTokens > 0 {
+	if inputTokens > 0 || len(calls) > 0 {
 		usage["input_tokens"] = inputTokens
 	}
-	if outputTokens > 0 {
+	if outputTokens > 0 || len(calls) > 0 {
 		usage["output_tokens"] = outputTokens
 	}
 	if len(usage) > 0 {
 		payload["usage"] = usage
+	}
+	if len(calls) > 0 {
+		payload["calls"] = calls
 	}
 	if len(payload) == 0 {
 		return "{}", nil
