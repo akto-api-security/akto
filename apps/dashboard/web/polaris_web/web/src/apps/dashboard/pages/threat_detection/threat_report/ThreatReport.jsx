@@ -2,7 +2,6 @@ import { Box, Button, Frame, HorizontalStack, Text, TopBar, VerticalStack } from
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import api from '../api'
-import { loadReportEvents } from './reportEvents'
 import func from '@/util/func'
 import { isApiSecurityCategory, isAgenticSecurityCategory, isEndpointSecurityCategory, shortNameToCategory, getReportCategoryShortName } from '@/apps/main/labelHelper'
 import PersistStore from '@/apps/main/PersistStore'
@@ -125,6 +124,7 @@ const ThreatReport = () => {
             const savedUrls = filters?.url || []
             const savedHosts = filters?.host || []
             const savedTypes = filters?.type || []
+            const savedSeverity = filters?.severity || []
             const savedCompliance = filters?.compliance || []
             setActiveComplianceFilters(savedCompliance)
 
@@ -132,9 +132,8 @@ const ThreatReport = () => {
             const isGuardrail = isAgenticSecurityCategory() || isEndpointSecurityCategory()
             const eventLabel = isGuardrail ? LABELS.GUARDRAIL : LABELS.THREAT
 
-            const savedSeverity = filters?.severity || []
-            const allThreats = await loadReportEvents((offset, size) => api.fetchSuspectSampleData(
-                offset,
+            const threatResponse = await api.fetchSuspectSampleData(
+                0,
                 savedIps,
                 [],
                 savedUrls,
@@ -143,7 +142,7 @@ const ThreatReport = () => {
                 startTs,
                 endTs,
                 [],
-                size,
+                500,
                 undefined,
                 isGuardrail ? undefined : true,
                 eventLabel,
@@ -154,7 +153,9 @@ const ThreatReport = () => {
                 isGuardrail ? savedSeverity : [],
                 undefined, undefined, undefined, undefined, undefined,
                 true // Report groups are built from individual events, including session context.
-            ))
+            )
+
+            const allThreats = threatResponse.maliciousEvents || []
 
             // API Security: include only successful exploits. Guardrail (Agentic/Endpoint):
             // include all events — the backend skips the successfulExploit filter for these.

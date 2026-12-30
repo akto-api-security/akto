@@ -11,7 +11,6 @@ import { produce } from "immer";
 import "./style.css"
 import values from "@/util/values";
 import { isAgenticSecurityCategory, isEndpointSecurityCategory, mapLabel, getDashboardCategory } from "../../../../main/labelHelper";
-import { loadReportEvents } from "../../threat_detection/threat_report/reportEvents";
 import threatDetectionApi from "../../threat_detection/api.js"
 import SessionStore from "../../../../main/SessionStore"
 import { resolveComplianceClauseMap, loadGuardrailComplianceMap, extractRuleViolated } from "../../threat_detection/utils/formatUtils"
@@ -449,8 +448,8 @@ function ThreatCompliancePage() {
             const successfulBool = needsGuardrailCompliance ? undefined : true;
             const eventLabel = needsGuardrailCompliance ? LABELS.GUARDRAIL : LABELS.THREAT;
 
-            const events = await loadReportEvents((offset, size) => threatDetectionApi.fetchSuspectSampleData(
-                offset,
+            const res = await threatDetectionApi.fetchSuspectSampleData(
+                skip,
                 sourceIpsFilter,
                 apiCollectionIdsFilter,
                 matchingUrlFilter,
@@ -459,7 +458,7 @@ function ThreatCompliancePage() {
                 startTimestamp,
                 endTimestamp,
                 latestAttack,
-                size,
+                500,
                 currentTab.toUpperCase(),
                 successfulBool,
                 eventLabel,
@@ -470,11 +469,11 @@ function ThreatCompliancePage() {
                 needsGuardrailCompliance ? severityFilter : [],
                 undefined, undefined, undefined, undefined, undefined,
                 true // Report groups are built from individual events, including session context.
-            ));
+            );
 
             const uniqueThreatsMap = new Map();
 
-            events.forEach(item => {
+            (res?.maliciousEvents || []).forEach(item => {
                 const threatPolicy = threatFiltersMap[item?.filterId];
 
                 // Guardrail (Agentic/Endpoint): compliance keyed by capability derived from
@@ -606,7 +605,7 @@ function ThreatCompliancePage() {
             const threatTableData = convertToThreatTableData(sortedThreatItem, threatFiltersMapWithTestName);
 
             setLoading(false);
-            return { value: threatTableData.slice(skip, skip + _limit), total: threatTableData.length };
+            return { value: threatTableData, total: threatTableData.length };
         } catch (error) {
             console.error("Error fetching threat data:", error);
             setLoading(false);
