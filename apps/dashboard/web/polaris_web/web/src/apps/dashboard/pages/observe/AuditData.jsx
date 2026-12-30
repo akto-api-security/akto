@@ -1085,7 +1085,7 @@ function AuditData() {
         // dozens, not thousands) and paginates/searches client-side.
         if (isVendorsTab) {
             try {
-                const rows = await api.fetchVendorAudit(startTimestamp, endTimestamp);
+                const rows = await api.fetchVendorAudit();
                 const q = (queryValue || '').trim().toLowerCase();
                 const filtered = q ? rows.filter((r) => String(r?.vendor || '').toLowerCase().includes(q)) : rows;
 
@@ -1400,7 +1400,7 @@ function AuditData() {
 
         const countVendors = async () => {
             try {
-                const rows = await api.fetchVendorAudit(startTimestamp, endTimestamp);
+                const rows = await api.fetchVendorAudit();
                 return Array.isArray(rows) ? rows.length : 0;
             } catch {
                 return 0;

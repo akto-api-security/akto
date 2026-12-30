@@ -111,11 +111,11 @@ export default {
     // count and current approval state (approval shares the same mcp_allowlist collection as
     // MCP servers, so an approved vendor also counts toward RiskScoreCalculator's vendor-risk
     // sub-score on the posture page).
-    async fetchVendorAudit(startTs, endTs) {
+    async fetchVendorAudit() {
         const resp = await request({
             url: '/api/fetchVendorAllowlistAudit',
             method: 'post',
-            data: { startTs, endTs },
+            data: {},
         });
         return resp?.vendorAudit || [];
     },

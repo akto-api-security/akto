@@ -1,7 +1,6 @@
 package com.akto.action;
 
 import com.akto.dao.ApiCollectionsDao;
-import com.akto.dao.ApiInfoDao;
 import com.akto.dao.AllowVendorAllowlistDao;
 import com.akto.dao.McpAllowlistDao;
 import com.akto.dao.McpRegistryConfigDao;
@@ -42,7 +41,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 public class McpAllowlistAction extends UserAction {
 
@@ -299,9 +297,6 @@ public class McpAllowlistAction extends UserAction {
     private List<String> vendorNames;
     private String vendorName;
     private List<BasicDBObject> vendorAudit;
-    private int startTs, endTs;
-    public void setStartTs(int startTs) { this.startTs = startTs; }
-    public void setEndTs(int endTs) { this.endTs = endTs; }
 
     public String addVendorEntries() {
         Set<String> nameSet = new LinkedHashSet<>();
@@ -358,21 +353,11 @@ public class McpAllowlistAction extends UserAction {
     public String fetchVendorAudit() {
         List<ApiCollection> endpointCollections = ApiCollectionsDao.instance.findAll(
                 Filters.and(Filters.exists(ApiCollection.HOST_NAME, true), Filters.ne(ApiCollection._DEACTIVATED, true)),
-                Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.TAGS_STRING, ApiCollection.START_TS, ApiCollection._DEACTIVATED));
-
-        endpointCollections.removeIf(c -> c == null || !c.isEndpointCollection());
-        // All time starts at epoch zero and ends in the future. Skip the traffic lookup for it.
-        if (startTs > 0 || (endTs > 0 && endTs < Context.now())) {
-            List<Integer> ids = endpointCollections.stream().map(ApiCollection::getId).collect(Collectors.toList());
-            Map<Integer, Integer> lastSeen = ApiInfoDao.dashboardReads.getLastTrafficSeenForCollections(ids);
-            endpointCollections.removeIf(c -> {
-                int detected = lastSeen.getOrDefault(c.getId(), c.getStartTs());
-                return detected < startTs || (endTs > 0 && detected > endTs);
-            });
-        }
+                Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.TAGS_STRING, ApiCollection._DEACTIVATED));
 
         Map<String, Long> countByVendor = new LinkedHashMap<>();
         for (ApiCollection c : endpointCollections) {
+            if (c == null || !c.isEndpointCollection()) continue;
             String vendor = InsightUtil.endpointVendorName(c);
             if (vendor == null) continue;
             countByVendor.merge(vendor, 1L, Long::sum);
