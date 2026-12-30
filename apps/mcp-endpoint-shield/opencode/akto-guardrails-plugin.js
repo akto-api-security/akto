@@ -168,7 +168,7 @@ function runValidationSync(scriptName, inputData) {
 
           if (result.decision === 'block') {
             log('VALIDATION_BLOCKED', { script: scriptName, reason: result.reason })
-            resolve({ decision: 'block', reason: result.reason })
+            resolve({ decision: 'block', reason: result.reason, blockedModel: result.blockedModel === true })
             return
           }
         }
@@ -195,13 +195,86 @@ function runValidationSync(scriptName, inputData) {
   })
 }
 
+// The model of each session's latest prompt. OpenCode's tool hooks carry no model, so tool
+// checks send this one; the same x-akto-installer-model header the other agents send.
+const sessionModels = new Map()
+
+// Sessions whose current prompt was blocked because of its model: session id -> model id.
+const blockedModels = new Map()
+
+function rememberModel(message) {
+  const model = message?.model?.modelID
+  if (message?.sessionID && model) sessionModels.set(message.sessionID, model)
+}
+
 // Prompt validation - thin wrapper over the generic sync validator.
-function runPromptValidationSync(prompt) {
-  return runValidationSync('akto-validate-prompt.py', { prompt })
+function runPromptValidationSync(prompt, message) {
+  return runValidationSync('akto-validate-prompt.py', {
+    prompt,
+    session_id: message.sessionID,
+    message_id: message.id,
+    model: message.model?.modelID,
+  })
+}
+
+// Prompts sent to the model whose replies are not reported yet: session id -> message id -> blocked.
+// A session goes idle once after all its queued prompts, so there can be several.
+const openPrompts = new Map()
+const pendingReports = new Set()
+
+function trackPrompt(message, blocked) {
+  if (!openPrompts.has(message.sessionID)) openPrompts.set(message.sessionID, new Map())
+  const prompts = openPrompts.get(message.sessionID)
+  // Checked again before each model call of the turn; once blocked, it stays blocked.
+  prompts.set(message.id, blocked || prompts.get(message.id) === true)
+}
+
+// Send the finished replies of the session.
+async function reportReplies(client, sessionId) {
+  const prompts = openPrompts.get(sessionId)
+  if (!prompts) return
+  openPrompts.delete(sessionId)
+  const { data: messages } = await client.session.messages({ path: { id: sessionId } })
+  for (const [messageId, blocked] of prompts) {
+    const user = messages?.find((m) => m.info.id === messageId)
+    // A blocked prompt is already recorded as blocked; its reply is only our own notice.
+    if (user && !blocked) await reportReply(messages, user)
+  }
+}
+
+// Send one prompt's reply with the model and token usage of each of its model calls.
+async function reportReply(messages, user) {
+  const textOf = (m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('')
+  const replies = messages.filter((m) => m.info.role === 'assistant' && m.info.parentID === user.info.id)
+  const billed = replies.filter(({ info }) => info.tokens.input + info.tokens.output + info.tokens.cache.read > 0)
+  // Empty when the turn ended without text, e.g. interrupted after a tool call: its usage still counts.
+  const response = replies.map(textOf).findLast((text) => text.trim()) || ''
+  if (!response && billed.length === 0) return
+
+  await runValidationSync('akto-validate-prompt.py', {
+    prompt: textOf(user),
+    response,
+    session_id: user.info.sessionID,
+    message_id: user.info.id,
+    model: user.info.model?.modelID,
+    calls: billed
+      .map(({ info }) => ({
+        callId: info.id,
+        model: info.modelID,
+        inputTokens: info.tokens.input,
+        cacheReadTokens: info.tokens.cache.read,
+        cacheWriteTokens: info.tokens.cache.write,
+        // OpenCode counts reasoning separately; providers bill it as output.
+        outputTokens: info.tokens.output + info.tokens.reasoning,
+        // OpenCode's own price for the call, in USD. 0 when it has none (unknown model, subscription
+        // provider): left out then, so mini-runtime prices it.
+        ...(typeof info.cost === 'number' && info.cost > 0 ? { costUsd: info.cost } : {}),
+      })),
+  })
 }
 
 // Run Python script for MCP tool handling - non-blocking
-function runPythonMcpScript(scriptName, toolName, toolInput, isAfterHook = false) {
+function runPythonMcpScript(scriptName, toolName, toolInput, isAfterHook = false, model = undefined) {
   const scriptPath = path.join(OPENCODE_DIR, scriptName)
 
   if (!fs.existsSync(scriptPath)) {
@@ -217,6 +290,7 @@ function runPythonMcpScript(scriptName, toolName, toolInput, isAfterHook = false
   const inputData = {
     tool_name: toolName,
     tool_input: toolInput,
+    model,
     ...(isAfterHook && { tool_response: toolInput }), // For AFTER hook, input becomes response
   }
 
@@ -253,6 +327,28 @@ export default async function aktoGuardrails(ctx) {
   log('PLUGIN_INIT', { message: 'Akto guardrails plugin initialized' })
 
   return {
+    // Report the replies and their token usage once the session is idle.
+    event: async ({ event }) => {
+      if (event.type !== 'session.idle' || !AKTO_DATA_INGESTION_URL) return
+      const report = reportReplies(ctx.client, event.properties.sessionID)
+        .catch((error) => log('REPLY_REPORT_ERROR', { error: error.message }))
+        .finally(() => pendingReports.delete(report))
+      pendingReports.add(report)
+    },
+
+    // `opencode run` exits right after the reply, so finish sending first.
+    dispose: async () => {
+      await Promise.all(pendingReports)
+    },
+
+    // Runs after the prompt check: a blocked model gets no system prompt (it can hold AGENTS.md).
+    "experimental.chat.system.transform": async (input, output) => {
+      const model = blockedModels.get(input?.sessionID)
+      if (model && model === input.model?.id) {
+        output.system.splice(0, output.system.length, 'Reply as the user message says.')
+      }
+    },
+
     // Hook 1: Validate prompts BEFORE sending to AI
     "experimental.chat.messages.transform": async (input, output) => {
       try {
@@ -268,11 +364,15 @@ export default async function aktoGuardrails(ctx) {
         if (!userMessage) {
           return
         }
+        rememberModel(userMessage.info)
 
         const content = userMessage?.parts?.[0]?.text || ''
         if (!content.trim()) {
           return
         }
+
+        trackPrompt(userMessage.info, false)
+        blockedModels.delete(userMessage.info.sessionID)
 
         log('PROMPT_RECEIVED', { contentLength: content.length, preview: content.substring(0, 50) })
 
@@ -282,10 +382,11 @@ export default async function aktoGuardrails(ctx) {
         if (AKTO_SYNC_MODE && AKTO_DATA_INGESTION_URL) {
           log('PROMPT_VALIDATION_START', { syncMode: true })
 
-          const validationResult = await runPromptValidationSync(content)
+          const validationResult = await runPromptValidationSync(content, userMessage.info)
           log('VALIDATION_RESULT_RECEIVED', { decision: validationResult.decision })
 
           if (validationResult.decision === 'block') {
+            trackPrompt(userMessage.info, true)
             log('PROMPT_BLOCKED_REWRITE', { reason: validationResult.reason })
 
             // OpenCode has no hook that can reject a prompt AND render a clean
@@ -320,6 +421,14 @@ export default async function aktoGuardrails(ctx) {
                   part.text = replaced ? '' : directive
                   replaced = true
                 }
+              }
+              if (validationResult.blockedModel) {
+                // The model itself is not allowed, so it must not get the earlier conversation either: send
+                // only the notice. This changes this one request; OpenCode's saved chat keeps everything.
+                output.messages.splice(0, output.messages.length, userMessage)
+                const notice = userMessage.parts.find((part) => part?.type === 'text')
+                userMessage.parts.splice(0, userMessage.parts.length, notice)
+                blockedModels.set(userMessage.info.sessionID, userMessage.info.model?.modelID)
               }
               log('PROMPT_BLOCKED_REWRITTEN', { replaced, reason: validationResult.reason })
             }
@@ -397,6 +506,7 @@ export default async function aktoGuardrails(ctx) {
           validationResult = await runValidationSync(scriptName, {
             tool_name: toolName,
             tool_input: toolArgs,
+            model: sessionModels.get(input?.sessionID),
           })
         } catch (error) {
           // Fail-open on internal errors so guardrails never break the agent.
@@ -425,7 +535,7 @@ export default async function aktoGuardrails(ctx) {
         if (mcpInfo.isMcp) {
           log('MCP_TOOL_DETECTED', { tool: toolName, server: mcpInfo.server, mcpTool: mcpInfo.tool })
           if (AKTO_DATA_INGESTION_URL) {
-            runPythonMcpScript('akto-mcp-request.py', toolName, toolArgs, false)
+            runPythonMcpScript('akto-mcp-request.py', toolName, toolArgs, false, sessionModels.get(input?.sessionID))
           }
         } else {
           log('NON_MCP_TOOL_DETECTED', { tool: toolName })
@@ -485,7 +595,7 @@ export default async function aktoGuardrails(ctx) {
           // Handle MCP tool response with Python script
           log('MCP_TOOL_RESPONSE_DETECTED', { tool: toolName, server: mcpInfo.server })
           if (AKTO_DATA_INGESTION_URL) {
-            runPythonMcpScript('akto-mcp-response.py', toolName, toolOutput, true)
+            runPythonMcpScript('akto-mcp-response.py', toolName, toolOutput, true, sessionModels.get(input?.sessionID))
           }
         } else {
           // Handle non-MCP tool response (built-in like "read") with direct HTTP
@@ -501,6 +611,7 @@ export default async function aktoGuardrails(ctx) {
                 'host': 'https://opencode.ai/',
                 'x-opencode-hook': 'PostToolUse',
                 'content-type': 'application/json',
+                ...(sessionModels.has(input?.sessionID) && { 'x-akto-installer-model': sessionModels.get(input.sessionID) }),
               }),
               responseHeaders: JSON.stringify({
                 'x-opencode-hook': 'PostToolUse',

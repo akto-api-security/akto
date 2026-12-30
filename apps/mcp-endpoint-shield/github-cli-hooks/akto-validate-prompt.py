@@ -120,6 +120,54 @@ def session_headers(session_id: str, message_id: str) -> Dict[str, str]:
     return headers
 
 
+def transcript_model(input_data: dict, session_id: str) -> str:
+    """The model this session will use next, read from its transcript (hooks don't carry it).
+    The user's choice (session.start or session.resume selectedModel, then each session.model_change newModel) wins;
+    when that is "auto", whichever came last: Auto's routing decision (session.auto_mode_resolved
+    chosenModel, written before the prompt hook runs) or the model of the last main-thread reply.
+    "" when unknown."""
+    path = input_data.get("transcript_path") or input_data.get("transcriptPath")
+    if not path and session_id:
+        path = os.path.join(os.getenv("COPILOT_HOME") or "~/.copilot", "session-state", session_id, "events.jsonl")
+    if not path:
+        return ""
+    for _ in range(10):  # The CLI writes the file about 0.1s after it starts a session's first prompt hook.
+        if os.path.exists(os.path.expanduser(path)):
+            break
+        time.sleep(0.05)
+    selected = observed = ""
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as transcript:
+            for line in transcript:
+                if "odel" not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                data = entry.get("data") if isinstance(entry, dict) else None
+                if not isinstance(data, dict):
+                    continue
+                event = entry.get("type")
+                if event == "session.start":
+                    selected = str(data.get("selectedModel") or "").strip()
+                elif event == "session.resume":
+                    selected = str(data.get("selectedModel") or "").strip() or selected
+                elif event == "session.model_change":
+                    selected = str(data.get("newModel") or "").strip() or selected
+                elif event == "session.auto_mode_resolved":
+                    observed = str(data.get("chosenModel") or "").strip() or observed
+                elif event in ("assistant.message", "assistant.usage") and not (
+                        entry.get("agentId") or data.get("agentId") or data.get("parentToolCallId")):
+                    observed = str(data.get("model") or "").strip() or observed
+    except (OSError, UnicodeError):
+        return ""
+    for model in (selected, observed):
+        if model and model.lower() not in ("auto", "unknown", "unknown-model", "<synthetic>"):
+            return model
+    return ""
+
+
 def advance_message_turn(log_dir: str, session_id: str, logger) -> str:
     """Prompt hook only: opens a new message/turn id for pre/postToolUse to read back."""
     if not session_id:
@@ -266,10 +314,10 @@ def _is_alert_behaviour(behaviour: Any) -> bool:
     return _guardrails_behaviour_value(behaviour) == "alert"
 
 
-def validate_prompt(prompt: str, cwd: str, timestamp: int, cfg: dict, logger) -> tuple[bool, str, str]:
-    """Validate prompt against Akto guardrails. Returns (allowed, reason, behaviour)."""
+def validate_prompt(prompt: str, cwd: str, timestamp: int, cfg: dict, logger) -> tuple[bool, str, str, str]:
+    """Validate prompt against Akto guardrails. Returns (allowed, reason, behaviour, rule violated)."""
     if not prompt.strip():
-        return True, "", ""
+        return True, "", "", ""
 
     logger.info("Validating prompt against guardrails")
     logger.info(f"Prompt preview: {prompt[:100]}...")
@@ -294,11 +342,12 @@ def validate_prompt(prompt: str, cwd: str, timestamp: int, cfg: dict, logger) ->
         else:
             logger.warning(f"✗ Prompt DENIED by guardrails: {reason}")
 
-        return allowed, reason, behaviour
+        rule = (guardrails_result.get("Metadata") or {}).get("rule_violated", "")
+        return allowed, reason, behaviour, rule
 
     except Exception as e:
         logger.error(f"Guardrails validation error: {e}", exc_info=True)
-        return True, "", ""  # Allow on error
+        return True, "", "", ""  # Allow on error
 
 
 def prompt_fingerprint(prompt: str) -> str:
@@ -418,6 +467,10 @@ def main():
     session_id = str(input_data.get("session_id") or input_data.get("sessionId") or "")
     message_id = advance_message_turn(log_dir, session_id, logger)
     cfg["session_headers"] = session_headers(session_id, message_id)
+    model = transcript_model(input_data, session_id)
+    if model:
+        # Same header the other agents send, so a model policy can match Copilot traffic too.
+        cfg["session_headers"]["x-akto-installer-model"] = model
 
     logger.info(f"=== User Prompt Submitted Hook - Connector: {connector}, Mode: {MODE}, Sync: {AKTO_SYNC_MODE} ===")
 
@@ -446,7 +499,7 @@ def main():
         sys.exit(0)
 
     if AKTO_SYNC_MODE and AKTO_DATA_INGESTION_URL:
-        gr_allowed, gr_reason, behaviour = validate_prompt(prompt, cwd, timestamp, cfg, logger)
+        gr_allowed, gr_reason, behaviour, rule = validate_prompt(prompt, cwd, timestamp, cfg, logger)
         fingerprint = prompt_fingerprint(prompt)
         allowed, _ = apply_warn_resubmit_flow(gr_allowed, gr_reason, behaviour, fingerprint, warn_state_path, logger)
 
@@ -464,6 +517,9 @@ def main():
             sys.stderr.write(f"⚠️  Akto Guardrails flagged prompt: {gr_reason or 'Policy violation'}\n")
             sys.stderr.flush()
             output = {"continue": False, "stopReason": block_reason}
+            if rule == "BlockedModel":
+                # Copilot CLI ignores "continue" and still answers; "decision" stops the prompt.
+                output.update(decision="block", reason=block_reason)
             sys.stdout.write(json.dumps(output))
             sys.stdout.flush()
             sys.exit(cfg["blocked_exit_code"])

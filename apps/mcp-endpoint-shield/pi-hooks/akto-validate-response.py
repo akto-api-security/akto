@@ -52,6 +52,10 @@ def main() -> None:
         logger.info(f"Empty assistant response (status={status}), skipping ingestion")
         sys.exit(0)
 
+    # Real token usage of this turn's model calls; mini-runtime prices it.
+    calls = input_data.get("calls")
+    usage = {"model": calls[-1]["model"], "calls": calls} if MODE == "atlas" and calls else {}
+
     session_info = resolve_session_info(input_data, logger)
     logger.info(f"Ingesting turn (prompt: {len(prompt)} chars, response: {len(response)} chars)")
 
@@ -59,7 +63,7 @@ def main() -> None:
         path=RESPONSE_INGEST_PATH,
         hook_name=HOOK_NAME,
         request_payload=json.dumps({"body": prompt.strip()}),
-        response_payload=json.dumps({"body": response.strip()}),
+        response_payload=json.dumps({"body": response.strip(), **usage}),
         tags=build_hook_tags(is_mcp=False),
         host=api_host(),
         session_info=session_info,
@@ -75,7 +79,9 @@ def main() -> None:
             reason = verdict.reason or "Policy violation"
             # Reported, not blocked: the reply has already reached the user.
             emit_block(f"Response flagged: {reason}", logger)
-            ingest(mark_blocked(payload, reason, is_mcp=False), logger)
+            blocked = mark_blocked(payload, reason, is_mcp=False)
+            blocked["responsePayload"] = json.dumps({**json.loads(blocked["responsePayload"]), **usage})
+            ingest(blocked, logger)
             sys.exit(0)
 
     ingest(payload, logger)

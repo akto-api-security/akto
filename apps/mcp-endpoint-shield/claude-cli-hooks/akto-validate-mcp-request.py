@@ -13,7 +13,8 @@ from urllib.parse import quote
 from typing import Any, Dict, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
-from akto_ingestion_utility import installer_headers, invoked_by_claude_code, resolve_session_info
+from akto_ingestion_utility import (installer_headers, invoked_by_claude_code, latest_transcript_model,
+                                    remember_reply_model, resolve_session_info)
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.claude/akto/logs"))
@@ -517,6 +518,13 @@ def main():
         sys.exit(0)
 
     session_info = resolve_session_info(input_data, logger)
+    if str(session_info.get("model") or "-latest").endswith("-latest"):
+        # First turn of a session: no Stop has saved the full model id yet, but this tool call's own
+        # assistant message is already in the transcript. Saved, so later hooks skip this read.
+        model = latest_transcript_model(input_data.get("transcript_path"))
+        if model:
+            session_info["model"] = model
+            remember_reply_model(input_data, model, logger)
 
     tool_name = str(input_data.get("tool_name") or "")
     tool_input = input_data.get("tool_input") or {}

@@ -11,9 +11,9 @@ import os
 import ssl
 import sys
 import urllib.request
-from typing import Any, Dict, Union
+from typing import Any, Dict, Optional, Union
 
-from akto_ingestion_utility import installer_headers, resolve_session_info
+from akto_ingestion_utility import cursor_model_id, installer_headers, resolve_session_info
 from akto_machine_id import get_machine_id, get_username
 
 # Configure logging
@@ -146,7 +146,9 @@ def post_payload_json(url: str, payload: Dict[str, Any]) -> Union[Dict[str, Any]
         logger.error(f"API CALL FAILED after {duration_ms}ms: {e}")
         raise
 
-def build_ingestion_payload(response_text: str, session_info: dict = None) -> Dict[str, Any]:
+def build_ingestion_payload(
+    response_text: str, session_info: dict = None, model: Optional[str] = None
+) -> Dict[str, Any]:
     """Build the request body for data ingestion."""
     import time
 
@@ -181,10 +183,10 @@ def build_ingestion_payload(response_text: str, session_info: dict = None) -> Di
     # Request payload is not available in after hooks (empty)
     request_payload = json.dumps({})
 
-    # Build response payload as JSON string
-    response_payload = json.dumps({
-        "body": response_text
-    })
+    response = {"body": response_text}
+    if MODE == "atlas" and model:
+        response["model"] = model
+    response_payload = json.dumps(response)
 
     return {
         "path": "/v1/messages",
@@ -214,7 +216,7 @@ def build_ingestion_payload(response_text: str, session_info: dict = None) -> Di
     }
 
 
-def send_ingestion_data(response_text: str, session_info: dict = None):
+def send_ingestion_data(response_text: str, session_info: dict = None, model: Optional[str] = None):
     if not response_text.strip():
         return
 
@@ -223,7 +225,7 @@ def send_ingestion_data(response_text: str, session_info: dict = None):
         logger.debug(f"Response: {response_text[:500]}...")
 
     try:
-        request_body = build_ingestion_payload(response_text, session_info)
+        request_body = build_ingestion_payload(response_text, session_info, model)
         # response_guardrails=true asks Akto to evaluate response-side guardrails on the mirrored
         # response. afterAgentResponse is observe-only per Cursor docs, so we cannot block here —
         # but Akto can still alert server-side based on the verdict.
@@ -262,7 +264,7 @@ def main():
 
     # Send to Akto for ingestion
     if AKTO_DATA_INGESTION_URL:
-        send_ingestion_data(response_text, session_info)
+        send_ingestion_data(response_text, session_info, cursor_model_id(input_data))
     else:
         logger.warning("AKTO_DATA_INGESTION_URL not set, skipping ingestion")
 
