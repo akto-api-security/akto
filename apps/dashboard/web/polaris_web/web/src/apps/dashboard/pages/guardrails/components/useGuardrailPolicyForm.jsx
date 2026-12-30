@@ -43,6 +43,8 @@ import {
     ToolsGuardrailsConfig,
     BlockedHostsStep,
     BlockedHostsConfig,
+    ModelRestrictionsStep,
+    ModelRestrictionsConfig,
     ServerSettingsStep,
     ServerSettingsConfig,
     EnterpriseLicenseComplianceStep,
@@ -377,10 +379,11 @@ export default function useGuardrailPolicyForm({
         // Step 11
         blockedHosts,
         blockedHostsAllowOnly,
-        blockedModels,
-        blockedModelsAllowOnly,
         blockPublicShare,
         blockPersonalAccounts,
+        // Step 15
+        blockedModels,
+        blockedModelsAllowOnly,
         // Step 13
         ignorePhrases,
         // Step 10
@@ -500,6 +503,13 @@ export default function useGuardrailPolicyForm({
                 title: BlockedHostsConfig.title,
                 summary: BlockedHostsConfig.getSummary(storedStateData),
                 ...BlockedHostsConfig.validate(storedStateData)
+            });
+            steps.push({
+                number: ModelRestrictionsConfig.number,
+                title: ModelRestrictionsConfig.title,
+                summary: ModelRestrictionsConfig.getSummary(storedStateData),
+                beta: true,
+                ...ModelRestrictionsConfig.validate(storedStateData)
             });
         }
 
@@ -1384,10 +1394,6 @@ export default function useGuardrailPolicyForm({
                         setBlockedHosts={setBlockedHosts}
                         blockedHostsAllowOnly={blockedHostsAllowOnly}
                         setBlockedHostsAllowOnly={setBlockedHostsAllowOnly}
-                        blockedModels={blockedModels}
-                        setBlockedModels={setBlockedModels}
-                        blockedModelsAllowOnly={blockedModelsAllowOnly}
-                        setBlockedModelsAllowOnly={setBlockedModelsAllowOnly}
                         blockPersonalAccounts={blockPersonalAccounts}
                         setBlockPersonalAccounts={setBlockPersonalAccounts}
                         blockPublicShare={blockPublicShare}
@@ -1396,6 +1402,15 @@ export default function useGuardrailPolicyForm({
                     />
                 );
             }
+            case 15:
+                return (
+                    <ModelRestrictionsStep
+                        blockedModels={blockedModels}
+                        setBlockedModels={setBlockedModels}
+                        blockedModelsAllowOnly={blockedModelsAllowOnly}
+                        setBlockedModelsAllowOnly={setBlockedModelsAllowOnly}
+                    />
+                );
             case 10:
                 return (
                     <ServerSettingsStep
