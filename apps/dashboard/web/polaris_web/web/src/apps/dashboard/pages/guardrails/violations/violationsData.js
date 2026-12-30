@@ -266,8 +266,8 @@ export function parseConfigEvidence(evidence, ruleViolated) {
     return { field, value };
 }
 
-function _extractGuardrailReason(resp, req) {
-    const respReason = resp?.error?.data?.reason || resp?.error?.message || resp?.message || resp?.reason;
+function _extractGuardrailReason(resp, req, message) {
+    const respReason = resp?.error?.data?.reason || message || resp?.reason;
     if (respReason) {
         const match = String(respReason).match(/static-policy-check\s+([^\s.]+)/i);
         return match ? `Static policy ${match[1]} matched` : String(respReason);
@@ -290,15 +290,22 @@ export function buildFallbackDetail(row) {
     let guardrailReason = null;
     let skillName = null;
 
+    const meta = _parseJson(row.metadata) || {};
+    const parsedPayload = _parseAktoOuter(row.payload);
+    const outer = parsedPayload || {};
+    const req = _requestFromOuter(outer);
+    const resp = _parseJson(outer.responsePayload);
+    const data = resp?.error?.data;
+    const behaviour = row.behaviourRaw || data?.behaviour || meta.behaviour || meta.nbehaviour || row.action || undefined;
+    const passive = ["alert", "mask"].includes(String(behaviour).trim().toLowerCase());
+    // Historical policy events copied the configured refusal even when no block occurred.
+    // Exclude it from both the Message field and the fallback detection reason.
+    const message = passive && data?.blocked_by === "policy_validator"
+        ? undefined : resp?.error?.message || resp?.message || undefined;
+
     if (row.payload) {
-        const outer = _parseAktoOuter(row.payload);
-
-        if (outer) {
-            // Standard Akto payload: {requestPayload, responsePayload, ...}
-            const req = _requestFromOuter(outer);
-            const resp = _parseJson(outer.responsePayload);
-
-            guardrailReason = _extractGuardrailReason(resp, req);
+        if (parsedPayload) {
+            guardrailReason = _extractGuardrailReason(resp, req, message);
 
             // Chat session: messages from requestPayload (Claude API / MCP format)
             if (row.type === "Prompt") {
@@ -391,12 +398,8 @@ export function buildFallbackDetail(row) {
     // requestPayload.body; Skill & Config (and anything else) show the evidence field —
     // requestPayload.evidence for Config, responsePayload.evidence for Skill — plus
     // metadata.reason and the policy name.
-    const meta = _parseJson(row.metadata) || {};
     const metaOverview = meta.overview || _metaField(row.metadata, "overview");
     const metaRemediation = meta.remediation || _metaField(row.metadata, "remediation");
-    const outer = _parseAktoOuter(row.payload) || {};
-    const req = _requestFromOuter(outer);
-    const resp = _parseJson(outer.responsePayload);
 
     // metadata.reason is often empty — fall back to the guardrail's own explanation
     // extracted from the response payload (resp.error.data.reason, etc.) so the trigger
@@ -495,11 +498,12 @@ export function buildFallbackDetail(row) {
                 highlights: row.type === "Config" ? (fileHighlights || undefined) : evidenceHighlights(promptBody),
                 responseBody: showsResponseBody ? responseText : undefined,
                 responseHighlights: responseEvidence.length > 0 ? responseEvidence : undefined,
-                behaviour: row.behaviourRaw || meta.behaviour || meta.nbehaviour || row.action || undefined,
+                behaviour,
+                passive,
                 blockedAt: resp?.error?.data?.blocked_at || row.detected || undefined,
                 blockedBy: resp?.error?.data?.blocked_by || policyName || undefined,
                 reason: reason || undefined,
-                message: resp?.error?.message || resp?.message || undefined,
+                message,
             };
         })(),
         overview: (row.type === "Config" || row.type === "Vulnerability") ? (metaOverview || undefined) : undefined,
