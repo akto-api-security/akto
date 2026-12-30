@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { produce } from "immer";
-import { Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
+import { Avatar, Badge, Box, Card, Divider, HorizontalGrid, HorizontalStack, Icon, Link, Modal, Tabs, Text, TextField, VerticalStack } from "@shopify/polaris";
 import { SearchMinor } from "@shopify/polaris-icons";
 import PageWithMultipleCards from "../../components/layouts/PageWithMultipleCards";
+import Dropdown from "../../components/layouts/Dropdown";
 import DateRangeFilter from "../../components/layouts/DateRangeFilter";
 import SpinnerCentered from "../../components/progress/SpinnerCentered";
 import AgGridTable from "@/apps/dashboard/components/tables/AgGridTable";
 import FilterToggleButtons from "@/apps/dashboard/components/shared/FilterToggleButtons";
 import func from "@/util/func";
+import { isAgenticSecurityCategory } from "@/apps/main/labelHelper";
+import { inventoryAgentPath } from "../observe/agent_discovery/inventory/inventoryUtils";
 import values from "@/util/values";
 import AgenticStatsCard from "../observe/agentic/AgenticStatsCard";
 import AgenticTopListCard from "../observe/agentic/AgenticTopListCard";
@@ -18,7 +21,7 @@ import { ViolationBubbles } from "./nhiViolationsData";
 import AgGridRow from "@/apps/dashboard/components/tables/rows/AgGridRow";
 import { OsIcon } from "../observe/agentic/DeviceEndpoints";
 import { OS_ICON_KEYS } from "../observe/atlas/devices_employees/peopleConstants";
-import { ageText, agentDisplayName, agentServiceOf, expiryText, fingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
+import { ageText, agentDisplayName, agentServiceOf, AWS_SOURCES, awsExpiryText, awsIconOf, awsServiceHostOf, BEDROCK_LOGO, expiryText, isAwsIdentity, secretNameOf, fingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
 
@@ -68,11 +71,14 @@ const twoLine = (icon, title, sub, bold) => (
 );
 const OWNER_CATEGORY_LABELS = Object.fromEntries(OWNER_CATEGORIES.map((c) => [c.key, c.label]));
 
+const bedrockIcon = () => <Avatar source={BEDROCK_LOGO} shape="square" size="extraSmall" />;
 // What it is: credential type and fingerprint, with the agent holding it underneath.
-const identityCell = ({ data }) => data
-    ? twoLine(<AssetIcon assetTagValue={data.agentName} />, [data.identityType || "Credential", fingerprintOf(data)].filter(Boolean).join(" · "),
-        data.agentName ? `held by ${agentDisplayName(data.agentName)}` : "", true)
-    : null;
+const identityCell = ({ data }) => {
+    if (!data) return null;
+    if (isAwsIdentity(data)) return twoLine(<Avatar source={awsIconOf(data)} shape="square" size="extraSmall" />, data.identityName, [data.identityType, awsServiceHostOf(data)].filter(Boolean).join(" · "), true);
+    return twoLine(<AssetIcon assetTagValue={data.agentName} />, [data.identityType || "Credential", fingerprintOf(data)].filter(Boolean).join(" · "),
+        data.agentName ? `held by ${agentDisplayName(data.agentName)}` : "", true);
+};
 // Who owns it: the account the agent is signed in with, and whether it is a company or personal one.
 const ownerCell = ({ data }) => data
     ? twoLine(null, data.ownerEmail || "Unknown", OWNER_CATEGORY_LABELS[data.owner?.emailCategory] || OWNER_CATEGORY_LABELS.unknown)
@@ -125,10 +131,27 @@ const COL_DEFS = [
         headerTooltip: "Reported: when the device last sent this credential (it sends only when the credential changes)." },
 ];
 
+const columnOf = (field) => COL_DEFS.find((column) => column.field === field);
+const ARGUS_COLUMNS = [
+    columnOf("identityName"),
+    { field: "agentName", headerName: "Used by", width: 220,
+        cellRenderer: ({ data }) => data ? twoLine(null, <Link url={inventoryAgentPath(data.agentCollectionId)}>{data.agentName}</Link>,
+            data.sharedWith?.length ? `Also used by ${data.sharedWith.join(", ")}` : "") : null },
+    { field: "ownerEmail", headerName: "Owner", width: 220,
+        cellRenderer: ({ data }) => data ? twoLine(null, data.ownerEmail || "-", data.metadata?.ownerType) : null },
+    { field: "expiryDate", headerName: "Expires", width: 180, sortable: true,
+        cellRenderer: ({ data }) => data ? <Text variant="bodyMd">{awsExpiryText(data)}</Text> : null },
+    { field: "secret", headerName: "Secret reference", width: 260,
+        cellRenderer: ({ data }) => data ? twoLine(null, secretNameOf(data)) : null },
+    columnOf("violations"),
+    { ...columnOf("status"), headerTooltip: "Reported: when discovery last saw this identity." },
+];
+
 // counts: this identity's open violations by severity, e.g. { Critical: 1, High: 2 }.
-function shapeRow(identity, counts = {}) {
+function shapeRow(identity, counts = {}, agents = []) {
     return {
         ...identity,
+        sharedWith: agents.filter((name) => name !== identity.agentName),
         id: identity.hexId,
         mcpServer: mcpServerOf(identity),
         ownerEmail: ownerOf(identity),
@@ -138,9 +161,12 @@ function shapeRow(identity, counts = {}) {
 }
 
 export default function IdentitiesPage() {
+    const isArgus = isAgenticSecurityCategory();
+    const [sourceType, setSourceType] = useState("");
+    const [search, setSearch] = useState("");
     const gridRef = useRef(null);
     const [stats, setStats] = useState(null);
-    const [usedForTab, setUsedForTab] = useState("AI_AGENT");
+    const [usedForTab, setUsedForTab] = useState(isArgus ? "all" : "AI_AGENT");
     const [lifecycle, setLifecycle] = useState(null);
     const [typeFilter, setTypeFilter] = useState(null);
     const [ownerCategory, setOwnerCategory] = useState(null);
@@ -188,7 +214,7 @@ export default function IdentitiesPage() {
     ];
 
     const topAgentRows = (stats?.topAgents || []).filter((a) => a._id).map((a) => ({
-        id: a._id, name: agentDisplayName(a._id), assetTagValue: a._id, count: a.count,
+        id: a._id, name: isArgus ? a._id : agentDisplayName(a._id), assetTagValue: a._id, count: a.count,
         renderValue: (row) => <Text variant="bodyMd">{row.count}</Text>,
     }));
 
@@ -209,9 +235,10 @@ export default function IdentitiesPage() {
             lifecycle: lifecycle || undefined,
             identityType: typeFilter || undefined,
             ownerCategory: ownerCategory || undefined,
+            sourceType: sourceType || undefined,
             usedFor: usedForTab === "all" ? undefined : usedForTab,
-        }).then((res) => ({ value: (res.identities || []).map((i) => shapeRow(i, res.violationCounts[i.hexId])), total: res.total || 0 }));
-    }, [startTimestamp, endTimestamp, lifecycle, typeFilter, ownerCategory, usedForTab]);
+        }).then((res) => ({ value: (res.identities || []).map((i) => shapeRow(i, res.violationCounts[i.hexId], res.sharedAgents[i.source])), total: res.total || 0 }));
+    }, [startTimestamp, endTimestamp, lifecycle, typeFilter, ownerCategory, usedForTab, sourceType]);
 
     const handleSelectionChanged = useCallback((e) => {
         const rows = [];
@@ -259,6 +286,11 @@ export default function IdentitiesPage() {
                         onClearButtonClick={() => onChange("")}
                     />
                 </Box>
+                {isArgus && (
+                    <Box width="220px">
+                        <Dropdown id="nhi-source" menuItems={AWS_SOURCES} initial={sourceType} selected={setSourceType} />
+                    </Box>
+                )}
                 <FilterToggleButtons
                     options={LIFECYCLE.map((l) => l.label)}
                     selected={lifecycle ? [LIFECYCLE.find((l) => l.key === lifecycle).label] : []}
@@ -267,7 +299,7 @@ export default function IdentitiesPage() {
                 />
             </HorizontalStack>
         </Box>
-    ), [lifecycle]);
+    ), [lifecycle, isArgus, sourceType]);
 
     const summaryCards = !stats ? (
         <Card key="summary-cards"><SpinnerCentered /></Card>
@@ -278,7 +310,7 @@ export default function IdentitiesPage() {
                     <Box className="agentic-stats-card-item">
                         <AgenticStatsCard
                             title="Identities"
-                            titleTooltip="Credentials (OAuth tokens, API keys, ...) that AI agents hold on your devices, by expiry."
+                            titleTooltip={isArgus ? "Identities your cloud agents are configured to use, by expiry." : "Credentials (OAuth tokens, API keys, ...) that AI agents hold on your devices, by expiry."}
                             total={stats?.total || 0}
                             breakdown={lifecycleBreakdown}
                             onFilterClick={(key) => setLifecycle((current) => (current === key ? null : key))}
@@ -303,6 +335,7 @@ export default function IdentitiesPage() {
                 title="Top AI agents"
                 columns={[{ label: "AI agent" }, { label: "Identities" }]}
                 rows={topAgentRows}
+                renderIcon={isArgus ? bedrockIcon : undefined}
                 emptyStateText="No identities yet."
             />
             <Card padding="0">
@@ -317,8 +350,8 @@ export default function IdentitiesPage() {
                             noCard
                         />
                     </Box>
-                    <Divider />
-                    <Box className="agentic-stats-card-item">
+                    {!isArgus && <Divider />}
+                    {!isArgus && <Box className="agentic-stats-card-item">
                         <AgenticStatsCard
                             title="Agent accounts"
                             titleTooltip="The account each AI agent is signed in with: a company email, a personal one (e.g. Gmail), or unknown."
@@ -328,7 +361,7 @@ export default function IdentitiesPage() {
                             activeFilter={new Set(ownerCategory ? [ownerCategory] : [])}
                             noCard
                         />
-                    </Box>
+                    </Box>}
                 </Box>
             </Card>
         </HorizontalGrid>
@@ -341,19 +374,21 @@ export default function IdentitiesPage() {
             </Box>
             <Tabs tabs={tabs} selected={selectedTab} onSelect={(i) => setUsedForTab(tabs[i]?.id || "all")} />
             <AgGridTable
-                key={`nhi-identities-${startTimestamp}-${endTimestamp}-${usedForTab}-${lifecycle}-${typeFilter}-${ownerCategory}-${refreshKey}`}
+                key={`nhi-identities-${startTimestamp}-${endTimestamp}-${usedForTab}-${lifecycle}-${typeFilter}-${ownerCategory}-${sourceType}-${refreshKey}`}
                 gridRef={gridRef}
-                columnDefs={COL_DEFS}
+                columnDefs={isArgus ? ARGUS_COLUMNS : COL_DEFS}
                 defaultColDef={DEFAULT_COL_DEF}
                 noOuterBorder
                 height={560}
                 domLayout="normal"
                 rowHeight={56}
                 headerHeight={40}
+                searchValue={search}
+                onSearchChange={setSearch}
                 searchPlaceholder="Filter by identity or AI agent"
                 renderSearch={renderSearch}
                 themeParams={THEME_PARAMS}
-                onRowClicked={(e) => e.data && setFlyout(e.data)}
+                onRowClicked={(e) => e.data && !e.event?.target?.closest?.("a") && setFlyout(e.data)}
                 getRowStyle={() => ({ cursor: "pointer" })}
                 rowSelection={ROW_SELECTION}
                 selectionColumnDef={SELECTION_COLUMN_DEF}
@@ -385,7 +420,7 @@ export default function IdentitiesPage() {
         <>
             <PageWithMultipleCards
                 title={title}
-                subtitle="Non-human identities your AI agents hold on your devices: who owns them, where they live and what they reach."
+                subtitle={isArgus ? "Non-human identities your cloud agents use: who owns them and when they expire." : "Non-human identities your AI agents hold on your devices: who owns them, where they live and what they reach."}
                 isFirstPage
                 secondaryActions={
                     <DateRangeFilter

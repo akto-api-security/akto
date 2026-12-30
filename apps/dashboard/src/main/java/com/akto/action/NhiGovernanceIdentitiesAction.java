@@ -58,11 +58,13 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     @Setter private String queryValue;  // search on identityName / agentName
     @Setter private String status;      // "Active" / "Expired" / "Disabled" / null-or-"All"
     @Setter private String identityType; // e.g. "OAuth Token"; null = all types
+    @Setter private String sourceType;
     @Setter private String usedFor;      // tab filter: AI_AGENT / MCP_SERVER; null = all
     @Setter private String lifecycle;    // EXPIRED / EXPIRING_SOON / NO_EXPIRY / HEALTHY; null = all
     @Setter private String ownerCategory; // enterprise / personal / unknown (no owner email or unclassified); null = all
     @Getter private long total;
     @Getter private Map<String, Map<String, Integer>> violationCounts; // hexId -> severity -> open violations, for the page
+    @Getter private Map<String, List<String>> sharedAgents;
 
     // ---- Lightweight counts for fetchNhiIdentitiesStats (summary cards / tab badges) ----
     @Setter private List<String> violatingIdentityIds; // hex ids known to have violations (from the
@@ -85,6 +87,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
 
     private static final int EXPIRING_SOON_SECONDS = 30 * 24 * 60 * 60;
     private static final int TOP_LIST_SIZE = 5;
+    private static final List<String> AWS_SOURCE_TYPES = Arrays.asList("AWS_BEDROCK", "AWS_AGENTCORE");
 
     // NhiIdentityDao extends the plain AccountsContextDao (not AccountsContextDaoWithContextSource
     // like NhiViolationDao), so contextSource is applied explicitly here, mirroring
@@ -99,6 +102,16 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             matchConditions.add(Filters.lte(NhiIdentity.CREATED_AT, endTimestamp));
         }
         return matchConditions;
+    }
+
+    private static Bson disabledFilter() {
+        return Filters.or(
+                Filters.eq(NhiIdentity.STATUS, "INACTIVE"),
+                Filters.in(NhiIdentity.METADATA + ".credentialStatus", "Inactive", "Removed"));
+    }
+
+    private static Bson enabledFilter() {
+        return Filters.nor(disabledFilter());
     }
 
     private static Bson combineIdentityMatch(List<Bson> conditions) {
@@ -143,6 +156,9 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
     public String fetchAllNhiIdentities() {
         try {
             List<Bson> matchConditions = buildIdentityMatchConditions();
+            if (StringUtils.isNotBlank(sourceType)) {
+                matchConditions.add(Filters.eq(NhiIdentity.SOURCE_TYPE, sourceType));
+            }
             if (StringUtils.isNotBlank(usedFor)) {
                 matchConditions.add(Filters.eq(NhiIdentity.USED_FOR, usedFor));
             }
@@ -161,14 +177,14 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             if (StringUtils.isNotBlank(status) && !"All".equalsIgnoreCase(status)) {
                 if ("Active".equalsIgnoreCase(status)) {
                     int nowEpoch = (int) (System.currentTimeMillis() / 1000);
-                    matchConditions.add(Filters.ne(NhiIdentity.STATUS, "INACTIVE"));
+                    matchConditions.add(enabledFilter());
                     matchConditions.add(Filters.or(Filters.lte(NhiIdentity.EXPIRY_DATE, 0), Filters.gte(NhiIdentity.EXPIRY_DATE, nowEpoch)));
                 } else if ("Expired".equalsIgnoreCase(status)) {
                     int nowEpoch = (int) (System.currentTimeMillis() / 1000);
                     matchConditions.add(Filters.gt(NhiIdentity.EXPIRY_DATE, 0));
                     matchConditions.add(Filters.lt(NhiIdentity.EXPIRY_DATE, nowEpoch));
                 } else if ("Disabled".equalsIgnoreCase(status)) {
-                    matchConditions.add(Filters.eq(NhiIdentity.STATUS, "INACTIVE"));
+                    matchConditions.add(disabledFilter());
                 }
             }
             if (StringUtils.isNotBlank(queryValue)) {
@@ -200,6 +216,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
                 identities.add(cursor.next());
             }
             violationCounts = openViolationCounts(identities);
+            sharedAgents = agentsSharing(identities);
 
             return Action.SUCCESS.toUpperCase();
         } catch (Exception e) {
@@ -230,7 +247,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             statExpired = NhiIdentityDao.instance.count(combineIdentityMatch(expiredConditions));
 
             List<Bson> disabledConditions = new ArrayList<>(baseConditions);
-            disabledConditions.add(Filters.eq(NhiIdentity.STATUS, "INACTIVE"));
+            disabledConditions.add(disabledFilter());
             statDisabled = NhiIdentityDao.instance.count(combineIdentityMatch(disabledConditions));
 
             if (violatingIdentityIds != null && !violatingIdentityIds.isEmpty()) {
@@ -286,7 +303,7 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
             List<Bson> expiringConditions = new ArrayList<>(baseConditions);
             expiringConditions.add(Filters.gte(NhiIdentity.EXPIRY_DATE, nowEpoch));
             expiringConditions.add(Filters.lte(NhiIdentity.EXPIRY_DATE, nowEpoch + EXPIRING_SOON_SECONDS));
-            expiringConditions.add(Filters.ne(NhiIdentity.STATUS, "INACTIVE"));
+            expiringConditions.add(enabledFilter());
             Bson expiringFilter = combineIdentityMatch(expiringConditions);
             statExpiringSoon = NhiIdentityDao.instance.count(expiringFilter);
             expiringSoon = NhiIdentityDao.instance.findAll(expiringFilter, 0, TOP_LIST_SIZE, Sorts.ascending(NhiIdentity.EXPIRY_DATE));
@@ -335,6 +352,29 @@ public class NhiGovernanceIdentitiesAction extends UserAction {
                 BasicDBObject key = (BasicDBObject) row.get("_id");
                 out.computeIfAbsent(String.valueOf(key.get("id")), k -> new HashMap<>())
                         .put(String.valueOf(key.get("severity")), row.getInt("count"));
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, List<String>> agentsSharing(List<NhiIdentity> page) {
+        Map<String, List<String>> out = new HashMap<>();
+        List<String> sources = new ArrayList<>();
+        for (NhiIdentity identity : page) {
+            if (AWS_SOURCE_TYPES.contains(identity.getSourceType())) sources.add(identity.getSource());
+        }
+        if (sources.isEmpty()) return out;
+        List<Bson> pipeline = Arrays.asList(
+                Aggregates.match(Filters.and(Filters.in(NhiIdentity.SOURCE, sources),
+                        Filters.in(NhiIdentity.SOURCE_TYPE, AWS_SOURCE_TYPES), enabledFilter())),
+                Aggregates.group("$" + NhiIdentity.SOURCE, Accumulators.addToSet("agents", "$" + NhiIdentity.AGENT_NAME)),
+                Aggregates.match(Filters.exists("agents.1")));
+        try (MongoCursor<BasicDBObject> cursor = NhiIdentityDao.instance.getMCollection().aggregate(pipeline, BasicDBObject.class).cursor()) {
+            while (cursor.hasNext()) {
+                BasicDBObject row = cursor.next();
+                List<String> agents = new ArrayList<>();
+                for (Object agent : (List<?>) row.get("agents")) agents.add(String.valueOf(agent));
+                out.put(row.getString("_id"), agents);
             }
         }
         return out;

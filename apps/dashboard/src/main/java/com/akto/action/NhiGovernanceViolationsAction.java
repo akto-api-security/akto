@@ -355,7 +355,7 @@ public class NhiGovernanceViolationsAction extends UserAction {
                 return Action.ERROR.toUpperCase();
             }
 
-            Bson identityFilter = Filters.eq(NhiViolation.IDENTITIES + ".id", new ObjectId(identityId));
+            Bson identityFilter = Filters.eq(NhiViolation.IDENTITIES + "._id", new ObjectId(identityId));
             total = NhiViolationDao.instance.count(identityFilter);
 
             int lim = (limit <= 0) ? 50 : Math.min(limit, 500);

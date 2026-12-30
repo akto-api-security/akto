@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Badge, Box, Divider, HorizontalStack, Spinner, Tabs, Text, VerticalStack } from "@shopify/polaris";
+import { Avatar, Badge, Box, Divider, HorizontalStack, Spinner, Tabs, Text, VerticalStack } from "@shopify/polaris";
 import DetailPanelHeader from "@/apps/dashboard/components/shared/DetailPanelHeader";
 import SummaryCardInfo from "@/apps/dashboard/components/shared/SummaryCardInfo";
 import TooltipText from "@/apps/dashboard/components/shared/TooltipText";
@@ -11,13 +11,14 @@ import DetailGrid from "../observe/agentic/DetailGrid";
 import observeRequests from "../observe/api";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import { formatRelativeTime } from "./nhiUtils";
-import { accessTokenExpiry, agentDisplayName, expiryText, fingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
+import { inventoryAgentPath } from "../observe/agent_discovery/inventory/inventoryUtils";
+import { accessTokenExpiry, agentDisplayName, awsExpiryText, awsIconOf, awsServiceHostOf, expiryText, isAwsIdentity, secretNameOf, fingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
 import { buildIdentityFootprint, IDENTITY_FOOTPRINT_LEGEND } from "./identityFootprint";
 import "../../components/layouts/style.css";
 
 const NHI_VIOLATIONS_PATH = "/dashboard/nhi/violations";
 const IDENTITY_VIOLATIONS_LIMIT = 200;
-const STATUS_BADGE = { Active: "success", Expired: "critical", Disabled: undefined };
+const STATUS_BADGE = { Active: "success", Expired: "critical", Disabled: undefined, Removed: undefined };
 const SEVERITY_BADGE = { Critical: "critical", High: "warning", Medium: "attention", Low: undefined };
 
 const VIOLATION_COLS = [
@@ -43,7 +44,34 @@ function Section({ title, children }) {
     );
 }
 
+function awsDetailsOf(identity) {
+    const meta = identity.metadata || {};
+    const date = (value) => (value ? func.prettifyEpoch(Math.floor(Date.parse(value) / 1000)) : "");
+    return [
+        { label: "Type", value: identity.identityType },
+        { label: "Used by", value: identity.agentName, href: inventoryAgentPath(identity.agentCollectionId), external: false },
+        { label: "Also used by", value: identity.sharedWith?.join(", ") },
+        { label: "Owner", value: [ownerOf(identity), identity.metadata?.ownerType].filter(Boolean).join(" · ") || "-" },
+        { label: "Gateway", value: meta.gateway },
+        { label: meta.gateway ? "Tool" : "Used for", value: meta.target },
+        { label: "Service", value: awsServiceHostOf(identity) },
+        { label: "Client ID", value: meta.clientId },
+        { label: "Credential type", value: meta.declaredType },
+        { label: "Secret reference", value: meta.secretArn && secretNameOf(identity) },
+        { label: "IAM user", value: meta.principal },
+        { label: "Last token issued", value: date(meta.lastIssuedAt) },
+        { label: "Created", value: date(meta.createdAt) },
+        { label: "Last used", value: date(meta.lastUsedAt) },
+        { label: "Secret last rotated", value: date(meta.secretLastRotated) },
+        { label: "Secret last accessed", value: meta.secretLastAccessed && new Date(meta.secretLastAccessed).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) },
+        { label: "Secret next rotation", value: date(meta.secretNextRotation) },
+        { label: "ARN", value: identity.source },
+        { label: "First seen", value: identity.firstSeenAt ? func.prettifyEpoch(identity.firstSeenAt) : "" },
+    ].filter((item) => item.value);
+}
+
 function detailsOf(identity) {
+    if (isAwsIdentity(identity)) return awsDetailsOf(identity);
     const meta = identity.metadata || {};
     const fingerprint = fingerprintOf(identity);
     return [
@@ -104,11 +132,13 @@ export default function IdentityFlyout({ identity, show, onClose }) {
 
     if (!identity) return null;
     const status = statusOf(identity);
+    const aws = isAwsIdentity(identity);
+    const agentLabel = aws ? identity.agentName : agentDisplayName(identity.agentName);
 
     const header = (
         <>
             <DetailPanelHeader
-                icon={<AssetIcon assetTagValue={identity.agentName} />}
+                icon={aws ? <Avatar source={awsIconOf(identity)} shape="square" size="small" /> : <AssetIcon assetTagValue={identity.agentName} />}
                 title={identity.identityName}
                 badge={(
                     <HorizontalStack gap="2" blockAlign="center">
@@ -116,7 +146,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                         {usedForLabel(identity) && <Badge>{`For ${usedForLabel(identity)}`}</Badge>}
                     </HorizontalStack>
                 )}
-                subtitle={[identity.identityType || "Identity", agentDisplayName(identity.agentName)]}
+                subtitle={[identity.identityType || "Identity", agentLabel]}
                 onClose={onClose}
             />
             <Box paddingInlineStart="1" paddingInlineEnd="1">
@@ -126,7 +156,12 @@ export default function IdentityFlyout({ identity, show, onClose }) {
         </>
     );
 
-    const stats = [
+    const stats = aws ? [
+        { title: "AWS account", data: identity.metadata?.accountId || "-" },
+        { title: "Region", data: identity.metadata?.region || "-" },
+        { title: "Expires", data: awsExpiryText(identity) },
+        { title: "Last seen", data: identity.lastSeenAt ? formatRelativeTime(identity.lastSeenAt) : "-" },
+    ] : [
         { title: "Agent account", data: truncated(ownerOf(identity) || "-"), isComp: true },
         { title: "OS user · device", data: truncated([identity.osUser, identity.deviceLabel].filter(Boolean).join(" · ") || "-"), isComp: true },
         { title: "Refresh token expires", data: expiryText(identity.expiryDate) },
@@ -140,7 +175,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                     <Box padding="5">
                         <VerticalStack gap="5">
                             <SummaryCardInfo summaryItems={stats} />
-                            <FootprintGraph key={identity.hexId} title="Identity footprint" buildModel={buildFootprint} legend={IDENTITY_FOOTPRINT_LEGEND} />
+                            <FootprintGraph key={`${identity.hexId}:${JSON.stringify(severityCounts)}`} title="Identity footprint" buildModel={buildFootprint} legend={IDENTITY_FOOTPRINT_LEGEND} />
                             <Section title="Details">
                                 <DetailGrid items={detailsOf(identity)} labelWidth="160px" valueMaxWidth="460px" valueWeight="regular" />
                             </Section>

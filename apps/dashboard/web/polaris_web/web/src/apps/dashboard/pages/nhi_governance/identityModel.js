@@ -1,4 +1,5 @@
 import formatDisplayName, { getDomainForFavicon, resolveClientKey } from "../observe/agentic/mcpClientHelper";
+import { assetIconSrc } from "../observe/agentic/AssetIcon";
 
 // Shared shaping of an NHI identity for the Identities page, its flyout and footprint. Agent and MCP
 // server names come from discovery's own naming (the same helpers the AI Inventory uses).
@@ -19,7 +20,8 @@ export const mcpServerOf = (identity) => identity?.mcpServerHost || "";
 export const nowEpoch = () => Math.floor(Date.now() / 1000);
 
 export function statusOf(identity) {
-    if (identity?.status === "INACTIVE") return "Disabled";
+    if (identity?.metadata?.credentialStatus === "Removed") return "Removed";
+    if (identity?.status === "INACTIVE" || identity?.metadata?.credentialStatus === "Inactive") return "Disabled";
     if (identity?.expiryDate > 0 && identity.expiryDate < nowEpoch()) return "Expired";
     return "Active";
 }
@@ -69,7 +71,37 @@ export function isExpiringSoon(expiryDate) {
 }
 
 // The account the agent is signed in with (e.g. the Claude account email), not the OS user.
-export const ownerOf = (identity) => identity?.owner?.email || "";
+export const ownerOf = (identity) => identity?.owner?.email || (isAwsIdentity(identity) && identity.metadata?.owner) || "";
+
+export const BEDROCK_LOGO = "/public/aws_bedrock.svg";
+export const AWS_SOURCES = [
+    { label: "All sources", value: "" },
+    { label: "AWS Bedrock", value: "AWS_BEDROCK" },
+    { label: "AWS AgentCore", value: "AWS_AGENTCORE" },
+];
+export const isAwsIdentity = (identity) => AWS_SOURCES.some((s) => s.value && s.value === identity?.sourceType);
+export const secretNameOf = (identity) => identity?.metadata?.secretArn?.split(":secret:").pop() || "-";
+const SERVICE_CREDENTIAL_TYPES = ["Stored secret", "API key", "OAuth provider"];
+export const awsServiceHostOf = (identity) => [identity?.metadata?.serviceHost, identity?.mcpServerHost]
+    .find((host) => host && !host.endsWith(".amazonaws.com")) || "";
+export const awsIconOf = (identity) => (SERVICE_CREDENTIAL_TYPES.includes(identity?.identityType)
+    && (assetIconSrc(null, awsServiceHostOf(identity)) || assetIconSrc(null, identity.metadata?.target || identity.identityName))) || BEDROCK_LOGO;
+
+export function awsExpiryText(identity) {
+    const session = Date.parse(identity?.metadata?.sessionExpiry) / 1000;
+    const expiry = identity?.expiryDate || session;
+    if (!expiry) return "-";
+    const diff = expiry - nowEpoch();
+    const [count, unit] = Math.abs(diff) < DAY ? [Math.ceil(Math.abs(diff) / 3600), "hour"] : [Math.ceil(Math.abs(diff) / DAY), "day"];
+    const span = `${count} ${unit}${count === 1 ? "" : "s"}`;
+    if (!identity.expiryDate) return diff < 0 ? `Last session ended ${span} ago` : `Session live for ${span}`;
+    return diff < 0 ? `Expired ${span} ago` : `Expires in ${span}`;
+}
+
+const AWS_EVENT_LABELS = { GetSecretValue: "Read secret", GetResourceApiKey: "Fetched API key", GetResourceOauth2Token: "Fetched OAuth token" };
+export const awsActivityOf = (identity) => (identity?.metadata?.activity || []).map((item) => ({
+    ...item, label: [AWS_EVENT_LABELS[item.event] || item.event, item.status === "Failed" && "(failed)"].filter(Boolean).join(" "),
+}));
 
 // deviceOs is Go's runtime.GOOS; the Devices tab's OS keys (peopleConstants OS_ICON_KEYS, osLabel) call macOS "macos".
 const OS_KEYS = { darwin: "macos", linux: "linux", windows: "windows" };
