@@ -16,7 +16,7 @@ import { isPolicyNameValid } from "../../components/steps/PolicyDetailsStep";
 const INSERT_VARS = ['{policy_name}', '{event_id}', '{reason}'];
 // Ascending (Low → Critical), the reverse of SEVERITY_OPTIONS' declaration order.
 const SEVERITY_SEGMENTS = [...SEVERITY_OPTIONS].reverse().map(({ value, label }) => ({ value, label, showDot: true }));
-export default function BlueprintStep({ name, setName, description, setDescription, blockedMessage, setBlockedMessage, severity, setSeverity, applyToResponses, setApplyToResponses, applyBlueprint, onCancel, onNext, onCreate, creating = false, canCreate = false, }) {
+export default function BlueprintStep({ readOnly = false, name, setName, description, setDescription, blockedMessage, setBlockedMessage, severity, setSeverity, applyToResponses, setApplyToResponses, applyBlueprint, onCancel, onNext, onCreate, creating = false, canCreate = false, }) {
     const [blueprintId, setBlueprintId] = useState('blank');
     const messageWrapRef = useRef(null);
     const nameOk = isPolicyNameValid(name);
@@ -55,7 +55,7 @@ export default function BlueprintStep({ name, setName, description, setDescripti
     const normalizedSeverity = String(severity || '').toUpperCase();
     const severityValue = SEVERITY_OPTIONS.some((o) => o.value === normalizedSeverity) ? normalizedSeverity : 'MEDIUM';
     return (<VerticalStack gap="6">
-      <VerticalStack gap="4">
+      {!readOnly && <VerticalStack gap="4">
         <SectionHeader kicker="Setup" title="Start from a blueprint" description="Pick a template to pre-fill protections, or start blank. Every protection stays editable in the sections on the left."/>
 
         <div role="radiogroup" aria-label="Blueprint" onKeyDown={onBpKey}>
@@ -88,7 +88,7 @@ export default function BlueprintStep({ name, setName, description, setDescripti
         })}
           </HorizontalGrid>
         </div>
-      </VerticalStack>
+      </VerticalStack>}
 
       <Card padding="0">
         <Box padding="5">
@@ -96,25 +96,25 @@ export default function BlueprintStep({ name, setName, description, setDescripti
             <Text as="h2" variant="headingSm">Policy details</Text>
 
             <HorizontalGrid columns={{ xs: 1, md: 2 }} gap="5" alignItems="start">
-              <TextField label="Name" error={name && !nameOk ? "Use up to 50 letters, digits, underscores or hyphens." : undefined} requiredIndicator value={name} onChange={(v) => setName(v.slice(0, 50))} maxLength={50} showCharacterCount helpText="Letters, numbers, _ and -" autoComplete="off"/>
+              <TextField label="Name" error={!readOnly && name && !nameOk ? "Use up to 50 letters, digits, underscores or hyphens." : undefined} requiredIndicator={!readOnly} value={name} onChange={(v) => setName(v.slice(0, 50))} maxLength={50} showCharacterCount={!readOnly} helpText={readOnly ? undefined : "Letters, numbers, _ and -"} autoComplete="off"/>
               <Labelled id="gw-severity" label="Severity" helpText={SEVERITY_HELP[severityValue]}>
                 <SegmentedControl ariaLabel="Severity" value={severityValue} onChange={(v) => setSeverity(v)} options={SEVERITY_SEGMENTS}/>
               </Labelled>
             </HorizontalGrid>
 
-            <TextField label="Description" value={description} onChange={(v) => setDescription(v.slice(0, 200))} multiline={2} maxLength={200} showCharacterCount autoComplete="off"/>
+            <TextField label="Description" value={description} onChange={(v) => setDescription(v.slice(0, 200))} multiline={2} maxLength={200} showCharacterCount={!readOnly} autoComplete="off"/>
 
             <HorizontalGrid columns={{ xs: 1, md: 2 }} gap="5" alignItems="start">
               <VerticalStack gap="2">
                 <div ref={messageWrapRef}>
-                  <TextField label="Message shown when a prompt is blocked" requiredIndicator value={blockedMessage} onChange={setBlockedMessage} multiline={3} autoComplete="off"/>
+                  <TextField label="Message shown when a prompt is blocked" requiredIndicator={!readOnly} value={blockedMessage} onChange={setBlockedMessage} multiline={3} autoComplete="off"/>
                 </div>
-                <HorizontalStack gap="2" blockAlign="center" wrap>
+                {!readOnly && <HorizontalStack gap="2" blockAlign="center" wrap>
                   <Text as="span" variant="bodySm" color="subdued">Insert:</Text>
                   {INSERT_VARS.map((token) => (<Button key={token} size="slim" onClick={() => insertAtCursor(token)}>
                       {token}
                     </Button>))}
-                </HorizontalStack>
+                </HorizontalStack>}
                 <Checkbox label="Apply the same blocked message for responses" checked={applyToResponses} onChange={setApplyToResponses}/>
               </VerticalStack>
 
@@ -129,13 +129,13 @@ export default function BlueprintStep({ name, setName, description, setDescripti
         </Box>
       </Card>
 
-      <WizardStepFooter rightGap="3" left={<Button onClick={onCancel}>Cancel</Button>} right={<>
+      {!readOnly && <WizardStepFooter rightGap="3" left={<Button onClick={onCancel}>Cancel</Button>} right={<>
           <Button onClick={onCreate} loading={creating} disabled={!canCreate}>
             Create policy
           </Button>
           <Button primary icon={ArrowRightMinor} onClick={onNext} disabled={!canProceed}>
             Next
           </Button>
-        </>}/>
+        </>}/>}
     </VerticalStack>);
 }

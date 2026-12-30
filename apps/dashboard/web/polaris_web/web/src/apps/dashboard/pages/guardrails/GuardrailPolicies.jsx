@@ -58,7 +58,7 @@ if (categoryOverride) {
 
 function GuardrailPolicies() {
     const canManagePolicies = func.canManageGuardrailPolicies();
-    const { canCall } = usePermissions();
+    const { canCall, loaded } = usePermissions();
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [oldLayout, setOldLayout] = useState(readOldLayoutPreference);
     const [policyData, setPolicyData] = useState([]);
@@ -554,23 +554,13 @@ function GuardrailPolicies() {
             func.updateQueryParams(searchParams, setSearchParams, "policy", "");
             fetchGuardrailPolicies();
         };
-        if (isEditMode && (!canManagePolicies || !canCall("api/createGuardrailPolicy"))) {
-            return (
-                <Box padding="5">
-                    <Button onClick={handleCloseCreate}>Back to policies</Button>
-                    <h2>{editingPolicy.name}</h2>
-                    <p>{editingPolicy.description}</p>
-                    <p>{editingPolicy.active ? "Active" : "Inactive"}</p>
-                    <p>Severity: {editingPolicy.severity}</p>
-                    <p>Read-only policy details</p>
-                </Box>
-            );
-        }
+        const readOnly = isEditMode && (!loaded || !canManagePolicies || !canCall("api/createGuardrailPolicy"));
         const showOldPage = oldLayout && !isDraft;
         if (showOldPage) {
             return (
                 <CreateGuardrailPage
                     onClose={handleCloseCreate}
+                    readOnly={readOnly}
                     onSave={handleCreateGuardrail}
                     editingPolicy={editingPolicy}
                     isEditMode={isEditMode}
@@ -583,6 +573,7 @@ function GuardrailPolicies() {
         }
         return (
             <CreatePolicyWizard
+                readOnly={readOnly}
                 onClose={handleCloseCreate}
                 onSave={handleCreateGuardrail}
                 editingPolicy={editingPolicy}

@@ -19,7 +19,7 @@ const HARM_LABELS = {
     misconduct: 'Misconduct',
     insults: 'Insults',
 };
-export default function ProtectionsStep({ onPrevious, onNext, onNextSection, nextSectionLabel = 'Language safety next', enablePromptAttacks, setEnablePromptAttacks, promptAttackLevel, setPromptAttackLevel, enableContextPoisoning, setEnableContextPoisoning, enableDeniedTopics, setEnableDeniedTopics, selectedDefaultBlockKeys, setSelectedDefaultBlockKeys, deniedTopics, setDeniedTopics, enableHarmfulCategories, setEnableHarmfulCategories, harmfulCategoriesSettings, setHarmfulCategoriesSettings, existingPolicyCount = 0, existingCoverAsi06 = false, }) {
+export default function ProtectionsStep({ readOnly = false, onPrevious, onNext, onNextSection, nextSectionLabel = 'Language safety next', enablePromptAttacks, setEnablePromptAttacks, promptAttackLevel, setPromptAttackLevel, enableContextPoisoning, setEnableContextPoisoning, enableDeniedTopics, setEnableDeniedTopics, selectedDefaultBlockKeys, setSelectedDefaultBlockKeys, deniedTopics, setDeniedTopics, enableHarmfulCategories, setEnableHarmfulCategories, harmfulCategoriesSettings, setHarmfulCategoriesSettings, existingPolicyCount = 0, existingCoverAsi06 = false, }) {
     const [topicDraft, setTopicDraft] = useState('');
     const level = (promptAttackLevel || 'high').toLowerCase();
     const toggleGeneralBlock = (key, on) => {
@@ -146,11 +146,11 @@ export default function ProtectionsStep({ onPrevious, onNext, onNextSection, nex
         <Checkbox label="Use the same harmful categories filters for responses" checked={!!harmfulCategoriesSettings.useForResponses} onChange={(checked) => setHarmfulCategoriesSettings({ ...harmfulCategoriesSettings, useForResponses: checked })}/>
       </ToggleCard>
 
-      <WizardStepFooter left={<Button icon={ArrowLeftMinor} onClick={onPrevious}>Previous</Button>} right={<>
+      {!readOnly && <WizardStepFooter left={<Button icon={ArrowLeftMinor} onClick={onPrevious}>Previous</Button>} right={<>
           {onNextSection ? (<Button onClick={onNextSection}>{nextSectionLabel}</Button>) : null}
           <Button primary icon={ArrowRightMinor} onClick={onNext}>
             Next: Scope &amp; review
           </Button>
-        </>}/>
+        </>}/>}
     </VerticalStack>);
 }

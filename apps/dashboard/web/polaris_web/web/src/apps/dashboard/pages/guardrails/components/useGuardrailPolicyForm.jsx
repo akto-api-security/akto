@@ -137,6 +137,7 @@ export default function useGuardrailPolicyForm({
     isDraft = false,
     initialDraftId = null,
     initialStep = 1,
+    readOnly = false,
     autosave = true,
 }) {
     const { canCall } = usePermissions();
@@ -924,7 +925,7 @@ export default function useGuardrailPolicyForm({
     };
 
     const handleNext = () => {
-        if (currentStep === PolicyDetailsConfig.number && !steps[0].isValid) return;
+        if (!readOnly && currentStep === PolicyDetailsConfig.number && !steps[0].isValid) return;
         const idx = steps.findIndex(s => s.number === currentStep);
         if (idx >= 0 && idx < steps.length - 1) {
             setCurrentStep(steps[idx + 1].number);
@@ -1114,6 +1115,7 @@ export default function useGuardrailPolicyForm({
     ]);
 
     const handleSave = async (options = {}) => {
+        if (readOnly) return;
         if (!steps.every(step => step.isValid)) return;
         setLoading(true);
         try {

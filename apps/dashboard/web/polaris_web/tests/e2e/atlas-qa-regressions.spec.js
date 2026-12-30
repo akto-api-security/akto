@@ -377,3 +377,42 @@ test('Retry restores identity counts and existing filters', async ({ page }) => 
   await expect(page.getByText('High (2)', { exact: true })).toBeVisible();
   await expect(button(page, 'High (2)')).toHaveCount(0);
 });
+
+for (const layout of ['new', 'old']) {
+  test('Restricted users can inspect guardrail settings without editing in the ' + layout + ' layout', async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem('akto.guardrailCreateLayout', value), layout);
+    await mock(page, 'fetchUserPermissions', { deniedActions: ['api/createGuardrailPolicy'] });
+    const policy = {
+      name: 'Protect-credentials', hexId: '123456789012345678901234', active: true, severity: 'HIGH',
+      description: 'Keep credentials out of prompts.', blockedMessage: 'Remove sensitive information.',
+      contentFiltering: { promptAttacks: { level: 'high' } },
+    };
+    await mock(page, 'fetchGuardrailPolicies', { guardrailPolicies: [policy] });
+    await mock(page, 'fetchGuardrailPolicyDrafts', { drafts: [] });
+    const writes = [];
+    await page.route(/\/api\/(createGuardrailPolicy|saveGuardrailPolicyDraft)$/, route => {
+      writes.push(route.request().url());
+      return route.fulfill({ status: 403, json: {} });
+    });
+    await page.goto('/dashboard/guardrails/policies?category=ENDPOINT');
+    await page.getByText(policy.name, { exact: true }).first().click();
+    const header = page.locator('.guardrail-page-header');
+    const settings = page.locator('.guardrail-content-inner');
+    await expect(header.getByText('Read only')).toBeVisible();
+    const name = settings.getByRole('textbox', { name: /^Name/ }).first();
+    await expect(name).toHaveValue(policy.name);
+    await expect(name).toBeDisabled();
+    const sections = page.locator('.guardrail-sidebar .guardrail-nav-item');
+    const count = await sections.count();
+    expect(count).toBeGreaterThan(1);
+    for (let i = 0; i < count; i++) {
+      await sections.nth(i).click();
+      await expect(sections.nth(i)).toHaveClass(/active/);
+      await expect(settings.locator('input:enabled, select:enabled, textarea:enabled, button:enabled')).toHaveCount(0);
+      await expect(page.locator('.guardrail-content').getByRole('button', { name: /^(Update policy|Create policy|Save as inactive)$/, disabled: false })).toHaveCount(0);
+    }
+    await button(header, 'Close').click();
+    await expect(header).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+}

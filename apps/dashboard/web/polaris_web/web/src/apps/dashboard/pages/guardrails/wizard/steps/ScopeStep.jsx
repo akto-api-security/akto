@@ -37,7 +37,7 @@ const MODE_META = {
         body: 'Hold with the Argus pending/poll flow',
     },
 };
-export default function ScopeStep({ onPrevious, onCreate, creating = false, canCreate = false, isEditMode = false, serverSettingsProps, }) {
+export default function ScopeStep({ readOnly = false, onPrevious, onCreate, creating = false, canCreate = false, isEditMode = false, serverSettingsProps, }) {
     const isAtlas = isEndpointSecurityCategory();
     const p = serverSettingsProps;
     const { mcpCountItems, agentCountItems, llmCountItems, } = buildAssetCountItems({
@@ -70,7 +70,7 @@ export default function ScopeStep({ onPrevious, onCreate, creating = false, canC
         ? 'Loading agentic assets…'
         : `${agentN} agent${agentN === 1 ? '' : 's'}, ${mcpN} MCP server${mcpN === 1 ? '' : 's'} and ${llmN} LLM${llmN === 1 ? '' : 's'} — new ones join automatically`;
     return (<VerticalStack gap="5">
-      <SectionHeader kicker="Deploy" title="Scope & review" description="Choose where this policy runs and how it enforces. Create stays disabled until every section is valid."/>
+      <SectionHeader kicker="Deploy" title="Scope & review" description={readOnly ? "Where this policy applies and how it is enforced." : "Choose where this policy runs and how it enforces. Create stays disabled until every section is valid."}/>
 
       <Card padding="0">
         <Box paddingInlineStart="5" paddingInlineEnd="5" paddingBlockStart="4" paddingBlockEnd="4">
@@ -223,7 +223,7 @@ export default function ScopeStep({ onPrevious, onCreate, creating = false, canC
         </Box>
       </Card>
 
-      <WizardStepFooter left={<Button icon={ArrowLeftMinor} onClick={onPrevious}>Previous</Button>} right={<>
+      {!readOnly && <WizardStepFooter left={<Button icon={ArrowLeftMinor} onClick={onPrevious}>Previous</Button>} right={<>
           {!isEditMode ? (<AllowedAction allowed={canCreate}>
               <Button onClick={() => onCreate({ active: false })} loading={creating} disabled={!canCreate}>
                 Save as inactive
@@ -234,6 +234,6 @@ export default function ScopeStep({ onPrevious, onCreate, creating = false, canC
               {isEditMode ? 'Update policy' : 'Create policy'}
             </Button>
           </AllowedAction>
-        </>}/>
+        </>}/>}
     </VerticalStack>);
 }
