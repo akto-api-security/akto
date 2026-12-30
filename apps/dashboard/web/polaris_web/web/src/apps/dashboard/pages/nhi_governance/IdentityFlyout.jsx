@@ -67,6 +67,7 @@ function cloudDetailsOf(identity) {
         { label: azure ? "Principal ID" : "IAM user", value: meta.principal },
         { label: "Azure roles", value: roles.join(", ") },
         { label: "Readable by", value: meta.readableBy?.join(", ") },
+        { label: "OWASP risks", value: meta.risks?.join(", ") },
         { label: "Graph permissions", value: meta.graphPermissions?.join(", ") },
         { label: "Delegated scopes", value: meta.delegatedScopes?.join(", ") },
         { label: "Last token issued", value: date(meta.lastIssuedAt) },

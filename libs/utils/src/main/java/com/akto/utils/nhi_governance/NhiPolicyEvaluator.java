@@ -17,6 +17,8 @@ import com.mongodb.client.model.Updates;
 import org.apache.commons.lang3.StringUtils;
 import org.bson.conversions.Bson;
 
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -68,7 +70,7 @@ public final class NhiPolicyEvaluator {
                         checkExpiration(identity, policy, now);
                     if (!referenceOnly && policy.getTokenSegregation() != null && policy.getTokenSegregation().isEnabled())
                         checkSegregation(identity, policy, now);
-                    if (!referenceOnly && policy.getRotationEnforcement() != null && policy.getRotationEnforcement().isEnabled())
+                    if ((!referenceOnly || reportedRotation(identity) > 0) && policy.getRotationEnforcement() != null && policy.getRotationEnforcement().isEnabled())
                         checkRotation(identity, policy, now);
                 } catch (Exception e) {
                     logger.errorAndAddToDb("NhiPolicyEvaluator: policy '" + policy.getPolicyName() + "' failed: " + e.getMessage());
@@ -76,6 +78,17 @@ public final class NhiPolicyEvaluator {
             }
         } finally {
             Context.contextSource.set(prev);
+        }
+    }
+
+    public static int reportedRotation(NhiIdentity identity) {
+        if (!"AZURE_FOUNDRY".equals(identity.getSourceType()) || identity.getMetadata() == null) return 0;
+        Object rotated = identity.getMetadata().get("secretLastRotated");
+        if (rotated == null) return 0;
+        try {
+            return (int) Instant.parse(rotated.toString()).getEpochSecond();
+        } catch (DateTimeParseException e) {
+            return 0;
         }
     }
 
