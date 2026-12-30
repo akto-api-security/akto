@@ -12,7 +12,7 @@ import observeRequests from "../observe/api";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import { formatRelativeTime } from "./nhiUtils";
 import { inventoryAgentPath } from "../observe/agent_discovery/inventory/inventoryUtils";
-import { accessTokenExpiry, agentDisplayName, cloudExpiryText, cloudIconOf, cloudServiceHostOf, expiryText, isCloudIdentity, secretNameOf, fingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
+import { accessTokenExpiry, agentDisplayName, cloudExpiryText, cloudIconOf, cloudServiceHostOf, expiryText, isCloudIdentity, secretNameOf, fingerprintOf, valueFingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
 import { buildIdentityFootprint, IDENTITY_FOOTPRINT_LEGEND } from "./identityFootprint";
 import "../../components/layouts/style.css";
 
@@ -64,6 +64,7 @@ function cloudDetailsOf(identity) {
         { label: "Client ID", value: meta.clientId },
         { label: "Credential type", value: meta.declaredType },
         { label: "Secret reference", value: (meta.secretArn || meta.secretName) && secretNameOf(identity) },
+        { label: "Fingerprint", value: valueFingerprintOf(identity), tooltip: "First 12 characters of the SHA-256 of the secret value. Rows with the same fingerprint hold the same value. The value itself is never stored." },
         { label: "Auth type", value: meta.authType },
         { label: "Foundry project", value: [meta.resource, meta.project].filter(Boolean).join(" / ") },
         { label: azure ? "Principal ID" : "IAM user", value: meta.principal },

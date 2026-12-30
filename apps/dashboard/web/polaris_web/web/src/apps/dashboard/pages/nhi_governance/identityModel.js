@@ -47,6 +47,7 @@ export function ageText(identity) {
 }
 
 // First and last characters of the credential; the value itself is never stored.
+export const valueFingerprintOf = (identity) => (identity?.metadata?.hashKind === "SECRET_VALUE_SHA256" ? identity.hash?.slice(0, 12) || "" : "");
 export const fingerprintOf = (identity) => (identity?.prefix || identity?.suffix ? `${identity.prefix || ""}…${identity.suffix || ""}` : "");
 
 // The scope recorded with the token when it was issued ("default" means the service's own default).

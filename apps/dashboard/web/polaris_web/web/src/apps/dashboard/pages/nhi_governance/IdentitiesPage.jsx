@@ -21,7 +21,7 @@ import { ViolationBubbles } from "./nhiViolationsData";
 import AgGridRow from "@/apps/dashboard/components/tables/rows/AgGridRow";
 import { OsIcon } from "../observe/agentic/DeviceEndpoints";
 import { OS_ICON_KEYS } from "../observe/atlas/devices_employees/peopleConstants";
-import { ageText, agentDisplayName, agentServiceOf, CLOUD_SOURCES, cloudExpiryText, cloudIconOf, cloudLogoOf, cloudServiceHostOf, expiryText, isCloudIdentity, secretNameOf, fingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
+import { ageText, agentDisplayName, agentServiceOf, CLOUD_SOURCES, cloudExpiryText, cloudIconOf, cloudLogoOf, cloudServiceHostOf, expiryText, isCloudIdentity, secretNameOf, fingerprintOf, valueFingerprintOf, isExpiringSoon, mcpServerOf, osKeyOf, ownerOf, scopeText, statusOf, storageOf, USED_FOR_LABELS } from "./identityModel";
 import IdentityFlyout from "./IdentityFlyout";
 import "../../components/layouts/style.css";
 
@@ -143,6 +143,9 @@ const ARGUS_COLUMNS = [
         cellRenderer: ({ data }) => data ? <Text variant="bodyMd">{cloudExpiryText(data)}</Text> : null },
     { field: "secret", headerName: "Secret reference", width: 260,
         cellRenderer: ({ data }) => data ? twoLine(null, secretNameOf(data)) : null },
+    { field: "hash", headerName: "Fingerprint", width: 160,
+        headerTooltip: "First 12 characters of the SHA-256 of the secret value. Same fingerprint means same value.",
+        cellRenderer: ({ data }) => data ? twoLine(null, valueFingerprintOf(data) || "-") : null },
     columnOf("violations"),
     { ...columnOf("status"), headerTooltip: "Reported: when discovery last saw this identity." },
 ];
