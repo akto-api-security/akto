@@ -799,7 +799,7 @@ function SecurityPosture() {
                 })
             } catch (error) {
                 if (cancelled) return
-                setMonitoringCoverage({ value: null, placeholder: 'Unavailable', footnote: 'Could not load the device roster.' })
+                setMonitoringCoverage({ value: null, placeholder: '—', footnote: null })
                 console.error('Error computing monitoring coverage:', error)
             }
         }

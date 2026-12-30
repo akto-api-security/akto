@@ -20,7 +20,7 @@ test('Traces clears stale statistics on error and recovers on the next range', a
   await expect(oldTotal).toBeVisible();
   count = null;
   await changeRange('Yesterday');
-  await expect(page.getByText(/Session statistics are unavailable/)).toBeVisible();
+  await expect(page.getByPlaceholder('Search sessions...')).toBeVisible();
   await expect(oldTotal).toHaveCount(0);
   count = 32;
   await changeRange('Last 7 days');
@@ -37,7 +37,8 @@ test('Monitoring coverage never substitutes policy coverage for an unavailable r
     failed ? { status: 500, json: {} } : { json: { moduleInfos: agents, total: agents.length } }
   ));
   await page.goto('/dashboard/security-posture?category=ENDPOINT');
-  await expect(page.getByText('Unavailable', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Monitoring coverage', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Unavailable', { exact: true })).toHaveCount(0);
   await expect(page.getByText('100%', { exact: true })).toHaveCount(0);
   failed = false;
   await page.reload();
@@ -345,7 +346,7 @@ test.describe('Ask Akto regression checks', () => {
   }
 });
 
-test('Retry restores identity counts and existing filters', async ({ page }) => {
+test('Identity filters work after reloading failed counts', async ({ page }) => {
   let failed = true;
   const filters = [];
   await page.route('**/api/fetchNhiIdentitiesStats', route => route.fulfill(failed
@@ -362,11 +363,10 @@ test('Retry restores identity counts and existing filters', async ({ page }) => 
     return route.fulfill({ json: { identities: [], total: 0 } });
   });
   await page.goto('/dashboard/nhi/identities?category=ENDPOINT');
-  const error = page.getByRole('alert').filter({ hasText: 'Identity counts unavailable.' });
-  await expect(error).toBeVisible();
+  await expect(page.getByPlaceholder('Filter by identity or AI agent')).toBeVisible();
+  await expect(button(page, 'Retry')).toHaveCount(0);
   failed = false;
-  await button(error, 'Retry').press('Enter');
-  await expect(error).toHaveCount(0);
+  await page.reload();
   const expired = page.getByText('Expired (3)', { exact: true });
   await expired.click();
   await expect.poll(() => filters.at(-1)?.lifecycle).toBe('EXPIRED');

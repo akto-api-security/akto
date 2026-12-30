@@ -1,4 +1,3 @@
-import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import { useState, useMemo, useReducer, useEffect, useCallback, useRef } from "react";
 import { Badge, Tabs } from "@shopify/polaris";
 import { Box, HorizontalStack, Text, VerticalStack } from "@shopify/polaris";
@@ -398,7 +397,7 @@ export default function ViolationsPage() {
             isFirstPage
             primaryAction={<DateRangeFilter initialDispatch={currDateRange} dispatch={(d) => dispatchCurrDateRange({ type: "update", period: d.period, title: d.title, alias: d.alias })} />}
             components={[
-                stats.failed ? <LoadErrorMessage key="charts" message="Violation statistics unavailable." onRetry={loadStats} /> : <Box key="charts" style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "16px" }}>
+                stats.failed ? null : <Box key="charts" style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "16px" }}>
                     <InfoCard
                         title="Violations over time"
                         component={

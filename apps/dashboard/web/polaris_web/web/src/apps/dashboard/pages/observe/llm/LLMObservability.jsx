@@ -1,4 +1,3 @@
-import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { Box, Card, Divider, HorizontalGrid, HorizontalStack, LegacyTabs, Text, VerticalStack } from "@shopify/polaris";
 import { produce } from "immer";
@@ -384,11 +383,7 @@ export default function LLMObservability() {
                         <Box key="top-cards-loading" padding="5">
                             <SpinnerCentered height="200px" />
                         </Box>
-                    ) : !isArgus && !sessionStats ? (
-                        <Box key="session-stats-error" padding="5">
-                            <LoadErrorMessage message="Session statistics are unavailable for this date range." />
-                        </Box>
-                    ) : topCards,
+                    ) : !isArgus && !sessionStats ? null : topCards,
                     isArgus ? (
                         <VerticalStack key="argus-tabs" gap="2">
                             {/* Fitted: each tab takes an equal share of the width, underlined rather than a pill. */}

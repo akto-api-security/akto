@@ -1,4 +1,3 @@
-import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import PageWithMultipleCards from "../../../components/layouts/PageWithMultipleCards"
 import GithubServerTable from "../../../components/tables/GithubServerTable"
 import { useReducer, useState, useEffect, useCallback } from "react";
@@ -57,7 +56,6 @@ const initialEventState = {
 function ThreatCompliancePage() {
     const { canCall } = usePermissions()
     const [refresh, setRefresh] = useState(0);
-    const [loadFailed, setLoadFailed] = useState(false);
     const [loading, setLoading] = useState(true);
     const [moreActions, setMoreActions] = useState(false);
     const [complianceView, setComplianceView] = useState('SOC 2');
@@ -611,7 +609,6 @@ function ThreatCompliancePage() {
             return { value: threatTableData.slice(skip, skip + _limit), total: threatTableData.length };
         } catch (error) {
             console.error("Error fetching threat data:", error);
-            setLoadFailed(true);
             setLoading(false);
             return { value: [], total: 0 };
         }
@@ -910,8 +907,6 @@ function ThreatCompliancePage() {
                             <Spinner size="large" />
                         </HorizontalStack>
                     </Box>
-                ] : loadFailed ? [
-                    <LoadErrorMessage key="report-error" message="Could not load report events." onRetry={() => { setLoadFailed(false); setRefresh(value => value + 1); }} />
                 ] : noComplianceDataAvailable ? [
                     <EmptyScreensLayout
                         key="emptyScreen"

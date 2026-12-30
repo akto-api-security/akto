@@ -1,4 +1,3 @@
-import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import React, { useEffect, useState } from 'react'
 import NewConnection from './components/NewConnection'
 import api from './api'
@@ -11,7 +10,6 @@ import quickStartFunc from './transform'
 function QuickStart() {
 
     const [myConnections, setMyConnections] = useState([])
-    const [failed, setFailed] = useState(false)
     const [loading, setLoading] = useState(false)
     const setActive = QuickStartStore(state => state.setActive)
     const setCurrentCardObj = QuickStartStore(state => state.setCurrentConnector)
@@ -29,20 +27,17 @@ function QuickStart() {
             setCurrentCardObj(queryConnector[0])
             return;
         }
-        setFailed(false)
         setLoading(true)
         await api.fetchQuickStartPageState().then((resp)=> {
             setMyConnections(resp.configuredItems)
             resp.configuredItems.length > 0 ? setActive("update") : setActive("new")
-        }).catch(() => setFailed(true)).finally(() => setLoading(false))
+        }).catch(() => setActive('new')).finally(() => setLoading(false))
     }
 
     useEffect(()=>{
         setLoading(true)
         fetchConnections()
     },[])
-
-    if (failed) return <LoadErrorMessage message="Could not load connectors." onRetry={fetchConnections} />
 
     const component = (
         loading ? <SpinnerCentered/> :

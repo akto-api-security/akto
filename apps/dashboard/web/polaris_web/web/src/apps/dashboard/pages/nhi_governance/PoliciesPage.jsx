@@ -149,12 +149,12 @@ export default function PoliciesPage() {
                 setRawViolations(Array.isArray(violationsResp) ? violationsResp : []);
             } catch (violErr) {
                 console.error("Error fetching violation counts by policy:", violErr);
-                setLoadError("Violation counts could not be loaded.");
+                setLoadError("counts");
                 setRawViolations([]);
             }
         } catch (err) {
             console.error("Error fetching NHI policies:", err);
-            setLoadError("Policies could not be loaded.");
+            setLoadError("policies");
             setRawPolicies([]);
         } finally {
             setLoading(false);
@@ -304,7 +304,8 @@ export default function PoliciesPage() {
     ], [tableData]);
 
     if (loading) return <SpinnerCentered />;
-    if (loadError) return <LoadErrorMessage message={loadError} onRetry={fetchPolicies} />;
+    if (loadError === "policies") return <PageWithMultipleCards title={policiesPageTitle} isFirstPage components={[]} />;
+    if (loadError === "counts") return <LoadErrorMessage message="Violation counts could not be loaded." onRetry={fetchPolicies} />;
 
     if (showCreateModal) {
         const closeModal = () => { setShowCreateModal(false); setEditingPolicy(null); setIsEditMode(false); };
