@@ -192,6 +192,7 @@ func (h *ValidationHandler) ValidateRequest(c *gin.Context) {
 	// Extract session and request IDs from headers (falling back to the body's
 	// requestHeaders JSON for traffic forwarded via /api/http-proxy).
 	sessionID, requestID := session.ExtractSessionIDsFromRequest(c.Request, req.RequestHeaders, req.RequestPayload)
+	req.ConversationID = session.ExtractConversationID(c.Request, req.RequestHeaders)
 
 	go slack.SendAlert(h.logger, fmt.Sprintf("[guardrails] Request received for guardrailing | Path: %s | Method: %s | Account: %s | Session: %s | Payload: %.300s",
 		req.Path, req.Method, req.AktoAccountID, sessionID, req.RequestPayload))

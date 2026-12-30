@@ -19,6 +19,16 @@ jobs:
   test:
     name: go vet + go test
     runs-on: ubuntu-22.04
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 10
     defaults:
       run:
         working-directory: apps/guardrails-service/container/src
@@ -43,4 +53,6 @@ jobs:
         run: go vet ./...
 
       - name: go test
-        run: go test ./...
+        env:
+          REDIS_TEST_URL: redis://127.0.0.1:6379/0
+        run: go test -count=1 ./...

@@ -31,15 +31,16 @@ def test_input_template_stays_under_latency_cliff(template):
 @pytest.mark.parametrize(
     ("version", "response_format", "template"),
     [
-        ("", "", "INPUT"),
+        ("", "", "INPUT_V2"),
+        ("v1", "", "INPUT"),
         ("v1", "abcd", "INPUT_ABCD"),
         ("V2", "", "INPUT_V2"),
         ("v2", "abcd", "INPUT_ABCD_V2"),
-        ("v3", "", "INPUT"),
+        ("v3", "", "INPUT_V2"),
     ],
 )
 def test_version_env_selects_input_rules(monkeypatch, version, response_format, template):
-    """PROMPT_INJECTION_PROMPT_VERSION picks the input rules; unknown falls back to v1."""
+    """PROMPT_INJECTION_PROMPT_VERSION picks the input rules; unknown falls back to v2."""
     monkeypatch.setattr(settings, "PROMPT_INJECTION_PROMPT_VERSION", version)
     prompt = build_scan_prompt("PromptInjection", "prompt", {}, "hi", response_format=response_format)
     assert prompt == getattr(prompt_injection, template) % "hi"

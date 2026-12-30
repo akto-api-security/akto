@@ -171,6 +171,7 @@ export const buildGuardrailPolicyRequestObject = (guardrailData) => {
         confidenceScore: data.confidenceScore || 0,
         active: data.active !== false,
         skipEnterpriseAccounts: data.skipEnterpriseAccounts || false,
+        storeRawPrompt: data.storeRawPrompt || false,
     };
 };
 
