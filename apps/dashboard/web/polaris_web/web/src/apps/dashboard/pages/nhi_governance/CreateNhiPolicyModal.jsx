@@ -220,7 +220,7 @@ function RotationEnforcementStep({ rotationEnabled, setRotationEnabled, maxAgeDa
 }
 
 // ── Main page ──────────────────────────────────────────────────────────────────
-export default function CreateNhiPolicyModal({ onClose, onSave, onToggleStatus, editingPolicy = null, isEditMode = false }) {
+export default function CreateNhiPolicyModal({ onClose, onSave, onDisable, editingPolicy = null, isEditMode = false }) {
     const [currentStep, setCurrentStep] = useState(1);
     const [loading, setLoading] = useState(false);
 
@@ -515,8 +515,8 @@ export default function CreateNhiPolicyModal({ onClose, onSave, onToggleStatus, 
                     <div className="guardrail-content-footer">
                         <HorizontalStack align="space-between" blockAlign="center">
                             <HorizontalStack gap="2">
-                                {isEditMode && onToggleStatus && (
-                                    <Button destructive onClick={onToggleStatus}>{editingPolicy?.status?.toUpperCase() === "INACTIVE" ? "Enable Policy" : "Disable Policy"}</Button>
+                                {isEditMode && onDisable && (
+                                    <Button destructive onClick={onDisable}>Disable Policy</Button>
                                 )}
                                 <Button onClick={goPrev} disabled={isFirstStep}>Previous</Button>
                             </HorizontalStack>

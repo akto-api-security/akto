@@ -313,7 +313,7 @@ export default function PoliciesPage() {
             <CreateNhiPolicyModal
                 onClose={closeModal}
                 onSave={handleSavePolicy}
-                onToggleStatus={isEditMode && editingPolicy ? async () => { await togglePolicyStatus(editingPolicy); closeModal(); } : undefined}
+                onDisable={isEditMode && editingPolicy?.status === "Active" ? async () => { await togglePolicyStatus(editingPolicy); closeModal(); } : undefined}
                 editingPolicy={editingPolicy}
                 isEditMode={isEditMode}
             />
