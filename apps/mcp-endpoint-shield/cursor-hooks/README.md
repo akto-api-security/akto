@@ -23,6 +23,7 @@ Copy the following files to this directory:
 
 **Shared:**
 - `akto_machine_id.py` - Device ID generation utility
+- `akto_ingestion_utility.py` - Session and model helpers, required by every hook (copy it from `../shared/`)
 
 ### 2. Configure environment
 

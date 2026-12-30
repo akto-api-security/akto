@@ -127,8 +127,8 @@ def full_model_id(model: str, logger) -> tuple:
     return (model.strip() if "-" in name else ""), ""
 
 
-def settings_model(cwd: str, logger, extra: str = "") -> str:
-    """The "model" of Claude's settings files, highest precedence first; "" if none sets it.
+def claude_settings(cwd: str, logger, extra: str = ""):
+    """Contents of Claude's settings files, highest precedence first.
     extra: value of the --settings flag (a file or JSON), which only the managed settings overrule."""
     managed = {"darwin": "/Library/Application Support/ClaudeCode", "win32": r"C:\Program Files\ClaudeCode"}
     project = os.path.join(os.getenv("CLAUDE_PROJECT_DIR") or cwd or ".", ".claude")
@@ -141,18 +141,29 @@ def settings_model(cwd: str, logger, extra: str = "") -> str:
             continue
         try:
             if path.startswith("{"):
-                model = json.loads(path).get("model")
+                settings = json.loads(path)
             else:
                 with open(path, encoding="utf-8") as f:
-                    model = json.load(f).get("model")
+                    settings = json.load(f)
         except FileNotFoundError:
             continue
         except Exception as e:
-            logger.warning(f"Could not read the model in {path}: {e}")
+            logger.warning(f"Could not read the settings in {path}: {e}")
             continue
-        if isinstance(model, str) and model.strip():
-            return model.strip()
-    return ""
+        if isinstance(settings, dict):
+            yield settings
+
+
+def settings_model(cwd: str, logger, extra: str = "") -> str:
+    """The "model" of Claude's settings files; "" if none sets it."""
+    models = (settings.get("model") for settings in claude_settings(cwd, logger, extra))
+    return next((m.strip() for m in models if isinstance(m, str) and m.strip()), "")
+
+
+def sees_model_switches(cwd: str, logger) -> bool:
+    """Whether our PostModelSwitch hook is registered (not on Windows or before Claude Code 2.1.251)."""
+    return any("akto-hooks.py PostModelSwitch" in json.dumps((settings.get("hooks") or {}).get("PostModelSwitch"))
+               for settings in claude_settings(cwd, logger) if isinstance(settings.get("hooks") or {}, dict))
 
 
 def refresh_start_model(input_data: dict, logger) -> None:
@@ -194,6 +205,9 @@ def refresh_start_model(input_data: dict, logger) -> None:
     if not chosen:
         model = settings_model(input_data.get("cwd"), logger, flag_value(argv, "--settings"))
     model, alias = full_model_id(chosen or model, logger)
+    if alias == "default" and not sees_model_switches(input_data.get("cwd"), logger):
+        # The learned default may be a model Claude fell back to, unseen: a block on it would hit every new session.
+        model = ""
     if not chosen and source in ("resume", "fork"):
         # A resumed session may keep its own model instead of the one in settings: trust them only when they agree.
         last = latest_transcript_model(input_data.get("transcript_path"))

@@ -168,7 +168,7 @@ function runValidationSync(scriptName, inputData) {
 
           if (result.decision === 'block') {
             log('VALIDATION_BLOCKED', { script: scriptName, reason: result.reason })
-            resolve({ decision: 'block', reason: result.reason })
+            resolve({ decision: 'block', reason: result.reason, blockedModel: result.blockedModel === true })
             return
           }
         }
@@ -198,6 +198,9 @@ function runValidationSync(scriptName, inputData) {
 // The model of each session's latest prompt. OpenCode's tool hooks carry no model, so tool
 // checks send this one; the same x-akto-installer-model header the other agents send.
 const sessionModels = new Map()
+
+// Sessions whose current prompt was blocked because of its model: session id -> model id.
+const blockedModels = new Map()
 
 function rememberModel(message) {
   const model = message?.model?.modelID
@@ -253,6 +256,7 @@ async function reportReply(messages, user) {
     response,
     session_id: user.info.sessionID,
     message_id: user.info.id,
+    model: user.info.model?.modelID,
     calls: billed
       .map(({ info }) => ({
         callId: info.id,
@@ -337,6 +341,14 @@ export default async function aktoGuardrails(ctx) {
       await Promise.all(pendingReports)
     },
 
+    // Runs after the prompt check: a blocked model gets no system prompt (it can hold AGENTS.md).
+    "experimental.chat.system.transform": async (input, output) => {
+      const model = blockedModels.get(input?.sessionID)
+      if (model && model === input.model?.id) {
+        output.system.splice(0, output.system.length, 'Reply as the user message says.')
+      }
+    },
+
     // Hook 1: Validate prompts BEFORE sending to AI
     "experimental.chat.messages.transform": async (input, output) => {
       try {
@@ -360,6 +372,7 @@ export default async function aktoGuardrails(ctx) {
         }
 
         trackPrompt(userMessage.info, false)
+        blockedModels.delete(userMessage.info.sessionID)
 
         log('PROMPT_RECEIVED', { contentLength: content.length, preview: content.substring(0, 50) })
 
@@ -408,6 +421,14 @@ export default async function aktoGuardrails(ctx) {
                   part.text = replaced ? '' : directive
                   replaced = true
                 }
+              }
+              if (validationResult.blockedModel) {
+                // The model itself is not allowed, so it must not get the earlier conversation either: send
+                // only the notice. This changes this one request; OpenCode's saved chat keeps everything.
+                output.messages.splice(0, output.messages.length, userMessage)
+                const notice = userMessage.parts.find((part) => part?.type === 'text')
+                userMessage.parts.splice(0, userMessage.parts.length, notice)
+                blockedModels.set(userMessage.info.sessionID, userMessage.info.model?.modelID)
               }
               log('PROMPT_BLOCKED_REWRITTEN', { replaced, reason: validationResult.reason })
             }

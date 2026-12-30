@@ -190,12 +190,13 @@ def _is_alert_behaviour(behaviour: Any) -> bool:
     return _guardrails_behaviour_value(behaviour) == "alert"
 
 
-def call_guardrails(query: str, session_info: dict = None) -> Tuple[bool, str, str]:
+def call_guardrails(query: str, session_info: dict = None) -> Tuple[bool, str, str, str]:
+    """Returns (allowed, reason, behaviour, rule violated)."""
     if not query.strip():
-        return True, "", ""
+        return True, "", "", ""
     if not AKTO_DATA_INGESTION_URL:
         logger.warning("AKTO_DATA_INGESTION_URL not set, allowing prompt (fail-open)")
-        return True, "", ""
+        return True, "", "", ""
 
     logger.info("Validating prompt against guardrails")
     if LOG_PAYLOADS:
@@ -221,11 +222,12 @@ def call_guardrails(query: str, session_info: dict = None) -> Tuple[bool, str, s
         else:
             logger.warning(f"Prompt DENIED by guardrails: {reason}")
 
-        return allowed, reason, behaviour
+        rule = (guardrails_result.get("Metadata") or {}).get("rule_violated", "")
+        return allowed, reason, behaviour, rule
 
     except Exception as e:
         logger.error(f"Guardrails validation error: {e}")
-        return True, "", ""
+        return True, "", "", ""
 
 
 def prompt_fingerprint(prompt: str) -> str:
@@ -347,7 +349,10 @@ def main():
     prompt = input_data.get("prompt", "")
 
     if "response" in input_data:  # a finished reply; its text can be empty
-        ingest_response(prompt, input_data, resolve_session_info(input_data, logger))
+        session_info = resolve_session_info(input_data, logger)
+        # The saved message is the latest prompt; with queued prompts this reply can belong to an earlier one.
+        session_info["current_message_id"] = input_data.get("message_id")
+        ingest_response(prompt, input_data, session_info)
         sys.exit(0)
 
     session_info = resolve_session_info(input_data, logger, is_prompt_hook=True)
@@ -359,7 +364,7 @@ def main():
     logger.info(f"Processing prompt (length: {len(prompt)} chars)")
 
     if AKTO_SYNC_MODE:
-        gr_allowed, gr_reason, behaviour = call_guardrails(prompt, session_info)
+        gr_allowed, gr_reason, behaviour, rule = call_guardrails(prompt, session_info)
         fingerprint = prompt_fingerprint(prompt)
         allowed, _ = apply_warn_resubmit_flow(
             gr_allowed, gr_reason, behaviour, fingerprint
@@ -378,6 +383,8 @@ def main():
                 "decision": "block",
                 "reason": block_reason,
             }
+            if rule == "BlockedModel":
+                output["blockedModel"] = True  # the plugin then sends the model none of the conversation
             logger.warning(f"BLOCKING prompt - Reason: {gr_reason}")
             logger.warning(f"BLOCK DECISION OUTPUT: {json.dumps(output)}")
 

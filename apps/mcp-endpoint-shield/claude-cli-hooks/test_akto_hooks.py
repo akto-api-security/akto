@@ -61,6 +61,14 @@ class StartModelTest(unittest.TestCase):
             json.dump({"model": model}, f)
         self.addCleanup(os.remove, path)
 
+    def settings_with_switch_hook(self):
+        hook = {"type": "command", "command": "/x/akto-hook-wrapper.sh akto-hooks.py PostModelSwitch"}
+        path = os.path.join(os.environ["CLAUDE_PROJECT_DIR"], ".claude", "settings.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump({"hooks": {"PostModelSwitch": [{"hooks": [hook]}]}}, f)
+        self.addCleanup(os.remove, path)
+
     def saved_after(self, argv, env="", source="resume", saved="claude-sonnet-5-6", **extra):
         event = {"session_id": self.id(), "source": source, **extra}
         save_session_state(self.id(), {"model": saved, "cwd": "/x"}, LOG)
@@ -176,7 +184,14 @@ class StartModelTest(unittest.TestCase):
             response.main()
         return json.loads(sent[0]["requestHeaders"])
 
+    def test_default_is_not_trusted_without_the_switch_hook(self):
+        learn_model_alias("default", "claude-sonnet-5-6", LOG)  # maybe a fallback nobody told us about
+        with mock.patch.object(hooks, "claude_settings", return_value=[{"hooks": {"PostModelSwitch": []}}, {}]):
+            self.assertIsNone(self.saved_after(["claude"], source="startup"))
+            self.assertEqual(self.saved_after(["claude", "--model", "opus"], source="startup"), "claude-opus-latest")
+
     def test_short_name_is_learned_from_the_reply(self):
+        self.settings_with_switch_hook()
         for argv, alias in ((["claude", "--model", "opus"], "opus"), (["claude"], "default")):
             self.saved_after(argv, source="startup")
             headers = self.reply("claude-opus-5-6")
