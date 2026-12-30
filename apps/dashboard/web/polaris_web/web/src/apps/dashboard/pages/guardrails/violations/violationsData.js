@@ -44,6 +44,21 @@ function _parseJson(str) {
     try { return JSON.parse(str); } catch { return null; }
 }
 
+// Response-side reports append the validator verdict after the upstream body.
+// Match the gateway's splitBlockReasonSuffix and leave other multiline bodies intact.
+export function parseActivityResponse(raw) {
+    const text = typeof raw === "string" ? raw : "";
+    const separator = text.lastIndexOf("\n\n");
+    if (separator !== -1) {
+        const verdict = _parseJson(text.slice(separator + 2));
+        if (verdict?.error?.data?.blocked_by === "policy_validator") {
+            return { resp: verdict, responseText: text.slice(0, separator) };
+        }
+    }
+    const resp = _parseJson(text);
+    return { resp, responseText: resp?.error ? "" : text };
+}
+
 // Some events capture only the raw request body (e.g. {"messages":[...]}) instead of the
 // {requestPayload, responsePayload, ...} envelope - that body itself is the request.
 function _isBareRequestBody(outer) {
@@ -127,7 +142,7 @@ export function parseAktoPayload(payloadStr) {
         const reqStr = outer.requestPayload || outer.request_body;
         const respStr = outer.responsePayload || outer.response_body;
         const req = reqStr ? safeJson(reqStr) : (_isBareRequestBody(outer) ? outer : null);
-        const resp = respStr ? safeJson(respStr) : null;
+        const { resp } = parseActivityResponse(respStr);
         return { req, resp, raw: outer };
     } catch {
         return {};
@@ -294,7 +309,7 @@ export function buildFallbackDetail(row) {
     const parsedPayload = _parseAktoOuter(row.payload);
     const outer = parsedPayload || {};
     const req = _requestFromOuter(outer);
-    const resp = _parseJson(outer.responsePayload);
+    const { resp, responseText } = parseActivityResponse(outer.responsePayload || outer.response_body);
     const data = resp?.error?.data;
     const behaviour = row.behaviourRaw || data?.behaviour || meta.behaviour || meta.nbehaviour || row.action || undefined;
     const passive = ["alert", "mask"].includes(String(behaviour).trim().toLowerCase());
@@ -438,11 +453,10 @@ export function buildFallbackDetail(row) {
         return phrases.length > 0 ? phrases : undefined;
     };
     // The evidence can sit in the response instead (e.g. a tool whose output carried the PII): then show that side too.
-    const responseText = typeof outer.responsePayload === "string" ? outer.responsePayload : "";
     // Shown whenever the upstream response was captured; a request-side verdict's response is only
     // the block envelope, already rendered as Behaviour/Blocked By/Reason. The evidence line only
     // drives highlighting, since its async enrichment can be missing.
-    const showsResponseBody = !!responseText && !resp?.error
+    const showsResponseBody = !!responseText
         && (isEndpointSecurityCategory() || isAgenticSecurityCategory()) && row.type !== "Config" && row.type !== "Vulnerability";
     const responseEvidence = showsResponseBody
         ? buildEvidenceVulnerabilitySegments(row.evidenceLine, "", responseText).map((segment) => segment.phrase)

@@ -2,13 +2,13 @@ import { buildFallbackDetail } from "./violationsData";
 
 jest.mock("@/apps/main/labelHelper", () => ({
     isEndpointSecurityCategory: () => false,
-    isAgenticSecurityCategory: () => false,
+    isAgenticSecurityCategory: () => true,
 }));
 jest.mock("@/util/func", () => ({ isSampleEnvelope: () => true }));
 jest.mock("../../threat_detection/utils/formatUtils", () => ({ storedRemediationMarkdown: () => null }));
-jest.mock("../../threat_detection/utils/evidenceHighlight", () => ({}));
+jest.mock("../../threat_detection/utils/evidenceHighlight", () => ({ buildEvidenceVulnerabilitySegments: () => [] }));
 jest.mock("../../threat_detection/constants/guardrailDescriptions", () => ({}));
-jest.mock("../../threat_detection/constants/guardrailRuleDefinitions", () => ({}));
+jest.mock("../../threat_detection/constants/guardrailRuleDefinitions", () => ({ getGuardrailRuleInfo: () => null }));
 jest.mock("../components/owaspConfig", () => ({}));
 
 function detail(response, behaviourRaw) {
@@ -46,3 +46,24 @@ test("blocks still show the configured message and the detection reason", () => 
 test("preserves real upstream messages on alerts", () => {
     expect(detail({ message: "Upstream response" }, "alert").promptResponse.message).toBe("Upstream response");
 });
+
+function responseDetail(responsePayload) {
+    const payload = JSON.stringify({ requestPayload: '{"body":"hello"}', responsePayload });
+    return buildFallbackDetail({ type: "Prompt", payload }).promptResponse;
+}
+
+test.each(["alert", "mask", "block", "warn", "approval", "human_approval"])(
+    "separates a %s verdict from the actual upstream response", behaviour => {
+        const body = "Upstream reply\n\nsecond paragraph";
+        const response = responseDetail(body + "\n\n" + JSON.stringify(policyResponse(behaviour, reason)));
+        expect(response).toMatchObject({ responseBody: body, behaviour, reason, blockedBy: "policy_validator" });
+        expect(response.message).toBe(["alert", "mask"].includes(behaviour) ? undefined : message);
+    }
+);
+
+test.each(["plain text", '{"error":{"data":{"blocked_by":"other"}}}', '{"error":'])(
+    "keeps upstream text with a non-policy suffix %s", suffix => {
+        const body = "First paragraph\n\n" + suffix;
+        expect(responseDetail(body).responseBody).toBe(body);
+    }
+);
