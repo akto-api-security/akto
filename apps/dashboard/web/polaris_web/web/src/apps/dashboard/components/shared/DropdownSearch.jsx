@@ -247,8 +247,6 @@ function DropdownSearch(props) {
     );
 
     const showSelectAll = (allowMultiple && optionsList.length >= showSelectAllMinOptions)
-    // Polaris compares the keyboard value to actionBefore.content using strict equality.
-    const checkboxLabel = checked ? 'Deselect all' : 'Select all'
 
     const emptyState = (
         <React.Fragment>
@@ -442,8 +440,8 @@ function DropdownSearch(props) {
                     loading={loading}
                     textField={textField}
                     preferredPosition='below'
-                    {...(showSelectAll ? {actionBefore:{
-                        content: checkboxLabel,
+                    {...(showSelectAll && !searchRef.current ? {actionBefore:{
+                        content: checked ? 'Deselect all' : 'Select all',
                         onAction: () => selectAllFunc(),
                     }} : {})}
                 >
