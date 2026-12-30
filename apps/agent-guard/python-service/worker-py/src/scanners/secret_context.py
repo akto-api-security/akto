@@ -7,7 +7,7 @@ from collections import Counter
 
 type SecretHit = tuple[str, int, str]
 
-_ENTROPY_TYPES = {"Base64 High Entropy String", "Hex High Entropy String"}
+_ENTROPY_TYPES = {"Hex High Entropy String"}
 _MAX_JSON_CHARS = 1 << 20
 _HINT_CHUNK_CHARS = 1 << 14
 _MAX_TOOL_RESULT_CHARS = 8 << 10
