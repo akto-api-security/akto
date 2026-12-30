@@ -2,13 +2,10 @@ package com.akto.threat.backend.tasks;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.akto.dto.threat_detection_backend.MaliciousEventDto;
 import com.akto.dto.type.URLMethods;
-import java.nio.charset.StandardCharsets;
 import java.util.Collections;
-import org.apache.commons.lang3.StringUtils;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
 
@@ -59,11 +56,14 @@ class ElasticEventMapperTest {
     }
 
     @Test
-    void shortensOnlyTheRawRequestOfALargeEvent() {
-        Document document = ElasticEventMapper.toDocument(event().setLatestApiOrig(StringUtils.repeat("é\"😀", 5000)).build());
+    void neverCopiesAnythingFromTheRequest() {
+        Document document = ElasticEventMapper.toDocument(event()
+            .setLatestApiOrig("{\"requestPayload\":\"SECRET-PROMPT\"}")
+            .setLatestApiEndpoint("/v1/chat?q=SECRET-QUERY#SECRET-FRAGMENT")
+            .setMetadata("SECRET-METADATA").setEvidenceLine("SECRET-EVIDENCE")
+            .build());
 
-        assertTrue(document.toJson().getBytes(StandardCharsets.UTF_8).length <= 11_000);
-        assertTrue(at(document, "akto").getString("raw_request").endsWith("...[truncated]"));
+        assertFalse(document.toJson().contains("SECRET"), document.toJson());
         assertEquals("/v1/chat", at(document, "url").getString("original"));
     }
 

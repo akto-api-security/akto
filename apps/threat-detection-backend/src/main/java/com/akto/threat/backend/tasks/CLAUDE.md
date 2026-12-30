@@ -24,6 +24,8 @@ proxies to them from `apps/dashboard/src/main/java/com/akto/action/siem/ElasticA
 - Data stream: `logs-akto.guardrail-activity` unless the customer names one (`logs-<dataset>-<namespace>`).
   `data_stream.*` and `event.dataset` come from the name at send time. Elastic creates the stream on first write.
 - The API key needs only `auto_configure` and `create_doc` on that stream.
+- Nothing from the request or response is sent: no payload, headers, evidence line or query string. The customer
+  opens Akto for that. `akto.actor` can still be an email address.
 - `event.severity` is 21, 47, 73 or 99: what Elastic's "External Alerts" rule maps to low through critical.
 - Customers build rules on the field names: add fields, never rename or retype one.
 - Per event result: 201 and 409 delivered; 401, 403, 404, 408, 429 and 5xx keep the whole batch and pause the
@@ -38,7 +40,6 @@ proxies to them from `apps/dashboard/src/main/java/com/akto/action/siem/ElasticA
 
 - Elasticsearch answers 200 when it refuses events, so read each item.
 - `_id` is only unique within one backing index: a resend after a rollover is stored twice.
-- A string over 1,024 characters (`akto.raw_request`) is stored but not searchable.
 - Settings are cached for 60s, so events can be missed for a minute after enabling.
 - Behind an HTTP proxy the connect-time address check covers only the proxy lookup; the check before each send
   still applies.
@@ -53,6 +54,7 @@ enabled account with no `Elastic forward` lines while events are stored.
 ## Open work
 
 - Delivery status is not shown on the settings page; it is only logged.
-- Not checked against a live stack: the External Alerts rule's severity and alert name, Elastic 9.x, Serverless.
+- Checked on local Elastic 9.4.1: External Alerts severity and alert name, and alerts for late deliveries. Not on
+  Serverless. Alert risk score stays at the rule's default (47) because `event.risk_score` is not sent.
 - Not forwarded: audit logs, config and vulnerable-app findings, later status changes, events from before enabling.
 - No private CA upload, so Elasticsearch needs a publicly trusted certificate.
