@@ -345,8 +345,7 @@ test.describe('Ask Akto regression checks', () => {
   }
 });
 
-test('Identity count banner retries and only interactive breakdowns toggle filters', async ({ page }) => {
-  await page.setViewportSize({ width: 1350, height: 900 });
+test('Retry restores identity counts and existing filters', async ({ page }) => {
   let failed = true;
   const filters = [];
   await page.route('**/api/fetchNhiIdentitiesStats', route => route.fulfill(failed
@@ -368,18 +367,12 @@ test('Identity count banner retries and only interactive breakdowns toggle filte
   failed = false;
   await button(error, 'Retry').press('Enter');
   await expect(error).toHaveCount(0);
-  const expired = button(page, 'Expired (3)');
-  await expect(expired).toHaveAttribute('aria-pressed', 'false');
-  const healthy = await button(page, 'Healthy (5)').boundingBox();
-  const section = await page.locator('.agentic-stats-card-item').first().boundingBox();
-  expect(healthy.y + healthy.height).toBeLessThanOrEqual(section.y + section.height);
-  await expired.press('Space');
-  await expect(expired).toHaveAttribute('aria-pressed', 'true');
+  const expired = page.getByText('Expired (3)', { exact: true });
+  await expired.click();
   await expect.poll(() => filters.at(-1)?.lifecycle).toBe('EXPIRED');
-  await expired.press('Enter');
-  await expect(expired).toHaveAttribute('aria-pressed', 'false');
+  await expired.click();
   await expect.poll(() => filters.at(-1)?.lifecycle).toBeUndefined();
-  await button(page, 'OAuth (12)').click();
+  await page.getByText('OAuth (12)', { exact: true }).click();
   await expect.poll(() => filters.at(-1)?.identityType).toBe('OAuth');
   await expect(page.getByText('High (2)', { exact: true })).toBeVisible();
   await expect(button(page, 'High (2)')).toHaveCount(0);

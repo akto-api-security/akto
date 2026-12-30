@@ -351,16 +351,6 @@
     justify-content: center;
 }
 
-.agentic-filter .Polaris-Button[aria-pressed="true"] {
-    background: var(--p-color-bg-subdued);
-    border-color: var(--p-color-border);
-    color: var(--p-color-text);
-    box-shadow: none;
-}
-.agentic-filter .Polaris-Button[aria-pressed="true"]:hover {
-    background: var(--p-color-bg-hover);
-}
-
 /* Stats card column inside HorizontalGrid — fills parent height, distributes
    children evenly so Card 1 height matches Card 2 / Card 3. */
 .agentic-stats-card-fill {
@@ -372,7 +362,7 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    min-height: min-content;
+    min-height: 0;
 }
 
 .ag-row-group-leaf-indent{
