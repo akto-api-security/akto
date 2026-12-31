@@ -12,7 +12,7 @@ import observeRequests from "../observe/api";
 import AssetIcon from "../observe/agentic/AssetIcon";
 import { formatRelativeTime } from "./nhiUtils";
 import { inventoryAgentPath } from "../observe/agent_discovery/inventory/inventoryUtils";
-import { accessTokenExpiry, agentDisplayName, awsExpiryText, awsIconOf, awsServiceHostOf, expiryText, isAwsIdentity, secretNameOf, fingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
+import { accessTokenExpiry, agentDisplayName, cloudExpiryText, cloudIconOf, cloudServiceHostOf, expiryText, isCloudIdentity, secretNameOf, fingerprintOf, valueFingerprintOf, mcpServerOf, ownerOf, statusOf, usedForLabel } from "./identityModel";
 import { buildIdentityFootprint, IDENTITY_FOOTPRINT_LEGEND } from "./identityFootprint";
 import "../../components/layouts/style.css";
 
@@ -20,6 +20,8 @@ const NHI_VIOLATIONS_PATH = "/dashboard/nhi/violations";
 const IDENTITY_VIOLATIONS_LIMIT = 200;
 const STATUS_BADGE = { Active: "success", Expired: "critical", Disabled: undefined, Removed: undefined };
 const SEVERITY_BADGE = { Critical: "critical", High: "warning", Medium: "attention", Low: undefined };
+
+const VIOLATION_COL_DEF = { cellStyle: { display: "flex", alignItems: "center" } };
 
 const VIOLATION_COLS = [
     { field: "violationType", headerName: "Violation", flex: 2, minWidth: 220 },
@@ -44,8 +46,12 @@ function Section({ title, children }) {
     );
 }
 
-function awsDetailsOf(identity) {
+const isAzure = (identity) => identity.sourceType === "AZURE_FOUNDRY";
+
+function cloudDetailsOf(identity) {
     const meta = identity.metadata || {};
+    const azure = isAzure(identity);
+    const roles = (meta.roleAssignments || []).map((item) => `${item.role} on ${item.scope.split("/").pop()}`);
     const date = (value) => (value ? func.prettifyEpoch(Math.floor(Date.parse(value) / 1000)) : "");
     return [
         { label: "Type", value: identity.identityType },
@@ -54,24 +60,31 @@ function awsDetailsOf(identity) {
         { label: "Owner", value: [ownerOf(identity), identity.metadata?.ownerType].filter(Boolean).join(" · ") || "-" },
         { label: "Gateway", value: meta.gateway },
         { label: meta.gateway ? "Tool" : "Used for", value: meta.target },
-        { label: "Service", value: awsServiceHostOf(identity) },
+        { label: "Service", value: cloudServiceHostOf(identity) },
         { label: "Client ID", value: meta.clientId },
         { label: "Credential type", value: meta.declaredType },
-        { label: "Secret reference", value: meta.secretArn && secretNameOf(identity) },
-        { label: "IAM user", value: meta.principal },
+        { label: "Secret reference", value: (meta.secretArn || meta.secretName) && secretNameOf(identity) },
+        { label: "Fingerprint", value: valueFingerprintOf(identity), tooltip: "First 12 characters of the SHA-256 of the secret value. Rows with the same fingerprint hold the same value. The value itself is never stored." },
+        { label: "Auth type", value: meta.authType },
+        { label: "Foundry project", value: [meta.resource, meta.project].filter(Boolean).join(" / ") },
+        { label: azure ? "Principal ID" : "IAM user", value: meta.principal },
+        { label: "Azure roles", value: roles.join(", ") },
+        { label: "Readable by", value: meta.readableBy?.join(", ") },
+        { label: "Graph permissions", value: meta.graphPermissions?.join(", ") },
+        { label: "Delegated scopes", value: meta.delegatedScopes?.join(", ") },
         { label: "Last token issued", value: date(meta.lastIssuedAt) },
         { label: "Created", value: date(meta.createdAt) },
         { label: "Last used", value: date(meta.lastUsedAt) },
-        { label: "Secret last rotated", value: date(meta.secretLastRotated) },
+        { label: "Secret last rotated", value: date(meta.secretLastRotated) || (identity.lastRotatedAt > identity.createdAt ? func.prettifyEpoch(identity.lastRotatedAt) : "") },
         { label: "Secret last accessed", value: meta.secretLastAccessed && new Date(meta.secretLastAccessed).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) },
         { label: "Secret next rotation", value: date(meta.secretNextRotation) },
-        { label: "ARN", value: identity.source },
+        { label: azure ? "Source" : "ARN", value: identity.source },
         { label: "First seen", value: identity.firstSeenAt ? func.prettifyEpoch(identity.firstSeenAt) : "" },
     ].filter((item) => item.value);
 }
 
 function detailsOf(identity) {
-    if (isAwsIdentity(identity)) return awsDetailsOf(identity);
+    if (isCloudIdentity(identity)) return cloudDetailsOf(identity);
     const meta = identity.metadata || {};
     const fingerprint = fingerprintOf(identity);
     return [
@@ -132,13 +145,13 @@ export default function IdentityFlyout({ identity, show, onClose }) {
 
     if (!identity) return null;
     const status = statusOf(identity);
-    const aws = isAwsIdentity(identity);
-    const agentLabel = aws ? identity.agentName : agentDisplayName(identity.agentName);
+    const cloud = isCloudIdentity(identity);
+    const agentLabel = cloud ? identity.agentName : agentDisplayName(identity.agentName);
 
     const header = (
         <>
             <DetailPanelHeader
-                icon={aws ? <Avatar source={awsIconOf(identity)} shape="square" size="small" /> : <AssetIcon assetTagValue={identity.agentName} />}
+                icon={cloud ? <Avatar source={cloudIconOf(identity)} shape="square" size="small" /> : <AssetIcon assetTagValue={identity.agentName} />}
                 title={identity.identityName}
                 badge={(
                     <HorizontalStack gap="2" blockAlign="center">
@@ -156,10 +169,11 @@ export default function IdentityFlyout({ identity, show, onClose }) {
         </>
     );
 
-    const stats = aws ? [
-        { title: "AWS account", data: identity.metadata?.accountId || "-" },
+    const stats = cloud ? [
+        isAzure(identity) ? { title: "Subscription", data: truncated(identity.metadata?.subscriptionId || "-"), isComp: true }
+            : { title: "AWS account", data: identity.metadata?.accountId || "-" },
         { title: "Region", data: identity.metadata?.region || "-" },
-        { title: "Expires", data: awsExpiryText(identity) },
+        { title: "Expires", data: cloudExpiryText(identity) },
         { title: "Last seen", data: identity.lastSeenAt ? formatRelativeTime(identity.lastSeenAt) : "-" },
     ] : [
         { title: "Agent account", data: truncated(ownerOf(identity) || "-"), isComp: true },
@@ -190,6 +204,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                             <AgGridTable
                                 rowData={violations}
                                 columnDefs={VIOLATION_COLS}
+                                defaultColDef={VIOLATION_COL_DEF}
                                 noOuterBorder
                                 height={480}
                                 domLayout="normal"

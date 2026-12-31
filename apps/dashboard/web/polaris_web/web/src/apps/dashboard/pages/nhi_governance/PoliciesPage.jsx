@@ -321,7 +321,7 @@ export default function PoliciesPage() {
                 <SummaryCardInfo key="summary" summaryItems={summaryItems} />,
 
                 <GithubSimpleTable
-                    key="policies-table"
+                    key={`policies-table-${rawViolations.length}`}
                     data={dataByTab[selectedTab]}
                     headers={headers}
                     resourceName={resourceName}

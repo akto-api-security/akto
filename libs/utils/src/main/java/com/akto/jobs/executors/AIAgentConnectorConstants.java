@@ -127,6 +127,7 @@ public final class AIAgentConnectorConstants {
     public static final String CONFIG_AZURE_CLIENT_ID = "AZURE_CLIENT_ID";
     public static final String CONFIG_AZURE_CLIENT_SECRET = "AZURE_CLIENT_SECRET";
     public static final String CONFIG_AZURE_SUBSCRIPTION_IDS = "AZURE_SUBSCRIPTION_IDS";
+    public static final String CONFIG_ENABLE_NHI = "ENABLE_NHI";
 
     // Configuration Keys - Google Cloud Vertex AI (GCP_SERVICE_ACCOUNT_KEY holds the service-account JSON key verbatim;
     // projects and locations optional, comma separated)

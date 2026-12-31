@@ -117,6 +117,7 @@ function mapViolationToRow(v) {
         id: violationHexId,
         violation: v.violationType,
         identity: firstIdentityName,
+        agent: v.agentName,
         identities: v.identities,
         discovered: formatRelativeTime(v.discoveredAt, "Unknown"),
         severityOrder: SEV_ORD[v.severity] || 0,

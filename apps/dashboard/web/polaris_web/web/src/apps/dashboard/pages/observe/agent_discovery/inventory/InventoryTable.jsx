@@ -113,7 +113,7 @@ function rowOf(agent, generatedAt, colors) {
         platform: agent.platform,
         sourceComp: (
             <VerticalStack gap="0">
-                <HorizontalStack gap="2" blockAlign="center">
+                <HorizontalStack gap="2" blockAlign="center" wrap={false}>
                     <Dot color={colors[agent.platform]} />
                     <Text as="span">{agent.platform}</Text>
                 </HorizontalStack>
