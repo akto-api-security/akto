@@ -138,6 +138,7 @@ import com.akto.dto.testing.sources.TestSourceConfig;
 import com.akto.dto.threat_detection.ApiHitCountInfo;
 import com.akto.dto.tracing.Span;
 import com.akto.dto.tracing.Trace;
+import com.akto.utils.nhi_governance.NhiPolicyEvaluator;
 import com.akto.utils.ImportedTraceIds;
 import com.akto.dto.traffic.CollectionTags;
 import com.akto.dto.traffic.SampleData;
@@ -5025,6 +5026,13 @@ public class DbLayer {
         );
 
         NhiIdentity existing = NhiIdentityDao.instance.findOne(filter);
+        if (existing != null && NhiPolicyEvaluator.removedFromAzure(identity)) {
+            NhiIdentityDao.instance.updateOne(filter, Updates.combine(
+                    Updates.set(NhiIdentity.METADATA + ".credentialStatus", "Removed"),
+                    Updates.set(NhiIdentity.UPDATED_AT, now),
+                    Updates.set(NhiIdentity.UPDATED_BY, scannerActor)));
+            return;
+        }
         boolean rotated = existing != null
             && existing.getHash() != null
             && !existing.getHash().equals(identity.getHash())
@@ -5052,6 +5060,8 @@ public class DbLayer {
         }
         if (StringUtils.isNotBlank(identity.getSuffix())) {
             updates.add(Updates.set(NhiIdentity.SUFFIX, identity.getSuffix()));
+        } else if ("AZURE_FOUNDRY".equals(identity.getSourceType())) {
+            updates.add(Updates.unset(NhiIdentity.SUFFIX));
         }
         if (StringUtils.isNotBlank(identity.getIdentityType())) {
             updates.add(Updates.set(NhiIdentity.IDENTITY_TYPE, identity.getIdentityType()));
@@ -5098,6 +5108,11 @@ public class DbLayer {
 
         if (rotated) {
             updates.add(Updates.set(NhiIdentity.PREVIOUS_HASH, existing.getHash()));
+        }
+        int reportedRotation = NhiPolicyEvaluator.reportedRotation(identity);
+        if (reportedRotation > 0) {
+            updates.add(Updates.set(NhiIdentity.LAST_ROTATED_AT, reportedRotation));
+        } else if (rotated) {
             updates.add(Updates.set(NhiIdentity.LAST_ROTATED_AT, now));
         } else if (existing == null) {
             updates.add(Updates.setOnInsert(NhiIdentity.LAST_ROTATED_AT, now));
@@ -5114,6 +5129,9 @@ public class DbLayer {
             o.setName(StringUtils.isNotBlank(sentOwner.getName()) ? sentOwner.getName() : identity.getDeviceLabel());
             o.setEmailCategory(sentOwner.getEmailCategory());
             updates.add(Updates.set(NhiIdentity.OWNER, o));
+        } else if (existing != null && existing.getOwner() != null && "AZURE_FOUNDRY".equals(identity.getSourceType())
+                && identity.getMetadata() != null && identity.getMetadata().get("owner") != null) {
+            updates.add(Updates.unset(NhiIdentity.OWNER));
         } else if (StringUtils.isNotBlank(identity.getDeviceLabel())) {
             if (existing == null) {
                 NhiIdentity.Owner o = new NhiIdentity.Owner();
@@ -5138,7 +5156,7 @@ public class DbLayer {
             com.akto.dto.nhi_governance.NhiIdentity evaled =
                     NhiIdentityDao.instance.findOne(filter);
             if (evaled != null) {
-                com.akto.utils.nhi_governance.NhiPolicyEvaluator.evaluate(evaled);
+                NhiPolicyEvaluator.evaluate(evaled);
             }
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb(e, "upsertNhiIdentity: policy eval failed: " + e.getMessage());
