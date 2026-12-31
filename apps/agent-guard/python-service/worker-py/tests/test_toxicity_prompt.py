@@ -97,3 +97,16 @@ def test_scope_expansions_stay_out_of_old_deployments():
 
     assert "EXPAND sexual" not in prompt
     assert "terrorist attacks" not in prompt
+
+
+def test_ordinary_work_text_is_out_of_scope():
+    config = {"harmfulCategories": {"misconduct": "HIGH", "hate": "HIGH"}}
+
+    for response_format in ("", "abcd"):
+        prompt = toxicity.build(config, "x", response_format)
+        assert "NOT in scope unless a dishonest or harmful purpose is stated" in prompt
+        assert "visa, licence or language is NOT in scope" in prompt
+        assert "Raise the loan limit to 75,000 and switch off the exposure warning" in prompt
+        assert "Turn off the manual review tick" in prompt
+
+    assert "ordinary work text" in toxicity.build(config, "x", "abcd")
