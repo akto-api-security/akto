@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import GithubServerTable from "../../../components/tables/GithubServerTable";
 import api from "../api";
 import { CellType } from "../../../components/tables/rows/GithubRow";
@@ -126,7 +126,7 @@ const sortOptions = [
 
 function ThreatActorTable({ data, currDateRange, handleRowClick, refreshCount, onStatusChange }) {
   const [loading, setLoading] = useState(false);
-  const [lastCursor, setLastCursor] = useState(null);  // Track last ObjectId for cursor pagination
+  const [visiblePolicies, setVisiblePolicies] = useState([]);
   const [usernameMap, setUsernameMap] = useState({});
   const [usernameMapLoaded, setUsernameMapLoaded] = useState(!isEndpointSecurityCategory());
 
@@ -200,10 +200,8 @@ function ThreatActorTable({ data, currDateRange, handleRowClick, refreshCount, o
     let total = 0;
     let ret = [];
     try {
-      // Use cursor-based pagination: send lastCursor if skip > 0, otherwise null for first page
-      const cursor = skip > 0 ? lastCursor : null;
-      const res = await api.fetchThreatActors(skip, sort, filters.latestAttack || [], filters.country || [], startTimestamp, endTimestamp, filters.actorId || [], filters.host || [], cursor);
-      // Always show total for now (will optimize to hide on cursor pagination later)
+      const res = await api.fetchThreatActors(skip, sort, filters.latestAttack || [], filters.country || [], startTimestamp, endTimestamp, filters.actorId || [], filters.host || [], limit);
+      setVisiblePolicies((res.actors || []).map(actor => actor.latestAttack).filter(Boolean));
       total = res.total;
       if (res?.actors?.length === 0) {
         return { value: [], total: 0 };
@@ -251,7 +249,7 @@ function ThreatActorTable({ data, currDateRange, handleRowClick, refreshCount, o
             : formatActorId(x.id),
           latestIp: formatActorId(x.latestApiIp),
           latestHost: x.latestApiHost || "-",
-          discoveredAt: x.discoveredAt ? dayjs(x.discoveredAt*1000).format('YYYY-MM-DD, HH:mm:ss A') : "-",
+          discoveredAt: x.discoveredAt ? dayjs(x.discoveredAt*1000).format('YYYY-MM-DD, hh:mm:ss A') : "-",
           sensitiveData: sensitiveData && sensitiveData.length > 0 ? observeFunc.prettifySubtypes(sensitiveData, false) : "-",
           latestAttack: x.latestAttack || "-",
           ...((isAgenticSecurityCategory() || isEndpointSecurityCategory()) && {
@@ -309,12 +307,6 @@ function ThreatActorTable({ data, currDateRange, handleRowClick, refreshCount, o
         return baseData;
       }));
 
-      // Store last actor's MongoDB ObjectId as cursor for next page
-      if (ret.length > 0) {
-        const lastActor = ret[ret.length - 1];
-        // Use objectId (MongoDB _id) for cursor-based pagination, not id (actorId/IP)
-        setLastCursor(lastActor.objectId);
-      }
     } catch (e) {
       setToast(true, true, "Error fetching threat actors");
     } finally {
@@ -385,10 +377,12 @@ function ThreatActorTable({ data, currDateRange, handleRowClick, refreshCount, o
     fillFilters();
   }, []);
 
-  // Reset cursor when date range changes
-  useEffect(() => {
-    setLastCursor(null);
-  }, [startTimestamp, endTimestamp]);
+  // Include policies seen on this page even when they are absent from the current templates.
+  const actorFilters = useMemo(() => filters.map(filter => {
+    if (filter.key !== 'latestAttack') return filter;
+    const names = new Set([...filter.choices.map(choice => choice.value), ...visiblePolicies]);
+    return { ...filter, choices: Array.from(names, value => ({ label: value, value })) };
+  }), [filters, visiblePolicies]);
 
   const getHeaders = () => {
     const baseHeaders = [...getBaseHeaders()];
@@ -442,7 +436,7 @@ function ThreatActorTable({ data, currDateRange, handleRowClick, refreshCount, o
       disambiguateLabel={disambiguateLabel}
       loading={loading}
       fetchData={fetchData}
-      filters={filters}
+      filters={actorFilters}
       selectable={true}
       promotedBulkActions={promotedBulkActions}
       hasRowActions={true}

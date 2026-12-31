@@ -937,7 +937,7 @@ public class AtlasPeopleService {
                         entry.put("source", tag.getSource());
                         employee.tags.add(entry);
                     }
-                    if (tag != null && TEAM_TAG_KEY.equals(tag.getKey()) && tag.getValue() != null && !tag.getValue().trim().isEmpty()) {
+                    if (tag != null && TEAM_TAG_KEY.equalsIgnoreCase(tag.getKey()) && tag.getValue() != null && !tag.getValue().trim().isEmpty()) {
                         employee.teams.add(tag.getValue().trim().toLowerCase(Locale.ROOT));
                     }
                 }
@@ -1357,7 +1357,7 @@ public class AtlasPeopleService {
     private static List<String> deviceTeams(DeviceRow device) {
         List<String> teams = new ArrayList<>();
         for (Map<String, String> tag : device.tags) {
-            if (TEAM_TAG_KEY.equals(tag.get("key")) && tag.get("value") != null) teams.add(tag.get("value").trim().toLowerCase(Locale.ROOT));
+            if (TEAM_TAG_KEY.equalsIgnoreCase(tag.get("key")) && tag.get("value") != null) teams.add(tag.get("value").trim().toLowerCase(Locale.ROOT));
         }
         return teams;
     }

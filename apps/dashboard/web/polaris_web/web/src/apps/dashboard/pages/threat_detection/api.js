@@ -98,9 +98,10 @@ const threatDetectionRequests = {
             suppress403Toast: true
         })
     },
-    fetchThreatActors(skip, sort, latestAttack, country, startTs, endTs, actorId, host, cursor) {
+    fetchThreatActors(skip, sort, latestAttack, country, startTs, endTs, actorId, host, limit = 50) {
         const data = {
-            skip: skip,
+            skip,
+            limit,
             sort: sort,
             latestAttack: latestAttack,
             country: country,
@@ -109,10 +110,6 @@ const threatDetectionRequests = {
             actorId: actorId,
             host: host
         };
-        // Add cursor if provided (for new cursor-based pagination)
-        if (cursor) {
-            data.cursor = cursor;
-        }
         return request({
             url: '/api/fetchThreatActors',
             method: 'post',

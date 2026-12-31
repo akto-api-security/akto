@@ -1645,7 +1645,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
      * is what made that attempt not a win, since agent groups cover ~98% of this account's
      * collections). Cheap: no per-device breakdown here, see buildDevicesForGroup.
      */
-    // Per-account cache of (findAll + classifyAllGroups) — shared by fetchAgenticAssetsSummary,
+    // Per-scope cache of (findAll + classifyAllGroups) — shared by fetchAgenticAssetsSummary,
     // fetchAgenticAssetsStats and fetchAgenticAssetDetail, the 3 callers that each independently
     // re-ran this same O(N) pass over EVERY collection in the account on EVERY request (every sort
     // click, filter change, tab switch, page turn, or asset open). Measured live on Atlas Scale Test
@@ -1653,7 +1653,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
     // load (multiple tabs/requests all recomputing this at once, contending for CPU) — this is what
     // actually made fetchAgenticAssetsSummary take 13-17s for a ~5KB response.
     // ConcurrentHashMap.compute() holds its per-key lock for the whole remapping call, so concurrent
-    // requests for the SAME account serialize onto one recompute instead of each redoing the full
+    // requests for the same scope serialize onto one recompute instead of each redoing the full
     // pass (the "thundering herd" that made the live numbers above so much worse than a single
     // isolated call) — different accounts don't block each other.
     // TTL is deliberately short (not the 45-minute style of ApiCollectionsAction's one-hardcoded-
@@ -1662,7 +1662,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
     // instantly — this just eliminates the redundant recompute across the handful of calls one
     // page-load/interactive session naturally makes within that window.
     private static final long CLASSIFICATION_CACHE_TTL_MS = 60_000L;
-    private static final Map<Integer, ClassificationCacheEntry> classificationCache = new ConcurrentHashMap<>();
+    private static final Map<String, ClassificationCacheEntry> classificationCache = new ConcurrentHashMap<>();
 
     private static final class ClassificationCacheEntry {
         final List<ApiCollection> collections;
@@ -1854,16 +1854,16 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
     private  ClassificationCacheEntry getOrBuildClassification(Map<String, Integer> traffic,
             Map<String, Double> risk, Map<String, List<String>> sensitive) {
-        int accountId = Context.accountId.get();
+        String cacheKey = scopedCacheKey() + "|" + Context.contextSource.get();
         long now = System.currentTimeMillis();
-        ClassificationCacheEntry existing = classificationCache.get(accountId);
+        ClassificationCacheEntry existing = classificationCache.get(cacheKey);
         if (existing != null && (now - existing.builtAt) < CLASSIFICATION_CACHE_TTL_MS) {
             return existing;
         }
         if (classificationCache.size() > CLASSIFICATION_CACHE_SWEEP_THRESHOLD) {
             classificationCache.entrySet().removeIf(e -> (now - e.getValue().builtAt) > CLASSIFICATION_CACHE_TTL_MS * 10);
         }
-        return classificationCache.compute(accountId, (id, cached) -> {
+        return classificationCache.compute(cacheKey, (id, cached) -> {
             long recheckNow = System.currentTimeMillis();
             if (cached != null && (recheckNow - cached.builtAt) < CLASSIFICATION_CACHE_TTL_MS) {
                 return cached;

@@ -1716,7 +1716,7 @@ const learnMoreObject = {
                 },
                 {
                     content: "Endpoint Shield Details",
-                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/view-endpoint-shield-details"
+                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/ai-agent-activity/view-endpoint-shield-details"
                 }
             ]
         }
@@ -1776,7 +1776,7 @@ const learnMoreObject = {
                 },
                 {
                     content: "View Endpoint Shield Details",
-                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/view-endpoint-shield-details"
+                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/ai-agent-activity/view-endpoint-shield-details"
                 }
             ]
         }

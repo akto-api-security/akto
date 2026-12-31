@@ -15,7 +15,7 @@ export function openNewLayoutPage(navigate, path) {
 // `query` is added to the URL, for what the grid does not filter on.
 export default function openInventory(navigate, categories, columnFilters = {}, query = "") {
     const { filtersMap, setFiltersMap } = PersistStore.getState();
-    setFiltersMap({ ...filtersMap, [INVENTORY_GRID_KEY]: { ...(filtersMap[INVENTORY_GRID_KEY] || {}), filters: { category: categories, ...columnFilters } } });
+    setFiltersMap({ ...filtersMap, [INVENTORY_GRID_KEY]: { ...(filtersMap[INVENTORY_GRID_KEY] || {}), filterModel: {}, filters: { category: categories, ...columnFilters } } });
     openNewLayoutPage(navigate, `${INVENTORY_PATH}${query}`);
 }
 
