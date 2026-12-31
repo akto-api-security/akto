@@ -5060,6 +5060,8 @@ public class DbLayer {
         }
         if (StringUtils.isNotBlank(identity.getSuffix())) {
             updates.add(Updates.set(NhiIdentity.SUFFIX, identity.getSuffix()));
+        } else if ("AZURE_FOUNDRY".equals(identity.getSourceType())) {
+            updates.add(Updates.unset(NhiIdentity.SUFFIX));
         }
         if (StringUtils.isNotBlank(identity.getIdentityType())) {
             updates.add(Updates.set(NhiIdentity.IDENTITY_TYPE, identity.getIdentityType()));
