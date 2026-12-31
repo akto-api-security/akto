@@ -221,7 +221,8 @@ public class ElasticSearchClient extends SearchClient {
                     try { pageOffset = Integer.parseInt(sessionsAfterKey.trim()); }
                     catch (NumberFormatException ignored) {}
                 }
-                int fetchSize = Math.min(pageOffset + pageSize, 10_000);
+                pageOffset = Math.max(0, Math.min(pageOffset, MAX_PAGE_SIZE));
+                int fetchSize = Math.min(pageOffset + pageSize, MAX_PAGE_SIZE);
 
                 JSONObject aggs = new JSONObject()
                     .put(AGG_GROUPS, new JSONObject()
@@ -989,18 +990,25 @@ public class ElasticSearchClient extends SearchClient {
         String tid = traceId.trim();
         try {
             String sessionId = resolveSessionForTraceId(accountId, tid, atlasTrafficFilter);
-            if (sessionId == null || sessionId.isEmpty()) return spans;
+            // A guardrail can link directly to an Atlas trace without a session.
+            boolean standalone = sessionId == null || sessionId.isEmpty();
+            if (standalone && !Boolean.TRUE.equals(atlasTrafficFilter)) return spans;
 
             Map<String, List<String>> sessionFilter = new HashMap<>();
-            sessionFilter.put(AgentQueryRecord.F_SESSION_IDENTIFIER_KW, java.util.Collections.singletonList(sessionId));
+            sessionFilter.put(standalone ? AgentQueryRecord.F_TRACE_ID_KW : AgentQueryRecord.F_SESSION_IDENTIFIER_KW,
+                    java.util.Collections.singletonList(standalone ? tid : sessionId));
             JSONObject query = buildQuery(accountId, 0L, Long.MAX_VALUE, sessionFilter, null, atlasTrafficFilter);
             List<Map<String, Object>> docs = fetchRawDocsDescByTime(query, RAW_FETCH_CAP, "fetchTraceDetail", accountId);
             java.util.Collections.reverse(docs); // ascending — carry-forward needs chronological order
 
-            Map<String, String> effectiveTraceIdByGroup = new HashMap<>();
-            LinkedHashMap<String, List<Map<String, Object>>> groups = resolveGroups(docs, effectiveTraceIdByGroup);
-            List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
-            spans = matched != null ? matched : new ArrayList<>();
+            if (standalone) {
+                spans = docs;
+            } else {
+                Map<String, String> effectiveTraceIdByGroup = new HashMap<>();
+                LinkedHashMap<String, List<Map<String, Object>>> groups = resolveGroups(docs, effectiveTraceIdByGroup);
+                List<Map<String, Object>> matched = groups.get("trace:" + sessionId + ":" + tid);
+                spans = matched != null ? matched : new ArrayList<>();
+            }
             if (spans.size() > TRACE_DETAIL_SIZE) spans = capPreservingGuardrailHits(spans, TRACE_DETAIL_SIZE);
             spans.forEach(ElasticSearchClient::decodeImportedSpan);
         } catch (Exception e) {
@@ -1223,11 +1231,12 @@ public class ElasticSearchClient extends SearchClient {
     // ── Filter choices (distinct values for column filters) ───────────────────
 
     @Override
-    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs, Boolean atlasTrafficFilter) {
+    public Map<String, List<String>> fetchPromptFilters(int accountId, long startMs, long endMs,
+            Map<String, List<String>> filters, Boolean atlasTrafficFilter) {
         Map<String, List<String>> filterChoices = new HashMap<>();
         if (!isConfigured()) return filterChoices;
         try {
-            JSONObject query = buildQuery(accountId, startMs, endMs, null, null, atlasTrafficFilter);
+            JSONObject query = buildQuery(accountId, startMs, endMs, filters, null, atlasTrafficFilter);
             JSONObject aggs = new JSONObject()
                 .put(AgentQueryRecord.F_USER_NAME,  new JSONObject().put("terms", new JSONObject().put("field", AgentQueryRecord.F_USER_NAME_KW).put("size", 500)))
                 .put(AgentQueryRecord.F_DEVICE_ID,  new JSONObject().put("terms", new JSONObject().put("field", AgentQueryRecord.F_DEVICE_ID_KW).put("size", 500)))

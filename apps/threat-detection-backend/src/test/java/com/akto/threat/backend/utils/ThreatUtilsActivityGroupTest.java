@@ -100,6 +100,7 @@ public class ThreatUtilsActivityGroupTest {
     public void groupingIsOptInPerAccount() {
         // No AKTO_GROUPED_ACTIVITY_ACCOUNTS in the test JVM, so only the default account is on.
         assertTrue(ThreatUtils.groupsActivities("1703087742"));
+        assertTrue(ThreatUtils.groupsActivities("1726615470"));
         assertFalse(ThreatUtils.groupsActivities("1000000"));
         assertFalse(ThreatUtils.groupsActivities(null));
     }

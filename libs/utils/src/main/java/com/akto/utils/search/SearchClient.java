@@ -158,7 +158,7 @@ public abstract class SearchClient {
         int accountId, String traceId, Boolean atlasTrafficFilter);
 
     public abstract Map<String, List<String>> fetchPromptFilters(
-        int accountId, long startMs, long endMs, Boolean atlasTrafficFilter);
+        int accountId, long startMs, long endMs, Map<String, List<String>> filters, Boolean atlasTrafficFilter);
 
     public abstract SearchResult searchPrompts(
         int accountId, long startMs, long endMs, int skip, int limit,

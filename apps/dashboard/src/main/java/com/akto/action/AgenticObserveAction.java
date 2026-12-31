@@ -76,8 +76,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -94,6 +96,7 @@ import java.util.stream.Collectors;
 public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
     private static final LoggerMaker loggerMaker = new LoggerMaker(AgenticObserveAction.class, LogDb.DASHBOARD);
+    private static final ExecutorService VIOLATION_TREND_EXECUTOR = Executors.newFixedThreadPool(6);
     private static final int MAX_THREAT_FETCH_LIMIT = 100_000;
     // Matches com.akto.action.observe.Utils.DELTA_PERIOD_VALUE — duplicated locally rather than
     // importing a same-named-but-different-package "Utils" class for one constant.
@@ -2386,16 +2389,25 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 if (filters.containsKey("riskBand") && filters.get("riskBand").contains(RISK_BAND_HIGH)) {
                     all.removeIf(g -> AgenticObserveUtil.roundRiskScore(g.maxRiskScore) < AtlasPeopleService.HIGH_RISK_SCORE);
                 }
-                // "category" — the AI inventory tabs (inventoryCategory keys).
-                if (filters.containsKey("category")) {
-                    Set<String> allowedCategories = new HashSet<>(filters.get("category"));
-                    all.removeIf(g -> !allowedCategories.contains(inventoryCategory(g)));
-                }
                 // "approvalStatus" — Approved / Unapproved / Under review / Blocked; rows that can't be approved never match.
                 if (filters.containsKey("approvalStatus")) {
                     Set<String> allowedStatuses = new HashSet<>(filters.get("approvalStatus"));
                     all.removeIf(g -> !allowedStatuses.contains(approvalStatusOf(g, approvalStates)));
                 }
+            }
+
+            if (aiInventory) {
+                Map<String, Integer> categoryCounts = new LinkedHashMap<>();
+                categoryCounts.put("all", all.size());
+                for (GroupSummary group : all) {
+                    String category = inventoryCategory(group);
+                    if (category != null) categoryCounts.merge(category, 1, Integer::sum);
+                }
+                response.put("categoryCounts", categoryCounts);
+            }
+            if (filters != null && filters.containsKey("category")) {
+                Set<String> allowedCategories = new HashSet<>(filters.get("category"));
+                all.removeIf(g -> !allowedCategories.contains(inventoryCategory(g)));
             }
 
             long total = all.size();
@@ -3088,16 +3100,19 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             // and only pay the slowest one instead of the sum of all six.
             List<Integer> monthBoundaries = new ArrayList<>();
             for (MonthSlot s : slots) monthBoundaries.add(s.boundary);
-            CompletableFuture<List<Integer>> overallTrendFuture = CompletableFuture.supplyAsync(
-                    () -> fetchViolationsMonthlyTotals(startTimestamp, endTimestamp, monthBoundaries, null));
-            List<CompletableFuture<List<Integer>>> topViolTrendFutures = new ArrayList<>();
+            Future<List<Integer>> overallTrendFuture = VIOLATION_TREND_EXECUTOR.submit(Context.withContext(
+                    Context.accountId.get(), Context.userId.get(), Context.contextSource.get(),
+                    () -> fetchViolationsMonthlyTotals(startTimestamp, endTimestamp, monthBoundaries, null)));
+            List<Future<List<Integer>>> topViolTrendFutures = new ArrayList<>();
             for (Map.Entry<GroupSummary, Integer> entry : topViolPage) {
                 GroupSummary g = entry.getKey();
-                topViolTrendFutures.add(CompletableFuture.supplyAsync(() -> fetchViolationsMonthlyTotals(
-                        startTimestamp, endTimestamp, monthBoundaries, new ArrayList<>(g.hostNames))));
+                topViolTrendFutures.add(VIOLATION_TREND_EXECUTOR.submit(Context.withContext(
+                        Context.accountId.get(), Context.userId.get(), Context.contextSource.get(),
+                        () -> fetchViolationsMonthlyTotals(
+                                startTimestamp, endTimestamp, monthBoundaries, new ArrayList<>(g.hostNames)))));
             }
 
-            List<Integer> monthlyViolations = overallTrendFuture.join();
+            List<Integer> monthlyViolations = overallTrendFuture.get();
             int[] violationsCounts = cumulativeFromMonthlyCounts(monthlyViolations, slots.size());
             response.put("violationsSparkline", violationsCounts);
             response.put("violationsDelta", windowDelta(violationsCounts));
@@ -3111,7 +3126,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 row.put("name", g.name);
                 row.put("type", g.clientType);
                 row.put("violations", entry.getValue());
-                List<Integer> assetMonthly = topViolTrendFutures.get(i).join();
+                List<Integer> assetMonthly = topViolTrendFutures.get(i).get();
                 row.put("sparkline", cumulativeFromMonthlyCounts(assetMonthly, slots.size()));
                 topViol.add(row);
             }
@@ -3159,6 +3174,9 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
             loggerMaker.warnAndAddToDb("[fetchAgenticAssetsStats-timing] TOTAL=" + (System.currentTimeMillis() - tStatsStart) + "ms");
             return SUCCESS.toUpperCase();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ERROR.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error fetching agentic assets stats: " + e.getMessage());
             addActionError("Error fetching agentic assets stats: " + e.getMessage());

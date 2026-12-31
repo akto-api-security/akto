@@ -1031,7 +1031,13 @@ public class AtlasPeopleService {
         for (String state : Arrays.asList(HEALTH_HEALTHY, HEALTH_OUTDATED, HEALTH_OFFLINE)) health.put(state, 0);
         for (String mode : Arrays.asList(MODE_ENFORCE, MODE_MONITOR, MODE_NONE)) modes.put(mode, 0);
         Map<String, Integer> categoryTotals = new LinkedHashMap<>();
-        for (String category : CATEGORIES) categoryTotals.put(category, 0);
+        for (String category : CATEGORIES) {
+            PeopleQuery query = new PeopleQuery();
+            query.categories = Collections.singletonList(category);
+            long count = java.util.stream.Stream.concat(snapshot.devices.stream(), snapshot.hookDevicesByLowerName.values().stream())
+                    .filter(device -> matchesDeviceFilters(device, query)).count();
+            categoryTotals.put(category, (int) count);
+        }
         Map<String, Map<String, Object>> osMatrix = new LinkedHashMap<>();
         for (String os : OS_ORDER) osMatrix.put(os, matrixRow("os", os));
         Map<String, Map<String, Object>> browserMatrix = new LinkedHashMap<>();
@@ -1057,7 +1063,6 @@ public class AtlasPeopleService {
             for (String category : CATEGORIES) {
                 int hasCategory = device.toolsByCategory.get(category) > 0 ? 1 : 0;
                 categoryCounts.merge(category, hasCategory, Integer::sum);
-                if (device.extension || !OS_UNKNOWN.equals(device.os)) categoryTotals.merge(category, hasCategory, Integer::sum);
             }
         }
 
@@ -1070,7 +1075,6 @@ public class AtlasPeopleService {
             if (device.toolCount() > 0) hookRow.put("devicesWithTools", (Integer) hookRow.get("devicesWithTools") + 1);
             for (String category : CATEGORIES) {
                 if (device.toolsByCategory.get(category) > 0) {
-                    categoryTotals.merge(category, 1, Integer::sum);
                     hookCategoryCounts.merge(category, 1, Integer::sum);
                 }
             }

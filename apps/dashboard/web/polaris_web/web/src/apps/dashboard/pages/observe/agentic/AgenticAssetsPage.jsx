@@ -112,18 +112,20 @@ export default function AgenticAssetsPage() {
     [navigate, setAgenticNewLayout],
   );
 
+  const statsRequest = useRef(0);
   const loadStats = useCallback(async () => {
+    const requestId = ++statsRequest.current;
     try {
       // trafficMap/riskScoreMap no longer sent — backend computes both itself when omitted.
       const { attributeViolations, skillViolationsByName } = enrichRef.current;
       const result = await api.fetchAgenticAssetsStats({
         startTimestamp, endTimestamp, attributeViolations, skillViolationsByName,
       });
-      setStats(result);
+      if (requestId === statsRequest.current) setStats(result);
     } catch (e) {
       // eslint-disable-next-line no-console
       console.error("fetchAgenticAssetsStats failed:", e);
-      setStats({ totalAssets: 0, countsByType: {}, countsByCategory: {} });
+      if (requestId === statsRequest.current) setStats({ totalAssets: 0, countsByType: {}, countsByCategory: {} });
     }
   }, [startTimestamp, endTimestamp]);
 
@@ -184,6 +186,7 @@ export default function AgenticAssetsPage() {
     })();
     return () => {
       isMountedRef.current = false;
+      statsRequest.current++;
     };
   }, [startTimestamp, endTimestamp, newLayout, loadStats]);
 
@@ -219,6 +222,7 @@ export default function AgenticAssetsPage() {
     }).then((res) => ({
       value: (res.rows || []).map((row) => shapeRow(row)),
       total: res.total || 0,
+      categoryCounts: res.categoryCounts,
     }));
   }, [startTimestamp, endTimestamp, firstSeen]);
 
@@ -282,7 +286,7 @@ export default function AgenticAssetsPage() {
       renderValue: (r) => (
         <HorizontalStack align="end" blockAlign="center" gap="3" wrap={false}>
           <Text variant="bodyMd">{func.prettifyShort(r.violations)}</Text>
-          <SmoothAreaChart tickPositions={r.sparkline} color="#EF4444" height={28} width={100} labels={stats.monthLabels} enableHover />
+          <SmoothAreaChart tickPositions={r.sparkline} color="#EF4444" height={28} width={100} labels={stats.monthLabels} enableHover hideWhenEmpty />
         </HorizontalStack>
       ),
     })), [stats.topAssetsWithViolations, stats.monthLabels, openAssetByName]);

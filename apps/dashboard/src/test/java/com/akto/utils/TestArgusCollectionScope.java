@@ -22,6 +22,7 @@ import org.junit.Test;
 import com.akto.MongoBasedTest;
 import com.akto.action.AuditDataAction;
 import com.akto.action.GuardrailPoliciesAction;
+import com.akto.action.monitoring.LLMObservabilityAction;
 import com.akto.action.user.AzureSsoAction;
 import com.akto.action.ApiCollectionsAction;
 import com.akto.dao.ApiCollectionsDao;
@@ -57,6 +58,18 @@ import com.akto.util.enums.GlobalEnums.CONTEXT_SOURCE;
 
 public class TestArgusCollectionScope extends ArgusScopeTestBase {
 
+
+    @Test
+    public void tracesStatsRejectRequestsForTheOtherProduct() {
+        LLMObservabilityAction action = new LLMObservabilityAction();
+        action.setSession(session(TEAM_A));
+
+        as(TEAM_A, CONTEXT_SOURCE.ENDPOINT);
+        assertEquals(RoleAccessInterceptor.FORBIDDEN, action.fetchArgusStats());
+
+        as(TEAM_A, CONTEXT_SOURCE.AGENTIC);
+        assertEquals(RoleAccessInterceptor.FORBIDDEN, action.fetchSessionAggStats());
+    }
 
     // ── Who is limited ─────────────────────────────────────────────────────────
 

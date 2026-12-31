@@ -109,9 +109,9 @@ function DevicesTab({ asset, enrichMaps = {}, startTimestamp, endTimestamp }) {
 
 // ─── Components tab router ────────────────────────────────────────────────────
 
-function AgenticComponentsTab({ asset, onNavChange, onNavigateToAsset }) {
+function AgenticComponentsTab({ asset, onNavChange, onNavigateToAsset, onTotalChange }) {
     if (asset.type === "MCP Server") return <McpComponentsView asset={asset} onNavChange={onNavChange} />;
-    if (asset.type === "AI Agent")   return <AgentComponentsView asset={asset} onNavChange={onNavChange} onNavigateToAsset={onNavigateToAsset} />;
+    if (asset.type === "AI Agent")   return <AgentComponentsView onTotalChange={onTotalChange} asset={asset} onNavChange={onNavChange} onNavigateToAsset={onNavigateToAsset} />;
     // Skills: fetch from parent collections then show the skill's own traffic
     if (asset.type === "Skill") return <SkillComponentsView asset={asset} />;
     // Plugins: discovery-only — lists the bundled MCP servers/skills (same list/drill-down idiom as an AI Agent's).
@@ -149,6 +149,7 @@ export default function AgenticAssetFlyout({
     // The real violations total (ViolationsTab's own query), null until known. The grid row's count is
     // an exact-hostName join that can undercount and reads 0 both for "none" and "not loaded yet", so
     // it is never shown in the tab label — the label stays bare until this is verified.
+    const [componentTotal, setComponentTotal] = useState(null);
     const [violationsTotal, setViolationsTotal] = useState(null);
     const tabsRef = useRef([]);
 
@@ -204,9 +205,10 @@ export default function AgenticAssetFlyout({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [assetDetail, rawAsset?.id, startTimestamp, endTimestamp]);
 
-    useEffect(() => { setSelectedTab(0); setTopNav(null); setTopNavPicker(null); setViolationsTotal(null); }, [rawAsset?.id]);
+    useEffect(() => { setSelectedTab(0); setTopNav(null); setTopNavPicker(null); setViolationsTotal(null); setComponentTotal(null); }, [rawAsset?.id]);
 
     const handleTabSelect = useCallback((tab) => {
+        if (tab !== 1) setComponentTotal(null);
         setSelectedTab(tab);
         setTopNav(null);
         setTopNavPicker(null);
@@ -228,7 +230,7 @@ export default function AgenticAssetFlyout({
         let componentCount = 0;
         if (asset.type === "AI Agent") {
             const inlineComponents = buildAgentInlineTopologyComponents(asset.hasInlineLlm, asset.inlineToolNames, asset);
-            componentCount = countAgentComponentsTab(asset, { inlineComponents }) ?? 0; // null (unavailable) => bare label
+            componentCount = componentTotal ?? countAgentComponentsTab(asset, { inlineComponents });
         } else if (asset.type === "MCP Server") {
             componentCount = asset.mcpComponentCount || 0;
         } else if (asset.type === "Plugin") {
@@ -236,12 +238,12 @@ export default function AgenticAssetFlyout({
         }
         return [
             { id: "overview",   content: "Overview" },
-            { id: "components", content: componentCount > 0 && asset.type !== "Skill" ? `Components (${componentCount})` : "Components" },
+            { id: "components", content: (componentCount > 0 || componentTotal === 0) && asset.type !== "Skill" ? `Components (${componentCount})` : "Components" },
             { id: "violations", content: violationsTotal == null ? "Violations" : `Violations (${violationsTotal})` },
             { id: "devices",    content: `Devices (${asset.endpointsCount || 0})` },
             ...(TRACE_IMPORT_SOURCES.includes(asset.connectorSource) ? [{ id: "traces", content: "Traces" }] : []),
         ];
-    }, [asset, violationsTotal]);
+    }, [asset, componentTotal, violationsTotal]);
     tabsRef.current = tabs;
 
 
@@ -332,7 +334,7 @@ export default function AgenticAssetFlyout({
                         )}
                         {selectedTab === 1 && (
                             <Box padding="2" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-                                <AgenticComponentsTab asset={asset} onNavChange={handleNavChange} onNavigateToAsset={onNavigateToAsset} />
+                                <AgenticComponentsTab onTotalChange={setComponentTotal} asset={asset} onNavChange={handleNavChange} onNavigateToAsset={onNavigateToAsset} />
                             </Box>
                         )}
                         {selectedTab === 2 && (

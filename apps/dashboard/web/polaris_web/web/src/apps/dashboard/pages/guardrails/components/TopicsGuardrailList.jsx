@@ -30,14 +30,8 @@ function TopicRow({ topic, subTopics, username, existingPolicyName, onCreateGuar
         <List.Item>
             <Box onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
                 <HorizontalStack gap="2" blockAlign="center">
-                    {username ? (
-                        <Link url={makeTopicUrl(username, topic)} target="_blank">
-                            <Badge>{label}</Badge>
-                        </Link>
-                    ) : (
-                        <Badge>{label}</Badge>
-                    )}
-                    {username && subTopics.length > 0 && (
+                    <Link url={makeTopicUrl(username, topic)}><Badge>{label}</Badge></Link>
+                    {subTopics.length > 0 && (
                         <Text variant="bodySm" color="subdued" as="span">
                             {subTopics.map((sub, i) => (
                                 <Fragment key={sub}>

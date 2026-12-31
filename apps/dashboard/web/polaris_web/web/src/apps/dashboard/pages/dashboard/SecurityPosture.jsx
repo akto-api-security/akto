@@ -451,6 +451,7 @@ function DataLeavingCard({ panel, onOpen }) {
                 title=""
                 size={150}
                 pieInnerSize="55%"
+                exportingDisabled
                 onSegmentClick={hasData ? () => onOpen() : undefined}
             />
             <Box width='100%'>

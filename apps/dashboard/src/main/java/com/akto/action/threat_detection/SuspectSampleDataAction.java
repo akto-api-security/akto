@@ -113,7 +113,8 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
   // ---- Agentic Assets flyout Violations tab server-side pagination/search ----
   @Getter @Setter String refId;
   @Getter @Setter String traceId;
-  @Getter @Setter String searchText; // free-text match across filterId/host/actor
+  @Getter @Setter String searchText;
+  @Getter @Setter List<String> searchUserHosts;
   @Getter @Setter List<String> looseHostKeys; // "<firstSegment> <lastSegment>" — see ViolationsTab.jsx's looseHostSet
   @Getter @Setter List<String> claudeDeviceIds;
   @Getter @Setter Boolean matchClaudeConfig;
@@ -216,6 +217,9 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
 
     if (this.searchText != null && !this.searchText.isEmpty()) {
       filter.put("searchText", this.searchText);
+      if (searchUserHosts != null && !searchUserHosts.isEmpty()) {
+        filter.put("searchUserHosts", searchUserHosts);
+      }
     }
 
     if (this.looseHostKeys != null && !this.looseHostKeys.isEmpty()) {
