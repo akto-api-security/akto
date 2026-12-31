@@ -10,7 +10,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -126,13 +125,39 @@ final class DatadogMessages {
     private static String salvage(String text) {
         for (String field : TEXT_FIELDS) {
             String key = field.substring(field.lastIndexOf('.') + 1);
-            Matcher matcher = Pattern.compile("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)").matcher(text);
-            if (matcher.find()) {
-                String value = unescape(matcher.group(1));
-                if (!value.trim().isEmpty()) return value;
-            }
+            String raw = firstStringValue(text, key);
+            if (raw == null) continue;
+            String value = unescape(raw);
+            if (!value.trim().isEmpty()) return value;
         }
         return null;
+    }
+
+    /**
+     * The still-escaped text of the first "key": "..." string, up to its closing quote or the end of the text.
+     * Scanned by hand: a regex for this recurses once per character and overflows the stack on a long value.
+     */
+    private static String firstStringValue(String text, String key) {
+        String quoted = "\"" + key + "\"";
+        for (int at = text.indexOf(quoted); at >= 0; at = text.indexOf(quoted, at + 1)) {
+            int i = skipSpaces(text, at + quoted.length());
+            if (i >= text.length() || text.charAt(i) != ':') continue;
+            i = skipSpaces(text, i + 1);
+            if (i >= text.length() || text.charAt(i) != '"') continue;
+            int start = i + 1;
+            int end = start;
+            while (end < text.length() && text.charAt(end) != '"') {
+                end += text.charAt(end) == '\\' ? 2 : 1;
+            }
+            return text.substring(start, Math.min(end, text.length()));
+        }
+        return null;
+    }
+
+    private static int skipSpaces(String text, int from) {
+        int i = from;
+        while (i < text.length() && Character.isWhitespace(text.charAt(i))) i++;
+        return i;
     }
 
     private static String unescape(String raw) {

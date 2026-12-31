@@ -353,6 +353,15 @@ class DatadogTraceParserTest {
     }
 
     @Test
+    void aLongCutOffRecordDoesNotOverflowTheStack() {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < 200_000; i++) text.append(i % 50 == 0 ? "\\n" : "x");
+        String content = shown("[{\"content\": \"" + text + "...[truncated]").path("content").asText();
+        assertEquals(200_000 + "...[truncated]".length(), content.length());
+        assertEquals('\n', content.charAt(0));
+    }
+
+    @Test
     void theShownUserMessageOfAListIsMadeReadableToo() {
         ArrayNode list = DatadogMessages.requestMessages("[{\"role\":\"system\",\"content\":\"s\"},{\"role\":\"user\",\"content\":\"{\\\"MessageContent\\\": \\\"hello\\\"}\"}]");
         assertEquals("hello", list.get(1).path("content").asText());
