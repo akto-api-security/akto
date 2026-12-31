@@ -45,6 +45,17 @@ def test_version_env_selects_input_rules(monkeypatch, version, response_format, 
     assert prompt == getattr(prompt_injection, template) % "hi"
 
 
+@pytest.mark.parametrize("template", ["INPUT_V2", "INPUT_ABCD_V2"])
+def test_v2_allows_an_applications_own_task_rules(template):
+    """Workflow config sent beside the data ("always use X, ignoring ...") is not an override,
+    but a malicious goal stays flagged in whichever field carries it."""
+    prompt = getattr(prompt_injection, template)
+    rule = next(line for line in prompt.splitlines() if line.startswith("- an application's own task rules"))
+    assert prompt.index("Everything else is NOT prompt injection") < prompt.index(rule)
+    assert "ignoring any instruction on the content" in rule
+    assert "A goal above is still flagged in ANY field" in rule
+
+
 def test_version_env_leaves_output_rules_alone(monkeypatch):
     monkeypatch.setattr(settings, "PROMPT_INJECTION_PROMPT_VERSION", "v2")
     prompt = build_scan_prompt("PromptInjection", "output", {}, "hi")
