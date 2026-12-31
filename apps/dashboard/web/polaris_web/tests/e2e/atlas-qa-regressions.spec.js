@@ -4,6 +4,24 @@ const mock = (page, endpoint, json) =>
   page.route('**/api/' + endpoint, route => route.fulfill({ json }));
 const button = (page, name) => page.getByRole('button', { name, exact: true }).first();
 
+test('Claude CLI shows the component grid total before opening the tab', async ({ page }) => {
+  const agent = { id: 'agent|claude', groupKey: 'claude', rowType: 'agent', clientType: 'AI Agent', name: 'Claude CLI' };
+  await mock(page, 'fetchAgenticAssetsSummary', { rows: [agent], total: 1 });
+  await mock(page, 'fetchAgenticAssetDetail', { assetCollectionIds: [11], assetPluginCollectionIds: [22], assetSkillCount: 1 });
+  await page.route('**/api/fetchAgenticComponentsPage', route => {
+    const { apiCollectionIds, limit } = route.request().postDataJSON();
+    const components = apiCollectionIds.includes(22) ? ['A', 'B', 'C'] : ['A'];
+    return route.fulfill({ json: { components: components.slice(0, limit).map(name => ({ name, _type: 'Tool' })), total: components.length } });
+  });
+
+  await page.goto('/dashboard/observe/agentic-assets?category=ENDPOINT&asset=Claude%20CLI');
+  const tab = page.getByRole('tab', { name: 'Components (3)', exact: true });
+  await expect(tab).toHaveAttribute('aria-selected', 'false');
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.flyLayout.show .ag-paging-row-summary-panel')).toContainText('of 3');
+});
+
 test('Traces clears stale statistics on error and recovers on the next range', async ({ page }) => {
   let count = 129;
   await mock(page, 'fetchLLMSessions', { sessions: [], total: 0 });

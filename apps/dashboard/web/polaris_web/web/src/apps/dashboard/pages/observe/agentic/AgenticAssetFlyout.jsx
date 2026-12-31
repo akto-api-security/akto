@@ -11,13 +11,12 @@ import AssetOverview from "./AssetOverview";
 import AssetIcon from "./AssetIcon";
 import ViolationsTab, { fetchAssetViolationsTotal } from "./ViolationsTab";
 import McpComponentsView from "./McpComponentsView";
-import AgentComponentsView from "./AgentComponentsView";
+import AgentComponentsView, { fetchAgentComponentsPage } from "./AgentComponentsView";
 import SkillComponentsView from "./SkillComponentsView";
 import PluginComponentsView from "./PluginComponentsView";
 import AgentDiscoverGraph from "../api_collections/AgentDiscoverGraph";
 import ApiTraces from "../api_collections/ApiTraces";
 import { ApprovalStatusBadge, RiskScoreCellRenderer } from "./AgenticCellRenderers";
-import { buildAgentInlineTopologyComponents, countAgentComponentsTab } from "./agenticPageBuilders";
 import { APPROVAL_ACTIONS, approvalActionApplies, approvalActionRequires, canTargetGuardrail } from "./agenticObserveApi";
 import { typeLabelOf } from "./inventoryCategories";
 import api from "../api";
@@ -123,8 +122,7 @@ function AgenticComponentsTab({ asset, onNavChange, onNavigateToAsset, onTotalCh
 
 // ─── Main export ──────────────────────────────────────────────────────────────
 // Tabs: Overview (AI inventory panel design — AssetOverview), Components, Violations (page date
-// range) and Devices. Each tab loads its own data only when selected; the tab counts come from the
-// grid row and the asset detail already fetched below.
+// range) and Devices. The flyout loads counts separately from the tab contents.
 
 export default function AgenticAssetFlyout({
     asset: rawAsset,
@@ -149,6 +147,7 @@ export default function AgenticAssetFlyout({
     // The real violations total (ViolationsTab's own query), null until known. The grid row's count is
     // an exact-hostName join that can undercount and reads 0 both for "none" and "not loaded yet", so
     // it is never shown in the tab label — the label stays bare until this is verified.
+    const [initialComponentTotal, setInitialComponentTotal] = useState(null);
     const [componentTotal, setComponentTotal] = useState(null);
     const [violationsTotal, setViolationsTotal] = useState(null);
     const tabsRef = useRef([]);
@@ -162,6 +161,7 @@ export default function AgenticAssetFlyout({
 
     useEffect(() => {
         setAssetDetail(null);
+        setInitialComponentTotal(null);
         if (!rawAsset?.groupKey || !rawAsset?.rowType) return;
         let cancelled = false;
         (async () => {
@@ -171,7 +171,13 @@ export default function AgenticAssetFlyout({
                     groupKey: rawAsset.groupKey, rowType: rawAsset.rowType,
                     trafficMap, riskScoreMap, startTimestamp, endTimestamp,
                 });
-                if (!cancelled) setAssetDetail(detail);
+                if (cancelled) return;
+                setAssetDetail(detail);
+                if (rawAsset.type === "AI Agent") {
+                    fetchAgentComponentsPage(detail, { skip: 0, limit: 1 })
+                        .then(({ total }) => { if (!cancelled) setInitialComponentTotal(total); })
+                        .catch((error) => console.error("Failed to load agent component count", error));
+                }
             } catch {
                 if (!cancelled) setAssetDetail({ hostNames: [], collectionIds: [], skillCount: 0, mcpServers: [], mcpServerCollectionIds: {}, deviceCount: 0, deviceSample: [] });
             }
@@ -227,23 +233,22 @@ export default function AgenticAssetFlyout({
 
     const tabs = useMemo(() => {
         if (!asset) return [];
-        let componentCount = 0;
+        let componentCount = null;
         if (asset.type === "AI Agent") {
-            const inlineComponents = buildAgentInlineTopologyComponents(asset.hasInlineLlm, asset.inlineToolNames, asset);
-            componentCount = componentTotal ?? countAgentComponentsTab(asset, { inlineComponents });
+            componentCount = componentTotal ?? initialComponentTotal;
         } else if (asset.type === "MCP Server") {
-            componentCount = asset.mcpComponentCount || 0;
+            componentCount = asset.mcpComponentCount || null;
         } else if (asset.type === "Plugin") {
-            componentCount = (asset.pluginMcpServers || []).length + (asset.pluginSkills || []).length;
+            componentCount = ((asset.pluginMcpServers || []).length + (asset.pluginSkills || []).length) || null;
         }
         return [
             { id: "overview",   content: "Overview" },
-            { id: "components", content: (componentCount > 0 || componentTotal === 0) && asset.type !== "Skill" ? `Components (${componentCount})` : "Components" },
+            { id: "components", content: componentCount == null ? "Components" : `Components (${componentCount})` },
             { id: "violations", content: violationsTotal == null ? "Violations" : `Violations (${violationsTotal})` },
             { id: "devices",    content: `Devices (${asset.endpointsCount || 0})` },
             ...(TRACE_IMPORT_SOURCES.includes(asset.connectorSource) ? [{ id: "traces", content: "Traces" }] : []),
         ];
-    }, [asset, componentTotal, violationsTotal]);
+    }, [asset, componentTotal, initialComponentTotal, violationsTotal]);
     tabsRef.current = tabs;
 
 

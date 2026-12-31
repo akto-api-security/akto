@@ -311,6 +311,16 @@ function ConfigViolationsView({ configRows = [] }) {
 
 // ── Main view ─────────────────────────────────────────────────────────────────
 
+export function fetchAgentComponentsPage(asset, page) {
+    return api.fetchAgenticComponentsPage({
+        apiCollectionIds: [...(asset.collectionIds || []), ...(asset.pluginCollectionIds || [])],
+        mcpServerNames: asset.mcpServers || [],
+        mcpServerCollectionIds: asset.mcpServerCollectionIds || {},
+        pluginNames: asset.pluginNames || [],
+        ...page,
+    });
+}
+
 export default function AgentComponentsView({ asset, onNavChange, onNavigateToAsset, onTotalChange, configViolations = null, configRows = [] }) {
     const [view,          setView]          = useState("list");
     const [selectedMcp,   setSelectedMcp]   = useState(null);
@@ -324,11 +334,7 @@ export default function AgentComponentsView({ asset, onNavChange, onNavigateToAs
     // already known client-side (part of the asset row itself), so no extra fetch is needed to
     // build the request.
     const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
-        return api.fetchAgenticComponentsPage({
-            apiCollectionIds: [...(asset.collectionIds || []), ...(asset.pluginCollectionIds || [])],
-            mcpServerNames: asset.mcpServers || [],
-            mcpServerCollectionIds: asset.mcpServerCollectionIds || {},
-            pluginNames: asset.pluginNames || [],
+        return fetchAgentComponentsPage(asset, {
             skip,
             limit: limit || 20,
             sortKey,
