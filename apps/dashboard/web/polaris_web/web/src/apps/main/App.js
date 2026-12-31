@@ -120,6 +120,7 @@ import Splunk from "../dashboard/pages/settings/integrations/Splunk";
 import Datadog from "../dashboard/pages/settings/integrations/Datadog";
 import QRadar from "../dashboard/pages/settings/integrations/QRadar";
 import Sentinel from "../dashboard/pages/settings/integrations/Sentinel";
+import Elastic from "../dashboard/pages/settings/integrations/Elastic";
 import F5Waf from "../dashboard/pages/settings/integrations/F5Waf";
 import AWSWaf from "../dashboard/pages/settings/integrations/AWSWaf";
 import AgentConfig from "../dashboard/pages/settings/integrations/AgentConfig";
@@ -601,6 +602,10 @@ const router = createBrowserRouter([
                     {
                         path: "integrations/qradar",
                         element: <QRadar/>,
+                    },
+                    {
+                        path: "integrations/elastic",
+                        element: <Elastic/>,
                     },
                     {
                         path: "integrations/sentinel",

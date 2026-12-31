@@ -44,6 +44,7 @@ import org.bson.json.JsonMode;
 import org.bson.json.JsonWriterSettings;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
+import com.akto.threat.backend.tasks.ElasticForwarder;
 import com.akto.threat.backend.tasks.QRadarForwarder;
 import com.akto.threat.backend.tasks.SentinelForwarder;
 import io.vertx.ext.web.RequestBody;
@@ -567,6 +568,33 @@ public class DashboardRouter implements ARouter {
                     return;
                 }
                 String error = QRadarForwarder.sendTestEvent(ctx.get("accountId"), url, req.getString("authToken"));
+                ctx.response().setStatusCode(200).end(new JsonObject().put("error", error).encode());
+            });
+
+        router
+            .post("/fetchElasticIntegration")
+            .blockingHandler(ctx -> ctx.response().setStatusCode(200)
+                .end(ElasticForwarder.fetchConfig(ctx.get("accountId")).toJson()));
+
+        router
+            .post("/saveElasticIntegration")
+            .blockingHandler(ctx -> {
+                JsonObject req = Optional.ofNullable(ctx.body().asJsonObject()).orElseGet(JsonObject::new);
+                String error = ElasticForwarder.saveConfig(ctx.get("accountId"), req.getString("url"),
+                    req.getString("apiKey"), req.getString("dataStream"), req.getBoolean("enabled"));
+                if (error != null) {
+                    ctx.response().setStatusCode(400).end(new JsonObject().put("errorMessage", error).encode());
+                    return;
+                }
+                ctx.response().setStatusCode(200).end("{}");
+            });
+
+        router
+            .post("/testElasticIntegration")
+            .blockingHandler(ctx -> {
+                JsonObject req = Optional.ofNullable(ctx.body().asJsonObject()).orElseGet(JsonObject::new);
+                String error = ElasticForwarder.sendTestEvent(ctx.get("accountId"), req.getString("url"),
+                    req.getString("apiKey"), req.getString("dataStream"));
                 ctx.response().setStatusCode(200).end(new JsonObject().put("error", error).encode());
             });
 

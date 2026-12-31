@@ -186,6 +186,12 @@ function Integrations() {
       source: '/public/azure_logo.svg'
     }
 
+    let elasticObj = {
+      id: 'elastic',
+      name: 'Elastic SIEM',
+      source: '/public/elastic.svg'
+    }
+
     let agentConfigObj ={
       id: 'agents',
       name:'Agents',
@@ -309,7 +315,7 @@ function Integrations() {
     const alertsItems = [slackObj, webhooksObj, teamsWebhooksObj, gmailWebhooksObj];
     const automationItems = [aktoApiObj, ciCdObj, jiraObj, azureBoardsObj, adxObj, serviceNowObj, devRevObj, linearObj, portIOObj, wizObj];
     const wafItems = [awsWafObj, f5WafObj, cloudflareWafObj];
-    const siemItems = [splunkObj, datadogObj, qradarObj, sentinelObj];
+    const siemItems = [splunkObj, datadogObj, qradarObj, sentinelObj, elasticObj];
     const monitoringItems = [newRelicObj, openTelemetryObj]
     switch (tabId) {
       case 'traffic':
