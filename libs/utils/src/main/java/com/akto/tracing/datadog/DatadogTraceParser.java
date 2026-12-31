@@ -7,6 +7,7 @@ import com.akto.tracing.TraceParseResult;
 import com.akto.utils.elasticsearch.AgentQueryRecord;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 
 import java.io.IOException;
 import java.util.ArrayDeque;
@@ -30,6 +31,8 @@ public final class DatadogTraceParser {
     public static final String PAYLOAD_KEY = "datadogTrace";
     /** Trace metadata key for Datadog's session id; the Sessions view groups on it. */
     public static final String SESSION_ID_KEY = "sessionId";
+    /** Set on a root whose prompt was taken from a child span, to the id of that span. */
+    static final String PROMPT_FROM_KEY = "promptFromSpanId";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private DatadogTraceParser() {}
@@ -79,6 +82,22 @@ public final class DatadogTraceParser {
             }
         }
 
+        // A root span often has no input of its own; the user's prompt is on the first span below it that has one.
+        String promptSpanId = null;
+        Map<String, Object> promptContent = content(records.get(rootId).path("input"), SpanKind.AGENT);
+        if (!promptContent.containsKey("messages")) {
+            long earliest = Long.MAX_VALUE;
+            for (Map.Entry<String, JsonNode> entry : records.entrySet()) {
+                JsonNode row = entry.getValue();
+                Map<String, Object> candidate = content(row.path("input"), spanKind(row));
+                long start = row.path("startMs").asLong();
+                if (!entry.getKey().equals(rootId) && candidate.containsKey("messages") && start < earliest) {
+                    earliest = start;
+                    promptSpanId = entry.getKey();
+                    promptContent = candidate;
+                }
+            }
+        }
         List<Span> spans = new ArrayList<>();
         int inputTokens = 0;
         int outputTokens = 0;
@@ -95,6 +114,10 @@ public final class DatadogTraceParser {
             String name = firstText(row, "name");
             if (name.isEmpty()) name = id.equals(rootId) ? agent : "Span";
             Map<String, Object> tokens = new HashMap<>();
+            boolean promptFromChild = id.equals(rootId) && promptSpanId != null;
+            if (promptFromChild) {
+                tokens.put(PROMPT_FROM_KEY, traceId + ":" + promptSpanId);
+            }
             if (SpanKind.LLM.equals(kind)) {
                 int input = Math.max(0, row.path("metrics").path("input_tokens").asInt());
                 int output = Math.max(0, row.path("metrics").path("output_tokens").asInt());
@@ -114,7 +137,7 @@ public final class DatadogTraceParser {
                     .endTimeMillis(start + Math.max(0L, Math.round(row.path("durationMs").asDouble())))
                     .status(error ? "error" : "success")
                     .modelName(firstText(row, "model_name"))
-                    .input(content(row.path("input"), kind))
+                    .input(id.equals(rootId) ? promptContent : content(row.path("input"), kind))
                     .output(content(row.path("output"), kind))
                     .metadata(tokens)
                     .build());
@@ -135,7 +158,7 @@ public final class DatadogTraceParser {
                 .endTimeMillis(spans.stream().mapToLong(Span::getEndTimeMillis).max().orElse(0))
                 .status(failed ? "error" : "success").totalSpans(spans.size())
                 .totalTokens(inputTokens + outputTokens).totalInputTokens(inputTokens).totalOutputTokens(outputTokens)
-                .rootInput(content(root.path("input"), rootKind))
+                .rootInput(promptContent)
                 .rootOutput(content(root.path("output"), rootKind))
                 .metadata(metadata).spanIds(spans.stream().map(Span::getId).collect(Collectors.toList())).build();
         return TraceParseResult.builder().trace(trace).spans(spans).build();
@@ -153,9 +176,18 @@ public final class DatadogTraceParser {
             if (result != null) response.put("message", result);
         } else {
             Object input = span.getInput().get("messages");
-            if (input != null) request.put("prompt", input);
+            if (input != null) {
+                ArrayNode messages = DatadogMessages.requestMessages(input.toString());
+                request.put("messages", messages);
+                String shown = DatadogMessages.displayPrompt(messages);
+                if (shown != null) request.put("displayPrompt", shown);
+            }
             Object output = span.getOutput().get("messages");
-            if (output != null) response.put("message", output);
+            if (output != null) {
+                String text = DatadogMessages.responseText(output.toString());
+                response.put("message", text);
+                if (!text.equals(output.toString())) response.put("raw", output.toString());
+            }
         }
         if (!span.getModelName().isEmpty()) response.put("model", span.getModelName());
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -167,6 +199,8 @@ public final class DatadogTraceParser {
         metadata.put("endTimeMillis", span.getEndTimeMillis());
         metadata.put("status", span.getStatus());
         metadata.put("root", span.getId().equals(trace.getRootSpanId()));
+        Object promptFrom = span.getMetadata().get(PROMPT_FROM_KEY);
+        if (promptFrom != null) metadata.put(PROMPT_FROM_KEY, promptFrom);
         AgentQueryRecord record = new AgentQueryRecord(accountId + ":" + span.getId(), accountId, serviceId,
                 null, null, sessionIdentifier(trace), request.isEmpty() ? "" : JSON.writeValueAsString(request),
                 response.isEmpty() ? "" : JSON.writeValueAsString(response), span.getStartTimeMillis(),
