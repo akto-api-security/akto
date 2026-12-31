@@ -64,7 +64,7 @@ final class DatadogTraceRecord {
         }
     }
 
-    static Built build(int accountId, String site, String traceId, List<JsonNode> spans) throws IOException {
+    static Built build(int accountId, String traceId, List<JsonNode> spans) throws IOException {
         ArrayNode normalised = JSON.createArrayNode();
         ObjectNode root = null;
         for (JsonNode span : spans) {
@@ -96,7 +96,7 @@ final class DatadogTraceRecord {
         String importedId = "datadog-" + uuid(assetId + "\n" + traceId);
         String sessionId = sessionId(root, normalised);
         for (int cap : TEXT_CAPS) {
-            Built built = assemble(accountId, site, traceId, normalised, root, mlApp, label, importedId, sessionId, cap);
+            Built built = assemble(accountId, traceId, normalised, root, mlApp, label, importedId, sessionId, cap);
             if (built != null) {
                 return built;
             }
@@ -105,7 +105,7 @@ final class DatadogTraceRecord {
     }
 
     /** One record with every text field cut to textCap, or null when it still exceeds the payload limit. */
-    private static Built assemble(int accountId, String site, String traceId, ArrayNode normalised, ObjectNode root,
+    private static Built assemble(int accountId, String traceId, ArrayNode normalised, ObjectNode root,
                                   String mlApp, String label, String importedId, String sessionId, int textCap) throws IOException {
         ArrayNode shaped = JSON.createArrayNode();
         ObjectNode shapedRoot = root;
@@ -137,7 +137,7 @@ final class DatadogTraceRecord {
         tags.put("agent", label);
         tags.put("bot-name", label);
         Map<String, String> requestHeaders = new HashMap<>();
-        requestHeaders.put("host", label + ".dd-" + accountId + "." + site);
+        requestHeaders.put("host", label);
         requestHeaders.put("content-type", "application/json");
 
         Map<String, Object> record = new LinkedHashMap<>();
