@@ -1437,8 +1437,7 @@ public class HttpCallParser {
     private void storeImportedTrace(HttpResponseParams response, int apiCollectionId, String source) {
         try {
             String payload = response.getPayload();
-            importLog(source, apiCollectionId, "1/5 received payloadLength=" + (payload == null ? -1 : payload.length())
-                    + " first400=" + (payload == null ? "null" : payload.substring(0, Math.min(payload.length(), 400))));
+            importLog(source, apiCollectionId, "1/5 received payloadLength=" + (payload == null ? -1 : payload.length()));
             TraceParseResult result = ImportedTraceSources.parse(source, payload, apiCollectionId);
             importLog(source, apiCollectionId, "2/5 parsed traceId=" + result.getTrace().getId() + " spans=" + result.getSpans().size()
                     + " rootSpanId=" + result.getTrace().getRootSpanId() + " metadata=" + result.getTrace().getMetadata());
@@ -1467,6 +1466,10 @@ public class HttpCallParser {
             String reason = String.valueOf(e.getMessage());
             loggerMaker.errorAndAddToDb(e, "Could not import " + source + " trace for collection " + apiCollectionId
                     + ": " + e.getClass().getSimpleName() + ": " + reason.substring(0, Math.min(reason.length(), 200)), LogDb.RUNTIME);
+        } catch (StackOverflowError e) {
+            // an Error, not an Exception: uncaught it ends the consumer thread and nothing is read from Kafka again
+            loggerMaker.errorAndAddToDb("Could not import " + source + " trace for collection " + apiCollectionId
+                    + ": StackOverflowError", LogDb.RUNTIME);
         } finally {
             stripMetadataFromSample(response, ImportedTraceSources.payloadKey(source));
         }
