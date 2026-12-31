@@ -27,7 +27,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -105,6 +104,7 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
   @Getter @Setter List<String> hosts;
   // An Atlas discovered tool ("<rowType>|<groupKey>"); narrows the events to the hosts that tool runs on.
   @Getter @Setter String atlasToolKey;
+  @Getter @Setter String sourceType;
   @Getter @Setter String latestApiOrigRegex;
   @Getter @Setter Boolean sortBySeverity;
   @Getter @Setter int backfilledGroupKeys;
@@ -199,7 +199,7 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
 
     List<String> scopedHosts;
     try {
-      scopedHosts = hostsScopedToAtlasTool();
+      scopedHosts = hostsScopedToAtlasOverview();
     } catch (Exception e) {
       // A failed lookup is an error, not "no events".
       loggerMaker.errorAndAddToDb("Atlas tool host lookup failed: " + e.getMessage());
@@ -411,26 +411,21 @@ public class SuspectSampleDataAction extends AbstractThreatDetectionAction {
     return false;
   }
 
-  // The tool's hosts that have events, matched to the event casing; narrowed by any hosts already picked.
-  private List<String> hostsScopedToAtlasTool() {
-    if (StringUtils.isBlank(this.atlasToolKey)) return this.hosts;
-    Set<String> picked = this.hosts == null ? Collections.<String>emptySet() : new HashSet<>(this.hosts);
-    List<String> scoped = atlasToolEventHosts().stream()
-        .filter(host -> picked.isEmpty() || picked.contains(host)).collect(Collectors.toList());
-    // An empty host list means "no host filter", so no match needs a value that matches nothing.
-    return scoped.isEmpty() ? Collections.singletonList(NO_MATCH_HOST) : scoped;
-  }
-
-  private List<String> atlasToolEventHosts() {
-    int split = this.atlasToolKey.indexOf('|');
-    if (split <= 0 || this.atlasToolKey.length() > ATLAS_TOOL_KEY_MAX_LENGTH) return Collections.emptyList();
-    Set<String> toolHosts = new AgenticObserveAction()
-        .fetchAtlasToolHosts(this.atlasToolKey.substring(0, split), this.atlasToolKey.substring(split + 1))
-        .stream().map(host -> host.toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
-    // An unknown tool never costs a threat-backend call.
-    if (toolHosts.isEmpty()) return Collections.emptyList();
-    return eventHostsInWindow().stream()
-        .filter(host -> toolHosts.contains(host.toLowerCase(Locale.ROOT))).collect(Collectors.toList());
+  private List<String> hostsScopedToAtlasOverview() {
+    boolean tool = StringUtils.isNotBlank(atlasToolKey);
+    // Skill findings are selected by skillEvaluationMode irrespective of host.
+    boolean source = StringUtils.isNotBlank(sourceType) && !"Skill".equals(sourceType);
+    if (!tool && !source) return hosts;
+    if (tool && (atlasToolKey.indexOf('|') <= 0 || atlasToolKey.length() > ATLAS_TOOL_KEY_MAX_LENGTH)) {
+      return Collections.singletonList(NO_MATCH_HOST);
+    }
+    AgenticObserveAction observe = new AgenticObserveAction();
+    List<String> eventHosts = eventHostsInWindow();
+    Set<String> scoped = new HashSet<>(observe.fetchAtlasEventHosts(atlasToolKey, tool ? null : sourceType, eventHosts));
+    if (tool && source) scoped.retainAll(observe.fetchAtlasEventHosts(null, sourceType, eventHosts));
+    if (hosts != null && !hosts.isEmpty()) scoped.retainAll(hosts);
+    // An empty host filter would return every event.
+    return scoped.isEmpty() ? Collections.singletonList(NO_MATCH_HOST) : new ArrayList<>(scoped);
   }
 
   private List<String> eventHostsInWindow() {

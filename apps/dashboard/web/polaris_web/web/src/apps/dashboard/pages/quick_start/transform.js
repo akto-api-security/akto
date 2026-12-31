@@ -87,6 +87,7 @@ import {
     CONNECTOR_TYPE_ANTHROPIC,
     CONNECTOR_NAME_ANTHROPIC,
     DESCRIPTION_ANTHROPIC,
+    DOCS_URL_CURSOR,
     DOCS_URL_ANTHROPIC,
     INTERVAL_ANTHROPIC,
     ANTHROPIC_FIELDS,
@@ -1315,7 +1316,7 @@ const cursorHookObj = {
     icon: '/public/cursor-ai.svg',
     label: "Cursor",
     text: "Inspect Cursor chat, composer and autocomplete requests before they reach the model, using Akto hooks.",
-    docsUrl: 'https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/endpoints-discovery-agents/cursor-hooks',
+    docsUrl: DOCS_URL_CURSOR,
     key: "CURSOR_HOOK",
     component: <CursorHook/>
 }
@@ -1368,7 +1369,7 @@ const copilotStudioImportObj = {
     icon: '/public/copilot.svg',
     label: "Copilot Studio",
     text: "Use our Copilot Studio feature to capture conversation data from Azure Dataverse API and instantly send it to your dashboard for real-time insights.",
-    docsUrl: 'https://ai-security-docs.akto.io/akto-argus-agentic-ai-security-for-homegrown-ai/connectors/ai-agent-security',
+    docsUrl: DOCS_URL_COPILOT_STUDIO,
     key: "COPILOT_STUDIO_IMPORT",
     component: <AIAgentConnectorImport
         connectorType={CONNECTOR_TYPE_COPILOT_STUDIO}

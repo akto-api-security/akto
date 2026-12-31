@@ -289,8 +289,24 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   const atlasToolKey = searchParams.get("tool") || "";
   const atlasToolName = searchParams.get("toolName") || atlasToolKey;
   const traceIdFilter = searchParams.get("traceId") || "";
+  const scope = searchParams.get("overviewScope");
+  const sourceType = searchParams.get("sourceType");
+  const before = Number(searchParams.get("before"));
+  const scopeLabel = sourceType || ({
+    assigned: "Assigned", ticketed: "Ticketed", blocked: "Blocked",
+    unassigned: before ? "Stale and unassigned" : "Unassigned"
+  })[scope];
+  const allStatuses = Boolean(sourceType || ["assigned", "ticketed", "blocked"].includes(scope));
+  const overviewFilters = {
+    sourceType,
+    ...(scope === "blocked" && { behaviours: ["block"] }),
+    ...(scope === "unassigned" && { caseOwners: ["__unassigned__"] }),
+  };
   const clearAtlasTool = () => {
     const params = new URLSearchParams(location.search);
+    params.delete("overviewScope");
+    params.delete("sourceType");
+    params.delete("before");
     params.delete("tool");
     params.delete("toolName");
     navigate({ search: params.toString(), hash: location.hash }, { replace: true });
@@ -300,7 +316,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
     return Math.floor(Date.parse(currDateRange.period[key]) / 1000);
   };
   const startTimestamp = getTimeEpoch("since");
-  const endTimestamp = getTimeEpoch("until");
+  const endTimestamp = before > 0 && scope === "unassigned" ? Math.min(before - 1, getTimeEpoch("until")) : getTimeEpoch("until");
 
   const [loading, setLoading] = useState(true);
   const misconfigRowMetaRef = useRef({});
@@ -491,7 +507,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
 
   const baseTabs = [
     {
-      content: 'Active',
+      content: allStatuses ? 'All statuses' : 'Active',
       onAction: () => { setCurrentTab('active') },
       id: 'active',
       index: 0
@@ -585,6 +601,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   const tableTabs = [...baseTabs, ...guardrailExtraTabs, ...vulnAppsExtraTabs, ...skillsExtraTabs, ...configExtraTabs]
 
   const handleSelectedTab = (selectedIndex) => {
+    if (scopeLabel && selectedIndex !== selected) clearAtlasTool();
     setLoading(true)
     setSelected(selectedIndex)
     setTimeout(()=>{
@@ -595,8 +612,8 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   // Helper function to validate filter requirements for bulk operations
   const validateFiltersForBulkOperation = (operationType = 'operation') => {
     // Filter-based bulk calls cannot carry the tool filter, so they would reach rows outside it.
-    if (atlasToolKey) {
-      func.setToast(true, true, 'Remove the Tool filter to run bulk actions on filtered events. Select rows to act on them directly.');
+    if (atlasToolKey || scopeLabel) {
+      func.setToast(true, true, 'Remove the overview filter to run bulk actions on filtered events. Select rows to act on them directly.');
       return false;
     }
 
@@ -982,15 +999,17 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
     // Evaluations / Misconfigured Settings / Vulnerable Apps are SERVER-paginated. Human Approval is also
     // server-paginated, isolated by status=HUMAN_APPROVAL (same pattern as Training Data).
     const isClientSideView = isNeedsApproval;
-    const effectiveStatus = isHumanApproval
+    const overviewStatus = allStatuses && currentTab === "active"
+      ? ({ assigned: "ASSIGNED", ticketed: "TICKETED" }[scope] || "ALL") : null;
+    const effectiveStatus = overviewStatus || (isHumanApproval
       ? 'HUMAN_APPROVAL'
-      : ((isNeedsApproval || isSkillsEvaluations || isMisconfiguredSettings || isVulnerableApps) ? 'ACTIVE' : currentTab.toUpperCase());
+      : ((isNeedsApproval || isSkillsEvaluations || isMisconfiguredSettings || isVulnerableApps) ? 'ACTIVE' : currentTab.toUpperCase()));
     const effectiveSkip = isClientSideView ? 0 : skip;
     const effectiveLimit = isClientSideView ? 200 : limit;
     // Skills Evaluations / Misconfigured Settings: excluded on plain Active, not once severity/host/actor is filtered.
-    const hasAuxiliaryFilter = Boolean(filters?.severity?.length || filters?.host?.length || filters?.actor?.length);
+    const hasAuxiliaryFilter = Boolean(atlasToolKey || scopeLabel || filters?.severity?.length || filters?.host?.length || filters?.actor?.length);
     const skillEvaluationMode = isEndpointSecurityCategory()
-      ? (isSkillsEvaluations ? 'only' : (currentTab === 'active' && !hasAuxiliaryFilter ? 'exclude' : undefined))
+      ? (sourceType ? (sourceType === 'Skill' ? 'only' : 'exclude') : isSkillsEvaluations ? 'only' : (currentTab === 'active' && !hasAuxiliaryFilter ? 'exclude' : undefined))
       : undefined;
     const configEvaluationMode = isEndpointSecurityCategory()
       ? (isVulnerableApps ? 'vulnApps' : isMisconfiguredSettings ? 'only' : (currentTab === 'active' && !hasAuxiliaryFilter ? 'exclude' : undefined))
@@ -1079,7 +1098,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       riskScoreFilterType,
       riskScoreFilterValue,
       isNeedsApproval,
-      caseFilters: { ...caseFilterRequestParams(currentTab, filters), atlasToolKey: atlasToolKey || undefined, traceId: traceIdFilter || undefined },
+      caseFilters: { ...caseFilterRequestParams(currentTab, filters), ...overviewFilters, atlasToolKey: atlasToolKey || undefined, traceId: traceIdFilter || undefined },
     };
 
     const res = await api.fetchSuspectSampleData(
@@ -1107,7 +1126,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
       riskScoreFilterValue,
       undefined,
       !groupActivities,
-      { ...caseFilterRequestParams(currentTab, filters), atlasToolKey: atlasToolKey || undefined, traceId: traceIdFilter || undefined }
+      { ...caseFilterRequestParams(currentTab, filters), ...overviewFilters, atlasToolKey: atlasToolKey || undefined, traceId: traceIdFilter || undefined }
     );
 
     // Store the total count for filtered results
@@ -1515,7 +1534,7 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
   // Recompute rows once the async guardrail compliance map has loaded (same pattern as usernameMapLoaded).
   const guardrailComplianceLoaded = !needsGuardrailCompliance || Object.keys(guardrailComplianceMap).length > 0;
   // Owners' names fill the Owner column, so the Under Review tab refetches once they have loaded (as for usernames).
-  const key = startTimestamp + endTimestamp + currentTab + (usernameMapLoaded ? '_u' : '') + (guardrailComplianceLoaded ? '_gc' : '') + (currentTab === 'under_review' && caseOwnersLoaded ? '_co' : '') + atlasToolKey + traceIdFilter;
+  const key = startTimestamp + endTimestamp + currentTab + (usernameMapLoaded ? '_u' : '') + (guardrailComplianceLoaded ? '_gc' : '') + (currentTab === 'under_review' && caseOwnersLoaded ? '_co' : '') + atlasToolKey + traceIdFilter + (scopeLabel || "");
   const headers = getHeaders();
   // Under Review is where cases live: its table also shows each case's owner and notes.
   if (currentTab === 'under_review') {
@@ -1579,9 +1598,9 @@ function SusDataTable({ currDateRange, rowClicked, triggerRefresh, label = LABEL
             />
           </HorizontalStack>
         }
-        searchBelow={atlasToolKey ? (
+        searchBelow={atlasToolKey || scopeLabel ? (
           <HorizontalStack gap="2" blockAlign="center">
-            <Tag onRemove={clearAtlasTool}>{`Tool: ${atlasToolName}`}</Tag>
+            <Tag onRemove={clearAtlasTool}>{scopeLabel || `Tool: ${atlasToolName}`}</Tag>
             {advancedFilters.length > 0 && (
               <AdvancedPayloadSearch
                 filters={advancedFilters}

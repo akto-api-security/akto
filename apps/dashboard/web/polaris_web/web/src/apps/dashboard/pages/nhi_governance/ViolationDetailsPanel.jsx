@@ -235,18 +235,18 @@ export default function ViolationDetailsPanel({ row, show, setShow, onUpdated })
                         </Box>
                     </HorizontalStack>
                     <Divider />
-                    {row.whyTriggered && (
-                        <>
-                            <VerticalStack gap="2">
-                                <Text variant="headingSm" color="subdued">Why This Triggered</Text>
-                                <Text variant="bodyMd">{row.whyTriggered}</Text>
-                            </VerticalStack>
-                            <Divider />
-                        </>
-                    )}
+                    <VerticalStack gap="2">
+                        <Text variant="headingSm" color="subdued">Why This Triggered</Text>
+                        <Text variant="bodyMd">
+                            {row.whyTriggered?.trim() && !row.whyTriggered.trim().endsWith(":")
+                                ? row.whyTriggered : row.description || "Trigger condition unavailable"}
+                        </Text>
+                    </VerticalStack>
+                    <Divider />
                     <VerticalStack gap="2">
                         <Text variant="headingSm" color="subdued">Blast Radius</Text>
                         <VerticalStack gap="2">
+                            {!row.blastRadius?.length && <Text variant="bodyMd">Blast radius unavailable</Text>}
                             {(row.blastRadius || []).map((item, i) => (
                                 <HorizontalStack key={i} gap="2" blockAlign="start" wrap={false}>
                                     <Text variant="bodyMd">•</Text>

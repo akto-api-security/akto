@@ -343,7 +343,7 @@ function ThreatDetectionPage() {
             const since = new Date(parseInt(startTs, 10) * 1000);
             const until = new Date(parseInt(endTs, 10) * 1000);
             if (!Number.isNaN(since.getTime()) && !Number.isNaN(until.getTime())) {
-                dispatchCurrDateRange({ type: 'update', period: { since, until }, title: 'Custom', alias: 'custom' });
+                dispatchCurrDateRange({ type: 'update', period: { period: { since, until }, title: 'Custom', alias: 'custom' } });
             }
         }
     }, [searchParams]);
@@ -374,7 +374,7 @@ function ThreatDetectionPage() {
     const setGuardrailViolationsNewLayout = LocalStore((state) => state.setGuardrailViolationsNewLayout);
 
     // Captured once at mount so a later URL cleanup (clearEventState) can't flip this.
-    const hadDashboardFilterLinkRef = useRef(Boolean(searchParams.get("filters") || searchParams.get("eventStatus") || searchParams.get("tool")));
+    const hadDashboardFilterLinkRef = useRef(Boolean(searchParams.get("filters") || searchParams.get("eventStatus") || searchParams.get("tool") || searchParams.has("range") || searchParams.has("startTimestamp") || searchParams.has("since")));
     useEffect(() => {
         if (showNewLayoutToggle && newLayout && !hadDashboardFilterLinkRef.current) {
             const traceId = searchParams.get("traceId");

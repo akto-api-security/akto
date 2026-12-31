@@ -18,7 +18,7 @@ const transform = {
 
             const complianceMap = resolveComplianceClauseMap(item, isGuardrail, localThreatFiltersMap, localGuardrailComplianceMap)
 
-            const key = `${item?.filterId}|${normalizedSeverity}`
+            const key = `${item?.filterId}|${normalizedSeverity}|${isGuardrail && item.sessionId ? "session" : "single"}`
             const getDomain = (i) => {
                 if (i?.apiCollectionId && collectionsMap[i.apiCollectionId]) return collectionsMap[i.apiCollectionId]
                 if (i?.host) return i.host

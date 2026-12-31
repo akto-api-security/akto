@@ -58,6 +58,7 @@ const threatDetectionRequests = {
                 ...(ungroupActivities ? { ungroupActivities: true } : {}),
                 ...(extraFilters.atlasToolKey ? { atlasToolKey: extraFilters.atlasToolKey } : {}),
                 ...(extraFilters.agenticTypes?.length ? { agenticTypes: extraFilters.agenticTypes } : {}),
+                ...(extraFilters.sourceType ? { sourceType: extraFilters.sourceType } : {}),
                 ...(extraFilters.behaviours?.length ? { behaviours: extraFilters.behaviours } : {}),
                 ...(extraFilters.traceId ? { traceId: extraFilters.traceId } : {}),
                 // Guardrail case management: owner logins (UNASSIGNED_OWNER = no owner) and whether the event has notes.

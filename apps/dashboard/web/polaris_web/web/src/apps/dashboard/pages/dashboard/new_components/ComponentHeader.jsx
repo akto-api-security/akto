@@ -23,9 +23,9 @@ const ComponentHeader = ({ title, itemId, onRemove, tooltipContent, action }) =>
             >
                 <HorizontalStack blockAlign="center" align='space-between'>
                     <HorizontalStack gap="2" blockAlign="center">
-                        <div className="drag-handle-icon">
+                        {(itemId != null || onRemove) && <div className="drag-handle-icon">
                             <Icon source={DragHandleMinor} color="subdued" />
-                        </div>
+                        </div>}
                         {tooltipContent ? (
                             <Tooltip content={tooltipContent300} dismissOnMouseOut preferredPosition="above">
                                 <Text variant='headingMd' as="span">

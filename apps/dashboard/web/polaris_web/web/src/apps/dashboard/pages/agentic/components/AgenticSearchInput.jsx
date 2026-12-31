@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, forwardRef, useImperativeHandle } from 'react';
-import { Box, Icon, Link, Text, TextField } from '@shopify/polaris';
+import { Box, Button, Link, Text, TextField } from '@shopify/polaris';
 import { ArrowUpMinor } from '@shopify/polaris-icons';
 import '../AgenticConversationPage.css';
 
@@ -61,7 +61,7 @@ const AgenticSearchInput = forwardRef(({
     }, [value, onSubmit, disabled, isStreaming]);
 
     const handleKeyDown = useCallback((e) => {
-        if (e.key === 'Enter') {
+        if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.nativeEvent.isComposing) {
             e.preventDefault();
             handleSubmit();
         }
@@ -71,95 +71,64 @@ const AgenticSearchInput = forwardRef(({
     const wrapperStyle = isFixed ? {
         position: 'fixed',
         bottom: '0',
-        left: sidebarWidth,
+        left: 'var(--agentic-sidebar, ' + sidebarWidth + ')',
         right: '0',
         paddingTop: '40px',
         paddingBottom: '28px',
         background: 'linear-gradient(to top, rgba(250, 250, 250, 1) 70%, rgba(250, 250, 250, 0) 100%)',
         zIndex: 100,
         display: 'flex',
-        justifyContent: 'center',
-        paddingLeft: '0',
-        paddingRight: '0'
+        justifyContent: 'center'
     } : {
         display: 'flex',
         justifyContent: 'center'
     };
 
     // Inner container styles
-    const innerContainerStyle = isFixed ? {
+    const innerContainerStyle = {
+        minWidth: 0,
         width: '100%',
         maxWidth: inputWidth
-    } : {};
+    };
 
     return (
-        <>
-            <Box style={{ ...wrapperStyle, ...containerStyle }}>
-                <Box style={innerContainerStyle}>
-                    <Box
-                        className="agentic-search-input shimmer-container"
-                        ref={inputRef}
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            width: isFixed ? '100%' : inputWidth,
-                            maxWidth: '100%',
-                            padding: '8px 12px',
-                            borderRadius: '12px',
-                            background: '#FFF',
-                            boxShadow: '0 0 5px 0 rgba(0, 0, 0, 0.05), 0 1px 2px 0 rgba(0, 0, 0, 0.15)'
-                        }}
-                        onKeyDown={handleKeyDown}
-                    >
-                        <Box style={{ flex: 1 }}>
-                            <TextField
-                                value={value}
-                                onChange={handleChange}
-                                placeholder={placeholder}
-                                autoComplete="off"
-                                borderless
-                                disabled={disabled}
-                            />
-                        </Box>
-                    <Box
-                        onClick={handleSubmit}
-                        style={{
-                            padding: '8px',
-                            borderRadius: '8px',
-                            background: (isStreaming || disabled || !value.trim()) ? 'rgba(109, 59, 239, 0.2)' : 'rgba(109, 59, 239, 1)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            cursor: (isStreaming || disabled || !value.trim()) ? 'default' : 'pointer',
-                            flexShrink: 0,
-                            marginLeft: '8px',
-                            transition: 'background 0.2s ease',
-                            width: '32px',
-                            height: '32px',
-                            pointerEvents: (isStreaming || disabled) ? 'none' : 'auto'
-                        }}
-                    >
-                        {isStreaming ? (
-                            <img
-                                src="/public/stream.svg"
-                                alt="Processing"
-                                style={{
-                                    width: '16px',
-                                    height: '16px',
-                                    filter: 'brightness(0) invert(1)',
-                                    color: 'rgba(255, 255, 255, 1)',
-                                    animation: 'spin 1s linear infinite'
-                                }}
-                            />
-                        ) : (
-                            <Box style={{
-                                color: 'rgba(255, 255, 255, 1)',
-                                display: 'flex',
-                                filter: 'brightness(0) invert(1)'
-                            }}>
-                                <Icon source={ArrowUpMinor} />
-                            </Box>
-                        )}
+        <Box className={isFixed ? 'agentic-follow-up' : undefined} style={{ ...wrapperStyle, ...containerStyle }}>
+            <Box style={innerContainerStyle}>
+                <Box
+                    className="agentic-search-input shimmer-container"
+                    ref={inputRef}
+                    style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        width: '100%',
+                        boxSizing: 'border-box',
+                        maxWidth: '100%',
+                        padding: '8px 12px',
+                        borderRadius: '12px',
+                        background: '#FFF',
+                        boxShadow: '0 0 5px 0 rgba(0, 0, 0, 0.05), 0 1px 2px 0 rgba(0, 0, 0, 0.15)'
+                    }}
+                    onKeyDown={handleKeyDown}
+                >
+                    <Box style={{ flex: 1, minWidth: 0 }}>
+                        <TextField
+                            value={value}
+                            onChange={handleChange}
+                            placeholder={placeholder}
+                            autoComplete="off"
+                            borderless
+                            disabled={disabled}
+                        />
+                    </Box>
+                    <Box paddingInlineStart="2">
+                        <Button
+                            primary
+                            icon={ArrowUpMinor}
+                            accessibilityLabel="Send message"
+                            disabled={disabled || !value.trim()}
+                            loading={isStreaming}
+                            onClick={handleSubmit}
+                        />
                     </Box>
                 </Box>
                 {!hideHelper ? (
@@ -171,7 +140,6 @@ const AgenticSearchInput = forwardRef(({
                 ) : null}
             </Box>
         </Box>
-        </>
     );
 });
 

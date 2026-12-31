@@ -359,8 +359,6 @@ public class McpAgentAction extends UserAction {
             matchFilters.add(AgentConversationDao.instance.getContextSourceFilter());
             if (singleConversation) {
                 matchFilters.add(Filters.eq(GenericAgentConversation._CONVERSATION_ID, conversationId));
-            } else if (StringUtils.isNotEmpty(searchQuery)) {
-                matchFilters.add(Filters.regex("title", Pattern.compile(Pattern.quote(searchQuery), Pattern.CASE_INSENSITIVE)));
             }
             if (!singleConversation && userIds != null && !userIds.isEmpty()) {
                 matchFilters.add(Filters.in(GenericAgentConversation.USER_ID, userIds));
@@ -397,8 +395,17 @@ public class McpAgentAction extends UserAction {
             }
 
             pipeline.add(Aggregates.group(groupedId, groupAccumulators.toArray(new BsonField[0])));
-            // $group doesn't preserve order, so re-sort before limiting to keep the latest conversations
-            pipeline.add(Aggregates.sort(Sorts.descending("lastUpdatedAt")));
+            // Search the displayed opening prompt after grouping. Filtering turns first
+            // would change the opening prompt, turn count and last activity of a match.
+            List<Bson> countPipeline = null;
+            if (!singleConversation && StringUtils.isNotBlank(searchQuery)) {
+                Pattern query = Pattern.compile(Pattern.quote(searchQuery.trim()), Pattern.CASE_INSENSITIVE);
+                pipeline.add(Aggregates.match(Filters.or(
+                        Filters.regex("firstPrompt", query), Filters.regex("title", query))));
+                countPipeline = new ArrayList<>(pipeline);
+            }
+            // Break ties consistently across pages.
+            pipeline.add(Aggregates.sort(Sorts.descending("lastUpdatedAt", "_id")));
             if (!singleConversation) {
                 if (skip > 0) {
                     pipeline.add(Aggregates.skip(skip));
@@ -424,7 +431,7 @@ public class McpAgentAction extends UserAction {
                 boolean lastPage = !conversations.isEmpty() && conversations.size() < fetchLimit;
                 result.put("total", lastPage
                     ? skip + conversations.size()
-                    : countConversations(Filters.and(matchFilters)));
+                    : countConversations(Filters.and(matchFilters), countPipeline));
             }
             if (includeUsers) {
                 result.put("users", fetchConversationUsers());
@@ -480,12 +487,13 @@ public class McpAgentAction extends UserAction {
     }
 
     /** Number of matching conversations (not turns). */
-    private static int countConversations(Bson matchFilter) {
+    private static int countConversations(Bson matchFilter, List<Bson> searchPipeline) {
+        List<Bson> stages = searchPipeline == null
+                ? new ArrayList<>(Arrays.asList(Aggregates.match(matchFilter), Aggregates.group("$conversationId")))
+                : searchPipeline;
+        stages.add(Aggregates.count("total"));
         BasicDBObject countDoc = AgentConversationDao.instance.getMCollection()
-            .aggregate(Arrays.asList(
-                Aggregates.match(matchFilter),
-                Aggregates.group("$conversationId"),
-                Aggregates.count("total")), BasicDBObject.class)
+            .aggregate(stages, BasicDBObject.class)
             .first();
         return countDoc != null ? countDoc.getInt("total") : 0;
     }

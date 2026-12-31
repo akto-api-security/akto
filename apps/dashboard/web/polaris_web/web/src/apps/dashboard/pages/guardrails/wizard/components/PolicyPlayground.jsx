@@ -49,6 +49,7 @@ function VerdictCard({ message }) {
 }
 
 export default function PolicyPlayground({
+  readOnly = false,
   playgroundInput,
   setPlaygroundInput,
   playgroundLoading,
@@ -74,7 +75,7 @@ export default function PolicyPlayground({
           <HorizontalStack align="space-between" blockAlign="center" wrap>
             <Text as="h2" variant="headingSm">Playground</Text>
             {canTest ? (
-              <Badge status="success">Live against draft</Badge>
+              <Badge status="success">{readOnly ? 'Saved policy' : 'Live against draft'}</Badge>
             ) : null}
           </HorizontalStack>
 
@@ -84,7 +85,7 @@ export default function PolicyPlayground({
           >
             {!canTest ? (
               <Text as="p" variant="bodyMd" color="subdued" alignment="center">
-                Turn on a protection to test this draft.
+                {readOnly ? 'This policy has no protections to test.' : 'Turn on a protection to test this draft.'}
               </Text>
             ) : playgroundMessages.length === 0 ? (
               <Text as="p" variant="bodyMd" color="subdued" alignment="center">

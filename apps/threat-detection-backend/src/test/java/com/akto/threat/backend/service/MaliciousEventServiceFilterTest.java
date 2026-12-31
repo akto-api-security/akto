@@ -47,6 +47,18 @@ public class MaliciousEventServiceFilterTest {
   }
 
   @Test
+  void overviewTriageFiltersKeepContextAndDoNotRestrictToActive() {
+    String assigned = query(ListMaliciousRequestsRequest.Filter.newBuilder().setStatusFilter("ASSIGNED"));
+    assertTrue(assigned.contains("\"caseOwner\"") && assigned.contains("$nin") && assigned.contains("__unassigned__"), assigned);
+    String ticketed = query(ListMaliciousRequestsRequest.Filter.newBuilder().setStatusFilter("TICKETED"));
+    assertTrue(ticketed.contains("\"jiraTicketUrl\"") && ticketed.contains("$nin"), ticketed);
+    for (String filter : new String[] {assigned, ticketed}) {
+      assertTrue(filter.contains("\"contextSource\": \"AGENTIC\""), filter);
+      assertFalse(filter.contains("\"status\""), filter);
+    }
+  }
+
+  @Test
   void activeStatusFilterIsTheActiveTab() {
     assertTrue(query(ListMaliciousRequestsRequest.Filter.newBuilder().setStatusFilter("ACTIVE"))
         .contains("\"status\": \"ACTIVE\""));

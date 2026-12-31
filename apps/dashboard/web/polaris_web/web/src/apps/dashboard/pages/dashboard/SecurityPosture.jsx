@@ -135,7 +135,7 @@ function KpiTile({ kpi, onOpen, forceClickable }) {
             )}
         </HorizontalStack>
     ) : (
-        <Text variant="headingLg" as="p" color="subdued">Not computed yet</Text>
+        <Text variant="headingLg" as="p" color="subdued">{kpi.placeholder || 'Not computed yet'}</Text>
     )
 
     // Same title row on every tile so the four labels line up; the ring sits beside the value below it.
@@ -698,7 +698,7 @@ function SecurityPosture() {
     )
     const [pageData, setPageData] = useState({})
     const [loading, setLoading] = useState(true)
-    const [monitoringCoverage, setMonitoringCoverage] = useState(null) // {value,numerator,denominator,footnote,dataGaps} | null
+    const [monitoringCoverage, setMonitoringCoverage] = useState({ value: null, placeholder: 'Loading…' })
     const [flyout, setFlyout] = useState(null) // { insightId, group } | null
     // { drillId, path } | null — the paginated drilldown flyout (Shadow AI tools, What data is
     // leaving, Enforcement funnel, Vendor risk, Framework readiness, Risk score breakdown), fully
@@ -765,17 +765,23 @@ function SecurityPosture() {
                 // left, rather than trusting one oversized request to return everything.
                 while (true) { // eslint-disable-line no-constant-condition
                     const resp = await settingRequests.fetchEndpointShieldAgents({ skip, limit: MONITORING_AGENT_PAGE_SIZE })
-                    const page = resp?.moduleInfos || []
+                    const page = resp?.moduleInfos
+                    if (!Array.isArray(page) || !Number.isFinite(resp.total) || (!page.length && skip < resp.total)) {
+                        throw new Error('Incomplete device roster')
+                    }
                     agents.push(...page)
-                    const total = resp?.total || 0
+                    const total = resp.total
                     skip += page.length
                     if (page.length === 0 || skip >= total) break
                 }
                 if (cancelled) return
-                if (agents.length === 0) { setMonitoringCoverage(null); return }
 
                 const now = Math.floor(Date.now() / 1000)
                 const total = agents.filter(x => x.lastHeartbeatReceived > 0).length
+                if (!total) {
+                    setMonitoringCoverage({ value: null, footnote: 'No devices have reported a heartbeat.' })
+                    return
+                }
                 // Only a device that HAS heartbeated before but has gone stale counts as out of
                 // coverage — one that's never heartbeated at all (lastHeartbeatReceived === 0) is a
                 // separate, not-yet-onboarded case, not something this metric should flag.
@@ -792,6 +798,8 @@ function SecurityPosture() {
                     dataGaps: [],
                 })
             } catch (error) {
+                if (cancelled) return
+                setMonitoringCoverage({ value: null, placeholder: '—', footnote: null })
                 console.error('Error computing monitoring coverage:', error)
             }
         }
@@ -851,12 +859,8 @@ function SecurityPosture() {
                 if (id === KPI_SENSITIVE_INCIDENTS) {
                     return <KpiTile key={id} kpi={kpi} onOpen={() => openDrill(DRILL_SENSITIVE_DATA)} forceClickable />
                 }
-                // See MONITORING_STALE_SECONDS' own comment — overrides the backend's own
-                // value/numerator/denominator/footnote/dataGaps with the frontend-computed ones,
-                // keeping everything else (id/label/route) as the backend sent it. Falls back to
-                // the backend's own (guardrail-policy-based) figure until the client-side fetch
-                // resolves, rather than showing "Not computed yet" for a moment first.
-                const displayKpi = id === KPI_MONITORING_COVERAGE && monitoringCoverage
+                // The summary measures policy coverage, not device heartbeats.
+                const displayKpi = id === KPI_MONITORING_COVERAGE
                     ? { ...kpi, ...monitoringCoverage }
                     : kpi
                 return <KpiTile key={id} kpi={displayKpi} onOpen={openKpi} />

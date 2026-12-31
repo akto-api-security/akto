@@ -27,10 +27,10 @@ function MicrosoftDefenderConnector() {
 
     const handleSave = async () => {
         await api.addMicrosoftDefenderIntegration(
-            tenantId,
-            clientId,
+            tenantId.trim(),
+            clientId.trim(),
             clientSecret || null,
-            dataIngestionUrl,
+            dataIngestionUrl.trim(),
             parseInt(recurringIntervalSeconds) || 3600
         ).then(() => {
             setClientSecret('')
@@ -55,7 +55,8 @@ function MicrosoftDefenderConnector() {
         })
     }
 
-    const isSaveDisabled = !tenantId || !clientId || !dataIngestionUrl || (!clientSecret && !isSaved)
+    const isSaveDisabled = !tenantId.trim() || !clientId.trim() || !dataIngestionUrl.trim()
+        || (!clientSecret.trim() && (!isSaved || clientSecret !== ''))
 
     return (
         <div className='card-items'>

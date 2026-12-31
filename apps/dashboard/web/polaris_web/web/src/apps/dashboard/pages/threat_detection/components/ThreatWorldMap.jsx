@@ -25,7 +25,7 @@ function ThreatWorldMap({ startTimestamp, endTimestamp, style, hideTitle, contai
           res.actorsCountPerCountry.map((x) => {
             return {
               code: x.country,
-              z: 100,
+              z: x.count,
               count: x.count,
             };
           })
@@ -41,6 +41,13 @@ function ThreatWorldMap({ startTimestamp, endTimestamp, style, hideTitle, contai
         chart: {
           map: topology,
           backgroundColor: "#fff",
+          events: {
+            exportData(event) {
+              const header = ["Country", "Actors"];
+              const rows = this.series[1].points.filter(p => p.count != null).map(p => [p.name || p.code, p.count]);
+              event.dataRows.splice(0, event.dataRows.length, header, ...rows);
+            },
+          },
         },
 
         title: {
@@ -97,6 +104,7 @@ function ThreatWorldMap({ startTimestamp, endTimestamp, style, hideTitle, contai
         series: [
           {
             name: "Countries",
+            includeInDataExport: false,
             color: "#E0E0E0",
             enableMouseTracking: false,
             states: {
@@ -108,7 +116,7 @@ function ThreatWorldMap({ startTimestamp, endTimestamp, style, hideTitle, contai
           },
           {
             type: "mapbubble",
-            name: "",
+            name: "Actors",
             data: data,
             minSize: "4%",
             maxSize: "4%",

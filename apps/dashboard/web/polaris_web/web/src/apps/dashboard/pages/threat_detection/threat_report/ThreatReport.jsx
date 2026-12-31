@@ -124,6 +124,7 @@ const ThreatReport = () => {
             const savedUrls = filters?.url || []
             const savedHosts = filters?.host || []
             const savedTypes = filters?.type || []
+            const savedSeverity = filters?.severity || []
             const savedCompliance = filters?.compliance || []
             setActiveComplianceFilters(savedCompliance)
 
@@ -148,7 +149,10 @@ const ThreatReport = () => {
                 savedHosts,
                 undefined,
                 [],
-                true
+                true,
+                isGuardrail ? savedSeverity : [],
+                undefined, undefined, undefined, undefined, undefined,
+                true // Report groups are built from individual events, including session context.
             )
 
             const allThreats = threatResponse.maliciousEvents || []
@@ -175,6 +179,12 @@ const ThreatReport = () => {
                 })
             }
 
+            if (savedSeverity.length) {
+                filteredThreats = filteredThreats.filter(event => {
+                    const severity = isGuardrail ? event.severity : localThreatFiltersMap[event.filterId]?.severity
+                    return savedSeverity.includes((severity || 'HIGH').toUpperCase())
+                })
+            }
             if (isApiSecurity && allThreats.length > filteredThreats.length) {
                 func.setToast(true, false, `Report shows ${filteredThreats.length} successful threats out of ${allThreats.length} total threats detected. Only successful exploits are included in this report.`)
             }

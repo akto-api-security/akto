@@ -151,6 +151,7 @@ const ThreatReportFindings = ({ threatsTableData, severityCount, organizationNam
                                     hideQueryField={true}
                                     headings={threatHeaders}
                                     hidePagination={true}
+                                    hidePageSizeSelector={true}
                                     showFooter={false}
                                     pageLimit={filteredThreats.length}
                                 />

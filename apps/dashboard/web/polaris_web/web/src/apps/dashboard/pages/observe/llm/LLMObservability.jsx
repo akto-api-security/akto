@@ -125,6 +125,7 @@ export default function LLMObservability() {
         let cancelled = false;
         setLoading(true);
         if (!isArgus) {
+            setSessionStats(null);
             api.fetchSessionStats(epochs.since, epochs.until)
                 .then(stats => {
                     if (cancelled) return;
@@ -382,7 +383,7 @@ export default function LLMObservability() {
                         <Box key="top-cards-loading" padding="5">
                             <SpinnerCentered height="200px" />
                         </Box>
-                    ) : topCards,
+                    ) : !isArgus && !sessionStats ? null : topCards,
                     isArgus ? (
                         <VerticalStack key="argus-tabs" gap="2">
                             {/* Fitted: each tab takes an equal share of the width, underlined rather than a pill. */}

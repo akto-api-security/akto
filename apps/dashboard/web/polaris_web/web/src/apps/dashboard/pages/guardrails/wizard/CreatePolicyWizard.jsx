@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Box, Button, HorizontalStack, Text, VerticalStack, Badge } from '@shopify/polaris';
 import { ArrowLeftMinor, ArrowRightMinor } from '@shopify/polaris-icons';
 import AllowedAction from '../../../components/shared/AllowedAction';
+import PolicyFields from '../components/PolicyFields';
 import useGuardrailPolicyForm from '../components/useGuardrailPolicyForm';
 import { ContentPolicyConfig, LanguageSafetyConfig, PolicyDetailsConfig, ServerSettingsConfig, } from '../components/steps';
 import guardrailApi from '../api';
@@ -21,12 +22,13 @@ import { GENERAL_BLOCKS, toDeniedTopic } from '../generalBlocks';
 import { computeCoverage, computePreflight, coveredOwaspIdsFromPolicy, strengthFromDraft, } from './coverage';
 import { transformPolicyForBackend } from '../utils';
 import { hasNewSection, renderSection } from './sections/renderSection';
-export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = null, isEditMode = false, isPreset = false, isDraft = false, initialDraftId = null, initialStep = 1, oldLayout = false, onOldLayoutChange, }) {
+export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = null, isEditMode = false, readOnly = false, isPreset = false, isDraft = false, initialDraftId = null, initialStep = 1, oldLayout = false, onOldLayoutChange, }) {
     const form = useGuardrailPolicyForm({
         onClose,
         onSave,
         editingPolicy,
         isEditMode,
+        readOnly,
         isPreset,
         isDraft,
         initialDraftId,
@@ -231,30 +233,30 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
     const stepFooter = (<WizardStepFooter wrap={false} left={<Button icon={ArrowLeftMinor} onClick={form.handlePrevious} disabled={stepIndex <= 0}>
         Previous
       </Button>} right={<>
-        <Button icon={ArrowRightMinor} onClick={form.handleNext} disabled={stepIndex >= form.steps.length - 1}>
+        <Button icon={ArrowRightMinor} onClick={form.handleNext} disabled={stepIndex >= form.steps.length - 1 || (!readOnly && stepIndex === 0 && !form.steps[0].isValid)}>
           Next
         </Button>
-        <AllowedAction allowed={form.canCall('api/createGuardrailPolicy')}>
+        {!readOnly && <AllowedAction allowed={form.canCall('api/createGuardrailPolicy')}>
           <Button primary onClick={() => form.handleSave({ active: true })} loading={form.loading} disabled={!form.allStepsValid}>
             {form.isEditMode ? 'Update policy' : 'Create policy'}
           </Button>
-        </AllowedAction>
+        </AllowedAction>}
       </>}/>);
     let main = null;
     let footer = null;
     if (form.currentStep === PolicyDetailsConfig.number) {
         main = (<Box padding="5">
-        <BlueprintStep name={form.name} setName={form.setName} description={form.description} setDescription={form.setDescription} blockedMessage={form.blockedMessage} setBlockedMessage={form.setBlockedMessage} severity={form.severity} setSeverity={form.setSeverity} applyToResponses={form.applyToResponses} setApplyToResponses={form.setApplyToResponses} applyBlueprint={form.applyBlueprint} onCancel={form.handleClose} onNext={form.handleNext} onCreate={() => form.handleSave({ active: true })} creating={form.loading} canCreate={form.allStepsValid && form.canCall('api/createGuardrailPolicy')}/>
+        <BlueprintStep readOnly={readOnly} name={form.name} setName={form.setName} description={form.description} setDescription={form.setDescription} blockedMessage={form.blockedMessage} setBlockedMessage={form.setBlockedMessage} severity={form.severity} setSeverity={form.setSeverity} applyToResponses={form.applyToResponses} setApplyToResponses={form.setApplyToResponses} applyBlueprint={form.applyBlueprint} onCancel={form.handleClose} onNext={form.handleNext} onCreate={() => form.handleSave({ active: true })} creating={form.loading} canCreate={form.allStepsValid && form.canCall('api/createGuardrailPolicy')}/>
       </Box>);
     }
     else if (form.currentStep === ContentPolicyConfig.number) {
         main = (<Box padding="5">
-        <ProtectionsStep onPrevious={form.handlePrevious} onNext={goToScope} onNextSection={goToLanguageSafety} enablePromptAttacks={form.enablePromptAttacks} setEnablePromptAttacks={form.setEnablePromptAttacks} promptAttackLevel={form.promptAttackLevel} setPromptAttackLevel={form.setPromptAttackLevel} enableContextPoisoning={form.enableContextPoisoning} setEnableContextPoisoning={form.setEnableContextPoisoning} enableDeniedTopics={form.enableDeniedTopics} setEnableDeniedTopics={form.setEnableDeniedTopics} selectedDefaultBlockKeys={form.selectedDefaultBlockKeys} setSelectedDefaultBlockKeys={form.setSelectedDefaultBlockKeys} deniedTopics={form.deniedTopics} setDeniedTopics={form.setDeniedTopics} enableHarmfulCategories={form.enableHarmfulCategories} setEnableHarmfulCategories={form.setEnableHarmfulCategories} harmfulCategoriesSettings={form.harmfulCategoriesSettings} setHarmfulCategoriesSettings={form.setHarmfulCategoriesSettings} existingPolicyCount={existingPolicies.filter((p) => !(excludeHexId && p?.hexId === excludeHexId)).length} existingCoverAsi06={existingCoverAsi06}/>
+        <ProtectionsStep readOnly={readOnly} onPrevious={form.handlePrevious} onNext={goToScope} onNextSection={goToLanguageSafety} enablePromptAttacks={form.enablePromptAttacks} setEnablePromptAttacks={form.setEnablePromptAttacks} promptAttackLevel={form.promptAttackLevel} setPromptAttackLevel={form.setPromptAttackLevel} enableContextPoisoning={form.enableContextPoisoning} setEnableContextPoisoning={form.setEnableContextPoisoning} enableDeniedTopics={form.enableDeniedTopics} setEnableDeniedTopics={form.setEnableDeniedTopics} selectedDefaultBlockKeys={form.selectedDefaultBlockKeys} setSelectedDefaultBlockKeys={form.setSelectedDefaultBlockKeys} deniedTopics={form.deniedTopics} setDeniedTopics={form.setDeniedTopics} enableHarmfulCategories={form.enableHarmfulCategories} setEnableHarmfulCategories={form.setEnableHarmfulCategories} harmfulCategoriesSettings={form.harmfulCategoriesSettings} setHarmfulCategoriesSettings={form.setHarmfulCategoriesSettings} existingPolicyCount={existingPolicies.filter((p) => !(excludeHexId && p?.hexId === excludeHexId)).length} existingCoverAsi06={existingCoverAsi06}/>
       </Box>);
     }
     else if (form.currentStep === ServerSettingsConfig.number) {
         main = (<Box padding="5">
-        <ScopeStep onPrevious={form.handlePrevious} onCreate={(opts) => form.handleSave(opts)} creating={form.loading} canCreate={form.allStepsValid && form.canCall('api/createGuardrailPolicy')} isEditMode={form.isEditMode} serverSettingsProps={serverSettingsProps}/>
+        <ScopeStep readOnly={readOnly} onPrevious={form.handlePrevious} onCreate={(opts) => form.handleSave(opts)} creating={form.loading} canCreate={form.allStepsValid && form.canCall('api/createGuardrailPolicy')} isEditMode={form.isEditMode} serverSettingsProps={serverSettingsProps}/>
       </Box>);
     }
     else if (hasNewSection(form.currentStep)) {
@@ -278,12 +280,16 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
       </Box>);
         footer = stepFooter;
     }
+    if (readOnly) {
+        main = <PolicyFields readOnly>{main}</PolicyFields>;
+        footer = stepFooter;
+    }
     const isBlueprintStep = form.currentStep === PolicyDetailsConfig.number;
     const isScopeStep = form.currentStep === ServerSettingsConfig.number;
     const isSectionStep = !isBlueprintStep && !isScopeStep;
-    const playground = (<PolicyPlayground playgroundInput={form.playgroundInput} setPlaygroundInput={form.setPlaygroundInput} playgroundLoading={form.playgroundLoading} playgroundMessages={form.playgroundMessages} playgroundScrollRef={form.playgroundScrollRef} handleSamplePayloadClick={form.handleSamplePayloadClick} handlePlaygroundTest={form.handlePlaygroundTest} canTest={canTestPlayground} currentStep={form.currentStep} selectedPrompt={form.playgroundInput}/>);
+    const playground = (<PolicyPlayground readOnly={readOnly} playgroundInput={form.playgroundInput} setPlaygroundInput={form.setPlaygroundInput} playgroundLoading={form.playgroundLoading} playgroundMessages={form.playgroundMessages} playgroundScrollRef={form.playgroundScrollRef} handleSamplePayloadClick={form.handleSamplePayloadClick} handlePlaygroundTest={form.handlePlaygroundTest} canTest={canTestPlayground} currentStep={form.currentStep} selectedPrompt={form.playgroundInput}/>);
     // Change impact analysis is available on every step (blueprint, sections and scope).
-    const impactPanel = (!form.isEditMode || form.editingPolicy?.name) ? (<ViolationReplayPanel variant="card" policyName={form.isEditMode ? form.editingPolicy.name : form.name} hexId={form.isEditMode ? form.editingPolicy.hexId : ''} isNewPolicy={!form.isEditMode} buildPolicy={() => transformPolicyForBackend(form.buildPlaygroundPolicyData())} policyState={form.getStoredStateData()} seedVersion={form.formSeedVersion}/>) : null;
+    const impactPanel = !readOnly && (!form.isEditMode || form.editingPolicy?.name) ? (<ViolationReplayPanel variant="card" policyName={form.isEditMode ? form.editingPolicy.name : form.name} hexId={form.isEditMode ? form.editingPolicy.hexId : ''} isNewPolicy={!form.isEditMode} buildPolicy={() => transformPolicyForBackend(form.buildPlaygroundPolicyData())} policyState={form.getStoredStateData()} seedVersion={form.formSeedVersion}/>) : null;
     let aside = null;
     if (isScopeStep) {
         aside = (<>
@@ -311,8 +317,11 @@ export default function CreatePolicyWizard({ onClose, onSave, editingPolicy = nu
         : form.autosaveStatus === 'saved' ? 'autosaved just now'
             : form.autosaveStatus === 'error' ? 'Couldn’t autosave'
                 : null;
-    const headerSubtitle = form.isEditMode
-        ? (form.name.trim() || 'Edit policy')
-        : ['Draft', draftName, autosaveLabel].filter(Boolean).join(' · ');
-    return (<WizardShell title={form.isEditMode ? 'Edit Guardrail Policy' : 'Create Guardrail Policy'} subtitle={headerSubtitle} groups={groups} progressLabel={progress.label} progressPct={progress.pct} progressComplete={progress.complete} onSelectStep={form.setCurrentStep} main={main} aside={aside} footer={footer} onClose={form.handleClose} oldLayout={oldLayout} onOldLayoutChange={onOldLayoutChange}/>);
+    const title = readOnly ? 'Guardrail Policy' : form.isEditMode ? 'Edit Guardrail Policy' : 'Create Guardrail Policy';
+    const headerSubtitle = readOnly
+        ? [form.name, editingPolicy?.active ? 'Active' : 'Inactive'].join(' · ')
+        : form.isEditMode
+            ? (form.name.trim() || 'Edit policy')
+            : ['Draft', draftName, autosaveLabel].filter(Boolean).join(' · ');
+    return (<WizardShell title={title} subtitle={headerSubtitle} readOnly={readOnly} groups={groups} progressLabel={progress.label} progressPct={progress.pct} progressComplete={progress.complete} onSelectStep={form.setCurrentStep} main={main} aside={aside} footer={footer} onClose={form.handleClose} oldLayout={oldLayout} onOldLayoutChange={onOldLayoutChange}/>);
 }

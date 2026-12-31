@@ -1457,6 +1457,14 @@ const settingRequests = {
             data: {reason}
         })
     },
+    updateEndpointShieldDescription(moduleId, agentDescription) {
+        return request({
+            url: '/api/updateEndpointShieldDescription',
+            method: 'post',
+            data: { moduleId, agentDescription },
+        });
+    },
+
     updateModuleEnvAndReboot(moduleId, moduleName, envData) {
         return request({
             url: '/api/updateModuleEnvAndReboot',

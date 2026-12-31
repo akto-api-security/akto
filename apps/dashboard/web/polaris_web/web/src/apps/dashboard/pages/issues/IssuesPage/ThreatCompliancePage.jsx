@@ -28,11 +28,11 @@ import { LABELS } from "../../threat_detection/constants";
 import { usePermissions } from "@/util/permissions";
 import AllowedAction from "../../../components/shared/AllowedAction";
 
-const getSortOptions = (category) => [
-    { label: mapLabel('Number of endpoints', category), value: 'numberOfEndpoints asc', directionLabel: 'More', sortKey: 'numberOfEndpoints', columnIndex: 3 },
-    { label: mapLabel('Number of endpoints', category), value: 'numberOfEndpoints desc', directionLabel: 'Less', sortKey: 'numberOfEndpoints', columnIndex: 3 },
-    { label: 'Discovered time', value: 'creationTime asc', directionLabel: 'Newest', sortKey: 'creationTime', columnIndex: 6 },
-    { label: 'Discovered time', value: 'creationTime desc', directionLabel: 'Oldest', sortKey: 'creationTime', columnIndex: 6 },
+const getSortOptions = (category, showSessionContext) => [
+    { label: mapLabel('Number of endpoints', category), value: 'numberOfEndpoints asc', directionLabel: 'Less', sortKey: 'numberOfEndpoints', columnIndex: showSessionContext ? 5 : 4 },
+    { label: mapLabel('Number of endpoints', category), value: 'numberOfEndpoints desc', directionLabel: 'More', sortKey: 'numberOfEndpoints', columnIndex: showSessionContext ? 5 : 4 },
+    { label: 'Discovered time', value: 'creationTime asc', directionLabel: 'Oldest', sortKey: 'creationTime', columnIndex: showSessionContext ? 8 : 7 },
+    { label: 'Discovered time', value: 'creationTime desc', directionLabel: 'Newest', sortKey: 'creationTime', columnIndex: showSessionContext ? 8 : 7 },
 ];
 
 const resourceName = {
@@ -54,6 +54,7 @@ const initialEventState = {
 
 function ThreatCompliancePage() {
     const { canCall } = usePermissions()
+    const [refresh, setRefresh] = useState(0);
     const [loading, setLoading] = useState(true);
     const [moreActions, setMoreActions] = useState(false);
     const [complianceView, setComplianceView] = useState('SOC 2');
@@ -193,7 +194,7 @@ function ThreatCompliancePage() {
         {
             title: "Compliance",
             text: "Compliance",
-            value: "compliance"
+            value: "compliance", textValue: "complianceNames"
         },
         {
             title: "Discovered",
@@ -299,6 +300,7 @@ function ThreatCompliancePage() {
     }, [handleDetailsVisibility]);
 
     const handleStatusUpdate = (newStatus) => {
+        setRefresh(value => value + 1);
         setEventState(prev => ({ ...prev, currentEventStatus: newStatus }));
     };
 
@@ -356,6 +358,7 @@ function ThreatCompliancePage() {
                         itemWidth={"200px"}
                     />
                 ),
+                complianceNames: threat.compliance.join(", "),
                 compliance: totalCompliance > 0 ? (
                     <HorizontalStack wrap={false} gap={1}>
                         {threat.compliance.slice(0, maxShowCompliance).map((x, i) =>
@@ -462,7 +465,10 @@ function ThreatCompliancePage() {
                 hostFilter,
                 latestApiOrigRegex,
                 [],
-                true
+                true,
+                needsGuardrailCompliance ? severityFilter : [],
+                undefined, undefined, undefined, undefined, undefined,
+                true // Report groups are built from individual events, including session context.
             );
 
             const uniqueThreatsMap = new Map();
@@ -504,7 +510,7 @@ function ThreatCompliancePage() {
                     return;
                 }
 
-                const key = `${item?.filterId}|${effectiveSeverity}`;
+                const key = `${item?.filterId}|${effectiveSeverity}|${showSessionContext ? itemDetectionType : ""}`;
 
                 // Get domain from collectionsMap, fall back to host field, then "-"
                 const getDomain = (item) => {
@@ -526,7 +532,7 @@ function ThreatCompliancePage() {
                         issueName: item?.filterId,
                         category: 'Threat',
                         numberOfEndpoints: 1,
-                        creationTime: item?.timestamp || Math.floor(Date.now() / 1000),
+                        creationTime: item?.timestamp || item?.detectedAt || 0,
                         domains: [getDomain(item)],
                         urls: [{
                             method: item?.method,
@@ -548,8 +554,9 @@ function ThreatCompliancePage() {
                         threatData: createThreatDataObject(item, complianceData)
                     });
                     existingThreat.numberOfEndpoints += 1;
-                    if (item?.timestamp && item.timestamp > existingThreat.creationTime) {
-                        existingThreat.creationTime = item.timestamp;
+                    const detectedAt = item.timestamp || item.detectedAt;
+                    if (detectedAt > existingThreat.creationTime) {
+                        existingThreat.creationTime = detectedAt;
                     }
                 }
             });
@@ -771,8 +778,7 @@ function ThreatCompliancePage() {
             if (isSuccess) {
                 func.setToast(true, false, `${count || eventIds.length} event${eventIds.length === 1 ? '' : 's'} ${label.ed} successfully`);
                 resetResourcesSelected();
-                setLoading(true);
-                setTimeout(() => setLoading(false), 500);
+                setRefresh(value => value + 1);
             } else {
                 func.setToast(true, true, `Failed to ${operation} events`);
             }
@@ -851,7 +857,7 @@ function ThreatCompliancePage() {
 
     const threatFiltersCount = threatFiltersMap ? Object.keys(threatFiltersMap).length : 0;
     const guardrailComplianceCount = guardrailComplianceMap ? Object.keys(guardrailComplianceMap).length : 0;
-    const key = startTimestamp + endTimestamp + currentTab + complianceView + threatFiltersCount + guardrailComplianceCount;
+    const key = refresh + ":" + startTimestamp + ":" + endTimestamp + currentTab + complianceView + threatFiltersCount + guardrailComplianceCount;
     // Agentic/Endpoint accounts can have an empty threatFiltersMap even with real threat data, so also check guardrailComplianceMap.
     const noComplianceDataAvailable = needsGuardrailCompliance
         ? (threatFiltersCount === 0 && guardrailComplianceCount === 0)
@@ -914,11 +920,12 @@ function ThreatCompliancePage() {
                 ] : [
                     <GithubServerTable
                         key={key}
+                        clearSelectionKey={key}
                         onRowClick={() => { }}
                         pageLimit={50}
                         headers={headers}
                         resourceName={resourceName}
-                        sortOptions={getSortOptions(dashboardCategory)}
+                        sortOptions={getSortOptions(dashboardCategory, showSessionContext)}
                         disambiguateLabel={disambiguateLabel}
                         loading={loading}
                         fetchData={fetchData}

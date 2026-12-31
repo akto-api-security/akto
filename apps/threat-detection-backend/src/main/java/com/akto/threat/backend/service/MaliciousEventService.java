@@ -1194,6 +1194,7 @@ public class MaliciousEventService {
       if (UNASSIGNED_OWNER.equals(owner)) {
         match.add(null);
         match.add("");
+        match.add(UNASSIGNED_OWNER);
       } else if (owner != null && !owner.isEmpty()) {
         match.add(owner);
       }
@@ -1653,7 +1654,14 @@ public class MaliciousEventService {
     }
 
     if (filter.hasStatusFilter()) {
-      applyStatusFilter(query, filter.getStatusFilter());
+      // Overview triage counts span workflow statuses. Apply these predicates before pagination.
+      if ("ASSIGNED".equals(filter.getStatusFilter())) {
+        query.append(MaliciousEventDto.CASE_OWNER, new Document("$nin", Arrays.asList(null, "", UNASSIGNED_OWNER)));
+      } else if ("TICKETED".equals(filter.getStatusFilter())) {
+        query.append("jiraTicketUrl", new Document("$nin", Arrays.asList(null, "")));
+      } else {
+        applyStatusFilter(query, filter.getStatusFilter());
+      }
     }
 
     if (filter.hasDetectedAtTimeRange()) {

@@ -1,6 +1,8 @@
 import { VerticalStack, FormLayout, TextField, Checkbox, Select } from "@shopify/polaris";
 import { SEVERITY_OPTIONS } from "../../utils";
 
+export const isPolicyNameValid = (name) => /^[a-zA-Z0-9_-]{1,50}$/.test(name);
+
 // Step metadata
 export const PolicyDetailsConfig = {
     number: 1,
@@ -8,7 +10,7 @@ export const PolicyDetailsConfig = {
 
     // Validation
     validate: ({ name, blockedMessage }) => {
-        const isValid = name.trim() && blockedMessage.trim();
+        const isValid = isPolicyNameValid(name) && !!blockedMessage.trim();
         return {
             isValid,
             errorMessage: !isValid ? "Required fields missing" : null
@@ -39,6 +41,7 @@ const PolicyDetailsStep = ({
             <FormLayout>
                 <TextField
                     label="Name"
+                    error={name && !isPolicyNameValid(name) ? "Use up to 50 letters, digits, underscores or hyphens." : undefined}
                     value={name}
                     onChange={setName}
                     placeholder="chatbot-guardrail"
