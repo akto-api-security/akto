@@ -425,7 +425,7 @@ export const FOUNDRY_FIELDS = [
         ],
         defaultValue: 'false',
         configKey: FIELD_ENABLE_NHI,
-        helpText: 'Reads connection and Key Vault secrets used by your agents to fingerprint them. Secret values are never stored or sent. Needs extra Azure and Microsoft Graph permissions.',
+        helpText: 'Reads connection and Key Vault secrets used by your agents to fingerprint them. Full secret values are never stored or sent; for long secrets the last 4 characters are kept. Needs extra Azure and Microsoft Graph permissions.',
         required: false
     },
     {
