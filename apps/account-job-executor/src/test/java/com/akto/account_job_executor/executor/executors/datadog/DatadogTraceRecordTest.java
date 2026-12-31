@@ -28,6 +28,49 @@ public class DatadogTraceRecordTest {
     }
 
     @Test
+    public void rootWithoutInputCarriesTheFirstPromptBelowIt() throws Exception {
+        ObjectNode root = span("t1", "root", "undefined", START_MS, "triage_ticket");
+        ObjectNode late = span("t1", "c2", "root", START_MS + 300, "later");
+        late.putObject("input").put("value", "second question");
+        ObjectNode early = span("t1", "c1", "root", START_MS + 100, "earlier");
+        early.putObject("input").put("value", "first question");
+        ObjectNode noInput = span("t1", "c0", "root", START_MS + 50, "no input");
+        ObjectNode tool = span("t1", "c9", "root", START_MS + 10, "a tool");
+        tool.put("span_kind", "tool");
+        tool.putObject("input").put("value", "{\"tool\":\"args\"}");
+
+        Built built = DatadogTraceRecord.build(42, "datadoghq.com", "t1", Arrays.<JsonNode>asList(late, noInput, tool, root, early));
+        assertEquals("first question", JSON.readTree((String) built.record.get("requestPayload")).path("prompt").asText());
+
+        ObjectNode own = span("t2", "root", "undefined", START_MS, "triage_ticket");
+        own.putObject("input").put("value", "own question");
+        Built withOwn = DatadogTraceRecord.build(42, "datadoghq.com", "t2", Arrays.<JsonNode>asList(own, early));
+        assertEquals("own question", JSON.readTree((String) withOwn.record.get("requestPayload")).path("prompt").asText());
+
+        Built none = DatadogTraceRecord.build(42, "datadoghq.com", "t3", Arrays.<JsonNode>asList(span("t3", "root", "undefined", START_MS, "x")));
+        assertEquals("", JSON.readTree((String) none.record.get("requestPayload")).path("prompt").asText());
+    }
+
+    @Test
+    public void agentRegistryThreadIsTheSessionWhenDatadogHasNone() throws Exception {
+        String thread = "3f2b8c1a-1111-2222-3333-444455556666";
+        ObjectNode root = span("t1", "root", "undefined", START_MS, "x");
+        ObjectNode child = span("t1", "c1", "root", START_MS + 1, "y");
+        child.putObject("input").put("value", "{\"agent_registry_thread_id\": \"" + thread + "\"}");
+        assertEquals(thread, details(DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root, child))).path("sessionId").asText());
+
+        child.putObject("input").put("value", "agent_registry_thread_id=" + thread + " agent_id=None");
+        assertEquals(thread, details(DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root, child))).path("sessionId").asText());
+
+        root.put("session_id", "datadog-says");
+        assertEquals("datadog-says", details(DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root, child))).path("sessionId").asText());
+
+        root.remove("session_id");
+        child.putObject("input").put("value", "agent_registry_thread_id=None");
+        assertTrue(details(DatadogTraceRecord.build(1, "datadoghq.com", "t1", Arrays.<JsonNode>asList(root, child))).path("sessionId").isMissingNode());
+    }
+
+    @Test
     public void convertsTimeUnitsByMagnitude() {
         assertEquals(START_MS, DatadogTraceRecord.toEpochMillis(START_MS * 1_000_000L));
         assertEquals(START_MS, DatadogTraceRecord.toEpochMillis(START_MS * 1_000L));
@@ -51,7 +94,7 @@ public class DatadogTraceRecordTest {
         JsonNode trace = payload.path(DatadogTraceRecord.ENVELOPE_KEY);
         assertTrue(trace.path("id").asText().matches("datadog-[a-f0-9-]{36}"));
         assertEquals("root", trace.path("rootSpanId").asText());
-        assertEquals("triage_ticket", trace.path("agentName").asText());
+        assertEquals("support-copilot", trace.path("agentName").asText());
         assertEquals("It ships tomorrow.", payload.path("response").asText());
         assertEquals(2, trace.path("spans").size());
         assertEquals(START_MS, trace.path("spans").get(1).path("startMs").asLong());
@@ -122,25 +165,105 @@ public class DatadogTraceRecordTest {
         assertEquals(DatadogTraceRecord.MAX_TEXT_CHARS + "...[truncated]".length(), input.asText().length());
     }
 
-    @Test
-    public void rejectsTraceOverThePayloadLimit() {
+    private static List<JsonNode> traceWithBigChildren(int children, int chars) {
         List<JsonNode> spans = new ArrayList<>();
         spans.add(span("t1", "root", "undefined", START_MS, "wf"));
         StringBuilder text = new StringBuilder();
-        for (int i = 0; i < DatadogTraceRecord.MAX_TEXT_CHARS - 10; i++) text.append('b');
-        for (int i = 0; i < 80; i++) {
+        for (int i = 0; i < chars; i++) text.append('b');
+        for (int i = 0; i < children; i++) {
             ObjectNode child = span("t1", "c" + i, "root", START_MS + i, "llm");
             child.putObject("output").put("value", text.toString());
+            child.putObject("meta").putObject("output").put("value", text.toString());
             spans.add(child);
         }
+        return spans;
+    }
+
+    private static int payloadBytes(Built built) {
+        return built.record.get("responsePayload").toString().length() + built.record.get("requestPayload").toString().length();
+    }
+
+    @Test
+    public void oversizedTraceIsShrunkToFitInsteadOfDropped() throws Exception {
+        // 80 spans x 2 copies x ~16k chars is ~2.5 MB: far over the limit, but the ids, times and session survive
+        Built built = DatadogTraceRecord.build(1, "datadoghq.com", "t1", traceWithBigChildren(80, DatadogTraceRecord.MAX_TEXT_CHARS - 10));
+
+        assertTrue(payloadBytes(built) <= DatadogTraceRecord.MAX_PAYLOAD_BYTES);
+        assertTrue("the text cap actually applied must be reported", built.textCap < DatadogTraceRecord.MAX_TEXT_CHARS);
+        JsonNode trace = JSON.readTree((String) built.record.get("responsePayload")).path(DatadogTraceRecord.ENVELOPE_KEY);
+        assertEquals(81, trace.path("spans").size());
+        assertTrue(trace.path("spans").get(1).path("output").path("value").asText().endsWith("...[truncated]"));
+    }
+
+    @Test
+    public void aTraceThatFitsIsNotShrunk() throws Exception {
+        Built built = DatadogTraceRecord.build(1, "datadoghq.com", "t1", traceWithBigChildren(2, 100));
+        assertEquals(DatadogTraceRecord.MAX_TEXT_CHARS, built.textCap);
+    }
+
+    @Test
+    public void aTraceThatCannotShrinkEnoughIsStillRefused() {
         try {
-            DatadogTraceRecord.build(1, "datadoghq.com", "t1", spans);
-            fail("an oversized trace must be refused, not truncated mid-record");
+            DatadogTraceRecord.build(1, "datadoghq.com", "t1", traceWithBigChildren(2000, 20_000));
+            fail("a trace that does not fit even with the smallest text cap must be refused");
         } catch (DatadogTraceRecord.UnpublishableTraceException expected) {
             assertTrue(expected.getMessage().contains("limit"));
         } catch (Exception other) {
             fail(other.toString());
         }
+    }
+
+    private static String host(Built built) throws Exception {
+        return JSON.readTree((String) built.record.get("requestHeaders")).path("host").asText();
+    }
+
+    private static String tag(Built built, String key) throws Exception {
+        return JSON.readTree((String) built.record.get("tag")).path(key).asText();
+    }
+
+    private static Built buildNamed(String name, String mlApp) throws Exception {
+        ObjectNode root = span("t1", "root", "undefined", START_MS, name);
+        if (mlApp == null) root.remove("ml_app"); else root.put("ml_app", mlApp);
+        return DatadogTraceRecord.build(42, "us3.datadoghq.com", "t1", Arrays.<JsonNode>asList(root));
+    }
+
+    @Test
+    public void mlAppIsTheDisplayNameAndTheServiceIdAsIs() throws Exception {
+        Built built = buildNamed("Agent Registry thread", "chatbot.agentregistry.runsv2.consumer");
+        assertEquals("chatbot.agentregistry.runsv2.consumer.dd-42.us3.datadoghq.com", host(built));
+        assertEquals("chatbot.agentregistry.runsv2.consumer", tag(built, "agent"));
+        assertEquals("chatbot.agentregistry.runsv2.consumer", tag(built, "bot-name"));
+        JsonNode trace = JSON.readTree((String) built.record.get("responsePayload")).path(DatadogTraceRecord.ENVELOPE_KEY);
+        assertEquals("chatbot.agentregistry.runsv2.consumer", trace.path("agentName").asText());
+        assertEquals("chatbot.agentregistry.runsv2.consumer", built.label);
+    }
+
+    @Test
+    public void aLongMlAppIsNotCutOrHashed() throws Exception {
+        StringBuilder mlApp = new StringBuilder("app");
+        for (int i = 0; i < 120; i++) mlApp.append('x');
+        assertEquals(mlApp + ".dd-42.us3.datadoghq.com", host(buildNamed("n", mlApp.toString())));
+    }
+
+    @Test
+    public void withoutAnMlAppTheRootSpanNameIsUsed() throws Exception {
+        Built named = buildNamed("OpenAI.createResponse", null);
+        assertEquals("OpenAI.createResponse.dd-42.us3.datadoghq.com", host(named));
+        assertEquals("OpenAI.createResponse", tag(named, "agent"));
+        assertEquals("OpenAI.createResponse", buildNamed("OpenAI.createResponse", "").label);
+    }
+
+    @Test
+    public void withNeitherAnMlAppNorANameItIsDatadogAgent() throws Exception {
+        assertEquals("datadog-agent.dd-42.us3.datadoghq.com", host(buildNamed("", null)));
+    }
+
+    @Test
+    public void namingNeverChangesTheStoredTraceId() throws Exception {
+        // pinned: ids stored before the host naming change must be reproduced so a re-import updates them in place
+        assertEquals("datadog-4b694a45-85d3-3092-b6f4-6dc7da746d75",
+                id(DatadogTraceRecord.build(42, "datadoghq.com", "t1",
+                        Arrays.<JsonNode>asList(span("t1", "root", "undefined", START_MS, "triage_ticket")))));
     }
 
     private static String id(Built built) throws Exception {

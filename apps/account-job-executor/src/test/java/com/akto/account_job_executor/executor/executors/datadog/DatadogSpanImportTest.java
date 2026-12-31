@@ -10,6 +10,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -34,6 +36,7 @@ public class DatadogSpanImportTest {
     private Map<String, Object> config(Long cursor) {
         Map<String, Object> config = new HashMap<>();
         config.put("DATADOG_SITE", "datadoghq.com");
+        config.put("DATADOG_PARALLELISM", "1");
         if (cursor != null) config.put("DATADOG_CURSOR_MS", Long.toString(cursor));
         return config;
     }
@@ -287,5 +290,128 @@ public class DatadogSpanImportTest {
             // only "a" was checkpointed; saving after "c" would have skipped "b" on the next run
             assertEquals(Arrays.asList(cursor + 1, AVAILABLE), savedCursors);
         }
+    }
+
+    private DatadogSpanImport parallelImporter(long cursor, int parallelism, DatadogSpanImport.SpanSource source,
+                                               DatadogSpanImport.TracePublisher publisher) {
+        Map<String, Object> config = config(cursor);
+        config.put("DATADOG_PARALLELISM", Integer.toString(parallelism));
+        return new DatadogSpanImport(7, "job1", config, source, publisher, progress, () -> NOW, () -> { });
+    }
+
+    private static String[] eight(long cursor) {
+        String[] roots = new String[8];
+        for (int i = 0; i < roots.length; i++) roots[i] = "t" + i + "@" + (cursor + 1 + i);
+        return roots;
+    }
+
+    @Test
+    public void tracesOfAWindowArePublishedConcurrentlyButCheckpointedInOrder() throws Exception {
+        long cursor = AVAILABLE - 60_000;
+        AtomicInteger running = new AtomicInteger();
+        AtomicInteger maxRunning = new AtomicInteger();
+        parallelImporter(cursor, 4, roots(eight(cursor)), record -> {
+            maxRunning.accumulateAndGet(running.incrementAndGet(), Math::max);
+            try { Thread.sleep(60); } catch (InterruptedException e) { throw new IOException(e); } finally { running.decrementAndGet(); }
+            synchronized (published) { published.add(record); }
+        }).run();
+
+        assertTrue("traces must overlap", maxRunning.get() >= 2);
+        assertTrue("never more than the configured pool", maxRunning.get() <= 4);
+        assertEquals(8, published.size());
+        List<Long> expected = new ArrayList<>();
+        for (int i = 1; i <= 8; i++) expected.add(cursor + i);
+        expected.add(AVAILABLE);
+        assertEquals(expected, savedCursors);
+    }
+
+    @Test
+    public void parallelismOfOneNeverOverlaps() throws Exception {
+        long cursor = AVAILABLE - 60_000;
+        AtomicInteger running = new AtomicInteger();
+        AtomicInteger maxRunning = new AtomicInteger();
+        parallelImporter(cursor, 1, roots(eight(cursor)), record -> {
+            maxRunning.accumulateAndGet(running.incrementAndGet(), Math::max);
+            running.decrementAndGet();
+            published.add(record);
+        }).run();
+        assertEquals(1, maxRunning.get());
+        assertEquals(8, published.size());
+    }
+
+    @Test
+    public void aFailedTraceStopsCheckpointingEvenWhenLaterOnesFinishFirst() throws Exception {
+        long cursor = AVAILABLE - 60_000;
+        try {
+            parallelImporter(cursor, 4, roots("a@" + (cursor + 1), "b@" + (cursor + 2), "c@" + (cursor + 3), "d@" + (cursor + 4), "e@" + (cursor + 5)), record -> {
+                if ("c".equals(traceIdOf(record))) throw new DatadogSpanImport.PublishRejectedException("HTTP 422");
+                synchronized (published) { published.add(record); }
+            }).run();
+            fail("the failed trace must make the run fail");
+        } catch (IOException expected) {
+            assertEquals(4, published.size());
+            // d and e were sent but must not be checkpointed past c, or c would be skipped on the next run
+            assertEquals(Arrays.asList(cursor + 1, cursor + 2, AVAILABLE), savedCursors);
+        }
+    }
+
+    @Test
+    public void aRetryableErrorInAWorkerReachesTheJobExecutor() throws Exception {
+        long cursor = AVAILABLE - 60_000;
+        try {
+            parallelImporter(cursor, 4, roots("a@" + (cursor + 1), "b@" + (cursor + 2), "c@" + (cursor + 3)), record -> {
+                if ("b".equals(traceIdOf(record))) throw new RetryableJobException("503");
+                synchronized (published) { published.add(record); }
+            }).run();
+            fail("the retryable error must reach the job executor");
+        } catch (RetryableJobException expected) {
+            assertTrue("the window must not be marked done", !savedCursors.contains(AVAILABLE));
+            assertEquals(Collections.singletonList(cursor + 1), savedCursors);
+        }
+    }
+
+    @Test
+    public void aTraceThatKeepsTimingOutIsSkippedAfterBoundedAttemptsAndDoesNotBlockTheRun() throws Exception {
+        long cursor = AVAILABLE - 60_000;
+        AtomicInteger attemptsOnB = new AtomicInteger();
+        try {
+            importer(cursor, roots("a@" + (cursor + 1), "b@" + (cursor + 2), "c@" + (cursor + 3)), record -> {
+                if ("b".equals(traceIdOf(record))) {
+                    attemptsOnB.incrementAndGet();
+                    throw new SocketTimeoutException("timeout");
+                }
+                published.add(record);
+            }).run();
+            fail("a skipped trace must make the run fail visibly");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("1 Datadog traces"));
+            assertEquals(DatadogSpanImport.MAX_TRACE_ATTEMPTS, attemptsOnB.get());
+            assertEquals(2, published.size());
+            assertEquals(Arrays.asList(cursor + 1, AVAILABLE), savedCursors);
+        }
+    }
+
+    @Test
+    public void aSingleTimeoutIsRetriedAndThePublishSucceeds() throws Exception {
+        long cursor = AVAILABLE - 60_000;
+        AtomicInteger calls = new AtomicInteger();
+        importer(cursor, roots("a@" + (cursor + 1)), record -> {
+            if (calls.incrementAndGet() == 1) throw new SocketTimeoutException("timeout");
+            published.add(record);
+        }).run();
+        assertEquals(2, calls.get());
+        assertEquals(1, published.size());
+    }
+
+    @Test
+    public void lagIsReportedAsHowFarTheCursorIsBehindNow() throws Exception {
+        long behind = DatadogSpanImport.WINDOW_MS * (DatadogSpanImport.MAX_WINDOWS_PER_RUN + 4);
+        DatadogSpanImport backlog = importer(AVAILABLE - behind, roots(), recording());
+        backlog.run();
+        assertEquals(DatadogSpanImport.LAG_MS + behind - DatadogSpanImport.WINDOW_MS * DatadogSpanImport.MAX_WINDOWS_PER_RUN, backlog.lagMs());
+
+        DatadogSpanImport caughtUp = importer(AVAILABLE - 60_000, roots(), recording());
+        caughtUp.run();
+        assertEquals(DatadogSpanImport.LAG_MS, caughtUp.lagMs());
     }
 }
