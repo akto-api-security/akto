@@ -72,6 +72,8 @@ export function parsePromptText(queryPayload) {
     if (!queryPayload) return "";
     try {
         const obj = JSON.parse(queryPayload);
+        // Set by trace imports whose last user message is data, not the prompt
+        if (typeof obj.displayPrompt === "string" && obj.displayPrompt) return obj.displayPrompt;
         // Any provider that uses a messages/input array (OpenAI, Anthropic, Bedrock, n8n, …)
         const msgs = findMessagesArray(obj);
         if (msgs?.length) {
