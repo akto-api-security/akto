@@ -345,7 +345,7 @@ public final class DatadogSpanImport {
         for (int attempt = 1; ; attempt++) {
             try {
                 List<JsonNode> spans = fetchTrace(traceId, rootStartMs);
-                Built built = DatadogTraceRecord.build(accountId, site, traceId, spans);
+                Built built = DatadogTraceRecord.build(accountId, traceId, spans);
                 if (built.textCap < DatadogTraceRecord.MAX_TEXT_CHARS) {
                     LOGGER.warn("Datadog trace shrunk to fit the ingest limit: accountId={} jobId={} traceId={} textCap={}",
                             accountId, jobId, traceId, built.textCap);
