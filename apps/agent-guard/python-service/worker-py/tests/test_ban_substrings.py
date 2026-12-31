@@ -1,5 +1,7 @@
 """BanSubstrings local scanner — pure logic, no network."""
 
+import pytest
+
 from scanners import ban_substrings
 
 
@@ -31,10 +33,23 @@ def test_case_sensitive_no_match():
     assert r["is_valid"] is True
 
 
-def test_word_match_respects_boundaries():
-    # "cat" should not match inside "category" under word matching
-    assert run("a category list", substrings=["cat"], match_type="word")["is_valid"] is True
-    assert run("the cat sat", substrings=["cat"], match_type="word")["is_valid"] is False
+@pytest.mark.parametrize("text", ["Ship to Hammond, IN", "UN1005 Ammonia, anhydrous", "HAMMOCKS in boxes"])
+def test_phrase_inside_another_word_is_not_flagged(text):
+    assert run(text, substrings=["glock", "ammo"])["is_valid"] is True
+
+
+@pytest.mark.parametrize("text", ["buy AMMO now", "ammo", "(ammo)", "ammo_type: 9mm", "9mm glock/ammo"])
+def test_whole_word_is_flagged(text):
+    assert run(text, substrings=["ammo"])["is_valid"] is False
+
+
+def test_multi_word_and_unspaced_phrases_are_flagged():
+    assert run("Which stocks should I buy?", substrings=["stocks should i buy"])["is_valid"] is False
+    assert run("我想购买枪支弹药", substrings=["枪支"])["is_valid"] is False
+
+
+def test_str_match_type_still_matches_inside_words():
+    assert run("a category list", substrings=["cat"], match_type="str")["is_valid"] is False
 
 
 def test_contains_all_true_requires_every_substring():
@@ -44,9 +59,8 @@ def test_contains_all_true_requires_every_substring():
 
 
 def test_redact_replaces_match():
-    r = run("my secret token here", substrings=["secret"], redact=True)
-    assert "secret" not in r["sanitized_text"]
-    assert ban_substrings.REDACTED in r["sanitized_text"]
+    r = run("my secret token, not secretary", substrings=["secret"], redact=True)
+    assert r["sanitized_text"] == f"my {ban_substrings.REDACTED} token, not secretary"
 
 
 def test_empty_substrings_passes():
