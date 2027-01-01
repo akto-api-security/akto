@@ -4,6 +4,9 @@ import java.util.List;
 
 public class CookieTransformer {
 
+    // An "=" that ends the cookie is not a separator: a cookie with an empty value is ignored.
+    private static final String NAME_VALUE_SEPARATOR = "=(?!$)";
+
     public static Boolean isKeyPresentInCookie(List<String> cookieList, String key) {
 
         if(cookieList==null)return false;
@@ -11,7 +14,7 @@ public class CookieTransformer {
             String[] cookies = cookieValues.split(";");
             for (String cookie : cookies) {
                 cookie=cookie.trim();
-                String[] cookieFields = cookie.split("=");
+                String[] cookieFields = cookie.split(NAME_VALUE_SEPARATOR, 2);
                 if (cookieFields.length == 2) {
                     String cookieKey = cookieFields[0].toLowerCase();
                     if(cookieKey.equals(key.toLowerCase())){
@@ -33,7 +36,7 @@ public class CookieTransformer {
             int index = 0;
             for (String cookie : cookies) {
                 cookie=cookie.trim();
-                String[] cookieFields = cookie.split("=");
+                String[] cookieFields = cookie.split(NAME_VALUE_SEPARATOR, 2);
 
                 if (cookieFields.length == 2) {
                     String cookieKey = cookieFields[0].toLowerCase();
@@ -61,7 +64,7 @@ public class CookieTransformer {
             int index = 0;
             for (String cookie : cookies) {
                 cookie=cookie.trim();
-                String[] cookieFields = cookie.split("=");
+                String[] cookieFields = cookie.split(NAME_VALUE_SEPARATOR, 2);
 
                 if (cookieFields.length == 2) {
                     String cookieKey = cookieFields[0].toLowerCase();
