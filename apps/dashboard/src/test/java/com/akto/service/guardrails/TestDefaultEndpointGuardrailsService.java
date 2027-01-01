@@ -109,7 +109,8 @@ public class TestDefaultEndpointGuardrailsService extends MongoBasedTest {
         assertTrue(finance.getLlmRule().isEnabled());
         assertEquals(1, finance.getDeniedTopics().size());
         assertEquals(12, finance.getDeniedTopics().get(0).getSamplePhrases().size());
-        assertTrue(finance.getLlmRule().getUserPrompt().contains("user’s stated intent"));
+        assertTrue(finance.getLlmRule().getUserPrompt().contains("a recommendation about a person's own money"));
+        assertTrue(finance.getDeniedTopics().get(0).getDescription().contains("Do not flag business finance"));
     }
 
     private static GuardrailPolicies byName(List<GuardrailPolicies> policies, String name) {
