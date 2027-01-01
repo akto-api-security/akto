@@ -120,6 +120,44 @@ class AutomatedAgenticTestExecutorTest {
         assertEquals("SMART_CROSS_ROUTE_OBJECT_READ", sent().get("testSubType").asText());
     }
 
+    private static OriginalHttpRequest withHeader(String name, String value) {
+        OriginalHttpRequest request = captured().getRequest().copy();
+        request.getHeaders().put(name, Collections.singletonList(value));
+        return request;
+    }
+
+    @Test
+    void theAttackerRolesLoginIsSentAsAnotherIdentityWithOnlyItsOwnCredential() throws Exception {
+        Map<String, Object> attacker = AutomatedAgenticTestExecutor.identity("ATTACKER_TOKEN_ALL", "attacker",
+                withHeader("authorization", "Bearer one"), withHeader("Authorization", "Bearer two"));
+        executor().executeAgenticTest(captured(), "X", null, null, null, null, Collections.singletonList(attacker));
+        JsonNode sent = sent().get("identities").get(0);
+        assertEquals("ATTACKER_TOKEN_ALL", sent.get("name").asText());
+        assertEquals("attacker", sent.get("role").asText());
+        assertEquals("Bearer two", sent.get("headers").get("authorization").asText());
+        assertEquals(1, sent.get("headers").size());
+        assertFalse(sent.has("digestAuth"));
+    }
+
+    @Test
+    void aRoleWithTheRequestsOwnCredentialIsNoOtherLoginAndNoneMeansNoField() throws Exception {
+        assertNull(AutomatedAgenticTestExecutor.identity("A", "attacker",
+                withHeader("authorization", "Bearer one"), withHeader("authorization", "Bearer one")));
+        executor().executeAgenticTest(captured(), "X", null, null, null, null, null);
+        assertFalse(sent().has("identities"));
+        executor().executeAgenticTest(captured(), "X");
+        assertFalse(sent().has("identities"));
+    }
+
+    @Test
+    void aDigestRoleIsSentWithItsUsernameAndPassword() {
+        OriginalHttpRequest asRole = captured().getRequest().copy();
+        asRole.setDigestAuthUsername("public");
+        asRole.setDigestAuthPassword("private");
+        Map<String, Object> identity = AutomatedAgenticTestExecutor.identity("A", "attacker", captured().getRequest(), asRole);
+        assertEquals("public", ((Map<?, ?>) identity.get("digestAuth")).get("username"));
+    }
+
     @Test
     void noPromptMeansNoUserPromptField() throws Exception {
         executor().executeAgenticTest(captured(), "X");

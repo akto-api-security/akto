@@ -90,8 +90,15 @@ public class AutomatedAgenticTestExecutor {
     /** useMemory: the run's choice about memory of earlier scans; null sends nothing (smart testing's default). */
     public PentestExecutionResult executeAgenticTest(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
                                                      Map<String, Object> runContext, Boolean useMemory) {
+        return executeAgenticTest(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory, null);
+    }
+
+    /** identities: other users' logins (see {@link #identity}) that access tests compare with the request's own; null sends none. */
+    public PentestExecutionResult executeAgenticTest(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
+                                                     Map<String, Object> runContext, Boolean useMemory,
+                                                     List<Map<String, Object>> identities) {
         try {
-            String body = buildRequestBody(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory);
+            String body = buildRequestBody(testReq, testSubType, userPrompt, smartAgent, runContext, useMemory, identities);
             RequestBody requestBody = RequestBody.create(body, MediaType.parse("application/json"));
 
             Request.Builder requestBuilder = new Request.Builder()
@@ -239,16 +246,61 @@ public class AutomatedAgenticTestExecutor {
         return out;
     }
 
+    /**
+     * Another user's login, as smart testing takes it: what a request carries once the role's credentials are on it.
+     * Only what differs from the original request is sent. Null when nothing differs (the role adds no credential of
+     * its own, or the same one).
+     */
+    public static Map<String, Object> identity(String name, String role, OriginalHttpRequest original, OriginalHttpRequest asRole) {
+        if (original == null || asRole == null) {
+            return null;
+        }
+        Map<String, String> before = flatHeaders(original.getHeaders());
+        Map<String, String> headers = new HashMap<>();
+        for (Map.Entry<String, String> header : flatHeaders(asRole.getHeaders()).entrySet()) {
+            if (!header.getValue().isEmpty() && !header.getValue().equals(before.get(header.getKey()))) {
+                headers.put(header.getKey(), header.getValue());
+            }
+        }
+        Map<String, String> digestAuth = null;
+        if (asRole.getDigestAuthUsername() != null && asRole.getDigestAuthPassword() != null
+                && !asRole.getDigestAuthUsername().equals(original.getDigestAuthUsername())) {
+            digestAuth = new HashMap<>();
+            digestAuth.put("username", asRole.getDigestAuthUsername());
+            digestAuth.put("password", asRole.getDigestAuthPassword());
+        }
+        if (headers.isEmpty() && digestAuth == null) {
+            return null;
+        }
+        Map<String, Object> out = new HashMap<>();
+        out.put("name", name);
+        out.put("role", role);
+        out.put("headers", headers);
+        if (digestAuth != null) out.put("digestAuth", digestAuth);
+        return out;
+    }
+
+    private static Map<String, String> flatHeaders(Map<String, List<String>> headers) {
+        Map<String, String> out = new HashMap<>();
+        if (headers == null) return out;
+        for (Map.Entry<String, List<String>> header : headers.entrySet()) {
+            if (header.getKey() == null || header.getValue() == null || header.getValue().isEmpty()) continue;
+            out.put(header.getKey().toLowerCase(), String.join("; ", header.getValue()));
+        }
+        return out;
+    }
+
     private String buildRequestBody(RawApi testReq, String testSubType) throws Exception {
         return buildRequestBody(testReq, testSubType, null, null);
     }
 
     private String buildRequestBody(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent) throws Exception {
-        return buildRequestBody(testReq, testSubType, userPrompt, smartAgent, null, null);
+        return buildRequestBody(testReq, testSubType, userPrompt, smartAgent, null, null, null);
     }
 
     private String buildRequestBody(RawApi testReq, String testSubType, String userPrompt, SmartAgentConfig smartAgent,
-                                    Map<String, Object> runContext, Boolean useMemory) throws Exception {
+                                    Map<String, Object> runContext, Boolean useMemory,
+                                    List<Map<String, Object>> identities) throws Exception {
         OriginalHttpRequest req = testReq.getRequest();
         OriginalHttpResponse resp = testReq.getResponse();
 
@@ -291,6 +343,9 @@ public class AutomatedAgenticTestExecutor {
         }
         if (useMemory != null) {
             payload.put("useMemory", useMemory);
+        }
+        if (identities != null && !identities.isEmpty()) {
+            payload.put("identities", identities);
         }
 
         return objectMapper.writeValueAsString(payload);

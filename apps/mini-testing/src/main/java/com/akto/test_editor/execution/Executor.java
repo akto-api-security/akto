@@ -246,7 +246,8 @@ public class Executor {
                     automatedAgenticTestExecutor.executeAgenticTest(preparedForPentest, testSubType,
                             TestingConfigurations.getInstance().getAutomatedTestsCustomPrompt(),
                             TestingConfigurations.getInstance().getSmartAgentConfig(), runContext,
-                            TestingConfigurations.getInstance().getUseSmartTestingMemory());
+                            TestingConfigurations.getInstance().getUseSmartTestingMemory(),
+                            attackerLogin(preparedForPentest));
             List<TestResult> automatedAgenticResults = pentestResult.getTestResults();
             aiSummaryTraces = pentestResult.getAiSummaryTraces();
             smartTestingSkipReason = pentestResult.getSkipReason();
@@ -767,6 +768,43 @@ public class Executor {
 
         // Default to generic failure
         return TestError.API_REQUEST_FAILED_BEFORE_SENDING;
+    }
+
+    private static final int ATTACKER_LOGIN_RETRY_SECS = 10 * 60;
+    private static volatile int attackerLoginFailedAt = 0;
+
+    /**
+     * The attacker test role's login, for smart testing to compare with the request's own; null when there is none.
+     * A login that fails is tried again only after ten minutes, and never stops the test: it runs with one login.
+     */
+    static List<Map<String, Object>> attackerLogin(RawApi prepared) {
+        if (prepared == null || prepared.getRequest() == null
+                || Context.now() - attackerLoginFailedAt < ATTACKER_LOGIN_RETRY_SECS) {
+            return null;
+        }
+        try {
+            TestRoles attacker = fetchOrFindAttackerRole();
+            if (attacker == null) {
+                return null;
+            }
+            RawApi asAttacker = prepared.copy();
+            ExecutorSingleOperationResp applied = modifyAuthTokenInRawApi(attacker, asAttacker);
+            if (applied == null) {
+                return null; // the role has no credentials for this request
+            }
+            if (!applied.getSuccess()) {
+                attackerLoginFailedAt = Context.now();
+                loggerMaker.infoAndAddToDb("Attacker role login not available for smart testing, testing with one login");
+                return null;
+            }
+            Map<String, Object> identity = AutomatedAgenticTestExecutor.identity(attacker.getName(), "attacker",
+                    prepared.getRequest(), asAttacker.getRequest());
+            return identity == null ? null : Collections.singletonList(identity);
+        } catch (Throwable t) {
+            attackerLoginFailedAt = Context.now();
+            loggerMaker.errorAndAddToDb("Attacker role login not available for smart testing: " + t.getClass().getSimpleName());
+            return null;
+        }
     }
 
     private static RawApi applyPreRequestScript(RawApi rawApi, TestingRunConfig testingRunConfig) {
