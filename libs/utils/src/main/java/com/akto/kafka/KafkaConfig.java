@@ -1,5 +1,6 @@
 package com.akto.kafka;
 
+import com.akto.util.SecretUtils;
 import java.util.Properties;
 
 import org.apache.commons.lang3.StringUtils;
@@ -72,7 +73,7 @@ public class KafkaConfig {
      * @return Kafka username or null if not set
      */
     public static String getKafkaUsername() {
-        return System.getenv(ENV_KAFKA_USERNAME);
+        return SecretUtils.readSecret(ENV_KAFKA_USERNAME);
     }
 
     /**
@@ -81,7 +82,7 @@ public class KafkaConfig {
      * @return Kafka password or null if not set
      */
     public static String getKafkaPassword() {
-        return System.getenv(ENV_KAFKA_PASSWORD);
+        return SecretUtils.readSecret(ENV_KAFKA_PASSWORD);
     }
 
     /**
