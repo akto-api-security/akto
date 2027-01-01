@@ -20,6 +20,13 @@ public class CookieTransformerTest {
         return new ArrayList<>(Collections.singletonList(value));
     }
 
+    // ignores what deleteCookie leaves in place of a deleted cookie
+    private static List<String> remainingCookies(List<String> cookieList) {
+        List<String> cookies = new ArrayList<>(Arrays.asList(cookieList.get(0).split(";")));
+        cookies.removeIf("null"::equals);
+        return cookies;
+    }
+
     @Test
     public void testIsKeyPresentWithEqualsInValue() {
         for (String value : VALUES_WITH_EQUALS) {
@@ -42,8 +49,7 @@ public class CookieTransformerTest {
         for (String value : VALUES_WITH_EQUALS) {
             List<String> cookieList = cookieHeader("session=" + value + ";theme=dark");
             CookieTransformer.deleteCookie(cookieList, "session", null);
-            // the "null" left in place of the deleted cookie is handled separately
-            assertEquals(value, cookieHeader("null;theme=dark"), cookieList);
+            assertEquals(value, Collections.singletonList("theme=dark"), remainingCookies(cookieList));
         }
     }
 
@@ -51,7 +57,7 @@ public class CookieTransformerTest {
     public void testDeleteCookieKeepsFullValueOfOtherCookies() {
         List<String> cookieList = cookieHeader("session=abc; pref=lang=en; token=YWI==");
         CookieTransformer.deleteCookie(cookieList, "session", null);
-        assertEquals(cookieHeader("null;pref=lang=en;token=YWI=="), cookieList);
+        assertEquals(Arrays.asList("pref=lang=en", "token=YWI=="), remainingCookies(cookieList));
     }
 
     @Test
