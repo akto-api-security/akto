@@ -97,6 +97,9 @@ public class Constants {
     /** Set only on the resolved owner's own sample/collection, to drive an "Owner" badge. */
     public static final String AKTO_AI_AGENT_OWNER_TAG = "agent-owner";
     public static final String AKTO_GEN_AI_TAG = "gen-ai";
+    // Set by the endpoint agent's local LLM port scan on each model it reports; value = the app
+    // serving it (ollama, lm-studio, llama.cpp, ...). Marks the collection as a local model server.
+    public static final String AKTO_LLM_APP_TAG = "llm-app";
     public static final String AKTO_AGENT_PROXY_TAG = "agent-proxy";
     public static final String AKTO_GUARD_RAIL_TAG = "guard-rail";
     public static final String AKTO_BROWSER_LLM_TAG = "browser-llm";

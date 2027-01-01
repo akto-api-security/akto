@@ -1520,7 +1520,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 if (!mcpCollectionIdSet.isEmpty()) {
                     List<ApiCollection> mcpCollections = ApiCollectionsDao.dashboardReads.findAll(
                             Filters.in(Constants.ID, new ArrayList<>(mcpCollectionIdSet)),
-                            Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.DESCRIPTION));
+                            Projections.include(ApiCollection.ID, ApiCollection.HOST_NAME, ApiCollection.DESCRIPTION, ApiCollection.TAGS_STRING));
                     for (ApiCollection c : mcpCollections) mcpCollectionById.put(c.getId(), c);
                 }
 
@@ -1528,11 +1528,14 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 for (String mcpName : mcpServerNames) {
                     if (StringUtils.isBlank(mcpName) || !seen.add(mcpName.toLowerCase(Locale.ROOT))) continue;
                     BasicDBObject row = new BasicDBObject();
-                    row.put("_type", "MCP Server");
+                    List<Integer> mcpCollectionIds = mcpServerCollectionIds != null ? mcpServerCollectionIds.get(mcpName) : null;
+                    // A local model server reported by the endpoint agent's port scan is an LLM, not an MCP server.
+                    boolean localLlm = mcpCollectionIds != null && mcpCollectionIds.stream().map(mcpCollectionById::get)
+                            .anyMatch(mc -> mc != null && AgenticObserveUtil.getTagValue(mc.getEnvType(), Constants.AKTO_LLM_APP_TAG) != null);
+                    row.put("_type", localLlm ? "LLM" : "MCP Server");
                     row.put("name", mcpName);
                     row.put("endpoint", mcpName);
                     row.put("toolCount", 0);
-                    List<Integer> mcpCollectionIds = mcpServerCollectionIds != null ? mcpServerCollectionIds.get(mcpName) : null;
                     row.put("collectionIds", mcpCollectionIds != null ? mcpCollectionIds : Collections.emptyList());
                     String description = resolveGroupDescription(mcpCollectionIds, mcpCollectionById, mcpName);
                     if (StringUtils.isNotBlank(description)) row.put("description", description);
@@ -2593,6 +2596,8 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
     @Getter private List<String> assetPluginSkills;
     @Getter private List<String> assetPluginAgents;
     @Getter private List<String> assetMcpServers;
+    // Subset of assetMcpServers that are local model servers (llm-app tag).
+    @Getter private List<String> assetLlmServers;
     @Getter private Map<String, List<Integer>> assetMcpServerCollectionIds;
     // Agent rows only — collectionIds of every plugin this agent owns (assetPluginNames' groups),
     // so the Components tab can search plugin-bundled skill content, not just the agent's own collection.
@@ -2675,6 +2680,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 assetPluginSkills = Collections.emptyList();
                 assetPluginAgents = Collections.emptyList();
                 assetMcpServers = Collections.emptyList();
+                assetLlmServers = Collections.emptyList();
                 assetMcpServerCollectionIds = Collections.emptyMap();
                 assetPluginCollectionIds = Collections.emptyList();
                 assetDeviceCount = 0;
@@ -2733,6 +2739,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             assetPluginMarketplace = g.pluginMarketplace;
             assetPluginParentAgent = g.pluginParentAgent;
             assetMcpServers = new ArrayList<>(g.serviceNames);
+            assetLlmServers = new ArrayList<>(g.localLlmServers);
             assetMcpServerCollectionIds = new HashMap<>();
             for (Map.Entry<String, Set<Integer>> e : g.serviceCollectionIds.entrySet()) {
                 assetMcpServerCollectionIds.put(e.getKey(), new ArrayList<>(e.getValue()));
@@ -2971,6 +2978,10 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                     List<String> llmServers = new ArrayList<>();
                     for (Map.Entry<String, Set<Integer>> e : g.serviceCollectionIds.entrySet()) {
                         serviceCollectionIdsOut.put(e.getKey(), new ArrayList<>(e.getValue()));
+                        if (g.localLlmServers.contains(e.getKey())) {
+                            llmServers.add(e.getKey());
+                            continue;
+                        }
                         for (Integer id : e.getValue()) {
                             ApiCollection c = byId.get(id);
                             if (c == null) continue;

@@ -16,6 +16,7 @@ import org.apache.commons.lang3.StringUtils;
 import com.akto.dto.ApiCollection;
 import com.akto.dto.traffic.CollectionTags;
 import com.akto.util.AgenticObserveUtil;
+import com.akto.util.Constants;
 import com.akto.util.McpClientRegistry;
 import com.mongodb.BasicDBObject;
 
@@ -71,6 +72,8 @@ public class GroupSummary {
     // drill-down (AgentMcpToolsView) can fetch a specific server's tools without needing the
     // account-wide agenticFlatData this rebuild deliberately doesn't send.
     public final Map<String, Set<Integer>> serviceCollectionIds = new HashMap<>();
+    // Subset of serviceNames that are local model servers (llm-app tag), shown as "LLM" not "MCP Server".
+    public final Set<String> localLlmServers = new HashSet<>();
     public final List<Integer> collectionIds = new ArrayList<>();
     // Atlas flyout: the collections that hold this tool's own observed tools.
     public final Set<Integer> capabilityCollectionIds = new LinkedHashSet<>();
@@ -85,6 +88,8 @@ public class GroupSummary {
     public int maxTrafficTimestamp = 0;
     public int minStartTs = 0; // 0 == "no discovered time seen yet", same convention as EndpointGroup.startTs
     public boolean hasPersonalAccount = false;
+    // Agent row for a local model reported by the endpoint agent's port scan (llm-app tag).
+    public boolean localLlm = false;
     public boolean hasLocalMcpServer = false;
     public boolean hasMisconfiguredConfig = false;
     // A group is a rollup of many collections — e.g. the "cursor" agent group contains both
@@ -149,6 +154,7 @@ public class GroupSummary {
             if (serviceName != null && !McpClientRegistry.resolveClientKey(serviceName).equalsIgnoreCase(groupKey)) {
                 serviceNames.add(serviceName);
                 serviceCollectionIds.computeIfAbsent(serviceName, k -> new HashSet<>()).add(c.getId());
+                if (AgenticObserveUtil.getTagValue(envType, Constants.AKTO_LLM_APP_TAG) != null) localLlmServers.add(serviceName);
             }
         }
         if (envType != null) {
@@ -212,6 +218,7 @@ public class GroupSummary {
         g.put("lastSeenEpoch", maxTrafficTimestamp);
         g.put("discoveredAt", minStartTs);
         g.put("hasPersonalAccount", hasPersonalAccount);
+        if (localLlm) g.put("localLlm", true);
         g.put("hasLocalMcpServer", hasLocalMcpServer);
         g.put("hasMisconfiguredConfig", hasMisconfiguredConfig);
         g.put("misconfiguredDeviceCount", misconfiguredEndpointIds.size());

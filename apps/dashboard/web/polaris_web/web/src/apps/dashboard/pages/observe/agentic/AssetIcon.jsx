@@ -10,6 +10,10 @@ const faviconSrc = (assetTagValue) => {
     return domain ? `https://www.google.com/s2/favicons?domain=${domain}&sz=64` : null;
 };
 
+// Tag value to pick an asset's icon from. A local model (llm-app tag, row.localLlm) is named by its model
+// id, never a known tool, so it gets no favicon lookup: "devstral:24b" would otherwise get the VS Code icon.
+export const iconTagValueOf = (asset) => (asset?.localLlm ? null : asset?.assetTagValue);
+
 // Image src for an asset where only a src can be passed (e.g. topology graph nodes) — same choice
 // as <AssetIcon>; null when there's no specific icon.
 export function assetIconSrc(type, assetTagValue) {

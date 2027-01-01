@@ -3,7 +3,7 @@ import { Badge, Box, HorizontalStack, Text, Tooltip } from "@shopify/polaris";
 import observeFunc from "../transform";
 import { getRiskLevel, getRiskStatus } from "./agenticPageBuilders";
 import func from "@/util/func";
-import AssetIcon from "./AssetIcon";
+import AssetIcon, { iconTagValueOf } from "./AssetIcon";
 import { TypeBadge } from "@/apps/dashboard/components/tables/rows/AgGridRow";
 import MisconfiguredBadge from "./MisconfiguredBadge";
 import SkillTagBadges from "./SkillTagBadges";
@@ -81,7 +81,7 @@ export function AssetNameCellRenderer({ data }) {
     const showMisconfigured = data.hasMisconfiguredConfig && !isFanout;
     return (
         <HorizontalStack gap="2" blockAlign="center" wrap={false}>
-            <AssetIcon type={data.type} assetTagValue={data.assetTagValue} size={24} />
+            <AssetIcon type={data.type} assetTagValue={iconTagValueOf(data)} size={24} />
             <Box width="100%" overflowX="hidden">
                 <Text variant="bodySm" fontWeight="medium" truncate>{data.name}</Text>
                 {data.subtitle && <Text variant="bodySm" color="subdued" truncate>{data.subtitle}</Text>}

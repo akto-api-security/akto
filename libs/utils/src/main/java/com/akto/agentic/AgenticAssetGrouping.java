@@ -371,6 +371,15 @@ public final class AgenticAssetGrouping {
                 g.rawTagValues.add(assetTag.getValue());
                 g.accumulateCheap(c, hostName, envType, collRisk, collTraffic, deviceId, sensitive);
                 addedToAgentGroup = true;
+                // A local model found by the endpoint agent's port scan: the key is a model id, never a
+                // tool, so it must not go through the known-client lookup ("gpt-oss:20b" became a Browser
+                // AI app, "devstral:24b" "De VS Code Tral:24b"). Any tagged member decides, so the result
+                // doesn't depend on which collection of the group is read first.
+                if (!g.localLlm && hasTagKey(envType, Constants.AKTO_LLM_APP_TAG)) {
+                    g.localLlm = true;
+                    g.name = McpClientRegistry.formatPlainName(key);
+                    g.clientType = AgenticObserveUtil.CLIENT_TYPE_AI_AGENT;
+                }
             }
 
             String serviceName = serviceGroupKey(c, addedToAgentGroup);
