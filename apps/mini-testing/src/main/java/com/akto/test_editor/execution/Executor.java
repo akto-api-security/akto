@@ -242,11 +242,17 @@ public class Executor {
                     apiInfoKey != null ? apiInfoKey.getApiCollectionId() : null,
                     apiInfoKey != null && apiInfoKey.getMethod() != null ? apiInfoKey.getMethod().name() : null,
                     apiInfoKey != null ? apiInfoKey.getUrl() : null);
+            // what the template's execute block built, so smart testing can use it whatever the block does
+            List<RawApi> templateRequests = new ArrayList<>();
+            for (RawApi testReq : testRawApis) {
+                templateRequests.add(applyPreRequestScript(testReq, testingRunConfig));
+            }
             PentestExecutionResult pentestResult =
                     automatedAgenticTestExecutor.executeAgenticTest(preparedForPentest, testSubType,
                             TestingConfigurations.getInstance().getAutomatedTestsCustomPrompt(),
                             TestingConfigurations.getInstance().getSmartAgentConfig(), runContext,
-                            TestingConfigurations.getInstance().getUseSmartTestingMemory());
+                            TestingConfigurations.getInstance().getUseSmartTestingMemory(), templateRequests,
+                            attackerIdentities(preparedForPentest));
             List<TestResult> automatedAgenticResults = pentestResult.getTestResults();
             aiSummaryTraces = pentestResult.getAiSummaryTraces();
             smartTestingSkipReason = pentestResult.getSkipReason();
@@ -767,6 +773,20 @@ public class Executor {
 
         // Default to generic failure
         return TestError.API_REQUEST_FAILED_BEFORE_SENDING;
+    }
+
+    /** The attacker test role's credentials, for smart testing to compare with the request's own login. */
+    private static List<Map<String, Object>> attackerIdentities(RawApi prepared) {
+        try {
+            TestRoles attacker = fetchOrFindAttackerRole();
+            if (attacker == null || prepared == null) return null;
+            RawApi asAttacker = prepared.copy();
+            if (modifyAuthTokenInRawApi(attacker, asAttacker) == null) return null;
+            return AutomatedAgenticTestExecutor.attackerIdentity(prepared, asAttacker);
+        } catch (Exception e) {
+            loggerMaker.errorAndAddToDb("Could not read the attacker role for smart testing: " + e.getClass().getSimpleName(), LogDb.TESTING);
+            return null;
+        }
     }
 
     private static RawApi applyPreRequestScript(RawApi rawApi, TestingRunConfig testingRunConfig) {
