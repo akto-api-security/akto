@@ -38,6 +38,7 @@ import com.amazonaws.services.elasticloadbalancingv2.model.DescribeLoadBalancers
 import com.amazonaws.services.elasticloadbalancingv2.model.DescribeLoadBalancersResult;
 import com.amazonaws.services.elasticloadbalancingv2.model.LoadBalancer;
 import com.akto.dto.monitoring.ModuleInfo;
+import com.akto.util.SecretUtils;
 import com.mongodb.BasicDBObject;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.Updates;
@@ -197,7 +198,7 @@ public class QuickStartAction extends UserAction {
         if (!AwsStack.getInstance().checkIfStackExists(MirroringStackDetails.getStackName())) {
             try {
                 Map<String, String> parameters = new HashMap<>();
-                parameters.put("MongoIp", System.getenv("AKTO_MONGO_CONN"));
+                parameters.put("MongoIp", SecretUtils.readSecret("AKTO_MONGO_CONN"));
                 parameters.put("KeyPair", System.getenv("EC2_KEY_PAIR"));
                 parameters.put("SubnetId", System.getenv("EC2_SUBNET_ID"));
                 String template = convertStreamToString(AwsStack.class
@@ -237,7 +238,7 @@ public class QuickStartAction extends UserAction {
             this.isFirstSetup = true;
             try {
                 Map<String, String> parameters = new HashMap<>();
-                parameters.put("MongoIp", System.getenv("AKTO_MONGO_CONN"));
+                parameters.put("MongoIp", SecretUtils.readSecret("AKTO_MONGO_CONN"));
                 parameters.put("KeyPair", System.getenv("EC2_KEY_PAIR"));
                 parameters.put("SourceLBs", extractLBs());
                 parameters.put("SubnetId", System.getenv("EC2_SUBNET_ID"));
@@ -360,7 +361,7 @@ public class QuickStartAction extends UserAction {
             logger.debugAndAddToDb("Stack creation complete, fetching outputs", LogDb.DASHBOARD);
             Map<String, String> outputsMap = Utils.fetchOutputs(MirroringStackDetails.getStackName());
             this.aktoNLBIp = outputsMap.get("AktoNLB");
-            this.aktoMongoConn = System.getenv("AKTO_MONGO_CONN");
+            this.aktoMongoConn = SecretUtils.readSecret("AKTO_MONGO_CONN");
         }
         return Action.SUCCESS.toUpperCase();
     }

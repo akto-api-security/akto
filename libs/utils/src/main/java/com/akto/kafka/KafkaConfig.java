@@ -4,6 +4,7 @@ import java.util.Properties;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 
 import com.akto.dao.context.Context;
+import com.akto.util.SecretUtils;
 
 public class KafkaConfig {
   // Kafka authentication configuration constants
@@ -131,8 +132,8 @@ public class KafkaConfig {
    * Defaults: SCRAM-SHA-512, SASL_SSL. Same env vars as Helm chart and data-ingestion.
    */
   public static void addAuthenticationFromEnv(Properties properties) {
-    String username = System.getenv("AKTO_KAFKA_USERNAME");
-    String password = System.getenv("AKTO_KAFKA_PASSWORD");
+    String username = SecretUtils.readSecret("AKTO_KAFKA_USERNAME");
+    String password = SecretUtils.readSecret("AKTO_KAFKA_PASSWORD");
     if (username == null || username.isEmpty() || password == null || password.isEmpty()) {
       return;
     }

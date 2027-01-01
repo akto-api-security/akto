@@ -33,6 +33,7 @@ import com.akto.proto.generated.threat_detection.message.sample_request.v1.Schem
 import com.akto.proto.http_response_param.v1.HttpResponseParam;
 import com.akto.proto.http_response_param.v1.StringList;
 import com.akto.threat.detection.constants.RedisKeyInfo;
+import com.akto.util.SecretUtils;
 
 public class Utils {
 
@@ -201,7 +202,7 @@ public class Utils {
 
     public static Map<String, List<String>> buildHeaders() {
         Map<String, List<String>> headers = new HashMap<>();
-        headers.put("Authorization", Collections.singletonList("Bearer " + System.getenv("AKTO_THREAT_PROTECTION_BACKEND_TOKEN")));
+        headers.put("Authorization", Collections.singletonList("Bearer " + SecretUtils.readSecret("AKTO_THREAT_PROTECTION_BACKEND_TOKEN")));
         return headers;
     }
 

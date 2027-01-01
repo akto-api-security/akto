@@ -49,6 +49,7 @@ import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
 import com.akto.dto.billing.FeatureAccess;
 import com.akto.dto.billing.Organization;
+import com.akto.util.SecretUtils;
 
 public class Main {
 
@@ -347,7 +348,7 @@ public class Main {
     if (isHybridDeployment) {
       waitForThreatDetectionFeatureAccess();
     } else {
-      DaoInit.init(new ConnectionString(System.getenv("AKTO_MONGO_CONN")));
+      DaoInit.init(new ConnectionString(SecretUtils.readSecret("AKTO_MONGO_CONN")));
     }
   }
 

@@ -26,6 +26,7 @@ import com.akto.dto.threat_detection.ApiHitCountInfo;
 import com.akto.dto.type.SingleTypeInfo;
 import com.akto.log.LoggerMaker;
 import com.akto.log.LoggerMaker.LogDb;
+import com.akto.util.SecretUtils;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -88,7 +89,7 @@ public class ClientActor extends DataActor {
 
     /** Parses {@code accountId} from JWT in env {@code DATABASE_ABSTRACTOR_SERVICE_TOKEN}; {@code null} if unset or invalid. */
     public static Integer getAbstractorAccountIdFromEnvOrNull() {
-        String token = System.getenv("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
+        String token = SecretUtils.readSecret("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
         if (token == null || token.isEmpty()) {
             return null;
         }
@@ -1374,7 +1375,7 @@ public class ClientActor extends DataActor {
         if (System.getProperty("DATABASE_ABSTRACTOR_SERVICE_TOKEN") != null) {
             return System.getProperty("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
         }
-        return System.getenv("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
+        return SecretUtils.readSecret("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
     }
 
     // Called from Main's static init to record which scope this service should exchange for.

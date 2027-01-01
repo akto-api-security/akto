@@ -2521,7 +2521,7 @@ public class InitializerListener implements ServletContextListener {
 
         logger.debug("context initialized");
 
-        String mongoURI = System.getenv("AKTO_MONGO_CONN");
+        String mongoURI = SecretUtils.readSecret("AKTO_MONGO_CONN");
         logger.debug("MONGO URI " + mongoURI);
 
         try {

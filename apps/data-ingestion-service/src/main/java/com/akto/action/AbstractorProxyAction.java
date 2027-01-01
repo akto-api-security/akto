@@ -6,6 +6,7 @@ import com.akto.gateway.GuardrailsClient;
 import com.akto.log.LoggerMaker;
 import com.akto.testing.ApiExecutor;
 import com.akto.utils.OperationalAlerts;
+import com.akto.util.SecretUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensymphony.xwork2.Action;
 import com.opensymphony.xwork2.ActionSupport;
@@ -47,7 +48,7 @@ public class AbstractorProxyAction extends ActionSupport implements ServletReque
     private static final ObjectMapper objectMapper = new ObjectMapper();
 
     private static final String ABSTRACTOR_URL = buildAbstractorUrl();
-    private static final String ABSTRACTOR_TOKEN = System.getenv("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
+    private static final String ABSTRACTOR_TOKEN = SecretUtils.readSecret("DATABASE_ABSTRACTOR_SERVICE_TOKEN");
 
     private String subpath;
     private HttpServletRequest servletRequest;

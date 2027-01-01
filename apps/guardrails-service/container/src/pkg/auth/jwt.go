@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/akto-api-security/akto-endpoint-shield/utils"
 	"go.uber.org/zap"
 )
 
@@ -21,8 +21,8 @@ var (
 )
 
 // GetDatabaseAbstractorServiceToken returns the exchanged (scoped) token if InitModuleType
-// obtained one, otherwise falls back to the raw DATABASE_ABSTRACTOR_SERVICE_TOKEN env
-// variable — a legacy/unscoped token keeps working exactly as before.
+// obtained one, otherwise falls back to the raw DATABASE_ABSTRACTOR_SERVICE_TOKEN (env
+// variable or mounted file) — a legacy/unscoped token keeps working exactly as before.
 func GetDatabaseAbstractorServiceToken() string {
 	exchangedTokenMu.RLock()
 	token := exchangedAuthToken
@@ -30,7 +30,7 @@ func GetDatabaseAbstractorServiceToken() string {
 	if token != "" {
 		return token
 	}
-	return os.Getenv("DATABASE_ABSTRACTOR_SERVICE_TOKEN")
+	return utils.ReadSecret("DATABASE_ABSTRACTOR_SERVICE_TOKEN")
 }
 
 // InitModuleType trades the raw provisioned token for one scoped to moduleType, if the raw

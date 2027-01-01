@@ -4,6 +4,7 @@ import com.akto.log.LoggerMaker;
 import com.akto.dao.context.Context;
 import com.akto.dto.IngestDataBatch;
 import com.akto.kafka.Kafka;
+import com.akto.util.SecretUtils;
 import com.mongodb.BasicDBObject;
 
 public class KafkaUtils {
@@ -23,8 +24,8 @@ public class KafkaUtils {
         String kafkaBrokerUrl = System.getenv().getOrDefault("AKTO_KAFKA_BROKER_URL", "localhost:29092");
         int batchSize = Integer.parseInt(System.getenv().getOrDefault("AKTO_KAFKA_PRODUCER_BATCH_SIZE", "100"));
         int kafkaLingerMS = Integer.parseInt(System.getenv().getOrDefault("AKTO_KAFKA_PRODUCER_LINGER_MS", "10"));
-        String kafkaUsername = System.getenv("AKTO_KAFKA_USERNAME");
-        String kafkaPassword = System.getenv("AKTO_KAFKA_PASSWORD");
+        String kafkaUsername = SecretUtils.readSecret("AKTO_KAFKA_USERNAME");
+        String kafkaPassword = SecretUtils.readSecret("AKTO_KAFKA_PASSWORD");
         String kafkaSaslMechanism = System.getenv().getOrDefault("AKTO_KAFKA_SASL_MECHANISM", "PLAIN");
         kafkaProducer = new Kafka(kafkaBrokerUrl, kafkaLingerMS, batchSize, kafkaUsername, kafkaPassword, kafkaSaslMechanism, LoggerMaker.LogDb.DATA_INGESTION);
 
