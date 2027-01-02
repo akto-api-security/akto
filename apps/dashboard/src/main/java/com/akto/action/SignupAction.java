@@ -444,6 +444,12 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
             code = "Password can't be empty";
             return ERROR.toUpperCase();
         }
+        // Email/password signup never proves the caller owns the mailbox. In SaaS only a signed invitation
+        // (sent to that address) may create a user here; everyone else must sign up through SSO.
+        if (InitializerListener.isSaas && StringUtils.isEmpty(invitationCode)) {
+            code = "Signup requires an invitation. Please sign in with SSO.";
+            return ERROR.toUpperCase();
+        }
         int invitedToAccountId = 0;
         String inviteeRole = null;
         this.scopeRoleMapping = null;
@@ -1733,7 +1739,8 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
                     }
                     com.akto.util.OrganizationInfo matchedOrgInfo = null;
 
-                    if (userDomain != null) {
+                    // An email/password signup has not verified the mailbox, so its domain must never join an organization
+                    if (userDomain != null && !"email".equals(method)) {
                         logger.info("[createUserAndRedirect] Searching for existing organizations with matching domain using cache");
 
                             logger.info("[createUserAndRedirect] Cache populated with " + OrganizationCache.getCacheSize() + " organizations");
