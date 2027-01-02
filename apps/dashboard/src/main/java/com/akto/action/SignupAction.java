@@ -446,7 +446,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         }
         // Email/password signup never proves the caller owns the mailbox. In SaaS only a signed invitation
         // (sent to that address) may create a user here; everyone else must sign up through SSO.
-        if (DashboardMode.isSaasDeployment() && StringUtils.isEmpty(invitationCode)) {
+        if (InitializerListener.isSaas && StringUtils.isEmpty(invitationCode)) {
             code = "Signup requires an invitation. Please sign in with SSO.";
             return ERROR.toUpperCase();
         }
