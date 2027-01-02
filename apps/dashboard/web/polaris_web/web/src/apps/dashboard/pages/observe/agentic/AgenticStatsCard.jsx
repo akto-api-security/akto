@@ -73,7 +73,7 @@ export default function AgenticStatsCard({
             <VerticalStack gap={bodyGap}>
                 <HorizontalStack gap="1" blockAlign="center">
                     <Text variant="headingSm" fontWeight="semibold">{title}</Text>
-                    <InfoTooltipIcon content={titleTooltip} />
+                    <InfoTooltipIcon content={titleTooltip} filled />
                 </HorizontalStack>
                 {/* wrap={false}: in a narrow card (e.g. the 280px Endpoints column) the value
                     plus a 160px sparkline overflowed and the chart dropped to a second line. */}
@@ -91,6 +91,7 @@ export default function AgenticStatsCard({
                             width={sparklineWidth}
                             labels={sparklineLabels}
                             enableHover
+                            hideWhenEmpty
                         />
                     )}
                 </HorizontalStack>

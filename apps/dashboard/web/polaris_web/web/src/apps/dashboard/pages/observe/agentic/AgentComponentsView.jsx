@@ -311,7 +311,7 @@ function ConfigViolationsView({ configRows = [] }) {
 
 // ── Main view ─────────────────────────────────────────────────────────────────
 
-export default function AgentComponentsView({ asset, onNavChange, onNavigateToAsset, configViolations = null, configRows = [] }) {
+export default function AgentComponentsView({ asset, onNavChange, onNavigateToAsset, onTotalChange, configViolations = null, configRows = [] }) {
     const [view,          setView]          = useState("list");
     const [selectedMcp,   setSelectedMcp]   = useState(null);
     const [selectedTool,  setSelectedTool]  = useState(null);
@@ -449,6 +449,9 @@ export default function AgentComponentsView({ asset, onNavChange, onNavigateToAs
             defaultColDef={GRID_DEFAULT_COL}
             onServerFetch={onServerFetch}
             serverSideRowModel
+            onModelUpdated={({ api }) => {
+                if (api.paginationIsLastPageFound()) onTotalChange?.(api.paginationGetRowCount());
+            }}
             getRowId={getComponentRowId}
             pinnedTopRowData={configRow ? [configRow] : undefined}
             onRowClicked={handleListRowClick}

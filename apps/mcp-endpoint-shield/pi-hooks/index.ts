@@ -371,6 +371,27 @@ function lastAssistantText(messages: unknown[]): { text: string; stopReason: str
 	return { text: "", stopReason: "stop" };
 }
 
+/** Token usage of each model call in a run. pi's `input` excludes cached tokens. */
+function modelCalls(messages: unknown[]): Record<string, unknown>[] {
+	return (messages as any[])
+		.filter((m) => m?.role === "assistant" && m.usage?.totalTokens > 0)
+		.map((m) => {
+			const call: Record<string, unknown> = {
+				callId: m.responseId ?? String(m.timestamp),
+				model: m.responseModel ?? m.model,
+				inputTokens: m.usage.input,
+				cacheReadTokens: m.usage.cacheRead,
+				cacheWriteTokens: m.usage.cacheWrite,
+				cacheWrite1hTokens: m.usage.cacheWrite1h ?? 0,
+				outputTokens: m.usage.output,
+			};
+			// pi's own price for the call, in USD. 0 when pi has no price for the model: mini-runtime prices it then.
+			const cost = m.usage.cost?.total;
+			if (typeof cost === "number" && cost > 0) call.costUsd = cost;
+			return call;
+		});
+}
+
 /** Replace `target`'s keys with `source`'s, so the tool runs with exactly the rewritten args. */
 function replaceInPlace(target: Record<string, unknown>, source: Record<string, unknown>): void {
 	for (const key of Object.keys(target)) {
@@ -575,6 +596,7 @@ export default function (pi: ExtensionAPI) {
 					...sessionFields(ctx),
 					prompt: lastPrompt,
 					response: text,
+					calls: modelCalls(event.messages as unknown[]),
 					status: stopReason === "stop" || stopReason === "length" ? "done" : stopReason,
 					hook_event_name: "Stop",
 				},

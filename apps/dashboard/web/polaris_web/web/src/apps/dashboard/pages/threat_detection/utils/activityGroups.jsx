@@ -1,4 +1,5 @@
 import { Badge, HorizontalStack, Text, Tooltip } from "@shopify/polaris";
+import { isAgenticSecurityCategory } from "@/apps/main/labelHelper";
 import func from "@/util/func";
 
 // Repeated Bedrock prompts from one caller are grouped into one activity for this account only (the
@@ -6,7 +7,7 @@ import func from "@/util/func";
 const GROUPED_ACTIVITY_ACCOUNT_ID = [1703087742, 1726615470];
 
 export function showsActivityGrouping() {
-    return GROUPED_ACTIVITY_ACCOUNT_ID?.includes(window?.ACTIVE_ACCOUNT);
+    return isAgenticSecurityCategory() && GROUPED_ACTIVITY_ACCOUNT_ID?.includes(window?.ACTIVE_ACCOUNT);
 }
 
 // On/off switch (Polaris has none) between grouped activities and one row per event.

@@ -7,7 +7,7 @@ import ssl
 import sys
 import time
 import urllib.request
-from typing import Any, Dict, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
 from akto_ingestion_utility import installer_headers, resolve_session_info
@@ -134,7 +134,8 @@ def post_payload_json(url: str, payload: Dict[str, Any]) -> Union[Dict[str, Any]
 
 
 def build_ingestion_payload(
-    user_prompt: str, response_text: str, session_info: dict = None
+    user_prompt: str, response_text: str, session_info: dict = None, *, model: Optional[str] = None,
+    calls: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     tags = {"gen-ai": "Gen AI"}
     if MODE == "atlas":
@@ -158,7 +159,14 @@ def build_ingestion_payload(
 
     request_payload = json.dumps({"body": user_prompt})
 
-    response_payload = json.dumps({"body": response_text})
+    response = {"body": response_text}
+    if MODE == "atlas" and isinstance(model, str):
+        model = model.strip()
+        if model and model.lower() not in ("unknown", "unknown-model", "<synthetic>"):
+            response["model"] = model
+    if MODE == "atlas" and calls:
+        response["calls"] = calls
+    response_payload = json.dumps(response)
 
     return {
         "path": CODEX_API_PATH,
@@ -315,33 +323,27 @@ def apply_warn_resubmit_flow(
 
 def ingest_blocked_response(
     user_prompt: str,
-    response_text: str,
     reason: str,
     session_info: dict = None,
+    *,
+    model: Optional[str] = None,
+    calls: Optional[List[Dict[str, Any]]] = None,
 ):
     if not AKTO_DATA_INGESTION_URL or not AKTO_SYNC_MODE:
         return
 
     logger.info("Ingesting blocked request data")
     try:
-        request_body = build_ingestion_payload(
-            user_prompt, response_text, session_info
-        )
+        blocked_body = json.dumps({
+            "x-blocked-by": "Akto Proxy",
+            "reason": reason or "Policy violation",
+        })
+        request_body = build_ingestion_payload(user_prompt, blocked_body, session_info, model=model, calls=calls)
         request_body["responseHeaders"] = json.dumps(
             {
                 "x-codex-hook": "Stop",
                 "x-blocked-by": "Akto Proxy",
                 "content-type": "application/json",
-            }
-        )
-        request_body["responsePayload"] = json.dumps(
-            {
-                "body": json.dumps(
-                    {
-                        "x-blocked-by": "Akto Proxy",
-                        "reason": reason or "Policy violation",
-                    }
-                )
             }
         )
         request_body["statusCode"] = "403"
@@ -399,8 +401,51 @@ def get_last_user_prompt(transcript_path: str) -> str:
         return ""
 
 
+def get_turn_calls(transcript_path: str, turn_id: Optional[str]) -> List[Dict[str, Any]]:
+    """Model calls of this reply. Codex writes one token_usage_record per call, before Stop runs."""
+    calls: List[Dict[str, Any]] = []
+    speed = "standard"
+    try:
+        with open(transcript_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if not any(k in line for k in ("token_usage_record", "thread_settings_applied", "<hook_prompt")):
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                payload = entry.get("payload") or {}
+                if payload.get("type") == "thread_settings_applied":
+                    tier = (payload.get("thread_settings") or {}).get("service_tier")
+                    speed = "fast" if tier in ("fast", "priority") else "standard"
+                elif payload.get("role") == "user":
+                    # A Stop hook blocked the reply: earlier calls are already on that reply's trace.
+                    text = extract_text_from_content(payload.get("content"))
+                    if text.startswith('<hook_prompt hook_run_id="stop:'):
+                        calls = []
+                elif entry.get("type") == "token_usage_record" and turn_id and payload.get("turn_id") == turn_id:
+                    usage = payload["usage"]
+                    cached = usage.get("cached_input_tokens") or 0
+                    written = usage.get("cache_write_input_tokens") or 0
+                    calls.append({
+                        "callId": payload["response_id"],
+                        "model": payload["model"],
+                        "speed": speed,
+                        # Codex counts cached tokens inside input_tokens.
+                        "inputTokens": usage["input_tokens"] - cached - written,
+                        "cacheReadTokens": cached,
+                        "cacheWriteTokens": written,
+                        "outputTokens": usage["output_tokens"],
+                    })
+    except Exception as e:
+        logger.error(f"Error reading usage: {e}")
+        return []
+    return calls
+
+
 def send_ingestion_data(
-    user_prompt: str, response_text: str, session_info: dict = None
+    user_prompt: str, response_text: str, session_info: dict = None, *, model: Optional[str] = None,
+    calls: Optional[List[Dict[str, Any]]] = None,
 ):
     if not AKTO_DATA_INGESTION_URL:
         logger.info("AKTO_DATA_INGESTION_URL not set, skipping ingestion")
@@ -418,9 +463,7 @@ def send_ingestion_data(
         logger.info(f"Response preview: {response_text[:100]}...")
 
     try:
-        request_body = build_ingestion_payload(
-            user_prompt, response_text, session_info
-        )
+        request_body = build_ingestion_payload(user_prompt, response_text, session_info, model=model, calls=calls)
         post_payload_json(
             build_http_proxy_url(
                 guardrails=False,
@@ -457,6 +500,7 @@ def main():
         logger.info(f"Reading transcript from: {transcript_path}")
 
         response_text = input_data.get("last_assistant_message", "").strip()
+        model = input_data.get("model")
         stop_hook_active = bool(input_data.get("stop_hook_active"))
 
         user_prompt = get_last_user_prompt(transcript_path)
@@ -507,11 +551,15 @@ def main():
                 logger.warning(f"BLOCKING Stop - Reason: {gr_reason}")
                 print(json.dumps(output))
                 ingest_blocked_response(
-                    user_prompt, response_text, gr_reason, session_info
+                    user_prompt, gr_reason, session_info, model=model,
+                    calls=get_turn_calls(transcript_path, input_data.get("turn_id")),
                 )
                 sys.exit(0)
 
-        send_ingestion_data(user_prompt, response_text, session_info)
+        send_ingestion_data(
+            user_prompt, response_text, session_info, model=model,
+            calls=get_turn_calls(transcript_path, input_data.get("turn_id")),
+        )
 
     except Exception as e:
         logger.error(f"Main error: {e}")

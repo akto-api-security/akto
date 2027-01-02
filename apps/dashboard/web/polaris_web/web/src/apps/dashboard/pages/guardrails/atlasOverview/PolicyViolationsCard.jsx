@@ -27,6 +27,7 @@ function buildPolicyRows(policies) {
 
 function policyFilters(policy) {
     if (policy.misconfigured) return { eventStatus: ACTIVITY_TAB.MISCONFIGURED_SETTINGS };
+    if (policy.name === 'VulnerableInstalledApps') return { eventStatus: 'vulnerable_apps', latestAttack: policy.name };
     if (policy.skill) return { eventStatus: ACTIVITY_TAB.SKILLS_EVALUATIONS, latestAttack: policy.name };
     return { latestAttack: policy.name };
 }

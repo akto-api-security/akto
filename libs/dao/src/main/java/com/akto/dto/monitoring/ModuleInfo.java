@@ -20,6 +20,9 @@ public class ModuleInfo {
     public static final String CURRENT_VERSION = "currentVersion";
     private String currentVersion;
     private String id;//UUID
+    public static final String AGENT_DESCRIPTION = "agentDescription";
+    @Getter @Setter
+    private String agentDescription;
     public static final String STARTED_TS = "startedTs";
     private int startedTs;
     public static final String LAST_HEARTBEAT_RECEIVED = "lastHeartbeatReceived";

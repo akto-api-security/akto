@@ -10,8 +10,14 @@ function SmoothAreaChart({
     width = "150",
     labels = [],
     enableHover = false,
+    hideWhenEmpty = false,
 }) {
+    if (hideWhenEmpty && !tickPositions?.some(value => value > 0)) {
+        return null;
+    }
+
     const safe = tickPositions && tickPositions.length ? tickPositions : [0];
+    const showSinglePoint = enableHover && tickPositions?.length === 1;
     const min = Math.min(...safe);
     const max = Math.max(...safe);
     const pad = (max - min) * 0.2 || 1;
@@ -72,10 +78,11 @@ function SmoothAreaChart({
                         ],
                     },
                 lineWidth: color ? 2 : 0,
-                marker: { enabled: false },
+                // A one-bucket range has no line segment. Show its real point so it can be hovered.
+                marker: { enabled: showSinglePoint },
                 states: { hover: { enabled: enableHover, lineWidth: 2 } },
                 enableMouseTracking: enableHover,
-                stickyTracking: false,
+                stickyTracking: showSinglePoint,
             },
         },
         exporting: { enabled: false },

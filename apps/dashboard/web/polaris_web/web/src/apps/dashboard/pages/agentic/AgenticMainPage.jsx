@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Page, VerticalStack, HorizontalStack } from '@shopify/polaris';
+import { Box, Page, VerticalStack } from '@shopify/polaris';
 import AgenticWelcomeHeader from './components/AgenticWelcomeHeader';
 import AgenticSearchInput from './components/AgenticSearchInput';
 import AgenticSuggestions from './components/AgenticSuggestions';
@@ -27,16 +27,15 @@ function AgenticMainPage() {
     const [showHistoryModal, setShowHistoryModal] = useState(false);
     const [historyItems, setHistoryItems] = useState([]);
 
+    const [recentFailed, setRecentFailed] = useState(false);
+    const [retryKey, setRetryKey] = useState(0);
+
     const showConversation = Boolean(activeConversationId) || newConversationQuery !== null;
 
     const handleSearchSubmit = useCallback((query) => {
+        setSearchValue('');
         setNewConversationQuery(query);
     }, []);
-
-    const handleSuggestionClick = useCallback((suggestion) => {
-        setSearchValue(suggestion);
-        handleSearchSubmit(suggestion);
-    }, [handleSearchSubmit]);
 
     const handleHistoryClick = useCallback((conversationId) => {
         setNewConversationQuery(null);
@@ -60,24 +59,22 @@ function AgenticMainPage() {
     }, []);
 
     // Only feeds the 3 recent-history cards; the full paged/searchable list lives in AgenticHistoryModal
-    const loadRecentHistory = useCallback(async () => {
-        try {
-            const conversations = await getConversationsList(3, "");
+    useEffect(() => {
+        if (showConversation || showHistoryModal) return;
+        let cancelled = false;
+        getConversationsList(3, '').then(conversations => {
+            if (cancelled) return;
             const sortedHistory = [...(conversations?.history || [])].sort((a, b) => b.lastUpdatedAt - a.lastUpdatedAt);
             setHistoryItems(sortedHistory.map(item => ({
                 ...item,
                 id: item._id?._id || item._id
             })));
-        } catch (error) {
-            console.error('Error loading conversation history:', error);
-            setHistoryItems([]);
-        }
-    }, []);
-
-    useEffect(() => {
-        if (showConversation) return;
-        loadRecentHistory();
-    }, [showConversation, showHistoryModal, loadRecentHistory]);
+            setRecentFailed(false);
+        }).catch(() => {
+            if (!cancelled) setRecentFailed(true);
+        });
+        return () => { cancelled = true; };
+    }, [showConversation, showHistoryModal, retryKey]);
 
     // If conversation is active, show the conversation page
     if (showConversation) {
@@ -95,8 +92,7 @@ function AgenticMainPage() {
 
     return (
         <Page id="agentic-main-page" fullWidth>
-            <div style={{height: '100vh', display: 'flex', justifyContent: 'center'}}>
-            <HorizontalStack align="center" blockAlign="center">
+            <Box style={{ minHeight: '100vh', display: 'grid', alignItems: 'center', maxWidth: 550, margin: '0 auto', gridTemplateColumns: 'minmax(0, 1fr)' }}>
                 <VerticalStack gap="16" align="center">
                     <VerticalStack gap={"8"}>
                         <AgenticWelcomeHeader username={username} />
@@ -107,17 +103,19 @@ function AgenticMainPage() {
                             {...(canChat ? {} : { disabled: true, placeholder: NO_PERMISSION_REASON })}
                         />
                         <AgenticSuggestions
-                            onSuggestionClick={handleSuggestionClick}
+                            onSuggestionClick={handleSearchSubmit}
                             hide={searchValue.trim().length > 0 || !canChat}
                         />
                     </VerticalStack>    
                     <AgenticHistoryCards
+                        loadFailed={recentFailed}
+                        onRetry={() => setRetryKey(k => k + 1)}
                         historyItems={historyItems.slice(0, 3)}
                         onHistoryClick={handleHistoryClick}
                         onViewAllClick={handleViewAllClick}
                     />
                 </VerticalStack>
-            </HorizontalStack>
+            </Box>
             {/* History Modal */}
             <AgenticHistoryModal
                 isOpen={showHistoryModal}
@@ -127,7 +125,6 @@ function AgenticMainPage() {
                     setHistoryItems(prev => prev.filter(item => item.id !== conversationId));
                 }}
             />
-            </div>
         </Page>
     
     );

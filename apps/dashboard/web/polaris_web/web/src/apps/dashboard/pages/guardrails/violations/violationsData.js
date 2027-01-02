@@ -44,6 +44,21 @@ function _parseJson(str) {
     try { return JSON.parse(str); } catch { return null; }
 }
 
+// Response-side reports append the validator verdict after the upstream body.
+// Match the gateway's splitBlockReasonSuffix and leave other multiline bodies intact.
+export function parseActivityResponse(raw) {
+    const text = typeof raw === "string" ? raw : "";
+    const separator = text.lastIndexOf("\n\n");
+    if (separator !== -1) {
+        const verdict = _parseJson(text.slice(separator + 2));
+        if (verdict?.error?.data?.blocked_by === "policy_validator") {
+            return { resp: verdict, responseText: text.slice(0, separator) };
+        }
+    }
+    const resp = _parseJson(text);
+    return { resp, responseText: resp?.error ? "" : text };
+}
+
 // Some events capture only the raw request body (e.g. {"messages":[...]}) instead of the
 // {requestPayload, responsePayload, ...} envelope - that body itself is the request.
 function _isBareRequestBody(outer) {
@@ -127,7 +142,7 @@ export function parseAktoPayload(payloadStr) {
         const reqStr = outer.requestPayload || outer.request_body;
         const respStr = outer.responsePayload || outer.response_body;
         const req = reqStr ? safeJson(reqStr) : (_isBareRequestBody(outer) ? outer : null);
-        const resp = respStr ? safeJson(respStr) : null;
+        const { resp } = parseActivityResponse(respStr);
         return { req, resp, raw: outer };
     } catch {
         return {};
@@ -266,8 +281,8 @@ export function parseConfigEvidence(evidence, ruleViolated) {
     return { field, value };
 }
 
-function _extractGuardrailReason(resp, req) {
-    const respReason = resp?.error?.data?.reason || resp?.error?.message || resp?.message || resp?.reason;
+function _extractGuardrailReason(resp, req, message) {
+    const respReason = resp?.error?.data?.reason || message || resp?.reason;
     if (respReason) {
         const match = String(respReason).match(/static-policy-check\s+([^\s.]+)/i);
         return match ? `Static policy ${match[1]} matched` : String(respReason);
@@ -290,15 +305,22 @@ export function buildFallbackDetail(row) {
     let guardrailReason = null;
     let skillName = null;
 
+    const meta = _parseJson(row.metadata) || {};
+    const parsedPayload = _parseAktoOuter(row.payload);
+    const outer = parsedPayload || {};
+    const req = _requestFromOuter(outer);
+    const { resp, responseText } = parseActivityResponse(outer.responsePayload || outer.response_body);
+    const data = resp?.error?.data;
+    const behaviour = row.behaviourRaw || data?.behaviour || meta.behaviour || meta.nbehaviour || row.action || undefined;
+    const passive = ["alert", "mask"].includes(String(behaviour).trim().toLowerCase());
+    // Historical policy events copied the configured refusal even when no block occurred.
+    // Exclude it from both the Message field and the fallback detection reason.
+    const message = passive && data?.blocked_by === "policy_validator"
+        ? undefined : resp?.error?.message || resp?.message || undefined;
+
     if (row.payload) {
-        const outer = _parseAktoOuter(row.payload);
-
-        if (outer) {
-            // Standard Akto payload: {requestPayload, responsePayload, ...}
-            const req = _requestFromOuter(outer);
-            const resp = _parseJson(outer.responsePayload);
-
-            guardrailReason = _extractGuardrailReason(resp, req);
+        if (parsedPayload) {
+            guardrailReason = _extractGuardrailReason(resp, req, message);
 
             // Chat session: messages from requestPayload (Claude API / MCP format)
             if (row.type === "Prompt") {
@@ -391,12 +413,8 @@ export function buildFallbackDetail(row) {
     // requestPayload.body; Skill & Config (and anything else) show the evidence field —
     // requestPayload.evidence for Config, responsePayload.evidence for Skill — plus
     // metadata.reason and the policy name.
-    const meta = _parseJson(row.metadata) || {};
     const metaOverview = meta.overview || _metaField(row.metadata, "overview");
     const metaRemediation = meta.remediation || _metaField(row.metadata, "remediation");
-    const outer = _parseAktoOuter(row.payload) || {};
-    const req = _requestFromOuter(outer);
-    const resp = _parseJson(outer.responsePayload);
 
     // metadata.reason is often empty — fall back to the guardrail's own explanation
     // extracted from the response payload (resp.error.data.reason, etc.) so the trigger
@@ -435,11 +453,10 @@ export function buildFallbackDetail(row) {
         return phrases.length > 0 ? phrases : undefined;
     };
     // The evidence can sit in the response instead (e.g. a tool whose output carried the PII): then show that side too.
-    const responseText = typeof outer.responsePayload === "string" ? outer.responsePayload : "";
     // Shown whenever the upstream response was captured; a request-side verdict's response is only
     // the block envelope, already rendered as Behaviour/Blocked By/Reason. The evidence line only
     // drives highlighting, since its async enrichment can be missing.
-    const showsResponseBody = !!responseText && !resp?.error
+    const showsResponseBody = !!responseText
         && (isEndpointSecurityCategory() || isAgenticSecurityCategory()) && row.type !== "Config" && row.type !== "Vulnerability";
     const responseEvidence = showsResponseBody
         ? buildEvidenceVulnerabilitySegments(row.evidenceLine, "", responseText).map((segment) => segment.phrase)
@@ -495,11 +512,12 @@ export function buildFallbackDetail(row) {
                 highlights: row.type === "Config" ? (fileHighlights || undefined) : evidenceHighlights(promptBody),
                 responseBody: showsResponseBody ? responseText : undefined,
                 responseHighlights: responseEvidence.length > 0 ? responseEvidence : undefined,
-                behaviour: row.behaviourRaw || meta.behaviour || meta.nbehaviour || row.action || undefined,
+                behaviour,
+                passive,
                 blockedAt: resp?.error?.data?.blocked_at || row.detected || undefined,
                 blockedBy: resp?.error?.data?.blocked_by || policyName || undefined,
                 reason: reason || undefined,
-                message: resp?.error?.message || resp?.message || undefined,
+                message,
             };
         })(),
         overview: (row.type === "Config" || row.type === "Vulnerability") ? (metaOverview || undefined) : undefined,

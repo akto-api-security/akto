@@ -17,6 +17,7 @@ import com.akto.threat.backend.service.MaliciousEventService;
 import com.akto.threat.backend.service.ThreatActorService;
 import com.akto.threat.backend.service.ThreatApiService;
 import com.akto.threat.backend.tasks.FlushMessagesToDB;
+import com.akto.threat.backend.tasks.ElasticForwarder;
 import com.akto.threat.backend.tasks.QRadarForwarder;
 import com.akto.threat.backend.tasks.SentinelForwarder;
 import com.akto.threat.backend.cron.PercentilesCron;
@@ -90,6 +91,7 @@ public class Main {
 
     QRadarForwarder.start(threatProtectionMongo);
     SentinelForwarder.start(threatProtectionMongo);
+    ElasticForwarder.start(threatProtectionMongo);
     new FlushMessagesToDB(internalKafkaConfig, threatProtectionMongo).run();
 
     MaliciousEventService maliciousEventService =

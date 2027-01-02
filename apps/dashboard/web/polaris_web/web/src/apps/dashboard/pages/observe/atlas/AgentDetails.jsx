@@ -217,6 +217,55 @@ const getAppStatusComp = (vuln, cves) => {
 const VERDICT_TTL_MS = 10 * 60 * 1000;
 const verdictCache = new Map(); // "name#version" -> { vuln, at }
 
+function AgentDescription({ agent, onSave, readOnly }) {
+    const description = agent._moduleData?.agentDescription || "";
+    const [draft, setDraft] = useState(description);
+    const [editing, setEditing] = useState(false);
+    const saving = useRef(false);
+
+    const save = async () => {
+        if (saving.current) return;
+        setEditing(false);
+        const value = draft.trim();
+        if (value === description) return;
+        saving.current = true;
+        try {
+            await onSave(agent.agentId, value);
+            func.setToast(true, false, "Description saved");
+        } catch {
+            func.setToast(true, true, "Could not save description");
+            setEditing(true);
+        } finally {
+            saving.current = false;
+        }
+    };
+
+    if (readOnly) return <Text as="span">{description}</Text>;
+    if (editing) {
+        return (
+            <InlineEditableText
+                textValue={draft}
+                setTextValue={setDraft}
+                handleSaveClick={save}
+                setIsEditing={setEditing}
+                placeholder="Add a brief description"
+                maxLength={64}
+            />
+        );
+    }
+    return (
+        <Button plain removeUnderline onClick={() => {
+            if (saving.current) return;
+            setDraft(description);
+            setEditing(true);
+        }} textAlign="left">
+            <Text as="span" variant="bodyMd" color={description ? "subdued" : undefined} alignment="start">
+                {description || "Add description"}
+            </Text>
+        </Button>
+    );
+}
+
 function AgentDetails({
     show,
     setShow,
@@ -224,6 +273,7 @@ function AgentDetails({
     allCollections,
     allowedEnvFields,
     onSaveEnv,
+    onSaveDescription,
     startTimestamp,
     endTimestamp,
 }) {
@@ -250,9 +300,6 @@ function AgentDetails({
     const [levelPopoverActive, setLevelPopoverActive] = useState(false);
     // Lets the failure banner open the Logs tab (see LayoutWithTabs selectedTabId).
     const [selectedTab, setSelectedTab] = useState({ id: null, nonce: 0 });
-    const [description, setDescription] = useState("");
-    const [isEditingDescription, setIsEditingDescription] = useState(false);
-    const [editableDescription, setEditableDescription] = useState("");
     const [appVulnerabilities, setAppVulnerabilities] = useState({}); // "name#version" -> InstalledAppVulnerability
     const [appVulnLoading, setAppVulnLoading] = useState(false);
     const appVulnRequestedRef = useRef(false); // the apps of this device were asked for already, so visiting the tab again does not ask again
@@ -379,12 +426,6 @@ function AgentDetails({
         }
     }, [selectedAgent, startTimestamp, endTimestamp]);
 
-    const handleSaveDescription = useCallback(() => {
-        setDescription(editableDescription);
-        setIsEditingDescription(false);
-        func.setToast(true, false, "Description saved");
-    }, [editableDescription]);
-
     // Reset state when agent changes and fetch data for the default first tab (MCP Servers).
     useEffect(() => {
         if (!selectedAgent || !show) {
@@ -413,9 +454,6 @@ function AgentDetails({
         setMinLevel('');
         minLevelRef.current = '';
         setSelectedTab({ id: null, nonce: 0 });
-        setDescription("");
-        setEditableDescription("");
-        setIsEditingDescription(false);
         setAppVulnerabilities({});
         setAppVulnLoading(false);
         appVulnRequestedRef.current = false;
@@ -889,25 +927,12 @@ function AgentDetails({
                             </Box>
                         </HorizontalStack>
                         <Box maxWidth="32vw">
-                            {isEditingDescription ? (
-                                <InlineEditableText
-                                    textValue={editableDescription}
-                                    setTextValue={setEditableDescription}
-                                    handleSaveClick={handleSaveDescription}
-                                    setIsEditing={setIsEditingDescription}
-                                    placeholder="Add a brief description"
-                                    maxLength={64}
-                                />
-                            ) : (
-                                <Button plain removeUnderline onClick={() => {
-                                    setEditableDescription(description);
-                                    setIsEditingDescription(true);
-                                }} textAlign="left">
-                                    <Text as="span" variant="bodyMd" color={description ? "subdued" : undefined} alignment="start">
-                                        {description || "Add description"}
-                                    </Text>
-                                </Button>
-                            )}
+                            <AgentDescription
+                                key={selectedAgent.agentId}
+                                agent={selectedAgent}
+                                onSave={onSaveDescription}
+                                readOnly={!canCall('api/updateEndpointShieldDescription')}
+                            />
                         </Box>
                         <Box>
                             <HorizontalStack gap="2" align="start">

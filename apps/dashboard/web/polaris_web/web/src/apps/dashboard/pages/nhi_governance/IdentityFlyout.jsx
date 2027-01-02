@@ -84,7 +84,7 @@ export default function IdentityFlyout({ identity, show, onClose }) {
                 setTotal(count || 0);
                 setSeverityCounts(stats?.bySeverityOpen || {});
             })
-            .catch(() => { if (!cancelled) { setViolations([]); setTotal(0); } });
+            .catch(() => { if (!cancelled) { setViolations([]); } });
         return () => { cancelled = true; };
     }, [identity?.hexId]);
 

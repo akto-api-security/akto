@@ -47,7 +47,7 @@ function buildKpis(kpis, caseKpis, behaviourKpis, onOpenActivity) {
             value: formatCount(critical.count),
             sub: critical.oldestAgeSeconds !== undefined && critical.oldestAgeSeconds !== null ? `Oldest ${func.prettifyEpochDuration(Math.max(1, critical.oldestAgeSeconds))} ago` : "",
             critical: true,
-            onClick: () => onOpenActivity({ eventStatus: ACTIVITY_TAB.ACTIVE, severity: CRITICAL_SEVERITY }),
+            onClick: () => onOpenActivity({ eventStatus: ACTIVITY_TAB.ACTIVE, severity: CRITICAL_SEVERITY, overviewScope: "unassigned" }),
         },
         {
             label: "Blocked",
@@ -55,7 +55,7 @@ function buildKpis(kpis, caseKpis, behaviourKpis, onOpenActivity) {
             failed: behaviourKpis?.failed,
             value: formatCount(blocked.count),
             sub: blocked.sharePct !== undefined && blocked.sharePct !== null ? `${blocked.sharePct}% of all guardrail decisions` : "",
-            onClick: () => onOpenActivity(),
+            onClick: () => onOpenActivity({ overviewScope: "blocked" }),
         },
         {
             label: "Employees involved",

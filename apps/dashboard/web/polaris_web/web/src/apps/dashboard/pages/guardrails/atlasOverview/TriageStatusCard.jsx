@@ -34,7 +34,7 @@ export default function TriageStatusCard({ triage, onOpenActivity }) {
             {triage === null ? <SpinnerCentered height="200px" /> : triage?.failed ? <OverviewLoadError /> : (
                 <VerticalStack gap="5">
                     {statuses.map((status) => (
-                        <div key={status.key} onClick={() => onOpenActivity({ eventStatus: STATUS_EVENT_STATUS[status.key] })} style={{ cursor: "pointer" }}>
+                        <div key={status.key} onClick={() => onOpenActivity({ eventStatus: STATUS_EVENT_STATUS[status.key], overviewScope: ["ASSIGNED", "TICKETED"].includes(status.key) ? status.key.toLowerCase() : undefined })} style={{ cursor: "pointer" }}>
                             <VerticalStack gap="1">
                                 <HorizontalStack align="space-between">
                                     <Text variant="bodyMd">{status.label}</Text>
@@ -53,7 +53,7 @@ export default function TriageStatusCard({ triage, onOpenActivity }) {
                             <Text as="span" fontWeight="semibold">{`${hours} ${hours === 1 ? "hour" : "hours"}`}</Text>
                             {". "}
                             <Text as="span" fontWeight="semibold">
-                                <Link onClick={() => onOpenActivity({ eventStatus: ACTIVITY_TAB.ACTIVE, severity: CRITICAL_SEVERITY })} removeUnderline>Assign now</Link>
+                                <Link onClick={() => onOpenActivity({ eventStatus: ACTIVITY_TAB.ACTIVE, severity: CRITICAL_SEVERITY, overviewScope: "unassigned", before: Math.floor(Date.now() / 1000) - hours * 3600 })} removeUnderline>Assign now</Link>
                             </Text>
                         </CalloutStrip>
                     )}

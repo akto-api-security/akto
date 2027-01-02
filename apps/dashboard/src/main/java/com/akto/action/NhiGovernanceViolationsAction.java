@@ -2,6 +2,7 @@ package com.akto.action;
 
 import com.akto.dao.context.Context;
 import com.akto.dao.nhi_governance.NhiViolationDao;
+import com.akto.dao.nhi_governance.NhiPolicyDao;
 import com.akto.dao.JiraIntegrationDao;
 import com.akto.dto.nhi_governance.NhiViolation;
 import com.akto.dto.nhi_governance.NhiPolicy;
@@ -70,7 +71,19 @@ public class NhiGovernanceViolationsAction extends UserAction {
     @Setter private int limit;
     @Setter private String sortKey;
     @Setter private int sortOrder;      // 1 asc, -1 desc (Mongo convention)
-    @Setter private String queryValue;  // search on agentName / violationType
+    @Setter private String queryValue;
+    @Setter private String identityFilter;
+    @Setter private String assetFilter;
+    @Setter private String severityFilter;
+    @Setter private String policyFilter;
+
+    private static Bson policyNameMatch(String pattern) {
+        List<String> ids = new ArrayList<>();
+        for (NhiPolicy policy : NhiPolicyDao.instance.findAll(Filters.regex(NhiPolicy.POLICY_NAME, pattern, "i"))) {
+            ids.add(policy.getHexId());
+        }
+        return Filters.in(NhiViolation.POLICY_IDS, ids);
+    }
     @Setter private String status;      // tab filter: "Open" (!= Fixed) / "Fixed" / null-or-"All"
     @Setter private String identityId;  // hex id, for fetchViolationsByIdentity
     @Getter private long total;
@@ -118,7 +131,9 @@ public class NhiGovernanceViolationsAction extends UserAction {
     private static String mapSortField(String key) {
         if (key == null) return NhiViolation.DISCOVERED_AT;
         switch (key) {
-            case "severity": return NhiViolation.SEVERITY;
+            case "severity": return "severityRank";
+            case "identity": return NhiViolation.IDENTITIES + ".identityName";
+            case "policy": return NhiViolation.POLICY;
             case "status": return NhiViolation.STATUS;
             case "agent": return NhiViolation.AGENT_NAME;
             case "violationType": return NhiViolation.VIOLATION_TYPE;
@@ -183,11 +198,19 @@ public class NhiGovernanceViolationsAction extends UserAction {
                     matchConditions.add(Filters.ne(NhiViolation.STATUS, "Fixed"));
                 }
             }
+            String identityName = NhiViolation.IDENTITIES + ".identityName";
+            if (StringUtils.isNotBlank(identityFilter)) matchConditions.add(Filters.regex(identityName, Pattern.quote(identityFilter), "i"));
+            if (StringUtils.isNotBlank(assetFilter)) matchConditions.add(Filters.regex(NhiViolation.AGENT_NAME, Pattern.quote(assetFilter), "i"));
+            if (StringUtils.isNotBlank(severityFilter)) matchConditions.add(Filters.regex(NhiViolation.SEVERITY, Pattern.quote(severityFilter), "i"));
+            if (StringUtils.isNotBlank(policyFilter)) matchConditions.add(policyNameMatch(Pattern.quote(policyFilter)));
             if (queryValue != null && !queryValue.trim().isEmpty()) {
                 String q = Pattern.quote(queryValue.trim());
                 matchConditions.add(Filters.or(
                         Filters.regex(NhiViolation.AGENT_NAME, q, "i"),
-                        Filters.regex(NhiViolation.VIOLATION_TYPE, q, "i")
+                        Filters.regex(NhiViolation.VIOLATION_TYPE, q, "i"),
+                        Filters.regex(identityName, q, "i"),
+                        Filters.regex(NhiViolation.SEVERITY, q, "i"),
+                        policyNameMatch(q)
                 ));
             }
             Bson matchFilter = combineMatch(matchConditions);
@@ -200,10 +223,24 @@ public class NhiGovernanceViolationsAction extends UserAction {
 
             List<Bson> pipeline = new ArrayList<>();
             pipeline.add(Aggregates.match(matchFilter));
-            pipeline.add(Aggregates.sort((sortOrder < 0) ? Sorts.descending(sortField) : Sorts.ascending(sortField)));
+            boolean sortByPolicy = NhiViolation.POLICY.equals(sortField);
+            if (sortByPolicy) pipeline.addAll(policyLookupAndProjectStages());
+            // A multikey sort picks the minimum or maximum array element. The grid
+            // displays the first identity or policy regardless of sort direction.
+            if ("identity".equals(sortKey) || sortByPolicy) {
+                pipeline.add(Aggregates.addFields(new Field<>("displayNameSort",
+                        new Document("$arrayElemAt", Arrays.asList("$" + sortField, 0)))));
+                sortField = "displayNameSort";
+            }
+            if ("severityRank".equals(sortField)) {
+                pipeline.add(Aggregates.addFields(new Field<>(sortField, new Document("$indexOfArray",
+                        Arrays.asList(Arrays.asList("LOW", "MEDIUM", "HIGH", "CRITICAL"),
+                                new Document("$toUpper", "$" + NhiViolation.SEVERITY))))));
+            }
+            pipeline.add(Aggregates.sort(sortOrder < 0 ? Sorts.descending(sortField, "_id") : Sorts.ascending(sortField, "_id")));
             pipeline.add(Aggregates.skip(sk));
             pipeline.add(Aggregates.limit(lim));
-            pipeline.addAll(policyLookupAndProjectStages());
+            if (!sortByPolicy) pipeline.addAll(policyLookupAndProjectStages());
 
             MongoCursor<NhiViolation> cursor = NhiViolationDao.instance.getMCollection()
                     .aggregate(pipeline, NhiViolation.class).cursor();
@@ -285,7 +322,7 @@ public class NhiGovernanceViolationsAction extends UserAction {
      * (many distinct identities across different agents/owners share the same name, e.g. every
      * "github-api.Authorization"), so grouping by name summed violations across every identity sharing
      * that name into one bucket. fetchViolationsByIdentity (the flyout's own fetch) already scopes
-     * correctly by identities.id — this now matches that.
+     * by the persisted identities._id or legacy identities.id — this now matches that.
      */
     public String fetchViolationCountsByIdentity() {
         try {
@@ -293,7 +330,7 @@ public class NhiGovernanceViolationsAction extends UserAction {
                     Aggregates.match(Filters.ne(NhiViolation.STATUS, "Fixed")),
                     Aggregates.unwind("$" + NhiViolation.IDENTITIES),
                     Aggregates.group(
-                            new Document("identityId", new Document("$toString", "$" + NhiViolation.IDENTITIES + ".id"))
+                            new Document("identityId", new Document("$toString", new Document("$ifNull", Arrays.asList("$identities._id", "$identities.id"))))
                                     .append("severity", "$" + NhiViolation.SEVERITY),
                             Accumulators.sum("count", 1))
             );
@@ -355,7 +392,9 @@ public class NhiGovernanceViolationsAction extends UserAction {
                 return Action.ERROR.toUpperCase();
             }
 
-            Bson identityFilter = Filters.eq(NhiViolation.IDENTITIES + ".id", new ObjectId(identityId));
+            ObjectId id = new ObjectId(identityId);
+            Bson identityFilter = Filters.or(Filters.eq(NhiViolation.IDENTITIES + "._id", id),
+                    Filters.eq(NhiViolation.IDENTITIES + ".id", id));
             total = NhiViolationDao.instance.count(identityFilter);
 
             int lim = (limit <= 0) ? 50 : Math.min(limit, 500);

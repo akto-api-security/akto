@@ -1,5 +1,7 @@
 package com.akto.action.monitoring;
 
+import static com.akto.interceptor.RoleAccessInterceptor.FORBIDDEN;
+
 import com.akto.action.UserAction;
 import com.akto.audit_logs_util.Audit;
 import com.akto.dao.RBACDao;
@@ -153,13 +155,13 @@ public class LLMObservabilityAction extends UserAction {
     // ── Session-level aggregated stats (accurate cardinality + token sums) ──────
 
     public String fetchSessionAggStats() {
+        if (!resolveContextAtlasFilter()) return FORBIDDEN;
+
         try {
             SearchClient client = SearchClientFactory.instance();
             if (!client.isConfigured()) return SUCCESS.toUpperCase();
             int accountId = Context.accountId.get();
 
-            // Sessions view always reports Atlas (endpoint) traffic, independent of the
-            // ambient request context.
             SearchClient.SessionAggStats stats = client.fetchSessionAggStats(
                 accountId, startMs(), endMs(), buildMultiFilters(true), Boolean.TRUE);
 
@@ -181,6 +183,8 @@ public class LLMObservabilityAction extends UserAction {
     // ── Argus aggregated stats (total spans + token sums + top apps/traces + sparklines) ──
 
     public String fetchArgusStats() {
+        if (!ArgusCollectionScope.isArgusContext()) return FORBIDDEN;
+
         try {
             SearchClient client = SearchClientFactory.instance();
             if (!client.isConfigured()) return SUCCESS.toUpperCase();
@@ -309,17 +313,17 @@ public class LLMObservabilityAction extends UserAction {
             if (!client.isConfigured()) return SUCCESS.toUpperCase();
             int accountId = Context.accountId.get();
 
-            // The Atlas sessions table must not offer users, devices or services from Argus.
-            Boolean product = isUserRoleAdmin() ? null : resolveContextAtlasFilter();
-            filterChoices = client.fetchPromptFilters(accountId, startMs(), endMs(), product);
-
-            // Users limited to specific collections only get filter values of their own agents.
-            // Users and devices cannot be narrowed by agent here, so they are not offered.
+            Boolean product = resolveContextAtlasFilter();
             Set<String> allowedHosts = ArgusCollectionScope.getRestrictedHosts(getSUser());
+            Map<String, List<String>> scope = null;
+            if (allowedHosts != null) {
+                List<String> values = allowedHosts.isEmpty()
+                        ? Collections.singletonList(NO_ACCESS_SERVICE_ID) : new ArrayList<>(allowedHosts);
+                scope = Collections.singletonMap(AgentQueryRecord.F_SERVICE_ID_KW, values);
+            }
+            filterChoices = client.fetchPromptFilters(accountId, startMs(), endMs(), scope, product);
+
             if (allowedHosts != null && filterChoices != null) {
-                List<String> services = filterChoices.getOrDefault(AgentQueryRecord.F_SERVICE_ID, new ArrayList<>());
-                filterChoices.put(AgentQueryRecord.F_SERVICE_ID,
-                    services.stream().filter(allowedHosts::contains).collect(java.util.stream.Collectors.toList()));
                 filterChoices.put(AgentQueryRecord.F_USER_NAME, new ArrayList<>());
                 filterChoices.put(AgentQueryRecord.F_DEVICE_ID, new ArrayList<>());
             }

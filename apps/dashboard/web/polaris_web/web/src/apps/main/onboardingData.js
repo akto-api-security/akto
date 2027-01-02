@@ -1402,7 +1402,7 @@ const learnMoreObject = {
                 },
                 {
                     content: "View Audit Data",
-                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/audit-data"
+                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/ai-agent-activity/audit-data-akto-atlas"
                 },
                 {
                     content: "Cursor Hooks Integration",
@@ -1712,11 +1712,11 @@ const learnMoreObject = {
                 },
                 {
                     content: "View Audit Data",
-                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/audit-data"
+                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/ai-agent-activity/audit-data-akto-atlas"
                 },
                 {
                     content: "Endpoint Shield Details",
-                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/view-endpoint-shield-details"
+                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/ai-agent-activity/view-endpoint-shield-details"
                 }
             ]
         }
@@ -1750,7 +1750,7 @@ const learnMoreObject = {
             docsLink: [
                 {
                     content: "View Audit Data",
-                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/audit-data"
+                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/ai-agent-activity/audit-data-akto-atlas"
                 }
             ]
         },
@@ -1760,7 +1760,7 @@ const learnMoreObject = {
             docsLink: [
                 {
                     content: "View Audit Data",
-                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/audit-data"
+                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/ai-agent-activity/audit-data-akto-atlas"
                 }
             ]
         }
@@ -1776,7 +1776,7 @@ const learnMoreObject = {
                 },
                 {
                     content: "View Endpoint Shield Details",
-                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/view-endpoint-shield-details"
+                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/ai-agent-activity/view-endpoint-shield-details"
                 }
             ]
         }
@@ -1796,7 +1796,7 @@ const learnMoreObject = {
                 },
                 {
                     content: "View Audit Data",
-                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/audit-data"
+                    value: "https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/ai-agent-activity/audit-data-akto-atlas"
                 }
             ]
         }

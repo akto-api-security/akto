@@ -1194,6 +1194,7 @@ public class MaliciousEventService {
       if (UNASSIGNED_OWNER.equals(owner)) {
         match.add(null);
         match.add("");
+        match.add(UNASSIGNED_OWNER);
       } else if (owner != null && !owner.isEmpty()) {
         match.add(owner);
       }
@@ -1625,11 +1626,16 @@ public class MaliciousEventService {
     }
     if (filter.hasSearchText() && !filter.getSearchText().isEmpty()) {
       Pattern searchPattern = Pattern.compile(Pattern.quote(filter.getSearchText()), Pattern.CASE_INSENSITIVE);
-      extraAndClauses.add(new Document("$or", Arrays.asList(
-          new Document("filterId", searchPattern),
-          new Document("host", searchPattern),
-          new Document("actor", searchPattern)
-      )));
+      if ("ENDPOINT".equalsIgnoreCase(contextSource) && filter.getSearchUserHostsCount() > 0) {
+        extraAndClauses.add(new Document("$or", Arrays.asList(
+            new Document("host", new Document("$in", filter.getSearchUserHostsList())),
+            new Document("latestApiOrig", searchPattern))));
+      } else {
+        extraAndClauses.add(new Document("$or", Arrays.asList(
+            new Document("filterId", searchPattern),
+            new Document("host", searchPattern),
+            new Document("actor", searchPattern))));
+      }
     }
     if (!extraAndClauses.isEmpty()) {
       List<Document> allClauses = new ArrayList<>();
@@ -1653,7 +1659,14 @@ public class MaliciousEventService {
     }
 
     if (filter.hasStatusFilter()) {
-      applyStatusFilter(query, filter.getStatusFilter());
+      // Overview triage counts span workflow statuses. Apply these predicates before pagination.
+      if ("ASSIGNED".equals(filter.getStatusFilter())) {
+        query.append(MaliciousEventDto.CASE_OWNER, new Document("$nin", Arrays.asList(null, "", UNASSIGNED_OWNER)));
+      } else if ("TICKETED".equals(filter.getStatusFilter())) {
+        query.append("jiraTicketUrl", new Document("$nin", Arrays.asList(null, "")));
+      } else {
+        applyStatusFilter(query, filter.getStatusFilter());
+      }
     }
 
     if (filter.hasDetectedAtTimeRange()) {

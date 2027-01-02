@@ -101,6 +101,7 @@ export default function LLMObservability() {
                 const spans = await api.fetchTraceDetail(initialTraceId);
                 if (cancelled) return;
                 const span = (spans || []).find(s => s.sessionIdentifier);
+                if (!span && spans?.length) { setSelectedTrace({ traceId: initialTraceId, spans }); return; }
                 if (!span) { func.setToast(true, true, "This trace was not found in Traces."); return; }
                 const { sessionIdentifier, userName, serviceId, deviceId } = span;
                 setDeepLinkedTrace({ traceId: initialTraceId, sessionIdentifier });
@@ -125,6 +126,7 @@ export default function LLMObservability() {
         let cancelled = false;
         setLoading(true);
         if (!isArgus) {
+            setSessionStats(null);
             api.fetchSessionStats(epochs.since, epochs.until)
                 .then(stats => {
                     if (cancelled) return;
@@ -323,6 +325,7 @@ export default function LLMObservability() {
                     <Box className="agentic-stats-card-item">
                         <AgenticStatsCard
                             title="Total sessions"
+                            titleTooltip="The total counts each session once. The chart counts a session in every time period in which it was active."
                             total={totalDisplaySessions}
                             sparklineCounts={sessionSpark}
                             sparklineColor="#9642FC"
@@ -382,7 +385,7 @@ export default function LLMObservability() {
                         <Box key="top-cards-loading" padding="5">
                             <SpinnerCentered height="200px" />
                         </Box>
-                    ) : topCards,
+                    ) : !isArgus && !sessionStats ? null : topCards,
                     isArgus ? (
                         <VerticalStack key="argus-tabs" gap="2">
                             {/* Fitted: each tab takes an equal share of the width, underlined rather than a pill. */}
@@ -410,7 +413,7 @@ export default function LLMObservability() {
                     ),
                 ]}
             />
-            {isArgus && (
+            {(isArgus || selectedTrace?.spans) && (
                 <ArgusTraceFlyout
                     trace={selectedTrace}
                     onClose={() => setSelectedTrace(null)}

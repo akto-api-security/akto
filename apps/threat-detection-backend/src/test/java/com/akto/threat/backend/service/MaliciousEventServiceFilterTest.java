@@ -27,6 +27,16 @@ public class MaliciousEventServiceFilterTest {
   }
 
   @Test
+  void atlasUserSearchAlsoMatchesPayloadWithinSelectedHosts() {
+    ListMaliciousRequestsRequest.Filter filter = ListMaliciousRequestsRequest.Filter.newBuilder()
+        .addHosts("selected").addSearchUserHosts("alice-device").setSearchText("alice@example.test").build();
+    String json = service.buildListFilterQuery("1000", filter, "ENDPOINT").toJson();
+    assertTrue(json.contains("selected") && json.contains("alice-device"), json);
+    assertTrue(json.contains("latestApiOrig") && json.contains("$or") && json.contains("$and"), json);
+    assertFalse(query(filter.toBuilder()).contains("alice-device"));
+  }
+
+  @Test
   void filterFieldsBecomeTheirMongoConditions() {
     String json = query(ListMaliciousRequestsRequest.Filter.newBuilder()
         .addLatestAttack("Block prompt attacks")
@@ -44,6 +54,18 @@ public class MaliciousEventServiceFilterTest {
     assertFalse(query(ListMaliciousRequestsRequest.Filter.newBuilder()).contains("\"status\""));
     assertTrue(query(ListMaliciousRequestsRequest.Filter.newBuilder().setStatusFilter("UNDER_REVIEW"))
         .contains("\"status\": \"UNDER_REVIEW\""));
+  }
+
+  @Test
+  void overviewTriageFiltersKeepContextAndDoNotRestrictToActive() {
+    String assigned = query(ListMaliciousRequestsRequest.Filter.newBuilder().setStatusFilter("ASSIGNED"));
+    assertTrue(assigned.contains("\"caseOwner\"") && assigned.contains("$nin") && assigned.contains("__unassigned__"), assigned);
+    String ticketed = query(ListMaliciousRequestsRequest.Filter.newBuilder().setStatusFilter("TICKETED"));
+    assertTrue(ticketed.contains("\"jiraTicketUrl\"") && ticketed.contains("$nin"), ticketed);
+    for (String filter : new String[] {assigned, ticketed}) {
+      assertTrue(filter.contains("\"contextSource\": \"AGENTIC\""), filter);
+      assertFalse(filter.contains("\"status\""), filter);
+    }
   }
 
   @Test

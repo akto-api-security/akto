@@ -356,9 +356,11 @@ public class AtlasGuardrailsOverviewService {
     private static BasicDBObject openViolations(List<DashboardMaliciousEvent> current, List<DashboardMaliciousEvent> previous) {
         BasicDBObject kpi = new BasicDBObject();
         if (current == null) return kpi;
-        kpi.put("count", current.stream().filter(AtlasGuardrailUtils::isOpen).mapToLong(AtlasGuardrailUtils::eventCount).sum());
+        long open = current.stream().filter(AtlasGuardrailUtils::isOpen).mapToLong(AtlasGuardrailUtils::eventCount).sum();
+        kpi.put("count", open);
         if (previous != null) {
-            kpi.put("change", AtlasGuardrailUtils.eventCount(current) - AtlasGuardrailUtils.eventCount(previous));
+            long priorOpen = previous.stream().filter(AtlasGuardrailUtils::isOpen).mapToLong(AtlasGuardrailUtils::eventCount).sum();
+            kpi.put("change", open - priorOpen);
         }
         return kpi;
     }

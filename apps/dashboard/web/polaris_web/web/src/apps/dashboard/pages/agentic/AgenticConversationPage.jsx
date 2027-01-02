@@ -1,5 +1,6 @@
+import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
 import { useState, useEffect, useRef } from 'react';
-import { Page, Box, Button, Text, HorizontalStack, VerticalStack, Banner } from '@shopify/polaris';
+import { Page, Box, Button, Text, HorizontalStack, VerticalStack } from '@shopify/polaris';
 import { ArrowLeftMinor } from '@shopify/polaris-icons';
 import AgenticUserMessage from './components/AgenticUserMessage';
 import AgenticThinkingBox from './components/AgenticThinkingBox';
@@ -41,7 +42,7 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
     const { canCall } = usePermissions();
     const canChat = canCall('api/chatAndStore');
     // Conversation state
-    const [conversationId, setConversationId] = useState(existingConversationId || null);
+    const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
     const [conversationTitle, setConversationTitle] = useState(null);
     const [completedStreamingMessages, setCompletedStreamingMessages] = useState(new Set());
@@ -58,6 +59,7 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
 
     // Error state
     const [error, setError] = useState(null);
+    const [loadAttempt, setLoadAttempt] = useState(0);
 
     // Ref for search input
     const searchInputRef = useRef(null);
@@ -69,7 +71,8 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
         }
         let cancelled = false;
         shownConversationIdRef.current = existingConversationId;
-        setConversationId(existingConversationId);
+        setConversationId(null);
+        setFollowUpValue('');
         setMessages([]);
         setConversationTitle(null);
         setCompletedStreamingMessages(new Set());
@@ -84,20 +87,24 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
                     setError('This conversation could not be found. It may have been deleted.');
                     return;
                 }
+                setConversationId(existingConversationId);
                 setMessages(toChatMessages(conversation));
             })
             .catch((err) => {
                 if (cancelled) return;
                 console.error(err);
-                setError('Failed to load this conversation');
+                setError('Failed to load this conversation.');
             })
             .finally(() => {
                 if (!cancelled) setIsConversationLoading(false);
             });
 
         // Ignore this response if another conversation is selected before it arrives
-        return () => { cancelled = true; };
-    }, [existingConversationId]);
+        return () => {
+            cancelled = true;
+            if (shownConversationIdRef.current === existingConversationId) shownConversationIdRef.current = null;
+        };
+    }, [existingConversationId, loadAttempt]);
 
     // Start a new conversation from the query asked on the home page
     useEffect(() => {
@@ -119,8 +126,8 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
     // Auto-focus input on keypress
     useEffect(() => {
         const handleKeyDown = (e) => {
-            // Ignore if user is already typing in an input/textarea
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
+            // Preserve keyboard activation on interactive controls
+            if (e.target.closest?.('input, textarea, button, a, [contenteditable="true"]')) {
                 return;
             }
 
@@ -275,7 +282,10 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
                             {/* Loading state */}
                             {isConversationLoading && <SpinnerCentered />}
                             {error && !isConversationLoading && (
-                                <Banner status="critical">{error}</Banner>
+                                <LoadErrorMessage
+                                    message={error}
+                                    onRetry={existingConversationId && !conversationId ? () => setLoadAttempt(n => n + 1) : undefined}
+                                />
                             )}
                             {isLoading && (
                                 <AgenticThinkingBox />
@@ -294,7 +304,7 @@ function AgenticConversationPage({ initialQuery, existingConversationId, onBack,
                     onChange={setFollowUpValue}
                     onSubmit={() => handleFollowUpSubmit(followUpValue)}
                     placeholder={canChat ? "Ask a follow up..." : NO_PERMISSION_REASON}
-                    disabled={!canChat}
+                    disabled={!canChat || !conversationId || isConversationLoading}
                     isStreaming={isStreaming}
                     isFixed={true}
                     centerAlign={true}

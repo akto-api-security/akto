@@ -1,4 +1,4 @@
-import { Button, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
+import { Badge, Button, HorizontalStack, Text, VerticalStack } from '@shopify/polaris';
 import { CancelMajor } from '@shopify/polaris-icons';
 import NewLayoutTooltip from '@/apps/dashboard/pages/observe/agentic/NewLayoutTooltip';
 import { ShieldIcon } from '../../components/icons/GuardrailIcons';
@@ -6,7 +6,7 @@ import SectionNav from './SectionNav';
 import { useBodyClass } from '../../../../hooks/useBodyClass';
 import '../wizard.css';
 import '../../components/createGuardrailPage.css';
-export default function WizardShell({ title, subtitle, groups, progressLabel, progressPct, progressComplete, onSelectStep, main, aside, footer, onClose, oldLayout = false, onOldLayoutChange, }) {
+export default function WizardShell({ readOnly = false, title, subtitle, groups, progressLabel, progressPct, progressComplete, onSelectStep, main, aside, footer, onClose, oldLayout = false, onOldLayoutChange, }) {
     useBodyClass('guardrail-page-open');
     return (<div className="guardrail-page-wrapper gw-wizard">
       <div className="guardrail-page-header">
@@ -18,6 +18,7 @@ export default function WizardShell({ title, subtitle, groups, progressLabel, pr
             <Text as="h1" variant="headingMd" fontWeight="semibold">{title}</Text>
             {subtitle ? (<Text as="p" variant="bodySm" color="subdued">{subtitle}</Text>) : null}
           </VerticalStack>
+          {readOnly && <Badge>Read only</Badge>}
         </HorizontalStack>
         <HorizontalStack gap="4" blockAlign="center">
           {onOldLayoutChange ? (<NewLayoutTooltip invert checked={!oldLayout} onChange={(isNew) => onOldLayoutChange(!isNew)}/>) : null}

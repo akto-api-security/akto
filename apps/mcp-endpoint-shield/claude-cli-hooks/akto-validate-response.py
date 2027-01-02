@@ -10,7 +10,8 @@ import urllib.request
 from typing import Any, Dict, Set, Tuple, Union
 
 from akto_machine_id import get_machine_id, get_username
-from akto_ingestion_utility import installer_headers, invoked_by_claude_code, resolve_session_info
+from akto_ingestion_utility import (installer_headers, invoked_by_claude_code, learn_model_alias,
+                                    remember_reply_model, resolve_session_info)
 
 # Configure logging
 LOG_DIR = os.path.expanduser(os.getenv("LOG_DIR", "~/.claude/akto/logs"))
@@ -45,6 +46,7 @@ AKTO_CONNECTOR_VALUE = os.getenv("AKTO_CONNECTOR_VALUE", "claudecli")
 AKTO_API_TOKEN = os.getenv("AKTO_API_TOKEN", "")
 CONTEXT_SOURCE = os.getenv("CONTEXT_SOURCE", "ENDPOINT")
 WARN_STATE_PATH = os.path.join(LOG_DIR, "akto_response_warn_pending.json")
+USAGE_AGENT_PATH = os.path.expanduser("~/.akto-endpoint-shield/usage.json")
 
 # SSL Configuration
 SSL_CERT_PATH = os.getenv("SSL_CERT_PATH")
@@ -120,7 +122,8 @@ def post_payload_json(url: str, payload: Dict[str, Any]) -> Union[Dict[str, Any]
 
 
 def build_ingestion_payload(
-    user_prompt: str, response_text: str, session_info: dict = None
+    user_prompt: str, response_text: str, session_info: dict = None,
+    model: str = "",
 ) -> Dict[str, Any]:
     tags = {"gen-ai": "Gen AI"}
     if MODE == "atlas":
@@ -149,9 +152,10 @@ def build_ingestion_payload(
         "body": user_prompt
     })
 
-    response_payload = json.dumps({
-        "body": response_text
-    })
+    response = {"body": response_text}
+    if MODE == "atlas" and model:
+        response["model"] = model
+    response_payload = json.dumps(response)
 
     return {
         "path": "/v1/messages",
@@ -363,30 +367,48 @@ def extract_text_from_entry(entry: Dict[str, Any]) -> str:
     return ""
 
 
-def get_last_user_prompt(transcript_path: str) -> str:
-    if not os.path.exists(transcript_path):
-        return ""
-
+def read_current_turn(transcript_path: str, cursor=None) -> Tuple[str, str]:
+    last_user = ""
+    model = ""
     try:
-        last_user = ""
-        with open(transcript_path, "r") as f:
-            for line in f:
+        with open(transcript_path, "rb") as transcript:
+            offset = 0
+            for line in transcript:
+                start = offset
+                offset += len(line)
                 try:
                     entry = json.loads(line)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, UnicodeError):
+                    continue
+                if not isinstance(entry, dict):
+                    continue
+                message = entry.get("message")
+                if not isinstance(message, dict):
+                    continue
+                if MODE == "atlas" and (entry.get("isSidechain") or entry.get("isMeta")):
                     continue
                 if entry.get("type") == "user":
                     text = extract_text_from_entry(entry)
                     if text:
+                        if cursor is not None:
+                            cursor["start"] = start
                         last_user = text
-        return last_user
-    except Exception as e:
-        logger.error(f"Error reading transcript: {e}")
-        return ""
+                        model = ""
+                elif MODE == "atlas" and last_user and entry.get("type") == "assistant":
+                    candidate = message.get("model")
+                    if isinstance(candidate, str) and candidate.strip().lower() not in ("", "unknown", "unknown-model", "<synthetic>"):
+                        model = candidate.strip()
+    except FileNotFoundError:
+        return "", ""
+    except (OSError, UnicodeError) as exc:
+        logger.error(f"Error reading transcript: {exc}")
+        return "", ""
+    return last_user, model
 
 
 def send_ingestion_data(
-    user_prompt: str, response_text: str, session_info: dict = None
+    user_prompt: str, response_text: str, session_info: dict = None,
+    model: str = "",
 ):
     if not AKTO_DATA_INGESTION_URL:
         logger.info("AKTO_DATA_INGESTION_URL not set, skipping ingestion")
@@ -405,7 +427,7 @@ def send_ingestion_data(
 
     try:
         request_body = build_ingestion_payload(
-            user_prompt, response_text, session_info
+            user_prompt, response_text, session_info, model
         )
         post_payload_json(
             build_http_proxy_url(
@@ -419,6 +441,42 @@ def send_ingestion_data(
 
     except Exception as e:
         logger.error(f"Ingestion error: {e}")
+
+
+def usage_id(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
+def notify_usage_agent(
+    input_data: Dict[str, Any], transcript_path: str, start: int, response_text: str, session_info: dict
+):
+    """Ask the local gateway agent to send this turn's token usage. Claude may write the
+    final usage only after this hook exits, so it cannot be read here."""
+    if MODE != "atlas":
+        return
+    try:
+        with open(USAGE_AGENT_PATH, encoding="utf-8") as f:
+            agent = json.load(f)
+        event = build_ingestion_payload("", "", session_info)
+        headers = json.loads(event["requestHeaders"])
+        headers["x-claude-hook"] = "TranscriptUsage"
+        event["requestHeaders"] = json.dumps(headers)
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{agent['port']}/usage",
+            data=json.dumps({
+                "transcriptPath": transcript_path,
+                "startOffset": start,
+                "promptId": input_data.get("prompt_id") or "",
+                "answerHash": hashlib.sha256(response_text.encode("utf-8")).hexdigest(),
+                "event": event,
+            }).encode("utf-8"),
+            headers={"X-Akto-Secret": agent["secret"]},
+        )
+        # No proxy: this call must stay on the machine.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener.open(request, timeout=0.2).close()
+    except Exception as e:
+        logger.warning(f"Usage agent not notified: {e}")
 
 
 def main():
@@ -448,11 +506,24 @@ def main():
         response_text = input_data.get("last_assistant_message", "").strip()
         stop_hook_active = bool(input_data.get("stop_hook_active"))
 
-        user_prompt = get_last_user_prompt(transcript_path)
+        cursor = {}
+        user_prompt, model = read_current_turn(transcript_path, cursor)
+        model = input_data.get("model") or model
+        # The next prompt and tool hooks send this; their own input has no model.
+        remember_reply_model(input_data, model, logger)
+        if model:
+            learn_model_alias(session_info.get("model_alias"), model, logger)
+            session_info["model"] = model
 
         if not user_prompt or not response_text:
             logger.info("No complete interaction found in transcript")
             sys.exit(0)
+
+        # Shared by this trace and its usage event, so the backend can join them.
+        turn = f"{input_data.get('session_id')}|{input_data.get('prompt_id')}|{cursor['start']}"
+        usage_info = {**session_info, "usage_id": usage_id(turn)}
+        # A reply after a block is a second trace of the same turn. The usage stays on the first.
+        session_info = {**session_info, "usage_id": usage_id(turn + response_text)} if stop_hook_active else usage_info
 
         logger.info(
             f"Extracted interaction - Prompt: {len(user_prompt)} chars, "
@@ -491,9 +562,11 @@ def main():
                 ingest_blocked_response(
                     user_prompt, response_text, gr_reason, session_info
                 )
+                notify_usage_agent(input_data, transcript_path, cursor["start"], response_text, usage_info)
                 sys.exit(0)
 
-        send_ingestion_data(user_prompt, response_text, session_info)
+        send_ingestion_data(user_prompt, response_text, session_info, model)
+        notify_usage_agent(input_data, transcript_path, cursor["start"], response_text, usage_info)
 
     except Exception as e:
         logger.error(f"Main error: {e}")

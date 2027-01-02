@@ -316,15 +316,27 @@ public class InsightDataLoader {
     }
 
     private Map<String, List<DeviceTag>> loadUserTags() {
-        Map<String, List<DeviceTag>> out = new HashMap<>();
         try {
-            List<AgenticUsers> users = AgentUsersDao.instance.findAll(Filters.empty(),
-                    Projections.include(AgenticUsers.USER_NAME, AgenticUsers.DEVICE_TAGS));
-            for (AgenticUsers u : users) {
-                if (u.getUserName() != null) out.put(u.getUserName(), u.getDeviceTags() != null ? u.getDeviceTags() : new ArrayList<>());
-            }
+            return userTagsOf(AgentUsersDao.instance.findAll(Filters.empty(),
+                    Projections.include(AgenticUsers.USER_NAME, AgenticUsers.DEVICE_TAGS)));
         } catch (Exception e) {
             logger.error("InsightDataLoader: loadUserTags failed: " + e.getMessage());
+            return Collections.emptyMap();
+        }
+    }
+
+    // One username can have several agent_users records. A later login must not erase earlier tags.
+    static Map<String, List<DeviceTag>> userTagsOf(List<AgenticUsers> users) {
+        Map<String, List<DeviceTag>> out = new HashMap<>();
+        for (AgenticUsers user : users) {
+            if (StringUtils.isBlank(user.getUserName()) || user.getDeviceTags() == null) continue;
+            List<DeviceTag> tags = out.computeIfAbsent(user.getUserName().trim(), k -> new ArrayList<>());
+            for (DeviceTag tag : user.getDeviceTags()) {
+                if (tag == null || tag.getKey() == null || tag.getValue() == null) continue;
+                if (tags.stream().noneMatch(t -> t.getKey().equals(tag.getKey()) && t.getValue().equals(tag.getValue()))) {
+                    tags.add(tag);
+                }
+            }
         }
         return out;
     }

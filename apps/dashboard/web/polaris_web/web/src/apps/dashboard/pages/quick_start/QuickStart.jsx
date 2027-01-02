@@ -31,8 +31,7 @@ function QuickStart() {
         await api.fetchQuickStartPageState().then((resp)=> {
             setMyConnections(resp.configuredItems)
             resp.configuredItems.length > 0 ? setActive("update") : setActive("new")
-            setLoading(false)
-        })
+        }).catch(() => setActive('new')).finally(() => setLoading(false))
     }
 
     useEffect(()=>{

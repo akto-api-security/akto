@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -19,6 +20,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
@@ -57,9 +63,16 @@ public final class DatadogSpanImport {
     static final int MAX_DISCOVERY_PAGES = 10;
     static final int MAX_TRACE_PAGES = 3;
     static final int MAX_SPANS_PER_TRACE = 2000;
-    static final int MAX_REQUESTS = 250;
+    /** Per run, summed over the parallel workers; a runaway guard, not a throttle. */
+    static final int MAX_REQUESTS = 1000;
+    /** A trace whose fetch or publish times out is tried this many times, then skipped and counted as failed. */
+    static final int MAX_TRACE_ATTEMPTS = 3;
+    static final long TRACE_RETRY_BACKOFF_MS = 200;
+    static final String CONFIG_PARALLELISM = "DATADOG_PARALLELISM";
+    static final int DEFAULT_PARALLELISM = 4;
+    static final int MAX_PARALLELISM = 8;
     private static final int MAX_SHRINKS = 8;
-    private static final long RUN_BUDGET_NS = TimeUnit.SECONDS.toNanos(120);
+    private static final long RUN_BUDGET_NS = TimeUnit.SECONDS.toNanos(240);
     private static final long HEARTBEAT_INTERVAL_NS = TimeUnit.SECONDS.toNanos(30);
 
     interface SpanSource {
@@ -94,8 +107,21 @@ public final class DatadogSpanImport {
         int discovered;
         int published;
         int failed;
-        int malformedEvents;
-        int requests;
+        final AtomicInteger malformedEvents = new AtomicInteger();
+        final AtomicInteger requests = new AtomicInteger();
+    }
+
+    private static final class Outcome {
+        final String traceId;
+        final long rootStartMs;
+        /** null when the trace was published. */
+        final String failure;
+
+        Outcome(String traceId, long rootStartMs, String failure) {
+            this.traceId = traceId;
+            this.rootStartMs = rootStartMs;
+            this.failure = failure;
+        }
     }
 
     private final int accountId;
@@ -107,12 +133,15 @@ public final class DatadogSpanImport {
     private final TracePublisher publisher;
     private final ProgressSaver progressSaver;
     private final Set<String> doneAtCursor;
+    private final int parallelism;
+    private long lastCursor;
     private long checkpointMs;
     private boolean windowFailed;
     private final LongSupplier clock;
     private final Runnable heartbeat;
     private final Stats stats = new Stats();
     private long lastHeartbeat = System.nanoTime();
+    private ExecutorService pool;
 
     public DatadogSpanImport(AccountJob job) {
         this(job.getAccountId(), job.getId().toHexString(), job.getConfig(), null, null,
@@ -134,6 +163,8 @@ public final class DatadogSpanImport {
         String cursor = optional(config, CONFIG_DATADOG_CURSOR_MS);
         this.savedCursor = cursor.isEmpty() ? null : Long.valueOf(cursor);
         this.progressSaver = progressSaver;
+        this.parallelism = parallelism(optional(config, CONFIG_PARALLELISM));
+        this.lastCursor = savedCursor == null ? 0 : savedCursor;
         this.checkpointMs = savedCursor == null ? -1 : savedCursor;
         this.doneAtCursor = new LinkedHashSet<>();
         for (String id : optional(config, CONFIG_DATADOG_DONE_TRACE_IDS).split(",")) {
@@ -182,15 +213,36 @@ public final class DatadogSpanImport {
         } else {
             cursor = savedCursor;
         }
+        lastCursor = cursor;
         long deadline = System.nanoTime() + RUN_BUDGET_NS;
-        while (cursor < availableUntil && stats.windows < MAX_WINDOWS_PER_RUN && System.nanoTime() < deadline) {
-            long end = importWindow(cursor, Math.min(availableUntil, cursor + WINDOW_MS));
-            progressSaver.save(end, Collections.<String>emptyList());
-            checkpointMs = -1;
-            doneAtCursor.clear();
-            cursor = end;
-            stats.windows++;
+        if (parallelism > 1) {
+            pool = Executors.newFixedThreadPool(parallelism, runnable -> {
+                Thread worker = new Thread(runnable, "datadog-import-" + jobId);
+                worker.setDaemon(true);
+                return worker;
+            });
         }
+        try {
+            while (cursor < availableUntil && stats.windows < MAX_WINDOWS_PER_RUN && System.nanoTime() < deadline) {
+                long end = importWindow(cursor, Math.min(availableUntil, cursor + WINDOW_MS));
+                progressSaver.save(end, Collections.<String>emptyList());
+                checkpointMs = -1;
+                doneAtCursor.clear();
+                cursor = end;
+                lastCursor = end;
+                stats.windows++;
+            }
+        } finally {
+            if (pool != null) {
+                pool.shutdownNow();
+                pool = null;
+            }
+        }
+    }
+
+    /** How far the cursor is behind now: LAG_MS when caught up, more while a backlog is being worked off. */
+    long lagMs() {
+        return clock.getAsLong() - lastCursor;
     }
 
     /** Imports the roots in [start, end) and returns the end it covered; the window shrinks when it holds too much. */
@@ -205,12 +257,7 @@ public final class DatadogSpanImport {
                 }
                 stats.discovered += roots.size();
                 windowFailed = false;
-                for (Map.Entry<String, Long> root : oldestFirst(roots)) {
-                    if (root.getValue() == checkpointMs && doneAtCursor.contains(root.getKey())) {
-                        continue;
-                    }
-                    publishTrace(root.getKey(), root.getValue());
-                }
+                publishAll(oldestFirst(roots));
                 return end;
             } catch (WindowTooLargeException e) {
                 if (!canShrink) {
@@ -243,18 +290,79 @@ public final class DatadogSpanImport {
         throw new WindowTooLargeException("Datadog window holds more than " + MAX_DISCOVERY_PAGES + " pages of spans");
     }
 
-    private void publishTrace(String traceId, long rootStartMs) throws Exception {
+    /**
+     * Publishes the roots of a window, up to `parallelism` at a time. Results are applied strictly in order, so the
+     * checkpoint (and the stop at the first failed trace) behaves exactly as when they are published one by one.
+     */
+    private void publishAll(List<Map.Entry<String, Long>> ordered) throws Exception {
+        List<Map.Entry<String, Long>> todo = new ArrayList<>();
+        for (Map.Entry<String, Long> root : ordered) {
+            if (root.getValue() == checkpointMs && doneAtCursor.contains(root.getKey())) {
+                continue;
+            }
+            todo.add(root);
+        }
+        if (pool == null || todo.size() < 2) {
+            for (Map.Entry<String, Long> root : todo) {
+                apply(process(root.getKey(), root.getValue()));
+            }
+            return;
+        }
+        List<Future<Outcome>> futures = new ArrayList<>();
+        for (Map.Entry<String, Long> root : todo) {
+            futures.add(pool.submit(() -> process(root.getKey(), root.getValue())));
+        }
         try {
-            List<JsonNode> spans = fetchTrace(traceId, rootStartMs);
-            Built built = DatadogTraceRecord.build(accountId, site, traceId, spans);
-            beat();
-            publisher.publish(built.record);
+            for (Future<Outcome> future : futures) {
+                apply(future.get());
+            }
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Exception) {
+                throw (Exception) cause;
+            }
+            throw e;
+        } finally {
+            for (Future<Outcome> future : futures) {
+                future.cancel(true);
+            }
+        }
+    }
+
+    private void apply(Outcome outcome) {
+        if (outcome.failure == null) {
             stats.published++;
-            checkpoint(traceId, rootStartMs);
-        } catch (DatadogTraceRecord.UnpublishableTraceException | PublishRejectedException e) {
-            stats.failed++;
-            windowFailed = true;
-            LOGGER.error("Datadog trace skipped: accountId={} jobId={} traceId={} reason={}", accountId, jobId, traceId, e.getMessage());
+            checkpoint(outcome.traceId, outcome.rootStartMs);
+            return;
+        }
+        stats.failed++;
+        windowFailed = true;
+        LOGGER.error("Datadog trace skipped: accountId={} jobId={} traceId={} reason={}", accountId, jobId, outcome.traceId, outcome.failure);
+    }
+
+    /** Fetches, builds and publishes one trace. Runs on a worker thread, so it touches no checkpoint state. */
+    private Outcome process(String traceId, long rootStartMs) throws Exception {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                List<JsonNode> spans = fetchTrace(traceId, rootStartMs);
+                Built built = DatadogTraceRecord.build(accountId, traceId, spans);
+                if (built.textCap < DatadogTraceRecord.MAX_TEXT_CHARS) {
+                    LOGGER.warn("Datadog trace shrunk to fit the ingest limit: accountId={} jobId={} traceId={} textCap={}",
+                            accountId, jobId, traceId, built.textCap);
+                }
+                beat();
+                publisher.publish(built.record);
+                return new Outcome(traceId, rootStartMs, null);
+            } catch (DatadogTraceRecord.UnpublishableTraceException | PublishRejectedException e) {
+                return new Outcome(traceId, rootStartMs, e.getMessage());
+            } catch (InterruptedIOException e) {
+                // OkHttp reports its call timeout (and a socket timeout) as an InterruptedIOException
+                if (attempt >= MAX_TRACE_ATTEMPTS) {
+                    return new Outcome(traceId, rootStartMs, "timed out after " + attempt + " attempts: " + e.getMessage());
+                }
+                LOGGER.warn("Datadog trace timed out, retrying: accountId={} jobId={} traceId={} attempt={}", accountId, jobId, traceId, attempt);
+                Thread.sleep(TRACE_RETRY_BACKOFF_MS * attempt);
+            }
         }
     }
 
@@ -301,16 +409,16 @@ public final class DatadogSpanImport {
     }
 
     private DatadogLlmObsClient.Page search(long from, long to, String traceId, String cursor) throws Exception {
-        if (++stats.requests > MAX_REQUESTS) {
+        if (stats.requests.incrementAndGet() > MAX_REQUESTS) {
             throw new IOException("Datadog import exceeded its request limit of " + MAX_REQUESTS);
         }
         beat();
         DatadogLlmObsClient.Page page = source.search(from, to, mlApp, traceId, cursor, DatadogLlmObsClient.MAX_PAGE_LIMIT);
-        stats.malformedEvents += page.malformed;
+        stats.malformedEvents.addAndGet(page.malformed);
         return page;
     }
 
-    private void beat() {
+    private synchronized void beat() {
         long now = System.nanoTime();
         if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_NS) {
             heartbeat.run();
@@ -320,8 +428,19 @@ public final class DatadogSpanImport {
 
     private String summary(long startedNs) {
         return "windows=" + stats.windows + " traces=" + stats.discovered + " published=" + stats.published
-                + " failed=" + stats.failed + " malformedEvents=" + stats.malformedEvents + " requests=" + stats.requests
-                + " durationMs=" + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNs);
+                + " failed=" + stats.failed + " malformedEvents=" + stats.malformedEvents.get() + " requests=" + stats.requests.get()
+                + " lagMs=" + lagMs() + " durationMs=" + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNs);
+    }
+
+    private static int parallelism(String configured) {
+        if (configured.isEmpty()) {
+            return DEFAULT_PARALLELISM;
+        }
+        try {
+            return Math.max(1, Math.min(MAX_PARALLELISM, Integer.parseInt(configured)));
+        } catch (NumberFormatException e) {
+            return DEFAULT_PARALLELISM;
+        }
     }
 
     private static String required(Map<String, Object> config, String field) {

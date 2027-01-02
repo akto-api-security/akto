@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import LoadErrorMessage from '@/apps/dashboard/components/shared/LoadErrorMessage';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Box } from '@shopify/polaris';
 import { clearConversationFromLocal, getConversationsList, getConversationUsers } from '../services/agenticService';
 import FlyLayout from '../../../components/layouts/FlyLayout';
@@ -24,6 +25,8 @@ const headers = [
 ];
 
 const typeLabels = {
+    COMMAND_PALETTE: 'Command palette',
+    TEST_SCRIPT: 'Test script',
     ASK_AKTO: 'Ask Akto',
     TEST_EXECUTION_RESULT: 'Test result',
     PROMPT_PLAYGROUND: 'Prompt playground',
@@ -37,11 +40,20 @@ const typeLabels = {
 function AgenticHistoryModal({ isOpen, onClose, onHistoryClick, onDelete }) {
     // Remounts the table after a delete so the current page reloads
     const [refreshKey, setRefreshKey] = useState(0);
+    const [retryKey, setRetryKey] = useState(0);
+    const [status, setStatus] = useState('loading');
+    const requestId = useRef(0);
     const [users, setUsers] = useState([]);
 
     useEffect(() => {
-        if (isOpen) {
+        if (!isOpen) {
+            requestId.current++;
+            setStatus('loading');
+            setRetryKey(0);
+        } else {
+            const opener = document.activeElement;
             getConversationUsers().then(setUsers).catch(() => setUsers([]));
+            return () => opener?.focus({ preventScroll: true });
         }
     }, [isOpen]);
 
@@ -55,6 +67,8 @@ function AgenticHistoryModal({ isOpen, onClose, onHistoryClick, onDelete }) {
     const emailById = useMemo(() => Object.fromEntries(users.map(user => [user.id, user.email])), [users]);
 
     const fetchData = useCallback(async (sortKey, sortOrder, skip, limit, filters, filterOperators, queryValue) => {
+        const id = ++requestId.current;
+        setStatus('loading');
         try {
             const res = await getConversationsList(limit, queryValue || '', skip, (filters.userId || []).map(Number));
             const value = (res?.history || []).map(item => {
@@ -72,9 +86,10 @@ function AgenticHistoryModal({ isOpen, onClose, onHistoryClick, onDelete }) {
                     lastUpdated: func.prettifyEpoch(item.lastUpdatedAt),
                 };
             });
+            if (requestId.current === id) setStatus('ready');
             return { value, total: res?.total ?? value.length };
-        } catch (error) {
-            console.error('Error loading conversation history:', error);
+        } catch {
+            if (requestId.current === id) setStatus('failed');
             return { value: [], total: 0 };
         }
     }, []);
@@ -103,6 +118,12 @@ function AgenticHistoryModal({ isOpen, onClose, onHistoryClick, onDelete }) {
         <Box padding="3">
             <GithubServerTable
                 key={refreshKey}
+                callFromOutside={retryKey}
+                loading={status === 'loading'}
+                loadingText="Loading conversations…"
+                emptyStateMarkup={status === 'failed' && (
+                    <LoadErrorMessage message="Could not load conversations." onRetry={() => setRetryKey(k => k + 1)} />
+                )}
                 resourceName={resourceName}
                 headers={headers}
                 headings={headers}
@@ -127,6 +148,7 @@ function AgenticHistoryModal({ isOpen, onClose, onHistoryClick, onDelete }) {
         <FlyLayout
             title="History"
             show={isOpen}
+            closeOnEscape
             setShow={onClose}
             components={[renderHistory]}
             loading={false}

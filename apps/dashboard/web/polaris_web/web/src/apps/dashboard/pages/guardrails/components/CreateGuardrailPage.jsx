@@ -17,6 +17,7 @@ import NewLayoutTooltip from "@/apps/dashboard/pages/observe/agentic/NewLayoutTo
 import ViolationReplayPanel from './ViolationReplayPanel';
 import { transformPolicyForBackend } from '../utils';
 import AllowedAction from "../../../components/shared/AllowedAction";
+import PolicyFields from './PolicyFields';
 import useGuardrailPolicyForm from './useGuardrailPolicyForm';
 import { useBodyClass } from "../../../hooks/useBodyClass";
 import "./createGuardrailPage.css";
@@ -26,6 +27,7 @@ const CreateGuardrailPage = ({
     onSave,
     editingPolicy = null,
     isEditMode = false,
+    readOnly = false,
     isPreset = false,
     initialStep = 1,
     oldLayout = false,
@@ -38,6 +40,7 @@ const CreateGuardrailPage = ({
         isEditMode,
         isPreset,
         initialStep,
+        readOnly,
         autosave: false,
     });
 
@@ -76,8 +79,9 @@ const CreateGuardrailPage = ({
                 <HorizontalStack gap="3" align="center">
                     <Icon source={SettingsMajor} />
                     <Text variant="headingLg" as="h1">
-                        {isEditMode ? "Edit Guardrail Policy" : "Create Guardrail Policy"}
+                        {readOnly ? "Guardrail Policy" : isEditMode ? "Edit Guardrail Policy" : "Create Guardrail Policy"}
                     </Text>
+                    {readOnly && <Badge>Read only</Badge>}
                 </HorizontalStack>
                 <HorizontalStack gap="4" blockAlign="center">
                     {onOldLayoutChange ? (
@@ -87,7 +91,7 @@ const CreateGuardrailPage = ({
                             onChange={(isNew) => onOldLayoutChange(!isNew)}
                         />
                     ) : null}
-                    <button className="Polaris-Modal-CloseButton" onClick={handleClose}>
+                    <button aria-label="Close" className="Polaris-Modal-CloseButton" onClick={handleClose}>
                         <Icon source={CancelMajor} />
                     </button>
                 </HorizontalStack>
@@ -145,7 +149,7 @@ const CreateGuardrailPage = ({
                                     {currentStepMeta?.beta && <Badge status="info">Beta</Badge>}
                                 </HorizontalStack>
                                 <Box>
-                                    {renderExistingStep(currentStep)}
+                                    <PolicyFields readOnly={readOnly}>{renderExistingStep(currentStep)}</PolicyFields>
                                 </Box>
                             </VerticalStack>
                         </Box>
@@ -164,7 +168,7 @@ const CreateGuardrailPage = ({
                                         primary
                                         onClick={handleSave}
                                         loading={loading}
-                                        disabled={!allStepsValid}
+                                        disabled={readOnly || !allStepsValid}
                                     >
                                         {isEditMode ? "Update policy" : "Create policy"}
                                     </Button>

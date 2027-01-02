@@ -19,7 +19,8 @@ Argus > Connectors > Datadog (DataDogConnector.jsx)
   -> data-ingestion-service: DatadogVerdictView narrows what guardrails judge, Gateway runs request and
      response guardrails, records the verdict, publishes to Kafka (tag mode=observe)
   -> mini-runtime: HttpCallParser.storeImportedTrace -> DatadogTraceParser -> cyborg upsertNewRelicTrace
-     (the endpoint is generic despite its name) -> traces, spans, service graph, agent query records
+     (the name is historical; cyborg must accept `datadog-` trace ids, which older builds reject with a 422)
+     -> traces, spans, service graph, agent query records
 ```
 
 The mini-runtime half lives in the `akto-mini-services` repo on `feature/mini-runtime-release`
@@ -30,9 +31,15 @@ The mini-runtime half lives in the `akto-mini-services` repo on `feature/mini-ru
 
 - A trace is imported once, when its **root span** (`parent_id` empty or `undefined`) starts inside a window
   that is at least `LAG_MS` (10 min) old. The root ends last, so its children are there by then.
+- A run works for at most `RUN_BUDGET_NS` (240 s); the executor then waits the job's `recurringIntervalSeconds`
+  (the job config, not the code, sets how soon the next run starts: keep it short while there is a backlog).
+  The ingestion service must tolerate `DATADOG_PARALLELISM` (default 4, 1-8; set 1 to turn parallelism off without a
+  deploy) traces published at once.
 - Windows are `WINDOW_MS` (5 min) wide, at most `MAX_WINDOWS_PER_RUN` per run. A window with more than
   `MAX_TRACES_PER_WINDOW` traces, or more than `MAX_DISCOVERY_PAGES` pages of spans, is halved and retried.
-- For each root the whole trace is fetched by `trace_id` (spans of other traces are dropped client-side).
+- For each root the whole trace is fetched by `trace_id` (spans of other traces are dropped client-side). The
+  traces of a window are fetched and published in parallel, but their results are applied strictly in order, so the
+  checkpoint below behaves as if they were sent one by one.
 - Roots of a window are published oldest first (start, then trace id). After each published trace the job
   saves `DATADOG_CURSOR_MS` = that root's start and `DATADOG_DONE_TRACE_IDS` = ids already published at that exact
   millisecond, so a run that dies mid-window (429/5xx, crash) resumes after them. When the window is done the
@@ -42,6 +49,8 @@ The mini-runtime half lives in the `akto-mini-services` repo on `feature/mini-ru
 - Old executors ignore `DATADOG_DONE_TRACE_IDS` and treat a mid-window cursor as a plain cursor; at worst the
   traces at that exact millisecond are re-sent.
 - **New data only.** There is no backfill: the dashboard seeds the cursor with "now".
+- **Lag.** Every finished run logs `lagMs`: how far the cursor is behind now (about `LAG_MS` when caught up). A
+  `lagMs` that keeps growing means arrivals exceed the import rate (raise the interval/parallelism).
 
 ## Decisions and why
 
@@ -54,14 +63,29 @@ The mini-runtime half lives in the `akto-mini-services` repo on `feature/mini-ru
   `model_name` and `metrics` in both places, so `DatadogTraceRecord.hoistMeta` copies them up (top level wins).
   Without it a trace that only has them under `meta` would import every span as an unknown kind. Real OTLP-sourced
   spans returned by the search API had them at the top level, so the copy-up is a safety net.
-- **Sessions group on Datadog's session id.** `DatadogTraceRecord.sessionId` puts the root span's `session_id`
-  field (else its `session_id:` tag, else any span's) in the envelope as `sessionId`. The runtime parser makes it
-  the `sessionIdentifier` of every span, which is what the Sessions view groups on. A trace with none is its own
-  session, as before. This does not depend on `isAgenticTraffic`: imported traces take the imported-trace path.
+- **Sessions group on Datadog's session id, else the Agent Registry thread.** `DatadogTraceRecord.sessionId` takes
+  `session_id` (field or `session_id:` tag, root first), else a UUID `agent_registry_thread_id` found in a span, capped
+  at the 200 characters cyborg accepts. The runtime parser makes it every span's `sessionIdentifier`; a trace with
+  neither is its own session. The `thread_id` tag is not used: it is different on every trace.
+- **Prompts are stored as chat messages** (`DatadogMessages` and `DatadogTraceParser` in akto-mini-services), because
+  the dashboard only picks the user's text out of a `messages` list. A structured record shows its text field
+  (`UserQuery`, `body`, `content`, `order_prompt_data.content`, ...) and keeps the record under `raw`; one without
+  such a field shows as is. A root with no input takes the first prompt below it (`promptFromSpanId`).
+  When the last user message is data or a context line, `displayPrompt` names the instruction before it and the
+  dashboard's `parsePromptText` shows that; the messages keep their order and roles.
 - **Executor fixes the time units.** Spans carry `startMs`/`durationMs`; the runtime never guesses.
   `DatadogTraceRecord.toEpochMillis` picks ns/us/ms/s by magnitude because Datadog's docs disagree on `start_ns`.
 - **Per-trace failures do not block the cursor** (a poison trace would stall the import forever). They are
-  counted, logged with the trace id, and the run ends as FAILED so the connector page shows the error.
+  counted, logged with the trace id, and the run ends as FAILED so the connector page shows the error. A fetch or
+  publish that times out (OkHttp reports `InterruptedIOException: timeout`) is tried `MAX_TRACE_ATTEMPTS` times and then
+  counted as failed like any other; before this a timeout aborted the whole run and the same trace could block it.
+- **A trace too big for the ingest path is shrunk, not dropped.** `DatadogTraceRecord.build` retries with every text
+  field cut to 16k, 4k, 1k, then 250 characters (ids, times, session id and structure are kept) and logs
+  `Datadog trace shrunk to fit`. Only a trace that still exceeds `MAX_PAYLOAD_BYTES` at 250 characters is refused.
+- **Service id and display name are the ML app, as is.** `DatadogTraceRecord.build` uses the root span's `ml_app`,
+  else its `name`, else `datadog-agent`, for the host (`<value>.dd-<account>.<site>`), the `agent`/`bot-name` tags and
+  `agentName`. Nothing is slugged or cut. Stored trace ids keep their old seed (ml app + root span name), so
+  re-importing a trace updates its docs in place. Two services with the same ML app are one asset.
 - **Retryable** = Datadog 429/5xx and ingestion 429/5xx (`RetryableJobException`, rescheduled in 5 minutes by
   `AccountJobExecutor`, which has no attempt cap). A bad key (401/403) fails the job, no retry loop on one trace.
 - **Auth** is `DD-API-KEY` + `DD-APPLICATION-KEY`, as the old Datadog client used.

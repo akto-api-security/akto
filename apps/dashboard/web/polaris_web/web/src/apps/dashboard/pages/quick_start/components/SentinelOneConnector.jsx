@@ -170,7 +170,7 @@ function SentinelOneConnector() {
 
     const handleSave = () => {
         api.addSentinelOneIntegration(
-            apiToken || null, consoleUrl, dataIngestionUrl,
+            apiToken || null, consoleUrl.trim(), dataIngestionUrl.trim(),
             parseInt(recurringIntervalSeconds) || 3600
         ).then(() => {
             setApiToken('')
@@ -249,7 +249,8 @@ function SentinelOneConnector() {
 
     // ── Derived ──────────────────────────────────────────────────────────────
 
-    const isSaveDisabled = !consoleUrl || !dataIngestionUrl || (!apiToken && !isSaved)
+    const isSaveDisabled = !consoleUrl.trim() || !dataIngestionUrl.trim()
+        || (!apiToken.trim() && (!isSaved || apiToken !== ''))
 
     return (
         <div className='card-items'>

@@ -1,4 +1,4 @@
-import formatDisplayName, { getDomainForFavicon, resolveClientKey } from "../observe/agentic/mcpClientHelper";
+import formatDisplayName, { CLIENT_TAG_ALIASES, getDomainForFavicon, resolveClientKey } from "../observe/agentic/mcpClientHelper";
 
 // Shared shaping of an NHI identity for the Identities page, its flyout and footprint. Agent and MCP
 // server names come from discovery's own naming (the same helpers the AI Inventory uses).
@@ -9,6 +9,20 @@ export const EXPIRING_SOON_DAYS = 30;
 export const agentDisplayName = (agentName) => (agentName ? formatDisplayName(resolveClientKey(agentName)) : "-");
 
 // What a credential gives access to, as stored by the backend (usedFor).
+// Include the wire values behind friendly names, e.g. "Claude CLI" also covers claude-code.
+export function matchingAgentNames(search) {
+    const term = search?.trim().toLowerCase();
+    if (!term) return undefined;
+    const names = new Set();
+    for (const [variant, key] of Object.entries(CLIENT_TAG_ALIASES)) {
+        if (agentDisplayName(key).toLowerCase().includes(term)) {
+            names.add(variant);
+            names.add(key);
+        }
+    }
+    return names.size ? [...names] : undefined;
+}
+
 export const USED_FOR_LABELS = { AI_AGENT: "AI agent", MCP_SERVER: "MCP server", OTHER: "Other" };
 export const usedForLabel = (identity) => USED_FOR_LABELS[identity?.usedFor] || "";
 export const isMcpCredential = (identity) => identity?.usedFor === "MCP_SERVER";

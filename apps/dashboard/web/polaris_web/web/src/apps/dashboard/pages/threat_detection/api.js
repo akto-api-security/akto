@@ -56,8 +56,10 @@ const threatDetectionRequests = {
                 ...(riskScoreFilterValue != null && riskScoreFilterValue !== "" ? { riskScoreFilterValue } : {}),
                 ...(humanResponseFilter ? { humanResponse: humanResponseFilter } : {}),
                 ...(ungroupActivities ? { ungroupActivities: true } : {}),
+                ...(extraFilters.searchUserHosts?.length ? { searchUserHosts: extraFilters.searchUserHosts, searchText: extraFilters.searchText } : {}),
                 ...(extraFilters.atlasToolKey ? { atlasToolKey: extraFilters.atlasToolKey } : {}),
                 ...(extraFilters.agenticTypes?.length ? { agenticTypes: extraFilters.agenticTypes } : {}),
+                ...(extraFilters.sourceType ? { sourceType: extraFilters.sourceType } : {}),
                 ...(extraFilters.behaviours?.length ? { behaviours: extraFilters.behaviours } : {}),
                 ...(extraFilters.traceId ? { traceId: extraFilters.traceId } : {}),
                 // Guardrail case management: owner logins (UNASSIGNED_OWNER = no owner) and whether the event has notes.
@@ -96,9 +98,10 @@ const threatDetectionRequests = {
             suppress403Toast: true
         })
     },
-    fetchThreatActors(skip, sort, latestAttack, country, startTs, endTs, actorId, host, cursor) {
+    fetchThreatActors(skip, sort, latestAttack, country, startTs, endTs, actorId, host, limit = 50) {
         const data = {
-            skip: skip,
+            skip,
+            limit,
             sort: sort,
             latestAttack: latestAttack,
             country: country,
@@ -107,10 +110,6 @@ const threatDetectionRequests = {
             actorId: actorId,
             host: host
         };
-        // Add cursor if provided (for new cursor-based pagination)
-        if (cursor) {
-            data.cursor = cursor;
-        }
         return request({
             url: '/api/fetchThreatActors',
             method: 'post',

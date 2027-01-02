@@ -100,6 +100,36 @@ Edit `~/.claude/settings.json`:
 }
 ```
 
+To also check `/model` switches, add these two events next to the others. They need `akto-hooks.py` and
+`akto-hook-wrapper.sh` in `~/.claude/hooks`, and **Claude Code 2.1.251 or later**: versions before 2.1.101
+ignore the whole `settings.json` when it names an event they do not know. Without them, the next prompt is
+still checked against the new model.
+
+```json
+"PreModelSwitch": [
+  {
+    "hooks": [
+      {
+        "type": "command",
+        "command": "bash ~/.claude/hooks/akto-hook-wrapper.sh akto-hooks.py PreModelSwitch",
+        "timeout": 10
+      }
+    ]
+  }
+],
+"PostModelSwitch": [
+  {
+    "hooks": [
+      {
+        "type": "command",
+        "command": "bash ~/.claude/hooks/akto-hook-wrapper.sh akto-hooks.py PostModelSwitch",
+        "timeout": 10
+      }
+    ]
+  }
+]
+```
+
 ### 4. Restart Claude CLI
 
 ```bash

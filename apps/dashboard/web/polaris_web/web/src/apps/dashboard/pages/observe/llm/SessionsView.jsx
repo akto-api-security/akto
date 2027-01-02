@@ -40,7 +40,7 @@ export default function SessionsView({ currDateRange, onOpenSession, initialFilt
                     hasActiveGuardrail: ["true", "false"],
                 };
                 setColumnDefs(SESSION_COLUMN_DEFS.map(col =>
-                    col.filterAllowed ? { ...col, filterParams: { ...col.filterParams, values: merged[col.field] || [] } } : col
+                    col.filterAllowed ? { ...col, filterParams: { ...col.filterParams, values: merged[col.colId || col.field] || [] } } : col
                 ));
 
                 // Apply the URL filters to the grid so the filter icon lights up on those columns.

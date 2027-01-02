@@ -68,7 +68,7 @@ function ThreatActorPage() {
   const [actorsRefreshCount, setActorsRefreshCount] = useState(0);
   const onActorStatusChange = () => setActorsRefreshCount(count => count + 1);
 
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const getInitialDateRange = () => {
     const rangeAlias = searchParams.get('range');
     if (rangeAlias) {
@@ -140,14 +140,21 @@ function ThreatActorPage() {
       primaryAction={
         <DateRangeFilter
           initialDispatch={currDateRange}
-          dispatch={(dateObj) =>
-            dispatchCurrDateRange({
-              type: "update",
-              period: dateObj.period,
-              title: dateObj.title,
-              alias: dateObj.alias,
-            })
-          }
+          dispatch={(action) => {
+            const { alias, period } = action.period;
+            const params = new URLSearchParams(searchParams);
+            params.delete("range");
+            params.delete("since");
+            params.delete("until");
+            if (values.ranges.some(range => range.alias === alias)) {
+              params.set("range", alias);
+            } else {
+              params.set("since", Math.floor(period.since.getTime() / 1000));
+              params.set("until", Math.floor(period.until.getTime() / 1000));
+            }
+            setSearchParams(params, { replace: true });
+            dispatchCurrDateRange(action);
+          }}
         />
       }
       secondaryActions={

@@ -955,7 +955,7 @@ public class PostureService {
             case DRILL_SHADOW_AI:
                 return shadowAiDrill(bundle, segments, skip, effectiveLimit);
             case DRILL_DATA_LEAVING:
-                return dataLeavingDrill(bundle, trendWindowEvents, segments, skip, effectiveLimit);
+                return dataLeavingDrill(bundle, trendWindowEvents, segments, trendStartTs, trendEndTs, skip, effectiveLimit);
             case DRILL_ENFORCEMENT_FUNNEL:
                 return enforcementFunnelDrill(bundle, trendWindowEvents, segments, skip, effectiveLimit);
             case DRILL_VENDOR_RISK:
@@ -1528,10 +1528,15 @@ public class PostureService {
     // ── What data is leaving drill ───────────────────────────────────────────────
 
     private PostureDrillResult dataLeavingDrill(InsightDataBundle bundle, List<DashboardMaliciousEvent> trendWindowEvents,
-                                                 List<String> path, int skip, int limit) {
+                                                 List<String> path, int startTs, int endTs, int skip, int limit) {
         PostureDrillResult result = new PostureDrillResult();
-        result.getCtas().add(new InsightResult.Cta("openFullView", "Open in Guardrail violations", "NAVIGATE",
-                InsightRoutes.GUARDRAIL_VIOLATIONS, null, false));
+        Map<String, Object> activityFilters = new LinkedHashMap<>();
+        activityFilters.put("since", startTs);
+        activityFilters.put("until", endTs);
+        if (path.isEmpty()) {
+            result.getCtas().add(new InsightResult.Cta("openFullView", "Open in Guardrail violations", "NAVIGATE",
+                    InsightRoutes.GUARDRAIL_VIOLATIONS, activityFilters, false));
+        }
         if (!bundle.threatBackendAvailable) {
             result.addDataGap(new InsightResult.Gap(GAP_THREAT_BACKEND, REASON_REQUEST_FAILED, THREAT_BACKEND_DOWN_IMPACT));
         }
@@ -1571,14 +1576,23 @@ public class PostureService {
 
         Map<String, GuardrailPolicies> policyByNameLower = policyByNameLower(bundle.policies);
         List<Map<String, Object>> rows = new ArrayList<>();
+        Set<String> policyFilters = new LinkedHashSet<>();
         for (DashboardMaliciousEvent e : safe(trendWindowEvents)) {
             if (e == null || e.getCategory() == null) continue;
             GuardrailPolicies p = policyByNameLower.get(e.getCategory().toLowerCase(Locale.ROOT));
             if (p == null) continue;
             String label = RiskScoreCalculator.DEFAULT_DATA_LEAVING_POLICIES.getOrDefault(p.getName(), "Others");
             if (!label.equals(dataType)) continue;
-            rows.add(row("detectedAt", e.getTimestamp(), "policy", p.getName(), "host", e.getHost(),
+            String filterId = e.getFilterId() != null && !e.getFilterId().isBlank() ? e.getFilterId() : p.getName();
+            policyFilters.add(filterId);
+            rows.add(row("refId", e.getRefId(), "filterId", filterId,
+                    "detectedAt", e.getTimestamp(), "policy", p.getName(), "host", e.getHost(),
                     "actor", e.getActor(), "severity", e.getSeverity(), "status", e.getStatus()));
+        }
+        if (!policyFilters.isEmpty()) {
+            activityFilters.put("policy", String.join(",", policyFilters));
+            result.getCtas().add(new InsightResult.Cta("openFullView", "Open in Guardrail violations", "NAVIGATE",
+                    InsightRoutes.GUARDRAIL_VIOLATIONS, activityFilters, false));
         }
         rows.sort((a, b) -> Long.compare((long) b.get("detectedAt"), (long) a.get("detectedAt")));
         paginate(result, rows, skip, limit);

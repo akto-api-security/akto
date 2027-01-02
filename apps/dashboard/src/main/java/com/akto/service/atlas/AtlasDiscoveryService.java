@@ -7,6 +7,7 @@ import lombok.Setter;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -26,6 +27,10 @@ import java.util.stream.Collectors;
 public class AtlasDiscoveryService {
 
     private static final LoggerMaker logger = new LoggerMaker(AtlasDiscoveryService.class, LogDb.DASHBOARD);
+
+    // Match the inventory drill-down by category. A service row can represent a skill.
+    private static final List<String> STATUS_CATEGORIES = Arrays.asList(
+            AtlasCategory.AGENTS, AtlasCategory.IDE, AtlasCategory.MCP, AtlasCategory.BROWSER);
 
     private static final int DECISIONS_LIMIT = 5;
     private static final int ADOPTION_LIMIT = 6;
@@ -375,14 +380,16 @@ public class AtlasDiscoveryService {
         Map<String, Object> counts = new LinkedHashMap<>();
         for (AtlasAssetStatus status : AtlasAssetStatus.values()) counts.put(status.name(), 0);
         int total = 0;
+        long needsDecision = 0;
         for (AtlasTool tool : tools) {
-            if (!tool.governable()) continue;
+            if (!STATUS_CATEGORIES.contains(tool.getCategory())) continue;
             counts.merge(tool.getStatus().name(), 1, (a, b) -> (Integer) a + (Integer) b);
+            if (tool.needsDecision()) needsDecision++;
             total++;
         }
         counts.put("total", total);
         // Same tools as the slices above, so the donut centre equals Unapproved plus Under review.
-        counts.put("needsDecision", tools.stream().filter(t -> t.governable() && t.needsDecision()).count());
+        counts.put("needsDecision", needsDecision);
         return counts;
     }
 
@@ -398,7 +405,7 @@ public class AtlasDiscoveryService {
         }
         for (AtlasTool tool : tools) {
             int firstSeen = tool.getRow().getFirstSeen();
-            if (!tool.governable() || firstSeen < start) continue;
+            if (!STATUS_CATEGORIES.contains(tool.getCategory()) || firstSeen < start || firstSeen >= now) continue;
             weeks.get(Math.min(trendWeeks - 1, (firstSeen - start) / WEEK_SECONDS)).merge(tool.getStatus().name(), 1, (a, b) -> (Integer) a + (Integer) b);
         }
         return weeks;

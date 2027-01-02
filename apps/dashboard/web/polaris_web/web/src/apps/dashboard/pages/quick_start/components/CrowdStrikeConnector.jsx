@@ -102,8 +102,8 @@ function CrowdStrikeConnector() {
 
     const handleSave = () => {
         api.addCrowdStrikeIntegration(
-            clientId, clientSecret || null, baseUrl || null,
-            dataIngestionUrl, aktoApiToken || null, parseInt(recurringIntervalSeconds) || 21600
+            clientId.trim(), clientSecret || null, baseUrl || null,
+            dataIngestionUrl.trim(), aktoApiToken || null, parseInt(recurringIntervalSeconds) || 21600
         ).then(() => {
             setClientSecret('')
             setAktoApiToken('')
@@ -177,7 +177,9 @@ function CrowdStrikeConnector() {
             .finally(() => setSchedulingDiscovery(false))
     }
 
-    const isSaveDisabled = !clientId || !dataIngestionUrl || (!clientSecret && !isSaved) || (!aktoApiToken && !isSaved)
+    const isSaveDisabled = !clientId.trim() || !dataIngestionUrl.trim()
+        || (!clientSecret.trim() && (!isSaved || clientSecret !== ''))
+        || (!aktoApiToken.trim() && (!isSaved || aktoApiToken !== ''))
 
     return (
         <div className='card-items'>

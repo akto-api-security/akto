@@ -30,8 +30,6 @@ import { usePermissions, permissions, loadPermissions } from "@/util/permissions
 const TAB_IDS = { ALL: 'all', MCP_SERVERS: 'mcp_servers', SKILLS: 'skills', VENDORS: 'vendors', LLMS: 'llms', AI_AGENTS: 'ai_agents' };
 const TABS_DEFAULT = ['All', 'MCP Servers', 'Skills'];
 const TABS_ENDPOINT_SECURITY_BASE = ['MCP Servers', 'Skills', 'LLMs', 'AI Agents'];
-// Vendors is still only for the internal test account — see LeftNav's same gate on the AI
-// Security Posture nav item, which this tab was built to support.
 const TABS_ENDPOINT_SECURITY = [...TABS_ENDPOINT_SECURITY_BASE, 'Vendors'];
 const MCP_TYPES = ['mcp-tool', 'mcp-resource', 'mcp-prompt', 'mcp-server'];
 
@@ -88,6 +86,7 @@ const UNDECIDED = { review: { text: "Under review", color: "warning" }, unreview
 const isUndecided = (row) => !row?.remarks;
 const undecidedStatus = (row) => (row?.markedBy ? UNDECIDED.review : UNDECIDED.unreviewed);
 const statusTextOf = (row) => {
+    if (row?.remarks === 'Under review') return UNDECIDED.review;
     if (row?.remarks === 'Rejected') return { text: 'Blocked', color: 'critical' };
     return isUndecided(row) ? undecidedStatus(row) : { text: 'Allowed', color: 'success' };
 };
@@ -248,10 +247,10 @@ const headingsLlms = [
 ]
 
 const sortOptions = [
-    { label: 'Last Detected', value: 'lastDetected asc', directionLabel: 'Oldest', sortKey: 'lastDetected', columnIndex: 3 },
-    { label: 'Last Detected', value: 'lastDetected desc', directionLabel: 'Newest', sortKey: 'lastDetected', columnIndex: 3 },
-    { label: 'Updated', value: 'updatedTimestamp asc', directionLabel: 'Oldest', sortKey: 'updatedTimestamp', columnIndex: 4 },
-    { label: 'Updated', value: 'updatedTimestamp desc', directionLabel: 'Newest', sortKey: 'updatedTimestamp', columnIndex: 4 },
+    { label: 'Last Detected', value: 'lastDetected asc', directionLabel: 'Newest', sortKey: 'lastDetected', columnIndex: 3 },
+    { label: 'Last Detected', value: 'lastDetected desc', directionLabel: 'Oldest', sortKey: 'lastDetected', columnIndex: 3 },
+    { label: 'Updated', value: 'updatedTimestamp asc', directionLabel: 'Newest', sortKey: 'updatedTimestamp', columnIndex: 4 },
+    { label: 'Updated', value: 'updatedTimestamp desc', directionLabel: 'Oldest', sortKey: 'updatedTimestamp', columnIndex: 4 },
 
 ];
 
@@ -398,7 +397,7 @@ const convertDataIntoTableFormat = (auditRecord, collectionName, collectionRegis
                     />
                 </Box>
                 <Text>{serverName}</Text>
-                {temp?.verified && <AllowlistBadge />}
+                {temp?.verified ? <AllowlistBadge /> : null}
             </HorizontalStack>
         );
         // Endpoint-security path: derive isEndpointSource by checking any of the merged
@@ -428,7 +427,7 @@ const convertDataIntoTableFormat = (auditRecord, collectionName, collectionRegis
 
     temp['riskAnalysisComp'] = <ComponentRiskAnalysisBadges componentRiskAnalysis={temp?.componentRiskAnalysis} />;
 
-    temp['apiAccessTypesComp'] = temp?.apiAccessTypes && temp?.apiAccessTypes.length > 0 && temp?.apiAccessTypes.join(', ') ;
+    temp['apiAccessTypesComp'] = temp?.apiAccessTypes?.join(', ') || '';
     temp['lastDetectedComp'] = temp?.lastDetected ? func.prettifyEpoch(temp.lastDetected) : "-"
     temp['updatedTimestampComp'] = temp?.updatedTimestamp ? func.prettifyEpoch(temp.updatedTimestamp) : "-"
     temp['approvedAtComp'] = temp?.approvedAt ? func.prettifyEpoch(temp.approvedAt) : "-"
@@ -454,7 +453,7 @@ const convertDataIntoTableFormat = (auditRecord, collectionName, collectionRegis
             </HorizontalStack> :
             <VerticalStack gap="1">
                 <Text variant="bodyMd">{temp?.remarks}</Text>
-                {temp?.remarks === 'Rejected' && <BlockScopeSummary row={temp} />}
+                {temp?.remarks === 'Rejected' ? <BlockScopeSummary row={temp} /> : null}
                 {temp?.approvalConditions && (
                     <Box paddingBlockStart="1">
                         <VerticalStack gap="0">
@@ -503,7 +502,8 @@ const convertDataIntoTableFormat = (auditRecord, collectionName, collectionRegis
 
 function AuditData() {
     const [loading, setLoading] = useState(true);
-    const { canCall } = usePermissions();
+    const { loaded, canCall } = usePermissions();
+    const canReadVendors = loaded && canCall('api/fetchVendorAllowlistAudit');
     const canReadRegistries = canCall('api/fetchMcpRegistries');
     const [modalOpen, setModalOpen] = useState(false);
     const [selectedAuditItem, setSelectedAuditItem] = useState(null);
@@ -530,7 +530,8 @@ function AuditData() {
 
     const isEndpointSecurity = isEndpointSecurityCategory();
     const activeAccount = window?.ACTIVE_ACCOUNT
-    const definedTableTabs = isEndpointSecurity ? TABS_ENDPOINT_SECURITY : TABS_DEFAULT;
+    const definedTableTabs = !isEndpointSecurity ? TABS_DEFAULT
+        : canReadVendors ? TABS_ENDPOINT_SECURITY : TABS_ENDPOINT_SECURITY_BASE;
 
     const tableSelectedTab = PersistStore((state) => state.tableSelectedTab);
     const setTableSelectedTab = PersistStore((state) => state.setTableSelectedTab);
@@ -1150,7 +1151,7 @@ function AuditData() {
                     dataObj.statusComp = (
                         <VerticalStack gap="0">
                             <Text variant="bodyMd" color={status.color}>{status.text}</Text>
-                            {isBlocked && <BlockScopeSummary row={r} />}
+                            {isBlocked ? <BlockScopeSummary row={r} /> : null}
                         </VerticalStack>
                     );
                     dataObj.llmComp = (
@@ -1177,7 +1178,7 @@ function AuditData() {
         if (isSkillsTab) {
             try {
                 const effectiveSortKey = sortKey || 'lastDetected';
-                const res = await api.fetchSkillsData(skip, limit, effectiveSortKey, sortOrder, {}, queryValue || '');
+                const res = await api.fetchSkillsData(skip, limit, effectiveSortKey, sortOrder, { lastDetected: [startTimestamp, endTimestamp] }, queryValue || '');
                 const auditRows = (res && Array.isArray(res.auditData)) ? res.auditData : [];
 
                 // For block/allow we need apiCollectionIds. If the audit row already
@@ -1390,7 +1391,7 @@ function AuditData() {
 
         const countSkills = async () => {
             try {
-                const res = await api.fetchSkillsData(0, 1, 'lastDetected', -1, {}, '');
+                const res = await api.fetchSkillsData(0, 1, 'lastDetected', -1, { lastDetected: [startTimestamp, endTimestamp] }, '');
                 return res?.total || 0;
             } catch {
                 return 0;
@@ -1439,7 +1440,7 @@ function AuditData() {
                 if (cancelled) return;
                 setTabCounts((prev) => ({ ...prev, [TAB_IDS.SKILLS]: skillsTotal }));
             }
-            if (isEndpointSecurity && selectedTab !== TAB_IDS.VENDORS) {
+            if (isEndpointSecurity && canReadVendors && selectedTab !== TAB_IDS.VENDORS) {
                 const vendorsTotal = await countVendors();
                 if (cancelled) return;
                 setTabCounts((prev) => ({ ...prev, [TAB_IDS.VENDORS]: vendorsTotal }));
@@ -1457,7 +1458,7 @@ function AuditData() {
         })();
 
         return () => { cancelled = true; };
-    }, [isEndpointSecurity, activeAccount, collectionsMap, startTimestamp, endTimestamp, selectedTab])
+    }, [isEndpointSecurity, canReadVendors, activeAccount, collectionsMap, startTimestamp, endTimestamp, selectedTab])
 
     const primaryActions = (
         <HorizontalStack gap={"2"}>
@@ -1489,7 +1490,7 @@ function AuditData() {
                         headers={headings}
                         resourceName={resourceName}
                         appliedFilters={[]}
-                        sortOptions={isLlmsTab ? sortOptionsLlms : sortOptions}
+                        sortOptions={isVendorsTab ? [] : isLlmsTab ? sortOptionsLlms : sortOptions}
                         disambiguateLabel={disambiguateLabel}
                         loading={loading}
                         loadingText="Loading audit data..."

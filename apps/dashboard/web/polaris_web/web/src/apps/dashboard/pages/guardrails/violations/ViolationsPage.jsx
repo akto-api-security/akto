@@ -56,7 +56,7 @@ import { getDashboardCategory, mapLabel } from "@/apps/main/labelHelper";
 import ViolationFlyout from "./ViolationFlyout";
 import SkippedChecksTable, { SKIPPED_CHECKS_TAB, skippedChecksEnabled } from "@/apps/dashboard/pages/guardrails/components/SkippedChecksTable";
 import { HumanApprovalActions, HumanApprovalTabLabel, HumanResponseBadge, humanApprovalTabAccessibilityLabel, isHumanApprovalPending } from "./ViolationFlyoutSections";
-import { coerceToText, sanitizeDisplayText, extractPromptBody, isEmptyJsonText, normalizeReasonPunctuation } from "./violationsData";
+import { coerceToText, sanitizeDisplayText, extractPromptBody, isEmptyJsonText, normalizeReasonPunctuation, parseActivityResponse } from "./violationsData";
 import AdvancedPayloadSearch from "./AdvancedPayloadSearch";
 import { addAdvancedFilter, filterFromEditorSelection, toLatestApiOrigRegex } from "./attributeSearch";
 import InsightsFlyout from "@/apps/dashboard/pages/observe/agentic/insights/InsightsFlyout";
@@ -154,6 +154,11 @@ function AssetCellRenderer({ value, data }) {
 function SeverityCellRenderer({ value }) {
     if (!value) return null;
     return <SeverityBadge severity={value} />;
+}
+
+function violationUser(host, usernameMap) {
+    const user = getUsernameForCollection({ displayName: host }, usernameMap);
+    return user && user !== "-" ? user : host?.split(".")[0] || "-";
 }
 
 function UserCellRenderer({ value, data }) {
@@ -392,7 +397,7 @@ function buildColDefs(filterValues, showApprove, onApprove, isHumanApprovalTab, 
             headerName: "User",
             minWidth: 140,
             filter: "agSetColumnFilter",
-            filterParams: { values: filterValues.hosts || [] },
+            filterParams: { values: filterValues.users },
             cellRenderer: UserCellRenderer,
         }] : []),
         ...(isAgenticSecurityCategory() ? [{
@@ -565,7 +570,7 @@ function parseAktoPayload(payloadStr) {
         const reqStr = outer.requestPayload || outer.request_body;
         const respStr = outer.responsePayload || outer.response_body;
         const req = reqStr ? safeJson(reqStr) : null;
-        const resp = respStr ? safeJson(respStr) : null;
+        const { resp } = parseActivityResponse(respStr);
         return { req, resp, raw: outer };
     } catch { return {}; }
 }
@@ -627,9 +632,6 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
     const action = guardrailActionLabel(rawBehaviour);
 
     const rawHost = event.host || event.actor || null;
-    const resolvedUser = getUsernameForCollection({ displayName: rawHost }, usernameMap || {});
-    const userDisplay = (resolvedUser && resolvedUser !== "-") ? resolvedUser : (rawHost ? rawHost.split('.')[0] : "-");
-
     const rawAsset = collectionsMap?.[event.apiCollectionId] || meta.agenticAsset || meta.agentName || event.host || null;
     const inferenceHookClient = getClaudeInferenceHookClient(event.host);
     const toolRpc = getMcpToolRpcAgent(event.host, event.url, inferenceHookClient);
@@ -688,7 +690,7 @@ function transformEvent(event, collectionsMap, usernameMap, guardrailComplianceM
         riskScore: parseStoredRiskScore(meta),
         reason: normalizeReasonPunctuation(meta.reason || meta.nreason) || "",
         actor: event.actor || "",
-        user: userDisplay,
+        user: violationUser(rawHost, usernameMap),
         userHost: rawHost,
         agenticAsset: skillOrToolName || (agenticAssetTag ? formatDisplayName(agenticAssetTag) : null),
         agenticAssetRaw: rawAsset,
@@ -845,14 +847,13 @@ function ViolationsDashboard({ summaryData, usernameMap, summary, onSeverityClic
     );
 
     const hostRows = (topHosts || []).slice(0, 5).map((item, i) => {
-        const resolvedUser = getUsernameForCollection({ displayName: item.host }, usernameMap || {});
-        const displayName = (resolvedUser && resolvedUser !== "-") ? resolvedUser : (item.host ? item.host.split('.')[0] : item.name);
+        const displayName = violationUser(item.host, usernameMap);
         return {
         id: `h${i}`,
         name: displayName,
         count: item.count,
         os: detectOs(item.host),
-        onClick: () => onHostClick?.(item.host),
+        onClick: () => onHostClick?.(displayName),
         renderValue: () => <Text variant="bodyMd">{item.count.toLocaleString("en-US")}</Text>,
         };
     });
@@ -1525,10 +1526,21 @@ function Violations() {
         return byLabel;
     }, [filterValues.hosts]);
 
+    const hostsByUser = useMemo(() => {
+        const byUser = new Map();
+        for (const host of filterValues.hosts) {
+            const user = violationUser(host, usernameMap);
+            if (!byUser.has(user)) byUser.set(user, []);
+            byUser.get(user).push(host);
+        }
+        return byUser;
+    }, [filterValues.hosts, usernameMap]);
+
     const extendedFilterValues = useMemo(() => ({
         ...filterValues,
+        users: [...hostsByUser.keys()].sort(),
         assetLabels: Object.keys(assetHostsByLabel).sort(),
-    }), [filterValues, assetHostsByLabel]);
+    }), [filterValues, assetHostsByLabel, hostsByUser]);
 
     const colDefs = useMemo(
         () => buildColDefs(extendedFilterValues, isNeedsApprovalTab && func.canManageGuardrailPolicies(), openInlineApprove, isHumanApprovalTab, handleHumanApproval, isSkillsEvaluationsTab || isMisconfiguredTab || isVulnerableAppsTab, isUnderReviewTab ? caseOwners : null),
@@ -1582,7 +1594,8 @@ function Violations() {
     const lastServerFetchArgsRef = useRef({ filters: {} });
     const fetchViolations = useCallback(({ filters, sortKey, sortOrder, skip, limit, searchString }) => {
         const severityFilter = filters?.severity || [];
-        let hostFilter = [...new Set([...(filters?.user || []), ...activeAssetFilter])];
+        const userHosts = (filters?.user || []).flatMap(user => hostsByUser.get(user) || [user]);
+        let hostFilter = [...new Set([...userHosts, ...activeAssetFilter])];
         const atlasFilters = isEndpointSecurityCategory();
         const assetColumnHosts = (atlasFilters ? filters?.agenticAsset || [] : []).flatMap(label => assetHostsByLabel[label] || []);
         if (assetColumnHosts.length > 0) {
@@ -1606,7 +1619,12 @@ function Violations() {
         const sort = sortKey ? { [SORT_FIELD_MAP[sortKey] || sortKey]: mongoSort } : { detectedAt: -1 };
         const riskScoreFilter = filters?.riskScore;
 
-        const payloadRegex = toLatestApiOrigRegex(searchString, advancedFilters);
+        // Keep advanced clauses separate so they apply to both user and payload matches.
+        const term = (searchString || "").trim().toLowerCase();
+        const searchUserHosts = atlasFilters && term.length >= 3
+            ? [...hostsByUser].flatMap(([user, hosts]) => user.toLowerCase().includes(term) ? hosts : [])
+            : [];
+        const payloadRegex = toLatestApiOrigRegex(searchUserHosts.length ? "" : searchString, advancedFilters);
         return threatDetectionApi.fetchSuspectSampleData(
             effectiveSkip,
             filters?.actor || [],
@@ -1636,6 +1654,7 @@ function Violations() {
                 // The pie's selection wins over the Type column's own filter; both are the same agenticTypes filter on the server.
                 agenticTypes: activeTypeFilter ? [activeTypeFilter] : (typeFilterEnabled() && !isSkillsEvaluationsTab && !isMisconfiguredTab && !isVulnerableAppsTab ? filters?.type : undefined),
                 behaviours: atlasFilters ? filters?.action : undefined,
+                searchUserHosts, searchText: searchString?.trim(),
                 traceId: traceIdFilter || undefined,
                 ...caseFilterRequestParams(currentTab, filters),
             },
@@ -1658,7 +1677,7 @@ function Violations() {
             }
             return { value: transformed, total, rawEvents };
         });
-    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeFilter, activePolicyFilter, activeAssetFilter, assetHostsByLabel, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities, traceIdFilter]);
+    }, [startTimestamp, endTimestamp, collectionsMap, activeStatusValue, activeTypeFilter, activePolicyFilter, activeAssetFilter, assetHostsByLabel, hostsByUser, currentTab, isSkillsEvaluationsTab, isMisconfiguredTab, isVulnerableAppsTab, isNeedsApprovalTab, isUnderReviewTab, guardrailApprovedByPolicy, advancedFilters, groupActivities, traceIdFilter]);
 
     const onServerFetch = useCallback((args) => {
         lastServerFetchArgsRef.current = args;

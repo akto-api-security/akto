@@ -137,4 +137,28 @@ public class TestModuleInfoEnvOverrides extends MongoBasedTest {
         assertFalse("traffic collector key", ModuleInfoConstants.isRestorableEndpointShieldEnvKey("AKTO_LOG_LEVEL"));
         assertFalse(ModuleInfoConstants.isRestorableEndpointShieldEnvKey(null));
     }
+
+    @Test
+    public void persistsDescriptionOnlyForSelectedShieldAgentWithoutReboot() {
+        device("first", new HashMap<>());
+        device("other", new HashMap<>());
+        ModuleInfoAction action = new ModuleInfoAction();
+        action.setModuleId("first");
+        action.setAgentDescription("  QA device  ");
+        assertEquals("SUCCESS", action.updateEndpointShieldDescription());
+        assertEquals("SUCCESS", action.fetchEndpointShieldAgents());
+        assertEquals(2, action.getModuleInfos().size());
+        for (ModuleInfo agent : action.getModuleInfos()) {
+            assertEquals("first".equals(agent.getId()) ? "QA device" : null, agent.getAgentDescription());
+            assertFalse(agent.isReboot());
+        }
+        action.setAgentDescription(String.join("", java.util.Collections.nCopies(65, "a")));
+        assertEquals("ERROR", action.updateEndpointShieldDescription());
+        assertEquals("QA device", ModuleInfoDao.instance.findOne(Filters.eq(ModuleInfoDao.ID, "first")).getAgentDescription());
+        action.setAgentDescription("");
+        assertEquals("SUCCESS", action.updateEndpointShieldDescription());
+        assertNull(ModuleInfoDao.instance.findOne(Filters.eq(ModuleInfoDao.ID, "first")).getAgentDescription());
+        action.setModuleId("missing");
+        assertEquals("ERROR", action.updateEndpointShieldDescription());
+    }
 }

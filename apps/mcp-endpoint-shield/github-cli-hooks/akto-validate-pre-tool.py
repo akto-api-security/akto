@@ -13,6 +13,11 @@ from typing import Any, Dict, Set, Tuple, Union
 from akto_machine_id import get_machine_id, get_username
 from akto_heartbeat import send_heartbeat
 
+try:
+    from akto_copilot_common import vscode_model
+except ImportError:  # Older installs copied the hooks without it; they keep working, without VS Code's model.
+    vscode_model = None
+
 # Configuration
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOG_PAYLOADS = os.getenv("LOG_PAYLOADS", "false").lower() == "true"
@@ -119,7 +124,7 @@ def get_connector_config(connector: str) -> dict:
             "hook_header": "x-vscode-hook",
             "atlas_domain": "ai-agent.copilot",
             "log_dir_default": "~/.github/akto/vscode/logs",
-            "blocked_exit_code": 2,
+            "blocked_exit_code": 0,  # the JSON output blocks; on Windows VS Code sees exit 2 as 1 and ignores it
             "ask_exit_code": 0,
         }
     else:
@@ -169,6 +174,50 @@ def session_headers(session_id: str, message_id: str) -> Dict[str, str]:
     if message_id:
         headers["x-akto-installer-akto_message_id"] = str(message_id)
     return headers
+
+
+def transcript_model(input_data: dict, session_id: str) -> str:
+    """The model this session will use next, read from its transcript (hooks don't carry it).
+    The user's choice (session.start or session.resume selectedModel, then each session.model_change newModel) wins;
+    when that is "auto", whichever came last: Auto's routing decision (session.auto_mode_resolved
+    chosenModel, written before the prompt hook runs) or the model of the last main-thread reply.
+    "" when unknown."""
+    path = input_data.get("transcript_path") or input_data.get("transcriptPath")
+    if not path and session_id:
+        path = os.path.join(os.getenv("COPILOT_HOME") or "~/.copilot", "session-state", session_id, "events.jsonl")
+    if not path:
+        return ""
+    selected = observed = ""
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as transcript:
+            for line in transcript:
+                if "odel" not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                data = entry.get("data") if isinstance(entry, dict) else None
+                if not isinstance(data, dict):
+                    continue
+                event = entry.get("type")
+                if event == "session.start":
+                    selected = str(data.get("selectedModel") or "").strip()
+                elif event == "session.resume":
+                    selected = str(data.get("selectedModel") or "").strip() or selected
+                elif event == "session.model_change":
+                    selected = str(data.get("newModel") or "").strip() or selected
+                elif event == "session.auto_mode_resolved":
+                    observed = str(data.get("chosenModel") or "").strip() or observed
+                elif event in ("assistant.message", "assistant.usage") and not (
+                        entry.get("agentId") or data.get("agentId") or data.get("parentToolCallId")):
+                    observed = str(data.get("model") or "").strip() or observed
+    except (OSError, UnicodeError):
+        return ""
+    for model in (selected, observed):
+        if model and model.lower() not in ("auto", "unknown", "unknown-model", "<synthetic>"):
+            return model
+    return ""
 
 
 def current_message_turn(log_dir: str, session_id: str, logger) -> str:
@@ -569,6 +618,11 @@ def main():
     session_id = str(input_data.get("session_id") or input_data.get("sessionId") or "")
     message_id = current_message_turn(log_dir, session_id, logger)
     cfg["session_headers"] = session_headers(session_id, message_id)
+    model = vscode_model(session_id, logger) if cfg["is_vscode"] and vscode_model else ""
+    model = model or transcript_model(input_data, session_id)
+    if model:
+        # Same header the other agents send, so a model policy can match Copilot traffic too.
+        cfg["session_headers"]["x-akto-installer-model"] = model
 
     logger.info(f"=== Pre-Tool Use Hook - Connector: {connector}, Mode: {MODE}, Sync: {AKTO_SYNC_MODE} ===")
 

@@ -199,3 +199,14 @@ body.guardrail-page-open .Polaris-PositionedOverlay {
 [data-portal-id] .Polaris-Modal-Dialog__Container {
     z-index: 1003;
 }
+
+.guardrail-read-only-fields {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-inline-size: 0;
+}
+
+.guardrail-read-only-fields :disabled {
+    cursor: default;
+}

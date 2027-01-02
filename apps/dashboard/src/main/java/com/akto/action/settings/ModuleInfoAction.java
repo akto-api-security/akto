@@ -67,6 +67,8 @@ public class ModuleInfoAction extends UserAction {
     @Getter
     @Setter
     private String moduleId;
+    @Setter
+    private String agentDescription;
     @Getter
     @Setter
     private String moduleName;
@@ -360,6 +362,7 @@ public class ModuleInfoAction extends UserAction {
                         Accumulators.first(ModuleInfo.STARTED_TS, ifNullExpr(ModuleInfo.STARTED_TS, 0)),
                         Accumulators.first(ModuleInfo.LAST_HEARTBEAT_RECEIVED, ifNullExpr(ModuleInfo.LAST_HEARTBEAT_RECEIVED, 0)),
                         Accumulators.first(ModuleInfo.NAME, "$" + ModuleInfo.NAME),
+                        Accumulators.first(ModuleInfo.AGENT_DESCRIPTION, "$" + ModuleInfo.AGENT_DESCRIPTION),
                         Accumulators.first(ModuleInfo.ADDITIONAL_DATA, "$" + ModuleInfo.ADDITIONAL_DATA),
                         Accumulators.first(ModuleInfo._REBOOT, ifNullExpr(ModuleInfo._REBOOT, false)),
                         Accumulators.first(ModuleInfo.DELETE_TOPIC_AND_REBOOT, ifNullExpr(ModuleInfo.DELETE_TOPIC_AND_REBOOT, false)),
@@ -1188,6 +1191,20 @@ public class ModuleInfoAction extends UserAction {
 
         updates.add(Updates.set(ModuleInfo._REBOOT, true));
         return updates;
+    }
+
+    public String updateEndpointShieldDescription() {
+        if (moduleId == null || moduleId.trim().isEmpty() || agentDescription == null
+                || agentDescription.length() > 64 || ArgusCollectionScope.isLimited(getSUser())) {
+            return ERROR.toUpperCase();
+        }
+        Bson agent = Filters.and(Filters.eq(ModuleInfoDao.ID, moduleId),
+                Filters.eq(ModuleInfo.MODULE_TYPE, ModuleType.MCP_ENDPOINT_SHIELD.toString()));
+        String value = agentDescription.trim();
+        Bson change = value.isEmpty() ? Updates.unset(ModuleInfo.AGENT_DESCRIPTION)
+                : Updates.set(ModuleInfo.AGENT_DESCRIPTION, value);
+        return ModuleInfoDao.instance.getMCollection().updateOne(agent, change).getMatchedCount() == 1
+                ? SUCCESS.toUpperCase() : ERROR.toUpperCase();
     }
 
     public String updateModuleEnvAndReboot() {

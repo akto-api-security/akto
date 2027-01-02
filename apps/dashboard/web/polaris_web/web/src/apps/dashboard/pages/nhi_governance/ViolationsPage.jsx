@@ -78,19 +78,25 @@ const AUTO_SIZE_STRATEGY = { type: "fitCellContents" };
 // AG Grid colId -> backend sortKey ("detected"|"severity"|"status"|"agent"|"violationType")
 const SORT_FIELD_MAP = {
     violationComp: "violationType",
+    identityComp: "identity",
+    policyComp: "policy",
     agentComp: "agent",
     severityComp: "severity",
     discovered: "detected",
 };
 
+const textFilter = {
+    filter: "agTextColumnFilter",
+    filterParams: { filterOptions: ["contains"], maxNumConditions: 1 },
+};
 const colDefs = [
-    { field: "violationComp", headerName: "Violation", minWidth: 200, cellRenderer: JsxCellRenderer },
-    { field: "identityComp", headerName: "Identity", minWidth: 180, sortable: false, cellRenderer: JsxCellRenderer },
-    { field: "agentComp", headerName: "Agentic Asset", minWidth: 180, cellRenderer: JsxCellRenderer },
+    { field: "violationComp", valueFormatter: ({ data }) => data?.violation || "", headerName: "Violation", minWidth: 200, cellRenderer: JsxCellRenderer },
+    { field: "identityComp", ...textFilter, valueFormatter: ({ data }) => getAllIdentityNames(data?.identities || []).join(", "), headerName: "Identity", minWidth: 180, cellRenderer: JsxCellRenderer },
+    { field: "agentComp", ...textFilter, valueFormatter: ({ data }) => data?.agentName || "", headerName: "Agentic Asset", minWidth: 180, cellRenderer: JsxCellRenderer },
     // Defaults to desc so the grid's initial (unsorted-by-user) request already asks the
     // backend for a true global severity sort — matches the page's historical default view.
-    { field: "severityComp", headerName: "Severity", minWidth: 120, sort: "desc", cellRenderer: JsxCellRenderer },
-    { field: "policyComp", headerName: "Policy", minWidth: 200, sortable: false, cellRenderer: JsxCellRenderer },
+    { field: "severityComp", ...textFilter, valueFormatter: ({ data }) => data?.severity || "", headerName: "Severity", minWidth: 120, sort: "desc", cellRenderer: JsxCellRenderer },
+    { field: "policyComp", ...textFilter, valueFormatter: ({ data }) => data?.policyText || "", headerName: "Policy", minWidth: 200, cellRenderer: JsxCellRenderer },
     { field: "discovered", headerName: "Discovered", minWidth: 140, cellRenderer: JsxCellRenderer },
 ];
 
@@ -121,6 +127,8 @@ function mapViolationToRow(v) {
         discovered: formatRelativeTime(v.discoveredAt, "Unknown"),
         severityOrder: SEV_ORD[v.severity] || 0,
         policy: policyObj,
+        policyText: Array.isArray(v.policy) ? v.policy.join(", ") : v.policy,
+        agent: v.agentName,
         violationComp: <Text variant="bodyMd" fontWeight="medium">{v.violationType}</Text>,
         identityComp: (
             <HorizontalStack gap="2" blockAlign="center" wrap={false}>
@@ -152,7 +160,7 @@ const violationsPageTitle = (
         <TitleWithInfo
             titleText="Violations"
             tooltipContent="Policy violations detected across all non-human identities used by your AI agents."
-            docsUrl="https://ai-security-docs.akto.io/nhi-governance/violations"
+            docsUrl="https://ai-security-docs.akto.io/akto-atlas-agentic-ai-security-for-employee-endpoints/nhi-governance/violations"
         />
         <Badge status="info">Beta</Badge>
     </HorizontalStack>
@@ -205,7 +213,7 @@ export default function ViolationsPage() {
             setStats(result || {});
         } catch (err) {
             console.error("Error fetching violation stats:", err);
-            setStats({});
+            setStats({ failed: true });
         } finally {
             setStatsLoading(false);
         }
@@ -228,7 +236,7 @@ export default function ViolationsPage() {
         if (pending) {
             sessionStorage.removeItem("nhi_pending_violation");
             try {
-                setSelectedViolation(JSON.parse(pending));
+                setSelectedViolation(mapViolationToRow(JSON.parse(pending)));
                 setShowViolationPanel(true);
             } catch (_) {}
         }
@@ -258,6 +266,7 @@ export default function ViolationsPage() {
 
     // Tab badge counts — derived from server-computed byStatus, not from a client array length
     const tabCountObj = useMemo(() => {
+        if (stats.failed) return { all: "—", open: "—", fixed: "—" };
         const byStatus = stats.byStatus || {};
         const fixed = byStatus.Fixed || 0;
         const total = Object.values(byStatus).reduce((sum, n) => sum + (n || 0), 0);
@@ -275,7 +284,7 @@ export default function ViolationsPage() {
     const selectedTabIndex = Math.max(0, definedTableTabs.findIndex((t) => func.getKeyFromName(t) === selectedTab));
 
     // ─── Server-side data fetch for AG Grid ─────────────────────────────────────
-    const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString }) => {
+    const onServerFetch = useCallback(({ sortKey, sortOrder, skip, limit, searchString, filters }) => {
         const pageSize = limit || 50;
         const mappedSortKey = SORT_FIELD_MAP[sortKey] || sortKey || "severity";
         // AgGridTable/AG Grid SSRM sends sortOrder: -1 for asc, 1 for desc (opposite of the
@@ -290,6 +299,12 @@ export default function ViolationsPage() {
             sortKey: mappedSortKey,
             sortOrder: mongoSortOrder,
             queryValue: searchString || undefined,
+            columnFilters: {
+                identityFilter: filters?.identityComp?.[0],
+                assetFilter: filters?.agentComp?.[0],
+                severityFilter: filters?.severityComp?.[0],
+                policyFilter: filters?.policyComp?.[0],
+            },
             status,
         }).then((res) => ({
             value: transformViolationsPage(res.violations),
@@ -382,7 +397,7 @@ export default function ViolationsPage() {
             isFirstPage
             primaryAction={<DateRangeFilter initialDispatch={currDateRange} dispatch={(d) => dispatchCurrDateRange({ type: "update", period: d.period, title: d.title, alias: d.alias })} />}
             components={[
-                <Box key="charts" style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "16px" }}>
+                stats.failed ? null : <Box key="charts" style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "16px" }}>
                     <InfoCard
                         title="Violations over time"
                         component={
@@ -433,7 +448,8 @@ export default function ViolationsPage() {
                         />
                     </Box>
                     <AgGridTable
-                        key={`nhi-violations-grid-${selectedTab}-${startTimestamp}-${endTimestamp}-${tableRefreshKey}`}
+                        resetSelectionOnRefresh
+                        fetchTrigger={`nhi-violations-grid-${selectedTab}-${startTimestamp}-${endTimestamp}-${tableRefreshKey}`}
                         columnDefs={colDefs}
                         defaultColDef={DEFAULT_COL_DEF}
                         autoSizeStrategy={AUTO_SIZE_STRATEGY}

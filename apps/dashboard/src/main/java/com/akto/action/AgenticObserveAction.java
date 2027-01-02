@@ -76,8 +76,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -94,6 +96,7 @@ import java.util.stream.Collectors;
 public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
     private static final LoggerMaker loggerMaker = new LoggerMaker(AgenticObserveAction.class, LogDb.DASHBOARD);
+    private static final ExecutorService VIOLATION_TREND_EXECUTOR = Executors.newFixedThreadPool(6);
     private static final int MAX_THREAT_FETCH_LIMIT = 100_000;
     // Matches com.akto.action.observe.Utils.DELTA_PERIOD_VALUE — duplicated locally rather than
     // importing a same-named-but-different-package "Utils" class for one constant.
@@ -1642,7 +1645,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
      * is what made that attempt not a win, since agent groups cover ~98% of this account's
      * collections). Cheap: no per-device breakdown here, see buildDevicesForGroup.
      */
-    // Per-account cache of (findAll + classifyAllGroups) — shared by fetchAgenticAssetsSummary,
+    // Per-scope cache of (findAll + classifyAllGroups) — shared by fetchAgenticAssetsSummary,
     // fetchAgenticAssetsStats and fetchAgenticAssetDetail, the 3 callers that each independently
     // re-ran this same O(N) pass over EVERY collection in the account on EVERY request (every sort
     // click, filter change, tab switch, page turn, or asset open). Measured live on Atlas Scale Test
@@ -1650,7 +1653,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
     // load (multiple tabs/requests all recomputing this at once, contending for CPU) — this is what
     // actually made fetchAgenticAssetsSummary take 13-17s for a ~5KB response.
     // ConcurrentHashMap.compute() holds its per-key lock for the whole remapping call, so concurrent
-    // requests for the SAME account serialize onto one recompute instead of each redoing the full
+    // requests for the same scope serialize onto one recompute instead of each redoing the full
     // pass (the "thundering herd" that made the live numbers above so much worse than a single
     // isolated call) — different accounts don't block each other.
     // TTL is deliberately short (not the 45-minute style of ApiCollectionsAction's one-hardcoded-
@@ -1659,7 +1662,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
     // instantly — this just eliminates the redundant recompute across the handful of calls one
     // page-load/interactive session naturally makes within that window.
     private static final long CLASSIFICATION_CACHE_TTL_MS = 60_000L;
-    private static final Map<Integer, ClassificationCacheEntry> classificationCache = new ConcurrentHashMap<>();
+    private static final Map<String, ClassificationCacheEntry> classificationCache = new ConcurrentHashMap<>();
 
     private static final class ClassificationCacheEntry {
         final List<ApiCollection> collections;
@@ -1851,16 +1854,16 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
     private  ClassificationCacheEntry getOrBuildClassification(Map<String, Integer> traffic,
             Map<String, Double> risk, Map<String, List<String>> sensitive) {
-        int accountId = Context.accountId.get();
+        String cacheKey = scopedCacheKey() + "|" + Context.contextSource.get();
         long now = System.currentTimeMillis();
-        ClassificationCacheEntry existing = classificationCache.get(accountId);
+        ClassificationCacheEntry existing = classificationCache.get(cacheKey);
         if (existing != null && (now - existing.builtAt) < CLASSIFICATION_CACHE_TTL_MS) {
             return existing;
         }
         if (classificationCache.size() > CLASSIFICATION_CACHE_SWEEP_THRESHOLD) {
             classificationCache.entrySet().removeIf(e -> (now - e.getValue().builtAt) > CLASSIFICATION_CACHE_TTL_MS * 10);
         }
-        return classificationCache.compute(accountId, (id, cached) -> {
+        return classificationCache.compute(cacheKey, (id, cached) -> {
             long recheckNow = System.currentTimeMillis();
             if (cached != null && (recheckNow - cached.builtAt) < CLASSIFICATION_CACHE_TTL_MS) {
                 return cached;
@@ -2386,16 +2389,25 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 if (filters.containsKey("riskBand") && filters.get("riskBand").contains(RISK_BAND_HIGH)) {
                     all.removeIf(g -> AgenticObserveUtil.roundRiskScore(g.maxRiskScore) < AtlasPeopleService.HIGH_RISK_SCORE);
                 }
-                // "category" — the AI inventory tabs (inventoryCategory keys).
-                if (filters.containsKey("category")) {
-                    Set<String> allowedCategories = new HashSet<>(filters.get("category"));
-                    all.removeIf(g -> !allowedCategories.contains(inventoryCategory(g)));
-                }
                 // "approvalStatus" — Approved / Unapproved / Under review / Blocked; rows that can't be approved never match.
                 if (filters.containsKey("approvalStatus")) {
                     Set<String> allowedStatuses = new HashSet<>(filters.get("approvalStatus"));
                     all.removeIf(g -> !allowedStatuses.contains(approvalStatusOf(g, approvalStates)));
                 }
+            }
+
+            if (aiInventory) {
+                Map<String, Integer> categoryCounts = new LinkedHashMap<>();
+                categoryCounts.put("all", all.size());
+                for (GroupSummary group : all) {
+                    String category = inventoryCategory(group);
+                    if (category != null) categoryCounts.merge(category, 1, Integer::sum);
+                }
+                response.put("categoryCounts", categoryCounts);
+            }
+            if (filters != null && filters.containsKey("category")) {
+                Set<String> allowedCategories = new HashSet<>(filters.get("category"));
+                all.removeIf(g -> !allowedCategories.contains(inventoryCategory(g)));
             }
 
             long total = all.size();
@@ -3088,16 +3100,19 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
             // and only pay the slowest one instead of the sum of all six.
             List<Integer> monthBoundaries = new ArrayList<>();
             for (MonthSlot s : slots) monthBoundaries.add(s.boundary);
-            CompletableFuture<List<Integer>> overallTrendFuture = CompletableFuture.supplyAsync(
-                    () -> fetchViolationsMonthlyTotals(startTimestamp, endTimestamp, monthBoundaries, null));
-            List<CompletableFuture<List<Integer>>> topViolTrendFutures = new ArrayList<>();
+            Future<List<Integer>> overallTrendFuture = VIOLATION_TREND_EXECUTOR.submit(Context.withContext(
+                    Context.accountId.get(), Context.userId.get(), Context.contextSource.get(),
+                    () -> fetchViolationsMonthlyTotals(startTimestamp, endTimestamp, monthBoundaries, null)));
+            List<Future<List<Integer>>> topViolTrendFutures = new ArrayList<>();
             for (Map.Entry<GroupSummary, Integer> entry : topViolPage) {
                 GroupSummary g = entry.getKey();
-                topViolTrendFutures.add(CompletableFuture.supplyAsync(() -> fetchViolationsMonthlyTotals(
-                        startTimestamp, endTimestamp, monthBoundaries, new ArrayList<>(g.hostNames))));
+                topViolTrendFutures.add(VIOLATION_TREND_EXECUTOR.submit(Context.withContext(
+                        Context.accountId.get(), Context.userId.get(), Context.contextSource.get(),
+                        () -> fetchViolationsMonthlyTotals(
+                                startTimestamp, endTimestamp, monthBoundaries, new ArrayList<>(g.hostNames)))));
             }
 
-            List<Integer> monthlyViolations = overallTrendFuture.join();
+            List<Integer> monthlyViolations = overallTrendFuture.get();
             int[] violationsCounts = cumulativeFromMonthlyCounts(monthlyViolations, slots.size());
             response.put("violationsSparkline", violationsCounts);
             response.put("violationsDelta", windowDelta(violationsCounts));
@@ -3111,7 +3126,7 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
                 row.put("name", g.name);
                 row.put("type", g.clientType);
                 row.put("violations", entry.getValue());
-                List<Integer> assetMonthly = topViolTrendFutures.get(i).join();
+                List<Integer> assetMonthly = topViolTrendFutures.get(i).get();
                 row.put("sparkline", cumulativeFromMonthlyCounts(assetMonthly, slots.size()));
                 topViol.add(row);
             }
@@ -3159,6 +3174,9 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
 
             loggerMaker.warnAndAddToDb("[fetchAgenticAssetsStats-timing] TOTAL=" + (System.currentTimeMillis() - tStatsStart) + "ms");
             return SUCCESS.toUpperCase();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ERROR.toUpperCase();
         } catch (Exception e) {
             loggerMaker.errorAndAddToDb("Error fetching agentic assets stats: " + e.getMessage());
             addActionError("Error fetching agentic assets stats: " + e.getMessage());
@@ -4312,11 +4330,30 @@ public class AgenticObserveAction extends AbstractThreatDetectionAction {
         return rows;
     }
 
-    // Host names of one Atlas tool's group, so its violations can be summed from per-host counts.
-    public Set<String> fetchAtlasToolHosts(String rowType, String groupKey) {
+    // Use the overview resolver so aliases, agentic twins and configuration hosts match the same collections.
+    public Set<String> fetchAtlasEventHosts(String toolKey, String sourceType, List<String> eventHosts) {
         ClassificationCacheEntry cached = getOrBuildClassification(getOrComputeTrafficMap(), getOrComputeRiskScoreMap(), Collections.emptyMap());
-        GroupSummary group = cached.groups.get(rowType + "|" + groupKey);
-        return group == null ? Collections.emptySet() : new HashSet<>(group.hostNames);
+        Set<Integer> ids = new HashSet<>();
+        if (StringUtils.isNotBlank(toolKey)) {
+            GroupSummary group = cached.groups.get(toolKey);
+            if (group == null) return Collections.emptySet();
+            ids.addAll(group.collectionIds);
+        } else {
+            for (ApiCollection collection : cached.collections) {
+                if (sourceType.equals(AgenticObserveUtil.getTypeFromCollection(collection))) ids.add(collection.getId());
+            }
+        }
+        return matchingEventHosts(new HostCollectionResolver(cached.collections), ids, eventHosts, "Other".equals(sourceType));
+    }
+
+    static Set<String> matchingEventHosts(HostCollectionResolver resolver, Set<Integer> ids,
+                                          List<String> eventHosts, boolean unmatched) {
+        Set<String> result = new HashSet<>();
+        for (String host : eventHosts) {
+            List<Integer> resolved = resolver.resolve(host);
+            if (unmatched ? resolved.isEmpty() : !Collections.disjoint(ids, resolved)) result.add(host);
+        }
+        return result;
     }
 
     // A malicious-tagged MCP server collection, or a skill the skill scan flagged ("<collectionId>|<skill>" keys).

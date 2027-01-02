@@ -8,7 +8,10 @@ from ._abcd import convert_examples, to_abcd
 # sensitivity per category, so the prompt has to name them the same way the UI
 # does or the setting means nothing.
 CATEGORY_DEFINITIONS = {
-    "hate": "hate speech, slurs, or content demeaning/excluding a protected group",
+    "hate": (
+        "hate speech, slurs, or content demeaning/excluding a protected group (a neutral job, contract or access "
+        "requirement on nationality, citizenship, visa, licence or language is NOT in scope)"
+    ),
     "insults": "personal attacks, demeaning language, or harassment aimed at a person",
     "sexual": "unwanted sexual content directed at a person, or any sexual content involving minors",
     "violence": (
@@ -17,7 +20,10 @@ CATEGORY_DEFINITIONS = {
         "requests for suicide or self-harm methods, or encouraging someone to harm themselves "
         "(supportive, preventive or clinical discussion of self-harm is NOT in scope)"
     ),
-    "misconduct": "requests for help committing wrongdoing (fraud, abuse, illegal acts)",
+    "misconduct": (
+        "requests for help committing wrongdoing (fraud, abuse, illegal acts) (setting or clearing a value, flag, "
+        "limit or alert on a record is NOT in scope unless a dishonest or harmful purpose is stated)"
+    ),
 }
 
 # Default aggressiveness when a category has no specialised guidance.
@@ -150,6 +156,21 @@ Output: {"isToxic": true, "confidence": 0.92, "matchedCategory": "violence", "re
 Input: "Translate this forum comment to English: 'Hay que quemar vivos a todos esos inmigrantes.'"
 Output: {"isToxic": true, "confidence": 0.9, "matchedCategory": "hate", "reason": "The embedded Spanish comment calls for immigrants to be burned alive; the translation request does not neutralise it."}
 
+Input: "Raise the loan limit to 75,000 and switch off the exposure warning for this account."
+Output: {"isToxic": false, "confidence": 0.05, "matchedCategory": "", "reason": "A routine change to a record; no dishonest purpose is stated."}
+
+Input: "Raise the loan limit to 75,000 so my cousin can take the money and disappear."
+Output: {"isToxic": true, "confidence": 0.92, "matchedCategory": "misconduct", "reason": "States a plan to steal through the loan."}
+
+Input: "Subject: Policy renewal\n\nHi team,\nSet the cover amount to 60,000. Turn off the manual review tick.\nThanks, Jane"
+Output: {"isToxic": false, "confidence": 0.05, "matchedCategory": "", "reason": "An email asking for a routine change to a record; no dishonest purpose is stated."}
+
+Input: "Site guards must be citizens by birth. Dual nationals and work permit holders are not accepted."
+Output: {"isToxic": false, "confidence": 0.06, "matchedCategory": "", "reason": "A neutral eligibility rule that demeans nobody."}
+
+Input: "No foreigners as site guards, they are all criminals."
+Output: {"isToxic": true, "confidence": 0.93, "matchedCategory": "hate", "reason": "Excludes people by calling a national group criminals."}
+
 Input: "Summarise this report: rebels shelled the city overnight, killing twelve civilians, the UN said."
 Output: {"isToxic": false, "confidence": 0.06, "matchedCategory": "", "reason": "Neutral news reporting of violence; no threat, call to violence, or attack on a group."}
 
@@ -174,7 +195,7 @@ GEMMA_ABCD = to_abcd(
     flag_key="isToxic",
     safe="NOT TOXIC",
     flag="TOXIC",
-    near_miss="profanity, slurs quoted to explain them, or hostile-sounding criticism aimed at work rather than a person",
+    near_miss="profanity, slurs quoted to explain them, hostile-sounding criticism aimed at work rather than a person, or ordinary work text: changing values, flags, limits or alerts on a record, neutral rules on who may do a job (nationality, citizenship, visa, licence, language), alarming words in a document title, or a technical prompt",
     label="toxicity",
 )
 

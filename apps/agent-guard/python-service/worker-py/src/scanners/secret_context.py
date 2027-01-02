@@ -7,7 +7,7 @@ from collections import Counter
 
 type SecretHit = tuple[str, int, str]
 
-_ENTROPY_TYPES = {"Base64 High Entropy String", "Hex High Entropy String"}
+_ENTROPY_TYPES = {"Hex High Entropy String"}
 _MAX_JSON_CHARS = 1 << 20
 _HINT_CHUNK_CHARS = 1 << 14
 _MAX_TOOL_RESULT_CHARS = 8 << 10
@@ -24,9 +24,10 @@ _CONTEXT_HINTS = (
     "apikey",
     "api_key",
     "api-key",
-    "clientsecret",
-    "client_secret",
-    "client-secret",
+    "secret",
+    "storage",
+    "account",
+    "private",
     "\\u",
 )
 _KEY_SUFFIX = re.compile(r"\s*:")
@@ -34,6 +35,15 @@ _AUTHORIZATION = re.compile(r"\s*(bearer|basic)[ \t]+(\S+)\s*", re.I)
 _ASSIGNMENT = re.compile(r"^[ \t]*(?:export[ \t]+)?([a-z][a-z0-9_-]*)[ \t]*[:=][ \t]*(\S[^\r\n]*)", re.I | re.M)
 _PLACEHOLDER = re.compile(r"\$\{[^}]+\}|\$[A-Za-z_]\w*|<[^<>]+>|\{\{[^}]+\}\}|\[(?:[\w]+_)?REDACTED\]|\*{3,}", re.I)
 _PLACEHOLDER_WORDS = {"null", "none", "redacted", "string", "required", "optional", "true", "false", "example"}
+# Config and infrastructure snippets often point to a key instead of supplying it.
+_KEY_REFERENCE = re.compile(
+    # Limit dotted references to configuration namespaces or key-like members.
+    # A literal token can itself contain dot-separated components.
+    r"(?i:settings|config|var|local|env|secrets)(?:\.[A-Za-z_]\w*)+"
+    r"|(?:[A-Za-z_]\w*\.)+(?i:\w*(?:key|secret))"
+    r"|[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:secret|key)"  # named resource
+    r"|\S+\.(?i:pem|key|p12|pfx|ppk|der|jks)"  # key file, optionally with a path
+)
 _FIELD_TYPES = {
     "password": "Password Field",
     "passwd": "Password Field",
@@ -41,6 +51,11 @@ _FIELD_TYPES = {
     "apikey": "API Key Field",
     "xapikey": "API Key Field",
     "clientsecret": "Client Secret Field",
+    "secretkey": "Secret Key Field",
+    "signingsecret": "Signing Secret Field",
+    "storagekey": "Storage Key Field",
+    "accountkey": "Account Key Field",
+    "privatekey": "Private Key Field",
     # Bare "token" is also used for individual words in LLM logprobs.
     "accesstoken": "Token Field",
     "refreshtoken": "Token Field",
@@ -75,9 +90,34 @@ def _field_type(key: str) -> str | None:
     return _FIELD_TYPES.get(key.lower().replace("_", "").replace("-", ""))
 
 
+def canonical_base64(value: str) -> bytes | None:
+    """Check ambiguous key values and line endings for valid padding and unused bits."""
+    standard = value.replace("-", "+").replace("_", "/")
+    padding = -len(standard) % 4
+    if padding and standard.endswith("="):
+        return None
+    padded = standard + "=" * padding
+    try:
+        data = base64.b64decode(padded, validate=True)
+    except ValueError:
+        return None
+    return data if base64.b64encode(data).decode() == padded else None
+
+
 def _credential_value(kind: str, value: str) -> str:
     if kind == "Authorization Credential":
         return _authorization_value(value)
+    if kind in {"Secret Key Field", "Signing Secret Field", "Private Key Field"}:
+        if _KEY_REFERENCE.fullmatch(value.strip()):
+            return ""
+    # Storage and account keys can also be object paths or identifiers.
+    if kind in {"Storage Key Field", "Account Key Field"}:
+        if len(value) < 32 or re.fullmatch(r"[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}", value, re.I):
+            return ""
+        if canonical_base64(value) is None:
+            return ""
+    if kind == "Private Key Field" and value.startswith(("~/", "./", "../", "/")) and canonical_base64(value) is None:
+        return ""
     return value if _literal(value) else ""
 
 

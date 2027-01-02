@@ -22,7 +22,11 @@ export function useToolsExport({ deviceScope }) {
             for (let skip = 0; skip < EXPORT_ROW_LIMIT; skip += EXPORT_PAGE_SIZE) {
                 const response = await discoveryApi.fetchAtlasTools({ deviceScope, skip, limit: EXPORT_PAGE_SIZE });
                 const page = response?.tools || [];
-                total = response?.total || 0;
+                if (skip > 0 && response.total !== total) {
+                    func.setToast(true, true, "Inventory changed during export. Please export again.");
+                    return;
+                }
+                total = response.total;
                 rows.push(...page);
                 if (page.length < EXPORT_PAGE_SIZE || rows.length >= (response?.total || 0)) break;
             }

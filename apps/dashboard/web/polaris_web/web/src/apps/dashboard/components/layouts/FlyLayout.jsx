@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 import { Button, Text, VerticalStack, Box, Spinner, Divider, Scrollable } from "@shopify/polaris"
 import {
     CancelMajor
@@ -13,6 +14,15 @@ function FlyLayout(props) {
             handleClose()
         }
     }
+    useEffect(() => {
+        if (!show || !props.closeOnEscape) return
+        const closeOnEscape = (event) => {
+            if (event.key === "Escape" && !event.defaultPrevented) handleExit()
+        }
+        document.addEventListener("keydown", closeOnEscape)
+        return () => document.removeEventListener("keydown", closeOnEscape)
+    }, [show, props.closeOnEscape, handleClose, setShow, isHandleClose])
+
     const divWidth = width || "50vw";
     const scrollableHeight = variant !== "default" ? "calc(100vh - 106px)"  : "92vh";
     return (
@@ -28,7 +38,7 @@ function FlyLayout(props) {
                                         {title}
                                     </Text>
                                 }
-                                <Button icon={CancelMajor} onClick={() => { handleExit()}} plain></Button>
+                                <Button accessibilityLabel="Close" icon={CancelMajor} onClick={() => { handleExit()}} plain></Button>
                             </div>
                         </Box>
                         <Scrollable style={{ height: scrollableHeight, scrollbarWidth:"none"}} >

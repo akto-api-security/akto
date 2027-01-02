@@ -89,6 +89,7 @@ export function RiskScoreRing({ value, size, showValue }) {
     return (
         <DonutChart
             data={ringData}
+            exportingDisabled
             size={size}
             pieInnerSize="75%"
             title={showValue ? String(filled) : undefined}

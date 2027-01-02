@@ -43,6 +43,8 @@ import {
     ToolsGuardrailsConfig,
     BlockedHostsStep,
     BlockedHostsConfig,
+    ModelRestrictionsStep,
+    ModelRestrictionsConfig,
     ServerSettingsStep,
     ServerSettingsConfig,
     EnterpriseLicenseComplianceStep,
@@ -137,6 +139,7 @@ export default function useGuardrailPolicyForm({
     isDraft = false,
     initialDraftId = null,
     initialStep = 1,
+    readOnly = false,
     autosave = true,
 }) {
     const { canCall } = usePermissions();
@@ -377,10 +380,11 @@ export default function useGuardrailPolicyForm({
         // Step 11
         blockedHosts,
         blockedHostsAllowOnly,
-        blockedModels,
-        blockedModelsAllowOnly,
         blockPublicShare,
         blockPersonalAccounts,
+        // Step 15
+        blockedModels,
+        blockedModelsAllowOnly,
         // Step 13
         ignorePhrases,
         // Step 10
@@ -500,6 +504,13 @@ export default function useGuardrailPolicyForm({
                 title: BlockedHostsConfig.title,
                 summary: BlockedHostsConfig.getSummary(storedStateData),
                 ...BlockedHostsConfig.validate(storedStateData)
+            });
+            steps.push({
+                number: ModelRestrictionsConfig.number,
+                title: ModelRestrictionsConfig.title,
+                summary: ModelRestrictionsConfig.getSummary(storedStateData),
+                beta: true,
+                ...ModelRestrictionsConfig.validate(storedStateData)
             });
         }
 
@@ -924,6 +935,7 @@ export default function useGuardrailPolicyForm({
     };
 
     const handleNext = () => {
+        if (!readOnly && currentStep === PolicyDetailsConfig.number && !steps[0].isValid) return;
         const idx = steps.findIndex(s => s.number === currentStep);
         if (idx >= 0 && idx < steps.length - 1) {
             setCurrentStep(steps[idx + 1].number);
@@ -1113,6 +1125,8 @@ export default function useGuardrailPolicyForm({
     ]);
 
     const handleSave = async (options = {}) => {
+        if (readOnly) return;
+        if (!steps.every(step => step.isValid)) return;
         setLoading(true);
         try {
             // Wait for any in-flight autosave so it cannot recreate a draft after publish deletes it.
@@ -1384,10 +1398,6 @@ export default function useGuardrailPolicyForm({
                         setBlockedHosts={setBlockedHosts}
                         blockedHostsAllowOnly={blockedHostsAllowOnly}
                         setBlockedHostsAllowOnly={setBlockedHostsAllowOnly}
-                        blockedModels={blockedModels}
-                        setBlockedModels={setBlockedModels}
-                        blockedModelsAllowOnly={blockedModelsAllowOnly}
-                        setBlockedModelsAllowOnly={setBlockedModelsAllowOnly}
                         blockPersonalAccounts={blockPersonalAccounts}
                         setBlockPersonalAccounts={setBlockPersonalAccounts}
                         blockPublicShare={blockPublicShare}
@@ -1396,6 +1406,15 @@ export default function useGuardrailPolicyForm({
                     />
                 );
             }
+            case 15:
+                return (
+                    <ModelRestrictionsStep
+                        blockedModels={blockedModels}
+                        setBlockedModels={setBlockedModels}
+                        blockedModelsAllowOnly={blockedModelsAllowOnly}
+                        setBlockedModelsAllowOnly={setBlockedModelsAllowOnly}
+                    />
+                );
             case 10:
                 return (
                     <ServerSettingsStep

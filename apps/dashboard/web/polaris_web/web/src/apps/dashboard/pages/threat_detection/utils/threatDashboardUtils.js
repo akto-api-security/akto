@@ -28,7 +28,7 @@ export const CRITICAL_SEVERITY = "CRITICAL";
 export const SKILL_URL_PREFIX = "/skills/";
 
 const setTimeRangeParams = (params, filters, startKey, endKey) => {
-    if (!filters.startTimestamp || !filters.endTimestamp) return;
+    if (filters.startTimestamp == null || !filters.endTimestamp) return;
     if (filters.startTimestamp <= allTimeStartTs) {
         params.set("range", "allTime");
         return;
@@ -184,6 +184,9 @@ const activityLink = (path, filters) => {
     const params = new URLSearchParams();
     const filterParts = [];
     if (filters.host) filterParts.push(`host__${filters.host}`);
+    if (filters.overviewScope) params.set("overviewScope", filters.overviewScope);
+    if (filters.sourceType) params.set("sourceType", filters.sourceType);
+    if (filters.before) params.set("before", filters.before);
     // An Atlas discovered tool; the page narrows to its hosts.
     if (filters.atlasTool) {
         params.set("tool", filters.atlasTool);
@@ -265,6 +268,7 @@ export const goToGuardrailViolations = (navigate, filters = {}) => {
     // The page sends people back to the activity page unless the new layout is on.
     LocalStore.getState().setGuardrailViolationsNewLayout(true);
     const params = new URLSearchParams();
+    if (filters.refId) params.set("refId", filters.refId);
     if (filters.latestAttack) params.set("policy", filters.latestAttack.split(",").map(subCategoryToFilterId).join(","));
     if (filters.host) params.set("host", filters.host);
     if (filters.severity) params.set("severity", filters.severity);
