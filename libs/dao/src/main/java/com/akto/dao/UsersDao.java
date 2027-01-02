@@ -58,9 +58,6 @@ public class UsersDao extends CommonContextDao<User> {
                 new UpdateOptions().upsert(false));
     }
 
-    // New user signup is blocked by default. Set env ALLOW_USER_SIGNUP=true to allow it.
-    public static final boolean ALLOW_USER_SIGNUP = "true".equalsIgnoreCase(System.getenv("ALLOW_USER_SIGNUP"));
-
     public User insertSignUp(String email, String name, SignupInfo info, int accountId) {
         User user = findOne(User.LOGIN, email);
         User ret;
@@ -72,9 +69,7 @@ public class UsersDao extends CommonContextDao<User> {
 
         if (user == null) {
             ret = User.create(name, email, info, accountAccessMap);
-            if (ALLOW_USER_SIGNUP) {
-                insertOne(ret);
-            }
+            insertOne(ret);
         } else {
             Map<String, SignupInfo> infoMap = user.getSignupInfoMap();
             if (infoMap == null) {

@@ -432,6 +432,9 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
     String invitationCode;
     Map<String, String> scopeRoleMapping;
 
+    // New user signup is blocked by default. Set env ALLOW_USER_SIGNUP=true to allow it.
+    private static final boolean ALLOW_USER_SIGNUP = "true".equalsIgnoreCase(System.getenv("ALLOW_USER_SIGNUP"));
+
     public String registerViaEmail() {
         code = "";
         if (password != null ) {
@@ -1666,7 +1669,7 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         logger.info("[createUserAndRedirect] Looking up existing user by email");
         User user = UsersDao.instance.findOne(eq("login", userEmail));
         logger.infoAndAddToDb("[createUserAndRedirect] User lookup result: " + (user != null ? "EXISTING USER FOUND (id: " + user.getId() + ")" : "NEW USER (no existing record)"));
-        if (user == null && !UsersDao.ALLOW_USER_SIGNUP) {
+        if (user == null && !ALLOW_USER_SIGNUP) {
             logger.infoAndAddToDb("[createUserAndRedirect] New user signup blocked (ALLOW_USER_SIGNUP not set): " + userEmail);
             servletResponse.sendError(HttpServletResponse.SC_FORBIDDEN, "Signup is disabled");
             return;
