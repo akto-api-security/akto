@@ -181,5 +181,12 @@ export default {
             method: 'post',
             data: {testingIssuesIdList}
         })
+    },
+    unlinkJiraTicket(testingIssuesId) {
+        return request({
+            url: 'api/unlinkJiraTicket',
+            method: 'post',
+            data: {testingIssuesId}
+        })
     }
 }

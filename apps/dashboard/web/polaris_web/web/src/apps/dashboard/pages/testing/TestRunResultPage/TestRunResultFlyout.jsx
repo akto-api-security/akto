@@ -45,7 +45,7 @@ function isSkippedTestError(errorText) {
 }
 
 function TestRunResultFlyout(props) {
-    const { selectedTestRunResult, loading, issueDetails, getDescriptionText, infoState, createJiraTicket, createDevRevTicket, createLinearTicket, linkLinearTicket, createPortIOTicket, linearIssueUrl, jiraIssueUrl, showDetails, setShowDetails, isIssuePage, remediationSrc, azureBoardsWorkItemUrl, serviceNowTicketUrl, devrevWorkUrl, wizFindingUrl, conversations, conversationRemediationText, showForbidden, aiSummary, aiSummaryLoading, aiMessages, aiLoading, onGenerateAiOverview, onSendFollowUp, toolsCalls, runAutomatedTests } = props
+    const { selectedTestRunResult, loading, issueDetails, getDescriptionText, infoState, createJiraTicket, unlinkJiraTicket, createDevRevTicket, createLinearTicket, linkLinearTicket, createPortIOTicket, linearIssueUrl, jiraIssueUrl, showDetails, setShowDetails, isIssuePage, remediationSrc, azureBoardsWorkItemUrl, serviceNowTicketUrl, devrevWorkUrl, wizFindingUrl, conversations, conversationRemediationText, showForbidden, aiSummary, aiSummaryLoading, aiMessages, aiLoading, onGenerateAiOverview, onSendFollowUp, toolsCalls, runAutomatedTests } = props
     const [remediationText, setRemediationText] = useState("")
     const { canCall, canCallAll } = usePermissions()
     const [fullDescription, setFullDescription] = useState(false)
@@ -135,7 +135,7 @@ function TestRunResultFlyout(props) {
                 })
             })
 
-            setRowItems(transform.getRowInfo(issueDetails.severity, apiInfoData, issueDetails.jiraIssueUrl, sensitiveParam, issueDetails.testRunIssueStatus === 'IGNORED', issueDetails.azureBoardsWorkItemUrl, issueDetails.servicenowIssueUrl, issueDetails.ticketId, issueDetails.devrevWorkUrl, issueDetails.wizFindingUrl, issueDetails.linearIssueUrl))
+            setRowItems(transform.getRowInfo(issueDetails.severity, apiInfoData, issueDetails.jiraIssueUrl, sensitiveParam, issueDetails.testRunIssueStatus === 'IGNORED', issueDetails.azureBoardsWorkItemUrl, issueDetails.servicenowIssueUrl, issueDetails.ticketId, issueDetails.devrevWorkUrl, issueDetails.wizFindingUrl, issueDetails.linearIssueUrl, issueDetails?.id, unlinkJiraTicket, canCall))
         }
     }, [issueDetails])
 
@@ -428,6 +428,15 @@ function TestRunResultFlyout(props) {
         }
     }
 
+    const handleWizFindingCreation = async () => {
+        const items = [issueDetails?.id]
+        await issuesApi.createWizFindings(items).then((res) => {
+            func.setToast(true, false, "Wiz finding creation initiated.")
+        }).catch((err) => {
+            func.setToast(true, true, "Error creating wiz finding")
+        })
+    }
+
     const hasTicket = (url) => typeof url === 'string' && url.length > 0
 
     const ticketTools = [
@@ -495,15 +504,6 @@ function TestRunResultFlyout(props) {
                 ? { url: tool.ticketUrl, external: true }
                 : { onAction: () => { setTicketMenuActive(false); tool.onCreate() } })
         }
-    }
-
-    const handleWizFindingCreation = async () => {
-        const items = [issueDetails?.id]
-        await issuesApi.createWizFindings(items).then((res) => {
-            func.setToast(true, false, "Wiz finding creation initiated.")
-        }).catch((err) => {
-            func.setToast(true, true, "Error creating wiz finding")
-        })
     }
 
     const issues = [{

@@ -467,6 +467,16 @@ function TestRunResultPage(props) {
 
   }
 
+  async function unlinkJiraTicket(testingIssueId) {
+        try {
+            await issuesApi.unlinkJiraTicket(testingIssueId)
+            await fetchData();
+            setToast(true, false, "Jira ticket unlinked successfully.");
+        } catch (error) {
+            setToast(true, true, "Failed to unlink Jira ticket.");
+        }
+    }
+
   async function createDevRevTicket(issueId, partId, workItemType) {
     setToast(true, false, "Creating DevRev Ticket")
 
@@ -587,6 +597,7 @@ function TestRunResultPage(props) {
           getDescriptionText={getDescriptionText}
           infoState={infoState}
           createJiraTicket={createJiraTicket}
+          unlinkJiraTicket={unlinkJiraTicket}
           createDevRevTicket={createDevRevTicket}
           createLinearTicket={createLinearTicket}
           linkLinearTicket={linkLinearTicket}
