@@ -11,6 +11,7 @@ import { produce } from "immer";
 import "./style.css"
 import values from "@/util/values";
 import { isAgenticSecurityCategory, isEndpointSecurityCategory, mapLabel, getDashboardCategory } from "../../../../main/labelHelper";
+import { loadReportEvents } from "../../threat_detection/threat_report/reportEvents";
 import threatDetectionApi from "../../threat_detection/api.js"
 import SessionStore from "../../../../main/SessionStore"
 import { resolveComplianceClauseMap, loadGuardrailComplianceMap, extractRuleViolated } from "../../threat_detection/utils/formatUtils"
@@ -448,8 +449,8 @@ function ThreatCompliancePage() {
             const successfulBool = needsGuardrailCompliance ? undefined : true;
             const eventLabel = needsGuardrailCompliance ? LABELS.GUARDRAIL : LABELS.THREAT;
 
-            const res = await threatDetectionApi.fetchSuspectSampleData(
-                skip,
+            const fetchEventPage = (offset, size) => threatDetectionApi.fetchSuspectSampleData(
+                offset,
                 sourceIpsFilter,
                 apiCollectionIdsFilter,
                 matchingUrlFilter,
@@ -458,7 +459,7 @@ function ThreatCompliancePage() {
                 startTimestamp,
                 endTimestamp,
                 latestAttack,
-                500,
+                size,
                 currentTab.toUpperCase(),
                 successfulBool,
                 eventLabel,
@@ -471,9 +472,10 @@ function ThreatCompliancePage() {
                 true // Report groups are built from individual events, including session context.
             );
 
+            const events = await loadReportEvents(fetchEventPage);
             const uniqueThreatsMap = new Map();
 
-            (res?.maliciousEvents || []).forEach(item => {
+            events.forEach(item => {
                 const threatPolicy = threatFiltersMap[item?.filterId];
 
                 // Guardrail (Agentic/Endpoint): compliance keyed by capability derived from
@@ -605,7 +607,7 @@ function ThreatCompliancePage() {
             const threatTableData = convertToThreatTableData(sortedThreatItem, threatFiltersMapWithTestName);
 
             setLoading(false);
-            return { value: threatTableData, total: threatTableData.length };
+            return { value: threatTableData.slice(skip, skip + _limit), total: threatTableData.length };
         } catch (error) {
             console.error("Error fetching threat data:", error);
             setLoading(false);
