@@ -49,7 +49,9 @@ public class ContainsEitherIpFilterTest {
     public void testEvaluateOnStringQuerySet_IPv6Addresses() {
         // IPv6 CIDR matching
         assertTrue(filter.evaluateOnStringQuerySet("2001:db8::1", "2001:db8::/32"));
-        assertTrue(filter.evaluateOnStringQuerySet("::1", "::/128"));
+        // ::/128 holds only the unspecified address (::), so loopback ::1 is outside it
+        assertTrue(filter.evaluateOnStringQuerySet("::1", "::1/128"));
+        assertFalse(filter.evaluateOnStringQuerySet("::1", "::/128"));
         assertFalse(filter.evaluateOnStringQuerySet("2001:db8::1", "2001:db9::/32"));
     }
 
