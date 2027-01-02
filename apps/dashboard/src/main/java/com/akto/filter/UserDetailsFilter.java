@@ -61,6 +61,17 @@ public class UserDetailsFilter implements Filter {
     private static final LoggerMaker logger = new LoggerMaker(UserDetailsFilter.class, LogDb.DASHBOARD);
     public static final String LOGIN_URI = "/login";
     public static final String API_URI = "/api";
+    // Users created at or after this time (unix seconds, a user's id is its creation time) are blocked.
+    // Default is 31 Dec 2026 00:00 UTC, so only users created before that have access. Override with env BLOCK_USERS_CREATED_FROM_TS.
+    private static final int BLOCK_USERS_CREATED_FROM_TS = parseBlockFromTs(System.getenv("BLOCK_USERS_CREATED_FROM_TS"));
+
+    private static int parseBlockFromTs(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return 1798675200;
+        }
+    }
     // Called by the frontend in the background to refresh the access token; not a page to return to after login
     private static final String ACCESS_TOKEN_URI = "/dashboard/accessToken";
     private static final String VERIFIED_REPORT_PAGE = UserDetailsFilter.class.getName() + ".verifiedReportPage";
@@ -526,6 +537,13 @@ public class UserDetailsFilter implements Filter {
                 }
                 session.setAttribute(ACCOUNT_ID, accountId);
             }
+            if (user.getId() >= BLOCK_USERS_CREATED_FROM_TS) {
+                logger.info("Blocked user created from cutoff: " + user.getLogin());
+                session.invalidate();
+                httpServletResponse.sendError(403);
+                return;
+            }
+
             Object accountIdObj = session.getAttribute(ACCOUNT_ID);
             String accountIdStr = accountIdObj == null ? null : accountIdObj+"";
 
