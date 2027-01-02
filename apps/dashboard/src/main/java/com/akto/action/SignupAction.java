@@ -1666,6 +1666,11 @@ public class SignupAction implements Action, ServletResponseAware, ServletReques
         logger.info("[createUserAndRedirect] Looking up existing user by email");
         User user = UsersDao.instance.findOne(eq("login", userEmail));
         logger.infoAndAddToDb("[createUserAndRedirect] User lookup result: " + (user != null ? "EXISTING USER FOUND (id: " + user.getId() + ")" : "NEW USER (no existing record)"));
+        if (user == null && UsersDao.DISABLE_USER_INSERT) {
+            logger.infoAndAddToDb("[createUserAndRedirect] New user signup blocked (DISABLE_USER_INSERT): " + userEmail);
+            servletResponse.sendError(HttpServletResponse.SC_FORBIDDEN, "Signup is disabled");
+            return;
+        }
         boolean newOrgSetup = false;
         if (user == null && "false".equalsIgnoreCase(shouldLogin)) {
             logger.infoAndAddToDb("[createUserAndRedirect] Path: NEW USER + shouldLogin=false -> Creating signup record without full account");
