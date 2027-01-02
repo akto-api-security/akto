@@ -1,5 +1,6 @@
 package com.akto.util;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class CookieTransformer {
@@ -11,7 +12,7 @@ public class CookieTransformer {
             String[] cookies = cookieValues.split(";");
             for (String cookie : cookies) {
                 cookie=cookie.trim();
-                String[] cookieFields = cookie.split("=");
+                String[] cookieFields = cookie.split("=", 2);
                 if (cookieFields.length == 2) {
                     String cookieKey = cookieFields[0].toLowerCase();
                     if(cookieKey.equals(key.toLowerCase())){
@@ -33,7 +34,7 @@ public class CookieTransformer {
             int index = 0;
             for (String cookie : cookies) {
                 cookie=cookie.trim();
-                String[] cookieFields = cookie.split("=");
+                String[] cookieFields = cookie.split("=", 2);
 
                 if (cookieFields.length == 2) {
                     String cookieKey = cookieFields[0].toLowerCase();
@@ -57,19 +58,18 @@ public class CookieTransformer {
         int i = 0;
         for (String cookieValues : cookieList) {
             String[] cookies = cookieValues.split(";");
-            String[] modifiedCookies = new String[cookies.length];
-            int index = 0;
+            List<String> modifiedCookies = new ArrayList<>();
             for (String cookie : cookies) {
                 cookie=cookie.trim();
-                String[] cookieFields = cookie.split("=");
-
-                if (cookieFields.length == 2) {
-                    String cookieKey = cookieFields[0].toLowerCase();
-                    if(!cookieKey.equals(key.toLowerCase())){
-                        modifiedCookies[index] = String.join("=", cookieFields[0], cookieFields[1]);
-                    }
+                if (cookie.isEmpty()) {
+                    continue;
                 }
-                index++;
+                String[] cookieFields = cookie.split("=", 2);
+
+                if (cookieFields.length == 2 && cookieFields[0].toLowerCase().equals(key.toLowerCase())) {
+                    continue;
+                }
+                modifiedCookies.add(cookie);
             }
 
             String modifiedCookieValue = String.join(";", modifiedCookies);
