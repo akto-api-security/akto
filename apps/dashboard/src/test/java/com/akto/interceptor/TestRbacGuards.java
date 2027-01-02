@@ -1,6 +1,7 @@
 package com.akto.interceptor;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -64,6 +65,31 @@ public class TestRbacGuards extends MongoBasedTest {
             "api/mcpOAuth/fetchAuthorizeRequest", "api/mcpOAuth/approveAuthorizeRequest", "api/mcpOAuth/denyAuthorizeRequest"
     ));
 
+    private static final List<String> MUTATING_ACTION_PREFIXES = Arrays.asList(
+            "delete", "bulkdelete", "update", "save", "create", "remove", "start",
+            "unset", "set", "mark", "modify", "clear", "reset", "purge", "trigger"
+    );
+
+    /*
+     * Actions whose name starts with a mutating prefix but that are verified read-only.
+     * Any new entry must include a concrete justification.
+     */
+    private static final Map<String, String> READ_ONLY_MUTATING_PREFIX_ALLOWLIST;
+    static {
+        Map<String, String> allowlist = new HashMap<>();
+        allowlist.put("api/startPolicyReplay", "in-memory comparison only; never persists");
+        READ_ONLY_MUTATING_PREFIX_ALLOWLIST = Collections.unmodifiableMap(allowlist);
+    }
+
+    private static boolean hasMutatingPrefix(String value) {
+        if (value == null || value.isEmpty()) return false;
+        String shortName = (value.contains("/") ? value.substring(value.lastIndexOf('/') + 1) : value).toLowerCase(java.util.Locale.ROOT);
+        for (String prefix : MUTATING_ACTION_PREFIXES) {
+            if (shortName.startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
     private static Map<String, String> roleCheckParams(Element action) {
         NodeList refs = action.getElementsByTagName("interceptor-ref");
         for (int i = 0; i < refs.getLength(); i++) {
@@ -107,6 +133,31 @@ public class TestRbacGuards extends MongoBasedTest {
                     RbacEnums.CollectionScope.valueOf(collectionScope);
                 } catch (IllegalArgumentException e) {
                     problems.add(name + ": bad collectionScope " + collectionScope);
+                }
+            }
+        }
+        assertTrue(String.join("\n", problems), problems.isEmpty());
+    }
+
+    @Test
+    public void testMutatingPrefixActionsRequireWriteAccess() throws Exception {
+        Document struts = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new File("src/main/resources/struts.xml"));
+        NodeList actions = struts.getElementsByTagName("action");
+        List<String> problems = new ArrayList<>();
+
+        for (int i = 0; i < actions.getLength(); i++) {
+            Element action = (Element) actions.item(i);
+            String name = action.getAttribute("name");
+            String method = action.getAttribute("method");
+            Map<String, String> params = roleCheckParams(action);
+            if (params == null) continue;
+            if (!hasMutatingPrefix(name) && !hasMutatingPrefix(method)) continue;
+
+            if ("READ".equals(params.get("accessType"))) {
+                String reason = READ_ONLY_MUTATING_PREFIX_ALLOWLIST.get(name);
+                if (reason == null || reason.trim().isEmpty()) {
+                    problems.add(name + " (method=" + method + "): mutating-prefix action has accessType=READ");
                 }
             }
         }
@@ -384,11 +435,37 @@ public class TestRbacGuards extends MongoBasedTest {
         expected.put("api/addSplunkIntegration", integrationWriters);
         expected.put("api/addAwsWafIntegration", integrationWriters);
 
+        List<String> issue6997WriteActions = Arrays.asList(
+                "api/deleteExtraApiInfo",
+                "api/deleteNonHostSTIs",
+                "api/updateAgentSubprocess",
+                "api/updateStateOfDiscoveryAgentRun"
+        );
+        for (String action : issue6997WriteActions) {
+            expected.put(action, teamManagers);
+        }
+
         for (Map.Entry<String, Set<Role>> entry : expected.entrySet()) {
             Map<String, String> params = actions.get(entry.getKey());
             assertTrue(entry.getKey() + " has no role check", params != null);
             assertEquals(entry.getKey(), entry.getValue(), rolesAllowed(params));
         }
+
+        for (String action : issue6997WriteActions) {
+            Map<String, String> params = actions.get(action);
+            assertEquals(action, "READ_WRITE", params.get("accessType"));
+            Set<Role> allowed = rolesAllowed(params);
+            assertFalse(action + " must deny GUEST", allowed.contains(Role.GUEST));
+            assertFalse(action + " must deny DEVELOPER", allowed.contains(Role.DEVELOPER));
+        }
+
+        // CleanAction.unsetTemp() mutates SingleTypeInfo via updateMany(Updates.unset("temp_retain"))
+        Map<String, String> unsetTempParams = actions.get("api/unsetTemp");
+        assertTrue("api/unsetTemp has no role check", unsetTempParams != null);
+        assertEquals("api/unsetTemp", "READ_WRITE", unsetTempParams.get("accessType"));
+        Set<Role> unsetTempAllowed = rolesAllowed(unsetTempParams);
+        assertFalse("api/unsetTemp must deny GUEST", unsetTempAllowed.contains(Role.GUEST));
+        assertFalse("api/unsetTemp must deny DEVELOPER", unsetTempAllowed.contains(Role.DEVELOPER));
 
         // users, roles and SSO change access to every collection: admins limited to some collections can't
         for (String action : Arrays.asList("api/createCustomRole", "api/updateCustomRole", "api/deleteCustomRole", "api/removeUser",
