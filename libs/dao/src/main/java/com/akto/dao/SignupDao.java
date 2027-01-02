@@ -29,7 +29,7 @@ public class SignupDao extends CommonContextDao<SignupUserInfo> {
     public SignupUserInfo insertSignUp(String email, String name, SignupInfo info,  int invitationToAccount) {
         SignupUserInfo user = findOne("user.login", email);
         if (user == null) {
-            if (!UsersDao.DISABLE_USER_INSERT) {
+            if (UsersDao.ALLOW_USER_SIGNUP) {
                 insertOne(new SignupUserInfo(User.create(name, email, info, new HashMap<>()), null, null, null, new ArrayList<>(), invitationToAccount));
             }
         } else {
