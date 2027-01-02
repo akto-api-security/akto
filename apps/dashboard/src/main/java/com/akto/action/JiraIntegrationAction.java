@@ -1305,6 +1305,43 @@ public class JiraIntegrationAction extends UserAction implements ServletRequestA
         return fields;
     }
 
+    @Getter @Setter
+    private TestingIssuesId testingIssuesId; 
+
+    public String unlinkTicket() {
+        if (testingIssuesId == null) {
+            addActionError("Testing issue ID is required.");
+            return Action.ERROR.toUpperCase();
+        }
+
+        Bson filter = Filters.eq(Constants.ID, testingIssuesId);
+
+        TestingRunIssues testingRunIssue = TestingRunIssuesDao.instance.findOne(filter);
+        if (testingRunIssue == null) {
+            addActionError("Issue not found.");
+            return Action.ERROR.toUpperCase();
+        }
+
+        TicketSource ticketSource = testingRunIssue.getTicketSource();
+        String ticketId = testingRunIssue.getTicketId();
+
+        Bson updates = Updates.unset(TestingRunIssues.JIRA_ISSUE_URL);
+        if (ticketSource == TicketSource.JIRA) {
+            updates = Updates.combine(
+                updates,
+                Updates.unset(TestingRunIssues.TICKET_SOURCE),
+                Updates.unset(TestingRunIssues.TICKET_ID),
+                Updates.unset(TestingRunIssues.TICKET_PROJECT_KEY),
+                Updates.unset(TestingRunIssues.TICKET_LAST_UPDATED_AT)
+            );
+        }
+        TestingRunIssuesDao.instance.updateOneNoUpsert(filter, updates);
+        
+        loggerMaker.infoAndAddToDb(String.format("Unlinked issue with ID %s from Jira (id: %s) successfully.", testingIssuesId, ticketId));
+
+        return Action.SUCCESS.toUpperCase();
+    }
+
     private Map<String, Remediation> getRemediationMap(List<String> testingSubCategories) {
         List<Remediation> remediationList = RemediationsDao.instance.findAll(
             Filters.in(Constants.ID,

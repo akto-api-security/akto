@@ -10,10 +10,11 @@ import {
   CalendarMinor,
   ReplayMinor,
   PlayMinor,
-  LockMajor
+  LockMajor,
+  CircleCancelMinor
 } from '@shopify/polaris-icons';
 import React from 'react'
-import { Text, HorizontalStack, Badge, Link, List, Box, Icon, Avatar, Tag, Tooltip } from '@shopify/polaris';
+import { Text, HorizontalStack, Badge, Link, List, Box, Icon, Avatar, Tag, Tooltip, Button } from '@shopify/polaris';
 import { history } from "@/util/history";
 import PersistStore from "../../../main/PersistStore";
 import observeFunc from "../observe/transform";
@@ -29,6 +30,8 @@ import { getMethod } from "../observe/GetPrettifyEndpoint";
 import { getDashboardCategory, mapLabel, CATEGORY_API_SECURITY, CATEGORY_DAST, isEndpointSecurityCategory } from "../../../main/labelHelper";
 import TooltipWithLink from "../../components/shared/TooltipWithLink";
 import { buildRunStatusCell } from "./TestRunsPage/runStatusUtils";
+import AllowedAction from "@/apps/dashboard/components/shared/AllowedAction";
+
 
 let headers = [
   {
@@ -1243,7 +1246,7 @@ const transform = {
     return finalMethod + " " + truncatedUrl
 
   },
-  getRowInfo(severity, apiInfo, jiraIssueUrl, sensitiveData, isIgnored, azureBoardsWorkItemUrl, serviceNowTicketUrl, servicenowTicketId, devrevWorkUrl, wizFindingUrl, linearIssueUrl) {
+  getRowInfo(severity, apiInfo, jiraIssueUrl, sensitiveData, isIgnored, azureBoardsWorkItemUrl, serviceNowTicketUrl, servicenowTicketId, devrevWorkUrl, wizFindingUrl, linearIssueUrl, testingIssueId, unlinkJiraTicket, canCall) {
     if (apiInfo == null || apiInfo === undefined) {
       apiInfo = {
         allAuthTypesFound: [],
@@ -1274,7 +1277,7 @@ const transform = {
       return <Text breakWord variant="bodyMd">{value}</Text>
     }
     const key = /[^/]*$/.exec(jiraIssueUrl)[0];
-    const jiraComponent = jiraIssueUrl?.length > 0 ? (
+    const jiraComponent = window.JIRA_INTEGRATED === 'true' && jiraIssueUrl?.length > 0 ? (
       <Box>
         <Tag>
           <HorizontalStack gap={1}>
@@ -1284,6 +1287,15 @@ const transform = {
                 {key}
               </Text>
             </Link>
+            <Tooltip content="Unlink Akto issue from Jira ticket" dismissOnMouseOut preferredPosition="below">
+              <AllowedAction allowed={canCall('api/unlinkJiraTicket')}>
+                <Button icon={CircleCancelMinor} plain 
+                  onClick={() => {
+                    const unlinkConfirmationMessage = "Are you sure you want to unlink this issue from Jira?";
+                    func.showConfirmationModal(unlinkConfirmationMessage, "Unlink", () => unlinkJiraTicket(testingIssueId));
+                  }} />
+              </AllowedAction>
+            </Tooltip>  
           </HorizontalStack>
         </Tag>
       </Box>
